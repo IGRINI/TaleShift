@@ -45,6 +45,7 @@ export default function ImageLabPanel({ locked, sidecarStatus, onGenerateImage }
         prompt: promptText,
         width: 1024,
         height: 1024,
+        apply_style: false,
       });
       if (!data?.ok) {
         setError(localizeServerMessage(data, t, {

@@ -1129,10 +1129,14 @@ mod tests {
                 "mood": "uneasy", "visible_items": "a lantern", "hidden_truth": "The miller hid a key.",
                 "hidden_events": "(none)", "hidden_items": "iron key under the third step",
                 "features": "a broken wheel", "story": "The Grain Oath",
+                "style": "photorealistic, natural light",
             }),
         )
         .expect("scene artist user prompt");
         assert!(artist_user.contains("Day 3, 21:10 (night)"));
+        assert!(
+            artist_user.contains("Art style chosen by the player\nphotorealistic, natural light")
+        );
         assert!(artist_user.contains("iron key under the third step"));
         assert!(artist_user.trim_end().ends_with("Return JSON only."));
 

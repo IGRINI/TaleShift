@@ -9,6 +9,7 @@ import {
   resolveUiLanguage,
   setUiLanguage,
 } from "../i18n/index.js";
+import ImageStyleField from "./ImageStyleField.jsx";
 import TokenCounter from "./TokenCounter.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import { ConnectorAuthPrompt } from "./ConnectorModelPicker.jsx";
@@ -764,6 +765,12 @@ function SettingsModal({
             onChange={(e) => set({ image_enabled: e.target.checked })}
           />
         </label>
+
+        <ImageStyleField
+          value={draft.image_style}
+          onChange={(style) => set({ image_style: style })}
+          disabled={draft.image_enabled === false}
+        />
 
         <label className="field" title={t("settings:general.imageProviderHint")}>
           <span>{t("settings:general.imageProvider")}</span>

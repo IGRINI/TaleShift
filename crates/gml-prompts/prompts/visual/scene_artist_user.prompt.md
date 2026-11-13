@@ -19,4 +19,7 @@ Durable features of this place: << features >>
 ## Story
 << story >>
 
+## Art style chosen by the player
+<< style >>
+
 Write the prompt now. Return JSON only.

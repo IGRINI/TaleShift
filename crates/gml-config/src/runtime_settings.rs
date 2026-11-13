@@ -52,6 +52,12 @@ pub const MAX_TOOL_HOPS_CAP: i64 = 100;
 const GM_CONTENT_RATING: &str = "gm_content_rating";
 const IMAGE_CONTENT_RATING: &str = "image_content_rating";
 const CREATIVE_MODE: &str = "creative_mode";
+const IMAGE_STYLE: &str = "image_style";
+
+/// Art style of every generated picture until the player types another one.
+pub const DEFAULT_IMAGE_STYLE: &str = "visual novel art, detailed polished digital illustration";
+/// Longest style kept: it rides along with every image prompt.
+pub const IMAGE_STYLE_MAX_CHARS: usize = 240;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ContentRating {
@@ -417,6 +423,23 @@ impl RuntimeSettings {
         self.bool_setting(settings, "image_enabled", true)
     }
 
+    /// Free-text art style added to every image prompt (empty adds nothing). A
+    /// settings file that predates the option gets the default style.
+    pub fn image_style(&self, settings: Option<&SettingsMap>) -> String {
+        let owned;
+        let values = match settings {
+            Some(values) => values,
+            None => {
+                owned = self.get();
+                &owned
+            }
+        };
+        match values.get(IMAGE_STYLE) {
+            Some(value) => clean_image_style(&string_of(Some(value))),
+            None => DEFAULT_IMAGE_STYLE.to_string(),
+        }
+    }
+
     /// Selected image-generation provider. Invalid persisted values safely
     /// fall back to the local sidecar.
     pub fn image_provider(&self, settings: Option<&SettingsMap>) -> String {
@@ -645,6 +668,10 @@ impl RuntimeSettings {
             if model.len() <= 1024 && !model.chars().any(char::is_control) {
                 out.insert("image_model".into(), Value::from(model));
             }
+        }
+
+        if let Some(style) = data.get(IMAGE_STYLE).and_then(Value::as_str) {
+            out.insert(IMAGE_STYLE.into(), Value::from(clean_image_style(style)));
         }
 
         for key in [GM_CONTENT_RATING, IMAGE_CONTENT_RATING] {
@@ -1004,6 +1031,7 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
         Value::from(config::env_bool("GM_TTS_AUTOPLAY", false)),
     );
     defaults.insert("image_enabled".into(), Value::from(cfg.image_enabled));
+    defaults.insert(IMAGE_STYLE.into(), Value::from(DEFAULT_IMAGE_STYLE));
     defaults.insert(CREATIVE_MODE.into(), Value::from(false));
     for key in [GM_CONTENT_RATING, IMAGE_CONTENT_RATING] {
         defaults.insert(key.into(), Value::from(ContentRating::default().as_str()));
@@ -1023,6 +1051,24 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     );
 
     (defaults, base_summary)
+}
+
+/// One line of free text: control characters and whitespace runs collapse into
+/// single spaces and the length stays within what fits next to a prompt.
+fn clean_image_style(raw: &str) -> String {
+    let flat = raw
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect::<String>();
+    let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    let clipped: String = flat.chars().take(IMAGE_STYLE_MAX_CHARS).collect();
+    clipped.trim_end().to_string()
 }
 
 fn env_lower_or(name: &str, default: &str) -> String {
@@ -1234,6 +1280,50 @@ mod tests {
         assert_eq!(
             unchanged.get("image_provider"),
             Some(&Value::from(IMAGE_PROVIDER_GROK_QUALITY))
+        );
+    }
+
+    #[test]
+    fn image_style_defaults_persists_and_is_kept_to_one_short_line() {
+        let (settings, _dir) = temp_settings();
+        assert_eq!(settings.image_style(None), DEFAULT_IMAGE_STYLE);
+        assert_eq!(
+            settings.defaults().get(IMAGE_STYLE),
+            Some(&Value::from(DEFAULT_IMAGE_STYLE))
+        );
+
+        let mut update = Map::new();
+        update.insert(
+            IMAGE_STYLE.into(),
+            Value::from("  photorealistic,\n natural   light\t"),
+        );
+        let saved = settings.update(Some(&update));
+        assert_eq!(
+            saved.get(IMAGE_STYLE),
+            Some(&Value::from("photorealistic, natural light"))
+        );
+        assert_eq!(settings.image_style(None), "photorealistic, natural light");
+
+        update.insert(IMAGE_STYLE.into(), Value::from("word ".repeat(200)));
+        let clipped = settings.update(Some(&update));
+        let clipped = clipped.get(IMAGE_STYLE).and_then(Value::as_str).unwrap();
+        assert!(clipped.chars().count() <= IMAGE_STYLE_MAX_CHARS);
+        assert!(!clipped.ends_with(' '));
+
+        update.insert(IMAGE_STYLE.into(), Value::from("   "));
+        settings.update(Some(&update));
+        assert_eq!(
+            settings.image_style(None),
+            "",
+            "an empty style adds nothing"
+        );
+
+        update.insert(IMAGE_STYLE.into(), Value::from(7));
+        settings.update(Some(&update));
+        assert_eq!(
+            settings.image_style(None),
+            "",
+            "a non-text value is ignored"
         );
     }
 

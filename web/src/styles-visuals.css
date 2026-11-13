@@ -1,5 +1,5 @@
 /* ============================================================================
-   Regenerate controls.
+   Regenerate controls and the picture style field.
    ============================================================================ */
 
 /* A quiet "draw it again" button: no accent colour, tiny, brighter on hover. */
@@ -48,3 +48,21 @@
   .scene-art-host { width: min(260px, 100%); }
   .scene-hero-host { width: 120px; }
 }
+
+/* Picture style field in the settings: a text input with example styles under it. */
+.image-style-field { align-items: start; }
+.image-style-label { color: var(--text-2); font-size: 13px; padding-top: 7px; }
+.image-style-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.image-style-body input[type="text"] { width: 100%; }
+.style-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.style-chip {
+  padding: 3px 10px; border: 1px solid var(--border-1); border-radius: var(--r-full);
+  background: transparent; color: var(--text-2); font: 500 12px/1.4 var(--font-ui); cursor: pointer;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
+}
+.style-chip:hover:not(:disabled), .style-chip:focus-visible {
+  background: var(--surface-2); color: var(--text-1); border-color: var(--border-2); outline: none;
+}
+.style-chip.is-active { background: var(--active-pill); color: var(--active-ink); border-color: var(--brand-line); font-weight: 600; }
+.style-chip:disabled { cursor: default; opacity: 0.5; }
+.image-style-hint { color: var(--text-3); font-size: 11.5px; line-height: 1.4; }

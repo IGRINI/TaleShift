@@ -27,7 +27,9 @@ Answer with ONE JSON object and nothing else:
 {"prompt": "...", "notes": "..."}
 
 - `prompt`: the English prompt as one paragraph of natural-language sentences, 60-140 words,
-  starting with the medium and style. No markdown, no quotes around it.
+  starting with the medium and style. When an art style is given, the medium and style follow it
+  exactly (for example a photographic style means a photograph, an anime style an anime
+  illustration); "(none)" leaves the choice to you. No markdown, no quotes around it.
 - `notes`: one short sentence naming the hidden traces you painted, or "" when there are none.
 
 ## Target image model

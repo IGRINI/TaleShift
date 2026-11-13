@@ -962,6 +962,7 @@ mod location_graph_tests {
                 url: "/image-files/run/kitchen.png".to_string(),
                 provider: "test".to_string(),
                 model: String::new(),
+                ..Default::default()
             },
         );
         assets.locations.insert(
@@ -970,6 +971,7 @@ mod location_graph_tests {
                 url: "https://example.invalid/private.png".to_string(),
                 provider: "test".to_string(),
                 model: String::new(),
+                ..Default::default()
             },
         );
 

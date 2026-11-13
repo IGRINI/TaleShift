@@ -93,9 +93,12 @@ struct LocationPlan {
 }
 
 /// The current location is painted anew from everything the world knows; any
-/// other location is painted again from the prompt it was made with.
+/// other location is painted again from the prompt it was made with, unless the
+/// art style has changed since: the old prompt may name the old style, so the
+/// place is described afresh from its name and description.
 async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), ImageServiceError> {
     let model = image_model(state);
+    let style = state.settings.image_style(None);
     let wanted = wanted.trim().to_string();
     let plan = read(state, chat_id, move |runtime| {
         let world = &runtime.session.world;
@@ -112,17 +115,22 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
             Some(LocationPlan {
                 variant: phase.as_str().to_string(),
                 prompt: location_prompt(world, phase),
-                input: Some(art_input(world, phase, &model)),
+                input: Some(art_input(world, phase, &model, &style)),
                 artist: Some(artist),
                 key,
             })
         } else {
             let phase = TimePhase::of(world);
+            let drawn_in_style = runtime
+                .visual_assets
+                .locations
+                .get(&key)
+                .is_some_and(|asset| asset.drawn_in(&style));
             match runtime
                 .visual_assets
                 .location_meta
                 .get(&key)
-                .filter(|meta| !meta.prompt.is_empty())
+                .filter(|meta| !meta.prompt.is_empty() && drawn_in_style)
             {
                 Some(meta) => Some(LocationPlan {
                     variant: meta.variant.clone(),

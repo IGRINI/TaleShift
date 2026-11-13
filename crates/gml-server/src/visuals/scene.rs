@@ -49,7 +49,12 @@ fn item_text(item: &SceneItem) -> String {
 
 /// What the scene artist may know: the visible scene, and the GM-only facts it
 /// is allowed to turn into physical traces.
-pub(crate) fn art_input(world: &World, phase: TimePhase, image_model: &str) -> SceneArtInput {
+pub(crate) fn art_input(
+    world: &World,
+    phase: TimePhase,
+    image_model: &str,
+    style: &str,
+) -> SceneArtInput {
     let scene = &world.scene;
     let canon = &world.world_canon;
     let place = (!canon.player_place_id.is_empty())
@@ -115,6 +120,7 @@ pub(crate) fn art_input(world: &World, phase: TimePhase, image_model: &str) -> S
         features: clip(&features, 300),
         story,
         guide: image_guide(image_model).to_string(),
+        style: style.trim().to_string(),
     }
 }
 
@@ -131,6 +137,7 @@ mod tests {
                 url: "/image-files/run/a.png".into(),
                 provider: String::new(),
                 model: String::new(),
+                ..Default::default()
             },
         );
         if let Some(variant) = with_meta {

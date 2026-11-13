@@ -34,10 +34,16 @@ const MAX_ART_PROMPT_CHARS: usize = 900;
 /// A model that stops answering must not hold a turn hostage.
 const MODEL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// Whether the image model reads comma-separated tags (SDXL finetunes) rather
+/// than sentences.
+pub(crate) fn is_tag_model(model: &str) -> bool {
+    let model = model.to_ascii_lowercase();
+    TAG_MODELS.iter().any(|tag| model.contains(tag))
+}
+
 /// How the image model wants to be spoken to.
 pub(crate) fn image_guide(model: &str) -> &'static str {
-    let model = model.to_ascii_lowercase();
-    if TAG_MODELS.iter().any(|tag| model.contains(tag)) {
+    if is_tag_model(model) {
         TAG_GUIDE
     } else {
         NATURAL_GUIDE
@@ -57,6 +63,8 @@ pub(crate) struct SceneArtInput {
     pub features: String,
     pub story: String,
     pub guide: String,
+    /// The art style the player chose; empty leaves the artist to pick one.
+    pub style: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,6 +124,7 @@ pub(crate) async fn compose_scene_art(
             "hidden_items": none_if_empty(&input.hidden_items),
             "features": none_if_empty(&input.features),
             "story": none_if_empty(&input.story),
+            "style": none_if_empty(&input.style),
         }),
     )
     .ok()?;

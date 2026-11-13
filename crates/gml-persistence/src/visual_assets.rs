@@ -6,16 +6,37 @@
 
 use std::collections::BTreeMap;
 
+use gml_config::DEFAULT_IMAGE_STYLE;
 use serde::{Deserialize, Serialize};
 
 /// One generated image persisted by the application.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DialogVisualAsset {
     pub url: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub provider: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model: String,
+    /// Art style the picture was drawn in, so a later change of the style can be
+    /// told from a picture that is still current.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub style: String,
+    /// What a character picture shows (appearance, condition, marks), compared
+    /// with the character's current look to see when it has gone out of date.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub look: String,
+}
+
+impl DialogVisualAsset {
+    /// Whether the picture was drawn in `style`. Pictures from before styles were
+    /// recorded were drawn in the built-in default.
+    pub fn drawn_in(&self, style: &str) -> bool {
+        if self.style.is_empty() {
+            style == DEFAULT_IMAGE_STYLE
+        } else {
+            self.style == style
+        }
+    }
 }
 
 /// How a location background was painted, kept beside its asset so a later

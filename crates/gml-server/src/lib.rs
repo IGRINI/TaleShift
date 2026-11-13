@@ -6356,6 +6356,7 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
                     url,
                     provider: "character_package".to_string(),
                     model: String::new(),
+                    ..Default::default()
                 }),
             Err(error) => {
                 tracing::warn!(
@@ -7636,9 +7637,9 @@ fn character_visual_prompt(
     context: &str,
 ) -> String {
     bounded_visual_prompt(format!(
-        "Visual novel character portrait, vertical 2:3 composition, one fictional character, \
-         three-quarter or waist-up view, expressive face, detailed polished digital illustration, \
-         coherent costume and lighting, simple unobtrusive background. Preserve the described identity. \
+        "Character portrait, vertical 2:3 composition, one fictional character, \
+         three-quarter or waist-up view, expressive face, coherent costume and lighting, \
+         simple unobtrusive background. Preserve the described identity. \
          Name: {name}. Role: {role}. Age: {age}. Physical appearance: {physical_type}. \
          Distinctive features: {distinctive_features}. Current appearance: {current_appearance}. \
          Condition: {condition}. Context: {context}. No text, captions, interface, frame, collage, \
@@ -7665,6 +7666,7 @@ fn missing_dialog_visuals(
     runtime: &DialogRuntime,
     turn_no: i64,
     image_model: &str,
+    style: &str,
 ) -> Vec<DialogVisualCandidate> {
     let world = &runtime.session.world;
     let mut candidates = Vec::new();
@@ -7679,7 +7681,7 @@ fn missing_dialog_visuals(
                 width: visuals::prompts::LOCATION_WIDTH,
                 height: visuals::prompts::LOCATION_HEIGHT,
                 variant: phase.as_str().to_string(),
-                art_input: Some(visuals::scene::art_input(world, phase, image_model)),
+                art_input: Some(visuals::scene::art_input(world, phase, image_model, style)),
             });
         }
     }
@@ -7768,6 +7770,12 @@ fn dialog_visual_asset(value: &Value) -> Result<DialogVisualAsset, String> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
+        style: value
+            .get("style")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        ..Default::default()
     })
 }
 
@@ -7790,7 +7798,8 @@ async fn generate_missing_dialog_visuals(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    let candidates = missing_dialog_visuals(runtime, turn_no, &image_model);
+    let style = state.settings.image_style(None);
+    let candidates = missing_dialog_visuals(runtime, turn_no, &image_model, &style);
     if let Some(key) = scene_visual_key(&runtime.session.world.scene) {
         runtime.visual_assets.last_location = key;
     }
@@ -8783,8 +8792,23 @@ async fn generate_image_once(
     }
     let provider = state.settings.image_provider(Some(&settings));
     let rating = state.settings.image_content_rating(Some(&settings));
-    let mut data = image_content::prepare_request(data, rating)?;
-    if provider == IMAGE_PROVIDER_LOCAL {
+    let style = if data.get("apply_style").and_then(Value::as_bool) == Some(false) {
+        String::new()
+    } else {
+        state.settings.image_style(Some(&settings))
+    };
+    let tag_model = provider == IMAGE_PROVIDER_LOCAL
+        && visuals::director::is_tag_model(
+            data.get("model")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|model| !model.is_empty())
+                .or_else(|| settings.get("image_model").and_then(Value::as_str))
+                .unwrap_or_default(),
+        );
+    let styled = styled_request(data, &style, tag_model);
+    let mut data = image_content::prepare_request(&styled, rating)?;
+    let mut generated = if provider == IMAGE_PROVIDER_LOCAL {
         if !data
             .get("model")
             .and_then(Value::as_str)
@@ -8798,10 +8822,29 @@ async fn generate_image_once(
                 data.insert("model".into(), Value::from(model));
             }
         }
-        generate_local_image_value(state, &data, references).await
+        generate_local_image_value(state, &data, references).await?
     } else {
-        generate_remote_image_value(state, &data, &provider, references).await
+        generate_remote_image_value(state, &data, &provider, references).await?
+    };
+    if let (Some(object), false) = (generated.as_object_mut(), style.is_empty()) {
+        object.insert("style".to_string(), Value::String(style));
     }
+    Ok(generated)
+}
+
+/// The request with the player's art style put in front of its prompt, before
+/// the content rating looks at the text. `apply_style: false` (a raw prompt from
+/// the image lab) is consumed here and never reaches a provider.
+fn styled_request(data: &Map<String, Value>, style: &str, tag_model: bool) -> Map<String, Value> {
+    let mut styled = data.clone();
+    styled.remove("apply_style");
+    if let Some(prompt) = data.get("prompt").and_then(Value::as_str) {
+        styled.insert(
+            "prompt".to_string(),
+            Value::String(visuals::prompts::with_style(style, prompt, tag_model)),
+        );
+    }
+    styled
 }
 
 async fn generate_local_image_value(
@@ -11849,7 +11892,7 @@ mod dialog_visual_tests {
     use serde_json::{json, Value};
 
     #[test]
-    fn character_prompt_requests_vertical_visual_novel_portrait_and_is_bounded() {
+    fn character_prompt_requests_a_vertical_portrait_and_is_bounded() {
         let prompt = character_visual_prompt(
             "Ада",
             "следователь",
@@ -11861,7 +11904,7 @@ mod dialog_visual_tests {
             "Туманный город",
         );
         assert!(prompt.contains("vertical 2:3"));
-        assert!(prompt.contains("Visual novel character portrait"));
+        assert!(prompt.starts_with("Character portrait"));
         assert!(prompt.contains("No text, captions"));
         assert!(prompt.chars().count() <= 1_000);
         assert_eq!(PLAYER_VISUAL_ID, "player");
@@ -11931,6 +11974,7 @@ mod dialog_visual_tests {
                 url: "/image-files/run/location.png".to_string(),
                 provider: "local".to_string(),
                 model: "test".to_string(),
+                ..Default::default()
             },
         );
         let mut event = Event::new(
@@ -11961,6 +12005,7 @@ mod dialog_visual_tests {
                 url: "/image-files/run/location.png".to_string(),
                 provider: "local".to_string(),
                 model: "test".to_string(),
+                ..Default::default()
             },
         );
         assets.characters.insert(
@@ -11969,6 +12014,7 @@ mod dialog_visual_tests {
                 url: "/image-files/run/player.png".to_string(),
                 provider: "local".to_string(),
                 model: "test".to_string(),
+                ..Default::default()
             },
         );
         let mut event = Event::new(

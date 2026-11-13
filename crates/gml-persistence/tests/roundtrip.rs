@@ -86,6 +86,7 @@ fn visual_assets_roundtrip_with_dialog_history() {
             url: "/image-files/run/portrait.jpg".to_string(),
             provider: "grok".to_string(),
             model: "grok-imagine-image".to_string(),
+            ..Default::default()
         },
     );
     runtime.visual_assets.last_location = "hall".to_string();

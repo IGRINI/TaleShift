@@ -106,6 +106,11 @@
       "grok": "Grok Imagine",
       "grok_quality": "Grok Imagine — quality"
     },
+    "imageStyle": "Picture style",
+    "imageStylePlaceholder": "e.g. photorealistic, natural light",
+    "imageStyleExamples": "Example styles",
+    "imageStyleHint": "Added to every picture prompt. Type your own style or pick an example; empty leaves the look to the image model. It applies to new and redrawn pictures.",
+    "imageStylePresets": { "visualNovel": "Visual novel", "realism": "Realism", "fantasy": "Fantasy", "anime": "Anime", "darkFantasy": "Dark fantasy", "comic": "Comics", "watercolor": "Watercolor", "pixel": "Pixel art", "noir": "Noir" },
     "toolHopLimit": "Tool-hop limit",
     "toolHopSubtitle": "How many internal tools the GM can call during one turn.",
     "unlimited": "unlimited",

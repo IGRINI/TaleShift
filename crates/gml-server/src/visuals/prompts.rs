@@ -60,6 +60,23 @@ fn bounded(prompt: String) -> String {
     super::super::bounded_visual_prompt(prompt)
 }
 
+/// The art style the player chose, put in front of a prompt. Models that read
+/// comma-separated tags (SDXL finetunes) get it as one more tag, the others as a
+/// labelled sentence. A prompt without text or a style without text is returned
+/// as it is.
+pub(crate) fn with_style(style: &str, prompt: &str, tag_model: bool) -> String {
+    let style = style.trim().trim_end_matches(['.', ',', ';']).trim_end();
+    let prompt = prompt.trim();
+    if style.is_empty() || prompt.is_empty() {
+        return prompt.to_string();
+    }
+    if tag_model {
+        format!("{style}, {prompt}")
+    } else {
+        format!("Art style: {style}. {prompt}")
+    }
+}
+
 /// Time of day as the picture needs to see it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TimePhase {
@@ -115,9 +132,8 @@ fn scene_prompt(
     phase: TimePhase,
 ) -> String {
     bounded(format!(
-        "Visual novel location background, cinematic horizontal 16:9 composition, wide establishing \
-         view of the empty place with a clear open floor area in the lower middle, detailed polished \
-         digital illustration, strong atmosphere, coherent architecture and lighting, environmental \
+        "Location background, cinematic horizontal 16:9 composition, wide establishing view of \
+         the empty place, strong atmosphere, coherent architecture and lighting, environmental \
          storytelling. {} {} {} {} No people, no characters, no text, captions, interface, \
          frame, collage, or watermark.",
         join_fields(&[("Location", title), ("Description", description)]),
@@ -162,6 +178,24 @@ pub(crate) fn place_prompt(name: &str, description: &str, phase: TimePhase) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_style_leads_the_prompt_in_the_way_the_model_reads_it() {
+        assert_eq!(
+            with_style("anime, cel shading.", "A quiet tavern.", false),
+            "Art style: anime, cel shading. A quiet tavern."
+        );
+        assert_eq!(
+            with_style(" anime, cel shading ", " 1girl, tavern ", true),
+            "anime, cel shading, 1girl, tavern"
+        );
+        assert_eq!(with_style("", "A quiet tavern.", false), "A quiet tavern.");
+        assert_eq!(
+            with_style("  ,", "A quiet tavern.", true),
+            "A quiet tavern."
+        );
+        assert_eq!(with_style("anime", "  ", false), "");
+    }
 
     #[test]
     fn a_place_prompt_keeps_the_empty_composition_and_the_light() {
