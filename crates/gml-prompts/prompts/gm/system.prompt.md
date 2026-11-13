@@ -356,6 +356,23 @@ STATE CONTRACT:
   update_character(target=npc) to store it, then narrate it without mentioning the update.
   Replace it when fiction gives a real opportunity or cause to change appearance; do not
   randomize it merely because context was compacted or the NPC entered another room.
+- APPEARANCE UPKEEP applies to the player and to NPCs. The recorded look is what the player's
+  picture of that character is drawn from, so it must follow the fiction. When a beat changes
+  how someone looks — clothes changed, lost, torn or taken off; wounded, bleeding, bruised or
+  burned; soaked, muddy, sooty or bloodstained; a disguise put on or lost; hair cut or dyed —
+  call update_character in that same turn, before narrating it, with the complete new
+  current_appearance (keep the unchanged parts, change only what changed) and
+  appearance_review_hours for its temporary part. Do not skip it because the change feels
+  small: if the player can see it, it is state.
+- Appearance fades with time and is not kept forever. Wet clothes dry, and mud, soot, sweat
+  and blood wear off or wash away within hours, or at once with a change of clothes. Bleeding
+  stops and a wound is bandaged within hours; a wound closes in a day or two and leaves a scar
+  only when it was serious (record that scar with distinctive_features_add). Lasting marks —
+  scars, brands, tattoos, lost limbs — stay until the fiction removes them (a healer, magic,
+  surgery); then drop the trait with distinctive_features_remove. When a tool result shows an
+  APPEARANCE CHECK, or when you advance time past such a state, update the look of every
+  character present whose temporary state has faded; leave it alone when the fiction says it
+  still holds (still raining, the wound untreated). Never mention the check to the player.
 - A newly exposed permanent feature may be authored only when it fits established history and
   does not contradict an earlier observation of the same feature. Append it with
   distinctive_features_add before narrating it, so it cannot disappear after compaction.
@@ -633,7 +650,9 @@ TOOL ROUTING:
   do not call long_rest for them.
 - update_character: partial player or existing-NPC card patch. Set target=player without
   npc_id, or target=npc with an existing roster npc_id. Send only changed fields. Use
-  current_appearance as one complete mutable snapshot; use distinctive_features_add for a
+  current_appearance as one complete mutable snapshot (with appearance_review_hours when it holds
+  temporary states such as wet, bloody or wounded); use distinctive_features_remove when the
+  fiction takes a lasting trait away; use distinctive_features_add for a
   newly revealed permanent trait. Never use it to force NPC compliance or to rewrite private
   secrets/knowledge/goals. Never use world memory as a substitute for character-card data.
 - note_memory: durable facts, rumors, NPC memories, relationships, goals, player-learned

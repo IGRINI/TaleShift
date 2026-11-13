@@ -5115,6 +5115,41 @@ impl World {
         *current != before
     }
 
+    /// Drop lasting traits the fiction has taken away (a healer closes a scar, magic
+    /// lifts a brand). Each removal names part of a stored trait and matches
+    /// without regard to case; a name that is too short to be specific matches
+    /// nothing. The remaining traits are joined the way the model adds them.
+    fn remove_distinctive_features(current: &mut String, removals: &Value) -> bool {
+        let needles: Vec<String> = as_list(removals)
+            .iter()
+            .map(|raw| as_str(raw).trim().to_lowercase())
+            .filter(|needle| needle.chars().count() >= 3)
+            .collect();
+        if needles.is_empty() {
+            return false;
+        }
+        let entries: Vec<&str> = current
+            .split([';', ',', '\n', '\r'])
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .collect();
+        let kept: Vec<&str> = entries
+            .iter()
+            .copied()
+            .filter(|entry| {
+                let lowered = entry.to_lowercase();
+                !needles
+                    .iter()
+                    .any(|needle| lowered.contains(needle.as_str()))
+            })
+            .collect();
+        if kept.len() == entries.len() {
+            return false;
+        }
+        *current = kept.join("; ");
+        true
+    }
+
     fn apply_player_character_fields(
         pc: &mut PlayerCharacter,
         fields: &Map<String, Value>,
@@ -5360,6 +5395,7 @@ impl World {
                         "equipment_add",
                         "equipment_remove",
                         "distinctive_features_add",
+                        "distinctive_features_remove",
                     ]
                     .contains(&key.as_str())
             })
@@ -5412,6 +5448,14 @@ impl World {
             if Self::append_distinctive_features(
                 &mut self.player_character.distinctive_features,
                 additions,
+            ) {
+                changed.insert("distinctive_features".to_string());
+            }
+        }
+        if let Some(removals) = map.get("distinctive_features_remove") {
+            if Self::remove_distinctive_features(
+                &mut self.player_character.distinctive_features,
+                removals,
             ) {
                 changed.insert("distinctive_features".to_string());
             }
@@ -6158,7 +6202,9 @@ impl World {
         let unsupported: Vec<String> = map
             .keys()
             .filter(|key| {
-                !allowed.contains(key.as_str()) && key.as_str() != "distinctive_features_add"
+                !allowed.contains(key.as_str())
+                    && !["distinctive_features_add", "distinctive_features_remove"]
+                        .contains(&key.as_str())
             })
             .cloned()
             .collect();
@@ -6176,6 +6222,11 @@ impl World {
         let mut changed = Self::apply_npc_character_fields(npc, &map, GM_NPC_CHARACTER_FIELDS);
         if let Some(additions) = map.get("distinctive_features_add") {
             if Self::append_distinctive_features(&mut npc.distinctive_features, additions) {
+                changed.insert("distinctive_features".to_string());
+            }
+        }
+        if let Some(removals) = map.get("distinctive_features_remove") {
+            if Self::remove_distinctive_features(&mut npc.distinctive_features, removals) {
                 changed.insert("distinctive_features".to_string());
             }
         }

@@ -298,6 +298,17 @@ impl Session {
             );
         }
 
+        if !self.appearance_marks.is_empty() {
+            let mut marks = Map::new();
+            for (key, mark) in &self.appearance_marks {
+                marks.insert(
+                    key.clone(),
+                    json!({"set_at": mark.set_at, "review_at": mark.review_at}),
+                );
+            }
+            m.insert("appearance_marks".into(), Value::Object(marks));
+        }
+
         if let Some(state) = self.snapshot_options_state {
             m.insert("snapshot_options_state".into(), json!(state));
         }
@@ -489,6 +500,19 @@ impl Session {
             last_contact.insert(k, v.as_i64().unwrap_or(0));
         }
         session.npc_last_contact_minutes = last_contact;
+
+        let mut appearance_marks: BTreeMap<String, crate::session::AppearanceMark> =
+            BTreeMap::new();
+        for (key, mark) in json_dict(data.get("appearance_marks")) {
+            appearance_marks.insert(
+                key,
+                crate::session::AppearanceMark {
+                    set_at: mark.get("set_at").and_then(Value::as_i64).unwrap_or(0),
+                    review_at: mark.get("review_at").and_then(Value::as_i64).unwrap_or(0),
+                },
+            );
+        }
+        session.appearance_marks = appearance_marks;
 
         session.snapshot_options_state =
             data.get("snapshot_options_state").and_then(Value::as_bool);

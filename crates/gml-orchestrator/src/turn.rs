@@ -1064,7 +1064,7 @@ async fn run_tool(
         run_executable_tool(session, name, &args, metas, sink, turn_tool_state).await
     };
     emit_state_sync_if_changed(session, sink, turn_tool_state);
-    result
+    crate::appearance::with_reminder(result, crate::appearance::due_reminder(session))
 }
 
 async fn run_executable_tool(
@@ -1896,6 +1896,23 @@ fn run_update_character(
 
     match result {
         Ok(payload) => {
+            let key = if normalized_target == "player" {
+                "player".to_string()
+            } else {
+                arg_str(args, "npc_id").trim().to_string()
+            };
+            let updated: Vec<String> = payload
+                .get("updated")
+                .and_then(Value::as_array)
+                .map(|fields| {
+                    fields
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            crate::appearance::note_update(session, &key, args, &updated);
             // Keep the established player event for existing SSE consumers;
             // the generic event is reserved for the newly supported NPC path.
             let kind = if normalized_target == "player" {

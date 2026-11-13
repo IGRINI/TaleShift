@@ -19,6 +19,7 @@
 //!   world-state compatibility helpers, and world-fact delivery de-duplication.
 //! - [`rag`] — the `gml-world` -> `gml-rag` retrieval seam.
 
+mod appearance;
 pub mod compact;
 mod content_locale;
 pub mod helpers;

@@ -790,6 +790,14 @@ fn visible_turn_from_parts(action: &str, speech: &str) -> String {
         .join(" ")
 }
 
+/// When a character's look was last written and when to look at it again, in
+/// absolute in-game minutes. A `review_at` of 0 means no review is due.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AppearanceMark {
+    pub set_at: i64,
+    pub review_at: i64,
+}
+
 /// `class Session`.
 pub struct Session {
     pub client: Arc<dyn Backend>,
@@ -854,6 +862,9 @@ pub struct Session {
     pub pending: BTreeMap<String, PendingDraft>,
     pub commitments: BTreeMap<String, Vec<String>>,
     pub npc_last_contact_minutes: BTreeMap<String, i64>,
+    /// When each character's look (`player` or an NPC id) was last written and
+    /// when the game master is asked to look at it again. Persisted.
+    pub appearance_marks: BTreeMap<String, AppearanceMark>,
     /// Last player-options state recorded into the GM WORLD SNAPSHOT / toggle
     /// notice stream. `None` until the first snapshot is injected. A mid-session
     /// change vs. this value appends a one-line toggle notice (persisted).
@@ -977,6 +988,7 @@ impl Session {
             pending: BTreeMap::new(),
             commitments: BTreeMap::new(),
             npc_last_contact_minutes: BTreeMap::new(),
+            appearance_marks: BTreeMap::new(),
             snapshot_options_state: None,
             npc_injected_card_revision: BTreeMap::new(),
             turn_player_event: None,
@@ -1344,6 +1356,7 @@ impl Session {
         self.commitments.remove(npc_id);
         self.pending.remove(npc_id);
         self.npc_last_contact_minutes.remove(npc_id);
+        self.appearance_marks.remove(npc_id);
         self.npc_injected_card_revision.remove(npc_id);
         let owner_scope = format!("actor:{}", npc_id.trim().to_lowercase());
         self.world

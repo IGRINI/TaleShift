@@ -585,11 +585,19 @@ pub fn build_gm_tools() -> Vec<Value> {
     whole card. For target=npc, npc_id is required and the tool may update visible \
     identity, current appearance, social portrayal, condition, or mechanics, but not \
     private knowledge, secrets, or goals. Use current_appearance as the single complete \
-    description of clothing, hair, dirt, blood, disguise, and other changeable visible \
-    details right now. Use distinctive_features_add to append a newly revealed permanent \
-    trait without replacing earlier traits. Do not invent a contradictory trait, grant an \
-    unsupported capability, or rewrite an NPC merely to force a desired response. This tool \
-    updates character state only, not memories, relationships, world facts, scene state, or time.",
+    description of clothing, hair, dirt, blood, wetness, wounds, bandages, burns, soot, \
+    disguise, and other changeable visible details right now. Use distinctive_features_add \
+    to append a newly revealed permanent trait (a scar a wound left behind, a brand, a \
+    tattoo) without replacing earlier traits, and distinctive_features_remove when the \
+    fiction takes such a trait away (a healer closes a scar, magic lifts a brand). Do not \
+    invent a contradictory trait, grant an unsupported capability, or rewrite an NPC merely \
+    to force a desired response. APPEARANCE UPKEEP: whenever the fiction changes how a \
+    character looks (clothes changed, torn or removed; wounded, bleeding, bruised, burned; \
+    soaked, muddy, sooty, bloodstained; disguised; hair cut or dyed), record it with \
+    current_appearance in the SAME turn, before narrating it, for NPCs as well as the \
+    player, and send appearance_review_hours so the temporary part is not kept forever. \
+    This tool updates character state only, not memories, relationships, world facts, \
+    scene state, or time.",
         "parameters": {"type": "object", "properties": {
             "target": {"type": "string", "enum": ["player", "npc"],
                        "description": "Which character card to patch."},
@@ -608,9 +616,11 @@ pub fn build_gm_tools() -> Vec<Value> {
                 "distinctive_features": {"type": "string",
                                          "description": "Full permanent-traits replacement for target=player only. For an NPC, use distinctive_features_add so established traits cannot be erased."},
                 "distinctive_features_add": {"type": "array", "items": {"type": "string"},
-                                             "description": "Newly revealed permanent traits to append without replacing existing traits."},
+                                             "description": "Newly revealed or newly acquired permanent traits to append without replacing existing traits, e.g. the scar a healed wound leaves."},
+                "distinctive_features_remove": {"type": "array", "items": {"type": "string"},
+                                                "description": "Permanent traits the fiction has taken away (a healer closes a scar, magic lifts a brand). Each entry is a word or phrase of the stored trait, at least three characters, matched without regard to case."},
                 "current_appearance": {"type": "string",
-                                       "description": "Complete visible appearance right now: clothing, hair, dirt, blood, disguise, and other changeable details."},
+                                       "description": "Complete visible appearance right now: clothing, hair, dirt, blood, wetness, wounds and bandages, burns, soot, disguise, and other changeable details. When something changes, keep the unchanged parts as they are and change only what changed; when a temporary state has faded, leave it out."},
                 "life_status": {"type": "string"},
                 "life_status_note": {"type": "string"},
                 "condition": {"type": "string"},
@@ -668,6 +678,8 @@ pub fn build_gm_tools() -> Vec<Value> {
                 "description": "Only changed fields for the selected character. Omit unchanged fields; never resend the full card."},
             "reason": {"type": "string",
                         "description": "Very short reason grounded in the fiction."},
+            "appearance_review_hours": {"type": "integer", "minimum": 0, "maximum": 720,
+                                        "description": "Use with current_appearance. In-game hours until the temporary part of the new look (wet, muddy, bloody, sooty, a fresh wound or burn) should be looked at again: wet or dirty 3-12, a fresh wound or burn 12-48. The engine reminds you when that time has passed, and you then update current_appearance if the state has faded. 0 marks a lasting look, such as a new outfit, that needs no review; omitted means 24."},
         }, "required": ["target", "fields", "reason"], "additionalProperties": false},
     }});
 
@@ -709,6 +721,7 @@ pub fn build_gm_tools() -> Vec<Value> {
         "physical_type",
         "distinctive_features",
         "distinctive_features_add",
+        "distinctive_features_remove",
         "current_appearance",
         "life_status",
         "life_status_note",
@@ -745,6 +758,7 @@ pub fn build_gm_tools() -> Vec<Value> {
         "age",
         "physical_type",
         "distinctive_features_add",
+        "distinctive_features_remove",
         "current_appearance",
         "life_status",
         "life_status_note",
