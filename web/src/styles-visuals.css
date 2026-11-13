@@ -85,3 +85,10 @@
 
 /* Studio cards that show a generated picture. */
 .regen-btn--card { position: static; }
+
+/* Narrow layout: the pictures shrink, so the corner control follows their edge. */
+@media (max-width: 1220px) {
+  .scene-art-host { width: min(260px, 100%); }
+  .scene-hero-host { width: 120px; }
+  .stage-block { width: min(280px, 100%); }
+}

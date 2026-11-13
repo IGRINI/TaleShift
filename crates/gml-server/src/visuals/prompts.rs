@@ -16,7 +16,8 @@ const SPRITE_FRAMING: &str = "the entire body visible from head to feet with a l
     around it, standing in a relaxed neutral pose, front view facing the viewer";
 const SPRITE_BACKDROP: &str = "plain pure white background, even soft studio lighting, no floor, \
     no ground shadow, no scenery";
-const NO_CLUTTER: &str = "No text, captions, interface, frame, collage, extra characters, or watermark.";
+const NO_CLUTTER: &str =
+    "No text, captions, interface, frame, collage, extra characters, or watermark.";
 
 /// What a picture of one character has to show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -101,7 +102,10 @@ pub(crate) fn sprite_from_reference_prompt(look: &CharacterLook, outfit: &str) -
         "Edit <image1>: draw the same character as a full-body sprite for a visual novel, \
          {SPRITE_FRAMING}. Keep the face, hair, skin tone, body type and art style of <image1> \
          identical. {} {} {SPRITE_BACKDROP}. {NO_CLUTTER}",
-        join_fields(&[("Outfit and visible state", outfit), ("Condition", &look.condition)]),
+        join_fields(&[
+            ("Outfit and visible state", outfit),
+            ("Condition", &look.condition)
+        ]),
         join_fields(&[("Distinctive features", &look.distinctive_features)]),
     ))
 }
@@ -176,6 +180,27 @@ impl TimePhase {
     }
 }
 
+fn scene_prompt(
+    title: &str,
+    description: &str,
+    mood: &str,
+    story: &str,
+    items: &str,
+    phase: TimePhase,
+) -> String {
+    bounded(format!(
+        "Visual novel location background, cinematic horizontal 16:9 composition, wide establishing \
+         view of the empty place with a clear open floor area in the lower middle, detailed polished \
+         digital illustration, strong atmosphere, coherent architecture and lighting, environmental \
+         storytelling. {} {} {} {} No people, no characters, no text, captions, interface, \
+         frame, collage, or watermark.",
+        join_fields(&[("Location", title), ("Description", description)]),
+        join_fields(&[("Time of day", phase.lighting())]),
+        join_fields(&[("Mood", mood), ("Story", story)]),
+        join_fields(&[("Objects in view", items)]),
+    ))
+}
+
 /// Everything visual that is known about the place without asking a model.
 pub(crate) fn location_prompt(world: &World, phase: TimePhase) -> String {
     let scene = &world.scene;
@@ -192,17 +217,20 @@ pub(crate) fn location_prompt(world: &World, phase: TimePhase) -> String {
         .take(6)
         .collect::<Vec<_>>()
         .join("; ");
-    bounded(format!(
-        "Visual novel location background, cinematic horizontal 16:9 composition, wide establishing \
-         view of the empty place with a clear open floor area in the lower middle, detailed polished \
-         digital illustration, strong atmosphere, coherent architecture and lighting, environmental \
-         storytelling. {} {} {} {} No people, no characters, no text, captions, interface, \
-         frame, collage, or watermark.",
-        join_fields(&[("Location", &scene.title), ("Description", &scene.description)]),
-        join_fields(&[("Time of day", phase.lighting())]),
-        join_fields(&[("Mood", &scene.tension), ("Story", &world.story_title)]),
-        join_fields(&[("Objects in view", &items)]),
-    ))
+    scene_prompt(
+        &scene.title,
+        &scene.description,
+        &scene.tension,
+        &world.story_title,
+        &items,
+        phase,
+    )
+}
+
+/// A prompt for a place the player is not standing in, from its name and
+/// description alone.
+pub(crate) fn place_prompt(name: &str, description: &str, phase: TimePhase) -> String {
+    scene_prompt(name, description, "", "", "", phase)
 }
 
 #[cfg(test)]
@@ -224,7 +252,8 @@ mod tests {
 
     #[test]
     fn base_sprite_asks_for_a_cutout_friendly_full_body_on_white() {
-        let prompt = base_sprite_prompt(&look(), "green hooded cloak, travel boots", "Frontier tale");
+        let prompt =
+            base_sprite_prompt(&look(), "green hooded cloak, travel boots", "Frontier tale");
         assert!(prompt.contains("plain pure white background"));
         assert!(prompt.contains("head to feet"));
         assert!(prompt.contains("Name: Mira."));
@@ -240,11 +269,15 @@ mod tests {
         assert!(from_portrait.contains("identical"));
 
         let plain = outfit_variant_prompt("silver court gown", "");
-        assert!(plain.starts_with("Edit <image1>: Change only the clothing and accessories to: silver court gown."));
+        assert!(plain.starts_with(
+            "Edit <image1>: Change only the clothing and accessories to: silver court gown."
+        ));
         assert!(plain.contains("identical face, hair"));
 
-        let directed = outfit_variant_prompt("ignored", "Edit <image1>: Dress her in a red riding coat.");
-        assert!(directed.starts_with("Edit <image1>: Dress her in a red riding coat. Keep the same character"));
+        let directed =
+            outfit_variant_prompt("ignored", "Edit <image1>: Dress her in a red riding coat.");
+        assert!(directed
+            .starts_with("Edit <image1>: Dress her in a red riding coat. Keep the same character"));
         assert_eq!(directed.matches("Edit <image1>:").count(), 1);
     }
 
@@ -252,7 +285,25 @@ mod tests {
     fn prompts_stay_within_the_provider_budget() {
         let mut long = look();
         long.physical_type = "tall ".repeat(400);
-        assert!(base_sprite_prompt(&long, &"cloak ".repeat(300), "x").chars().count() <= 1_000);
+        assert!(
+            base_sprite_prompt(&long, &"cloak ".repeat(300), "x")
+                .chars()
+                .count()
+                <= 1_000
+        );
+    }
+
+    #[test]
+    fn a_place_prompt_keeps_the_empty_composition_and_the_light() {
+        let prompt = place_prompt(
+            "Old Mill",
+            "A wheel groans over black water.",
+            TimePhase::Night,
+        );
+        assert!(prompt.contains("Location: Old Mill."));
+        assert!(prompt.contains("night, dim moonlight"));
+        assert!(prompt.contains("No people, no characters"));
+        assert!(!prompt.contains("Mood:"), "unknown fields are left out");
     }
 
     #[test]

@@ -21,7 +21,9 @@ use super::super::{
 };
 use super::director::{compose_scene_art, SceneArtInput};
 use super::jobs;
-use super::prompts::{location_prompt, CharacterLook, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH};
+use super::prompts::{
+    location_prompt, place_prompt, CharacterLook, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH,
+};
 use super::scene::art_input;
 use super::sprites::{generate_sprite, SpriteAnchor, SpriteSpec};
 
@@ -65,7 +67,9 @@ async fn draw(
     let request = json!({"prompt": prompt, "width": width, "height": height, "batch": 1});
     let generated = generate_image_value(
         state,
-        request.as_object().expect("regeneration request is an object"),
+        request
+            .as_object()
+            .expect("regeneration request is an object"),
     )
     .await?;
     dialog_visual_asset(&generated)
@@ -115,14 +119,28 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
                 key,
             })
         } else {
-            let meta = runtime.visual_assets.location_meta.get(&key)?;
-            (!meta.prompt.is_empty()).then(|| LocationPlan {
-                variant: meta.variant.clone(),
-                prompt: meta.prompt.clone(),
-                input: None,
-                artist: None,
-                key,
-            })
+            let phase = TimePhase::of(world);
+            match runtime
+                .visual_assets
+                .location_meta
+                .get(&key)
+                .filter(|meta| !meta.prompt.is_empty())
+            {
+                Some(meta) => Some(LocationPlan {
+                    variant: meta.variant.clone(),
+                    prompt: meta.prompt.clone(),
+                    input: None,
+                    artist: None,
+                    key,
+                }),
+                None => world.world_canon.place(&key).map(|place| LocationPlan {
+                    variant: phase.as_str().to_string(),
+                    prompt: place_prompt(&place.name, &place.default_description, phase),
+                    input: None,
+                    artist: None,
+                    key,
+                }),
+            }
         }
     })
     .await?
@@ -227,7 +245,9 @@ async fn sprite(
             .filter(|description| !description.is_empty())
             .unwrap_or_else(|| look.current_appearance.clone());
         Some(SpriteSpec {
-            label: existing.map(|sprite| sprite.label.clone()).unwrap_or_default(),
+            label: existing
+                .map(|sprite| sprite.label.clone())
+                .unwrap_or_default(),
             instruction: String::new(),
             context: runtime.session.world.story_title.clone(),
             anchor: anchor.unwrap_or(SpriteAnchor::Fresh),

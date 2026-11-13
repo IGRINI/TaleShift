@@ -44,11 +44,7 @@ fn scene_key(scene: &Map<String, Value>) -> String {
         .to_string()
 }
 
-fn actor_json(
-    assets: &DialogVisualAssets,
-    actor: &StageActor,
-    name: &str,
-) -> Option<Value> {
+fn actor_json(assets: &DialogVisualAssets, actor: &StageActor, name: &str) -> Option<Value> {
     let sprite = assets
         .sprite(&actor.id, &actor.sprite)
         .or_else(|| assets.sprites_of(&actor.id).first())?;
@@ -108,7 +104,12 @@ pub(crate) fn decorate(state: &mut Map<String, Value>, assets: &DialogVisualAsse
     let present: Vec<String> = scene
         .get("present_npcs")
         .and_then(Value::as_array)
-        .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .map(|ids| {
+            ids.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default();
 
     let mut names: Vec<(String, String)> = Vec::new();
@@ -136,7 +137,11 @@ pub(crate) fn decorate(state: &mut Map<String, Value>, assets: &DialogVisualAsse
         .filter(|(id, _)| !assets.sprites_of(id).is_empty())
         .map(|(id, _)| LayoutActor {
             id: id.clone(),
-            sprites: assets.sprites_of(id).iter().map(|sprite| sprite.id.clone()).collect(),
+            sprites: assets
+                .sprites_of(id)
+                .iter()
+                .map(|sprite| sprite.id.clone())
+                .collect(),
         })
         .collect();
     if cast.is_empty() {
@@ -232,11 +237,24 @@ mod tests {
         assert_eq!(stage["background_url"], "/image-files/run/bg.png");
         assert_eq!(stage["turn"], 7);
         let actors = stage["actors"].as_array().unwrap();
-        let ids: Vec<_> = actors.iter().map(|actor| actor["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["player", "mira"], "brann is not present and ghost has no sprite");
+        let ids: Vec<_> = actors
+            .iter()
+            .map(|actor| actor["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            ["player", "mira"],
+            "brann is not present and ghost has no sprite"
+        );
         let mira = &actors[1];
-        assert_eq!((mira["name"].as_str(), mira["sprite_id"].as_str()), (Some("Mira"), Some("armor")));
-        assert_eq!((mira["x"].as_f64(), mira["flip"].as_bool()), (Some(0.7), Some(true)));
+        assert_eq!(
+            (mira["name"].as_str(), mira["sprite_id"].as_str()),
+            (Some("Mira"), Some("armor"))
+        );
+        assert_eq!(
+            (mira["x"].as_f64(), mira["flip"].as_bool()),
+            (Some(0.7), Some(true))
+        );
         assert_eq!(mira["aspect"].as_f64(), Some(0.4));
         assert_eq!(actors[0]["name"], "Kay");
     }
@@ -254,7 +272,11 @@ mod tests {
         let mut shown = state();
         decorate(&mut shown, &assets);
         let mira = &shown["stage"]["actors"][0];
-        assert_ne!(mira["x"].as_f64(), Some(0.9), "default row, not the stale stage");
+        assert_ne!(
+            mira["x"].as_f64(),
+            Some(0.9),
+            "default row, not the stale stage"
+        );
 
         let mut bare = state();
         decorate(&mut bare, &DialogVisualAssets::default());

@@ -33,6 +33,7 @@ const API_PATHS = [
   "/character-architect",
   "/sidecar",
   "/images",
+  "/visuals",
   "/image-files",
 ];
 

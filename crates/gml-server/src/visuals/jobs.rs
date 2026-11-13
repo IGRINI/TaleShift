@@ -11,9 +11,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gml_llm::Backend;
-use gml_persistence::{
-    DialogRuntime, DialogSprite, DialogStage, MAX_SPRITES_PER_CHARACTER,
-};
+use gml_persistence::{DialogRuntime, DialogSprite, DialogStage, MAX_SPRITES_PER_CHARACTER};
 use serde_json::Value;
 
 use axum::http::StatusCode;
@@ -55,7 +53,12 @@ impl VisualJobs {
                 false
             }
             None => {
-                slots.insert(chat_id.to_string(), Slot { pending: Some(turn) });
+                slots.insert(
+                    chat_id.to_string(),
+                    Slot {
+                        pending: Some(turn),
+                    },
+                );
                 true
             }
         }
@@ -203,8 +206,14 @@ fn turn_narration(transcript: &[Value], turn: i64) -> String {
             Some("player") => lines.push(format!("Player: {}", event_text(data))),
             Some("gm_narration") => lines.push(event_text(data)),
             Some("npc_speech") => {
-                let action = data.get("action").and_then(Value::as_str).unwrap_or_default();
-                let speech = data.get("speech").and_then(Value::as_str).unwrap_or_default();
+                let action = data
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let speech = data
+                    .get("speech")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 let who = event.get("name").and_then(Value::as_str).unwrap_or("NPC");
                 if !action.is_empty() || !speech.is_empty() {
                     lines.push(format!("{who}: {action} {speech}").trim().to_string());
@@ -308,7 +317,10 @@ impl Snapshot {
                 director::cast_line(
                     &actor.look.id,
                     &actor.description,
-                    self.sprites.get(&actor.look.id).map(Vec::as_slice).unwrap_or(&[]),
+                    self.sprites
+                        .get(&actor.look.id)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]),
                 )
             })
             .collect::<Vec<_>>()
@@ -367,8 +379,9 @@ async fn process(state: &AppState, chat_id: &str, turn: i64) {
         return;
     };
 
-    for index in 0..snapshot.actors.len() {
-        let look = snapshot.actors[index].look.clone();
+    let mut drawn: Vec<(String, DialogSprite)> = Vec::new();
+    for actor in &snapshot.actors {
+        let look = &actor.look;
         if snapshot.has_sprite(&look.id) {
             continue;
         }
@@ -389,21 +402,17 @@ async fn process(state: &AppState, chat_id: &str, turn: i64) {
             instruction: String::new(),
             context: snapshot.story_title.clone(),
             anchor,
-            look,
+            look: look.clone(),
         };
         match generate_sprite(state, &spec).await {
             Ok(sprite) => {
-                store_sprite(state, chat_id, &spec.look.id, sprite.clone()).await;
-                snapshot
-                    .sprites
-                    .entry(spec.look.id.clone())
-                    .or_default()
-                    .push(sprite);
+                store_sprite(state, chat_id, &look.id, sprite.clone()).await;
+                drawn.push((look.id.clone(), sprite));
             }
             Err(error) => {
                 tracing::warn!(
                     chat_id,
-                    character = %spec.look.id,
+                    character = %look.id,
                     status = %error.status,
                     error = %error.message,
                     "character sprite generation failed"
@@ -411,6 +420,9 @@ async fn process(state: &AppState, chat_id: &str, turn: i64) {
                 JOBS.note_failure(&failure_key);
             }
         }
+    }
+    for (id, sprite) in drawn {
+        snapshot.sprites.entry(id).or_default().push(sprite);
     }
 
     let allowed = snapshot.layout_actors();
@@ -483,7 +495,10 @@ async fn finish_stage(
 
     if let Some(request) = outfit {
         if let Some(sprite) = new_outfit(state, chat_id, snapshot, &request).await {
-            if let Some(actor) = actors.iter_mut().find(|actor| actor.id == request.character_id) {
+            if let Some(actor) = actors
+                .iter_mut()
+                .find(|actor| actor.id == request.character_id)
+            {
                 actor.sprite = sprite.id.clone();
             }
             store_sprite(state, chat_id, &request.character_id, sprite).await;
@@ -626,7 +641,10 @@ mod tests {
             current_appearance: "green cloak.".into(),
             ..CharacterLook::default()
         };
-        assert_eq!(describe(&look, "", ""), "Mira, ranger; wearing: green cloak");
+        assert_eq!(
+            describe(&look, "", ""),
+            "Mira, ranger; wearing: green cloak"
+        );
         assert_eq!(
             describe(&look, "keeping watch", "wary"),
             "Mira, ranger; wearing: green cloak; doing: keeping watch; attitude: wary"

@@ -147,6 +147,7 @@ export default function ScenePanel({
                 title={sceneTitle || t("scenePanel.locationTitle")}
                 onRegenerate={regen({ kind: "location", key: sceneKey })}
                 regenerateLabel={t("scenePanel.regenerateLocation")}
+                hostClassName="scene-art-host"
               />
             )
           )}
@@ -235,6 +236,7 @@ export default function ScenePanel({
                 regenerateLabel={t("scenePanel.regeneratePortrait", {
                   name: pcName || t("scene.characterFallback"),
                 })}
+                hostClassName="scene-hero-host"
               />
             )}
             {pcName && (

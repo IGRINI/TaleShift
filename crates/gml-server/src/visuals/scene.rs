@@ -136,7 +136,10 @@ mod tests {
         if let Some(variant) = with_meta {
             assets.location_meta.insert(
                 "mill".into(),
-                LocationArtMeta { variant: variant.into(), prompt: String::new() },
+                LocationArtMeta {
+                    variant: variant.into(),
+                    prompt: String::new(),
+                },
             );
         }
         assets.last_location = last.into();
@@ -145,12 +148,32 @@ mod tests {
 
     #[test]
     fn art_is_regenerated_only_when_arriving_at_another_time_of_day() {
-        assert!(needs_art(&DialogVisualAssets::default(), "mill", TimePhase::Day));
-        assert!(!needs_art(&assets(Some("night"), "mill"), "mill", TimePhase::Day), "still here");
-        assert!(needs_art(&assets(Some("night"), "road"), "mill", TimePhase::Day), "back at day");
-        assert!(!needs_art(&assets(Some("day"), "road"), "mill", TimePhase::Day), "same light");
-        assert!(!needs_art(&assets(None, "road"), "mill", TimePhase::Day), "legacy art is kept");
-        assert!(!needs_art(&assets(Some("night"), ""), "mill", TimePhase::Night));
+        assert!(needs_art(
+            &DialogVisualAssets::default(),
+            "mill",
+            TimePhase::Day
+        ));
+        assert!(
+            !needs_art(&assets(Some("night"), "mill"), "mill", TimePhase::Day),
+            "still here"
+        );
+        assert!(
+            needs_art(&assets(Some("night"), "road"), "mill", TimePhase::Day),
+            "back at day"
+        );
+        assert!(
+            !needs_art(&assets(Some("day"), "road"), "mill", TimePhase::Day),
+            "same light"
+        );
+        assert!(
+            !needs_art(&assets(None, "road"), "mill", TimePhase::Day),
+            "legacy art is kept"
+        );
+        assert!(!needs_art(
+            &assets(Some("night"), ""),
+            "mill",
+            TimePhase::Night
+        ));
     }
 
     #[test]

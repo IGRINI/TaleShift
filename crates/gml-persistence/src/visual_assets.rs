@@ -171,7 +171,10 @@ mod tests {
     fn empty_assets_stay_out_of_the_payload() {
         let assets = DialogVisualAssets::default();
         assert!(assets.is_empty());
-        assert_eq!(serde_json::to_value(&assets).unwrap(), serde_json::json!({}));
+        assert_eq!(
+            serde_json::to_value(&assets).unwrap(),
+            serde_json::json!({})
+        );
     }
 
     #[test]

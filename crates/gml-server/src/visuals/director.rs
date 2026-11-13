@@ -23,11 +23,20 @@ const TAG_GUIDE: &str = "A Stable Diffusion / SDXL style model. Write a comma-se
     tags instead of sentences: quality tags first (masterpiece, best quality, very aesthetic), \
     then the scenery, place, objects, lighting, atmosphere and composition.";
 const TAG_MODELS: [&str; 8] = [
-    "illustrious", "wai", "nova", "obsession", "spicy", "lustify", "sdxl", "pony",
+    "illustrious",
+    "wai",
+    "nova",
+    "obsession",
+    "spicy",
+    "lustify",
+    "sdxl",
+    "pony",
 ];
 const NO_PEOPLE: &str = "No people, no characters, no text, captions, interface, frame, collage, \
     or watermark.";
 const MAX_ART_PROMPT_CHARS: usize = 900;
+/// A model that stops answering must not hold a turn (or a stage) hostage.
+const MODEL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// How the image model wants to be spoken to.
 pub(crate) fn image_guide(model: &str) -> &'static str {
@@ -89,7 +98,10 @@ fn none_if_empty(text: &str) -> String {
 
 /// Ask the model for the location prompt. `None` when the model is unreachable
 /// or returns nothing usable.
-pub(crate) async fn compose_scene_art(client: &dyn Backend, input: &SceneArtInput) -> Option<SceneArt> {
+pub(crate) async fn compose_scene_art(
+    client: &dyn Backend,
+    input: &SceneArtInput,
+) -> Option<SceneArt> {
     let system = render_prompt(
         PromptId::VisualSceneArtistSystem,
         json!({"guide": input.guide}),
@@ -115,14 +127,21 @@ pub(crate) async fn compose_scene_art(client: &dyn Backend, input: &SceneArtInpu
         {"role": "system", "content": system},
         {"role": "user", "content": user},
     ]);
-    let reply = client
-        .chat_json(&messages, Some(true), Role::Compact.as_str())
-        .await
-        .map_err(|error| tracing::warn!(%error, "scene artist call failed"))
-        .ok()?;
+    let reply = tokio::time::timeout(
+        MODEL_TIMEOUT,
+        client.chat_json(&messages, Some(true), Role::Compact.as_str()),
+    )
+    .await
+    .map_err(|_| tracing::warn!("scene artist call timed out"))
+    .ok()?
+    .map_err(|error| tracing::warn!(%error, "scene artist call failed"))
+    .ok()?;
     SceneArt::sanitized(
         reply.get("prompt").and_then(Value::as_str)?,
-        reply.get("notes").and_then(Value::as_str).unwrap_or_default(),
+        reply
+            .get("notes")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
     )
 }
 
@@ -180,11 +199,15 @@ pub(crate) async fn direct_stage(
         {"role": "system", "content": system},
         {"role": "user", "content": user},
     ]);
-    let reply: Map<String, Value> = client
-        .chat_json(&messages, Some(true), Role::Compact.as_str())
-        .await
-        .map_err(|error| tracing::warn!(%error, "stage director call failed"))
-        .ok()?;
+    let reply: Map<String, Value> = tokio::time::timeout(
+        MODEL_TIMEOUT,
+        client.chat_json(&messages, Some(true), Role::Compact.as_str()),
+    )
+    .await
+    .map_err(|_| tracing::warn!("stage director call timed out"))
+    .ok()?
+    .map_err(|error| tracing::warn!(%error, "stage director call failed"))
+    .ok()?;
     let direction = layout::parse_direction(&reply, allowed);
     (!direction.actors.is_empty()).then_some(direction)
 }
@@ -246,7 +269,11 @@ mod tests {
             _role: &str,
         ) -> Result<Map<String, Value>, BackendError> {
             self.seen.lock().unwrap().push(messages.clone());
-            self.reply.lock().unwrap().clone().map_err(BackendError::new)
+            self.reply
+                .lock()
+                .unwrap()
+                .clone()
+                .map_err(BackendError::new)
         }
 
         async fn summarize(&self, _text: &str, _nouns: &[String]) -> Result<String, BackendError> {
@@ -312,13 +339,20 @@ mod tests {
 
     #[tokio::test]
     async fn unusable_scene_artist_replies_fall_back() {
-        assert!(compose_scene_art(&Scripted::failing(), &art_input()).await.is_none());
-        assert!(compose_scene_art(&Scripted::replying(json!({"prompt": "too short"})), &art_input())
+        assert!(compose_scene_art(&Scripted::failing(), &art_input())
             .await
             .is_none());
-        assert!(compose_scene_art(&Scripted::replying(json!({"nothing": 1})), &art_input())
-            .await
-            .is_none());
+        assert!(compose_scene_art(
+            &Scripted::replying(json!({"prompt": "too short"})),
+            &art_input()
+        )
+        .await
+        .is_none());
+        assert!(
+            compose_scene_art(&Scripted::replying(json!({"nothing": 1})), &art_input())
+                .await
+                .is_none()
+        );
         let long = Scripted::replying(json!({"prompt": "word ".repeat(600)}));
         let art = compose_scene_art(&long, &art_input()).await.unwrap();
         assert!(art.prompt.chars().count() <= MAX_ART_PROMPT_CHARS);
@@ -327,8 +361,14 @@ mod tests {
 
     fn cast() -> Vec<LayoutActor> {
         vec![
-            LayoutActor { id: "player".into(), sprites: vec!["base".into()] },
-            LayoutActor { id: "mira".into(), sprites: vec!["base".into(), "armor".into()] },
+            LayoutActor {
+                id: "player".into(),
+                sprites: vec!["base".into()],
+            },
+            LayoutActor {
+                id: "mira".into(),
+                sprites: vec!["base".into(), "armor".into()],
+            },
         ]
     }
 
@@ -361,8 +401,14 @@ mod tests {
     #[tokio::test]
     async fn a_director_without_usable_actors_defers_to_the_default_layout() {
         let silent = Scripted::replying(json!({"actors": [{"id": "ghost"}]}));
-        assert!(direct_stage(&silent, &StageInput::default(), &cast()).await.is_none());
-        assert!(direct_stage(&Scripted::failing(), &StageInput::default(), &cast()).await.is_none());
+        assert!(direct_stage(&silent, &StageInput::default(), &cast())
+            .await
+            .is_none());
+        assert!(
+            direct_stage(&Scripted::failing(), &StageInput::default(), &cast())
+                .await
+                .is_none()
+        );
     }
 
     #[test]
@@ -373,7 +419,11 @@ mod tests {
             ..DialogSprite::default()
         };
         assert_eq!(
-            cast_line("mira", "ranger", &[sprite("base", "Everyday"), sprite("armor", "")]),
+            cast_line(
+                "mira",
+                "ranger",
+                &[sprite("base", "Everyday"), sprite("armor", "")]
+            ),
             "- mira: ranger; sprites: base (\"Everyday\"), armor"
         );
     }

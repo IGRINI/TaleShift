@@ -52,8 +52,19 @@ fn media_type(bytes: &[u8]) -> Option<&'static str> {
 }
 
 /// The bytes of one of the application's own pictures, for use as a reference.
-pub(crate) async fn reference_image(state: &AppState, url: &str) -> Option<gml_llm::ImageReference> {
+pub(crate) async fn reference_image(
+    state: &AppState,
+    url: &str,
+) -> Option<gml_llm::ImageReference> {
     let bytes = if let Some(path) = sidecar_image_path(url) {
+        if let Some(sidecar) = state
+            .sidecar
+            .as_ref()
+            .filter(|sidecar| sidecar.cutout_available())
+        {
+            sidecar.set_env(gml_audio::sidecar::CUTOUT_ENABLED_ENV, "1");
+            let _ = sidecar.ensure_started(true).await;
+        }
         fetch_generated_image_bytes(state, &path).await.ok()?
     } else if let Some((character_id, filename)) = character_asset_segments(url) {
         let store = state.character_store.clone();
@@ -122,7 +133,10 @@ pub(crate) async fn generate_sprite(
     let source = dialog_visual_asset(&generated)
         .map_err(|message| ImageServiceError::new(StatusCode::BAD_GATEWAY, message))?;
     let path = sidecar_image_path(&source.url).ok_or_else(|| {
-        ImageServiceError::new(StatusCode::BAD_GATEWAY, "sprite source image is not servable")
+        ImageServiceError::new(
+            StatusCode::BAD_GATEWAY,
+            "sprite source image is not servable",
+        )
     })?;
     let bytes = fetch_generated_image_bytes(state, &path)
         .await

@@ -20,7 +20,7 @@ The current version is `0.1.0`. The project is under active development and curr
 - retrieve relevant world facts through local RAG;
 - read responses aloud with a local TTS model;
 - transcribe speech locally with a multilingual Whisper model or through a supported cloud connector;
-- create illustrations locally with ComfyUI and FLUX.2;
+- create illustrations locally with ComfyUI and FLUX.2, stand cut-out character sprites on them and draw any picture again with one click;
 - switch between English and Russian interfaces;
 - run as a desktop application or a headless server;
 - connect to Codex, SuperGrok, and OpenAI-compatible services.
@@ -86,6 +86,14 @@ Start your ComfyUI instance and run `.\setup.cmd -Profile Images`. Setup reads `
 In TaleShift, open **Settings → Model**. Choose **Local ComfyUI** as the **Image provider**, then choose the **ComfyUI model**. Set `IMAGE_COMFY_WORKFLOW` to the API JSON file for an existing compatible Qwen-Image workflow. To connect only ComfyUI, use `-Profile Minimal -ComfyUrl <URL>`.
 
 For existing RAG models, set `GM_RAG_EMBEDDINGS_MODEL` and `GM_RAG_RERANK_MODEL` to their absolute directory paths in `.env`. Setup also looks for complete snapshots in the local Hugging Face cache. If it needs a model, it asks for a folder, offers to skip it, or downloads the pinned version.
+
+### Scene pictures and character sprites
+
+With image generation enabled, TaleShift paints each location when you arrive. The scene artist (the chat's own model) writes the prompt from the time of day, the visible objects and the GM-only facts that leave a physical trace, such as an item lying somewhere. Every character is drawn full-body on a plain white background, cut out and stood on the location picture. After each turn the same model directs the stage: who is shown, which outfit sprite each character wears, and where everyone stands, in fights as well as in conversations.
+
+A new outfit is drawn as an edit of the base sprite, and the portrait anchors the first sprite, so characters stay recognisable. Reference images go to providers that accept them (Qwen-Image 2.1 workflows, FLUX.2 Klein, Grok) and are left out otherwise.
+
+Cutting a sprite out needs the Python sidecar. It uses the first source that works: the BiRefNet node of ComfyUI-RMBG on the connected ComfyUI, a BiRefNet-style ONNX model at `%LOCALAPPDATA%\gm-lab\inference\models\cutout\birefnet_lite.onnx`, or a simple flat-background heuristic (lower quality, white clothes suffer). Turn sprites off in **Settings → Model → Character sprites on the scene**. Every picture has a small refresh button that draws it again.
 
 ### Hugging Face token
 

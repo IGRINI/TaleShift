@@ -1421,7 +1421,7 @@
   transform: translate(calc(-50% + var(--preview-x)), calc(-50% + var(--preview-y))) scale(var(--preview-scale));
   transform-origin: center center; will-change: transform;
 }
-.image-viewer-canvas img {
+.image-viewer-canvas > img {
   display: block; width: auto; max-width: min(94vw, 1800px); max-height: calc(100vh - 130px);
   border-radius: var(--r-sm); box-shadow: var(--shadow-3); user-select: none;
 }

@@ -12,13 +12,13 @@
 //! `tokio::sync::Mutex` held across a streamed `/turn`.
 
 mod image_content;
-mod visuals;
 pub mod openai_key;
 pub mod payload;
 pub mod search;
 pub mod share;
 pub mod sys_tokens;
 pub mod tls;
+mod visuals;
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -7822,7 +7822,8 @@ async fn generate_missing_dialog_visuals(
         let artist = artist.clone();
         async move {
             if let Some(input) = candidate.art_input.take() {
-                if let Some(art) = visuals::director::compose_scene_art(artist.as_ref(), &input).await
+                if let Some(art) =
+                    visuals::director::compose_scene_art(artist.as_ref(), &input).await
                 {
                     candidate.prompt = art.prompt;
                 }
@@ -9109,7 +9110,10 @@ async fn get_generated_image(
         }
     }
 
-    if !local_image_generation_enabled(&state, None) {
+    // Sprites are cut out by the sidecar even when the pictures themselves come
+    // from a remote provider, so their files live there too.
+    let sprites_hosted = image_generation_enabled(&state) && visuals::cutout::available(&state);
+    if !local_image_generation_enabled(&state, None) && !sprites_hosted {
         return not_found();
     }
     let Some(sidecar) = &state.sidecar else {
@@ -9118,6 +9122,9 @@ async fn get_generated_image(
             &json!({"ok": false, "error": "sidecar manager is not attached"}),
         );
     };
+    if sprites_hosted {
+        sidecar.set_env(gml_audio::sidecar::CUTOUT_ENABLED_ENV, "1");
+    }
     if let Err(e) = sidecar.ensure_started(true).await {
         return json_response(
             StatusCode::SERVICE_UNAVAILABLE,

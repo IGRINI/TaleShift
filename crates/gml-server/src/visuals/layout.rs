@@ -66,7 +66,11 @@ pub(crate) fn place(
         sprite: sprite.to_string(),
         x: round3(x.clamp(MIN_X, MAX_X)),
         y: round3(y),
-        scale: round3(scale.unwrap_or_else(|| perspective_scale(y)).clamp(MIN_SCALE, MAX_SCALE)),
+        scale: round3(
+            scale
+                .unwrap_or_else(|| perspective_scale(y))
+                .clamp(MIN_SCALE, MAX_SCALE),
+        ),
         flip,
     }
 }
@@ -84,7 +88,11 @@ pub(crate) fn default_layout(actors: &[LayoutActor]) -> Vec<StageActor> {
             } else {
                 0.2 + 0.6 * index as f64 / (count - 1) as f64
             };
-            let y = if count > 4 && index % 2 == 1 { 0.8 } else { DEFAULT_Y };
+            let y = if count > 4 && index % 2 == 1 {
+                0.8
+            } else {
+                DEFAULT_Y
+            };
             let sprite = actor.sprites.first().map(String::as_str).unwrap_or("");
             place(&actor.id, sprite, x, y, None, x > 0.5)
         })
@@ -99,16 +107,18 @@ pub(crate) fn arrange(stored: &[StageActor], present: &[LayoutActor]) -> Vec<Sta
         .iter()
         .take(MAX_ACTORS)
         .enumerate()
-        .map(|(index, actor)| match stored.iter().find(|kept| kept.id == actor.id) {
-            Some(kept) => {
-                let mut kept = kept.clone();
-                if !actor.sprites.contains(&kept.sprite) {
-                    kept.sprite = actor.sprites.first().cloned().unwrap_or_default();
+        .map(
+            |(index, actor)| match stored.iter().find(|kept| kept.id == actor.id) {
+                Some(kept) => {
+                    let mut kept = kept.clone();
+                    if !actor.sprites.contains(&kept.sprite) {
+                        kept.sprite = actor.sprites.first().cloned().unwrap_or_default();
+                    }
+                    kept
                 }
-                kept
-            }
-            None => defaults[index].clone(),
-        })
+                None => defaults[index].clone(),
+            },
+        )
         .collect();
     spread(&mut shown);
     shown
@@ -126,7 +136,11 @@ pub(crate) fn spread(actors: &mut [StageActor]) {
                 break;
             }
             let moved = actors[index].x + CLOSE_X * 1.5;
-            actors[index].x = round3(if moved > MAX_X { MIN_X + (moved - MAX_X) } else { moved });
+            actors[index].x = round3(if moved > MAX_X {
+                MIN_X + (moved - MAX_X)
+            } else {
+                moved
+            });
         }
     }
 }
@@ -245,9 +259,18 @@ mod tests {
 
     fn cast() -> Vec<LayoutActor> {
         vec![
-            LayoutActor { id: "player".into(), sprites: vec!["base".into()] },
-            LayoutActor { id: "mira".into(), sprites: vec!["base".into(), "armor".into()] },
-            LayoutActor { id: "brann".into(), sprites: vec!["base".into()] },
+            LayoutActor {
+                id: "player".into(),
+                sprites: vec!["base".into()],
+            },
+            LayoutActor {
+                id: "mira".into(),
+                sprites: vec!["base".into(), "armor".into()],
+            },
+            LayoutActor {
+                id: "brann".into(),
+                sprites: vec!["base".into()],
+            },
         ]
     }
 
@@ -268,7 +291,12 @@ mod tests {
         assert_eq!((single[0].x, single[0].flip), (0.5, false));
 
         let row = default_layout(&cast());
-        assert_eq!(row.iter().map(|actor| actor.id.as_str()).collect::<Vec<_>>(), ["player", "mira", "brann"]);
+        assert_eq!(
+            row.iter()
+                .map(|actor| actor.id.as_str())
+                .collect::<Vec<_>>(),
+            ["player", "mira", "brann"]
+        );
         assert!(row[0].x < row[1].x && row[1].x < row[2].x);
         assert!(!row[0].flip && row[2].flip);
         assert!(row.iter().all(|actor| (MIN_X..=MAX_X).contains(&actor.x)));
@@ -284,20 +312,33 @@ mod tests {
         let shown = arrange(&stored, &cast());
         assert_eq!(shown.len(), 3);
         let mira = shown.iter().find(|actor| actor.id == "mira").unwrap();
-        assert_eq!((mira.sprite.as_str(), mira.x, mira.y, mira.flip), ("armor", 0.8, 0.85, true));
+        assert_eq!(
+            (mira.sprite.as_str(), mira.x, mira.y, mira.flip),
+            ("armor", 0.8, 0.85, true)
+        );
         assert!(shown.iter().all(|actor| actor.id != "gone"));
         assert!(shown.iter().any(|actor| actor.id == "player"));
 
         let stale = vec![place("mira", "deleted-outfit", 0.5, 0.9, None, false)];
         let shown = arrange(&stale, &cast());
-        assert_eq!(shown.iter().find(|actor| actor.id == "mira").unwrap().sprite, "base");
+        assert_eq!(
+            shown
+                .iter()
+                .find(|actor| actor.id == "mira")
+                .unwrap()
+                .sprite,
+            "base"
+        );
         assert_eq!(arrange(&[], &[]).len(), 0);
     }
 
     #[test]
     fn a_crowd_is_staggered_in_depth() {
         let many: Vec<LayoutActor> = (0..6)
-            .map(|index| LayoutActor { id: format!("n{index}"), sprites: vec!["base".into()] })
+            .map(|index| LayoutActor {
+                id: format!("n{index}"),
+                sprites: vec!["base".into()],
+            })
             .collect();
         let row = default_layout(&many);
         assert_eq!(row.len(), 6);
@@ -322,7 +363,10 @@ mod tests {
         );
         assert_eq!(direction.actors.len(), 2);
         let mira = &direction.actors[0];
-        assert_eq!((mira.sprite.as_str(), mira.x, mira.y, mira.flip), ("armor", MAX_X, MIN_Y, true));
+        assert_eq!(
+            (mira.sprite.as_str(), mira.x, mira.y, mira.flip),
+            ("armor", MAX_X, MIN_Y, true)
+        );
         let brann = &direction.actors[1];
         assert_eq!((brann.sprite.as_str(), brann.scale), ("base", MAX_SCALE));
         assert_eq!(direction.note, "Mira steps forward");
@@ -347,19 +391,25 @@ mod tests {
 
     #[test]
     fn an_unusable_reply_yields_no_actors() {
-        assert!(parse_direction(&object(json!({"actors": "none"})), &cast()).actors.is_empty());
+        assert!(parse_direction(&object(json!({"actors": "none"})), &cast())
+            .actors
+            .is_empty());
         assert!(parse_direction(&Map::new(), &cast()).actors.is_empty());
     }
 
     #[test]
     fn outfit_requests_need_a_present_character_label_and_description() {
-        let request = |value: Value| parse_direction(&object(json!({"new_sprite": value})), &cast()).outfit;
+        let request =
+            |value: Value| parse_direction(&object(json!({"new_sprite": value})), &cast()).outfit;
         let ok = request(json!({
             "character_id": "mira", "label": "Court gown", "outfit": "a silver gown",
             "edit_instruction": "Edit <image1>: put her in a silver gown."
         }))
         .unwrap();
-        assert_eq!((ok.character_id.as_str(), ok.label.as_str()), ("mira", "Court gown"));
+        assert_eq!(
+            (ok.character_id.as_str(), ok.label.as_str()),
+            ("mira", "Court gown")
+        );
         assert!(ok.instruction.starts_with("Edit <image1>:"));
         assert!(request(json!({"character_id": "ghost", "label": "x", "outfit": "y"})).is_none());
         assert!(request(json!({"character_id": "mira", "label": "", "outfit": "y"})).is_none());
