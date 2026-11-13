@@ -20,7 +20,7 @@ pub mod sys_tokens;
 pub mod tls;
 mod visuals;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
@@ -32,7 +32,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use bytes::Bytes;
-use futures::future::join_all;
 use serde_json::{json, Map, Value};
 use tokio::sync::Mutex;
 
@@ -7439,25 +7438,6 @@ fn legacy_resume_checkpoint(rt: &DialogRuntime, text: &str) -> Option<LegacyResu
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DialogVisualKind {
-    Character,
-    Location,
-}
-
-#[derive(Clone, Debug)]
-struct DialogVisualCandidate {
-    kind: DialogVisualKind,
-    key: String,
-    prompt: String,
-    width: u32,
-    height: u32,
-    /// Time-of-day phase a location was painted for.
-    variant: String,
-    /// What the scene artist is told for a location; `None` keeps `prompt`.
-    art_input: Option<visuals::director::SceneArtInput>,
-}
-
 pub(crate) fn scene_visual_key(scene: &gml_world::SceneState) -> Option<String> {
     [
         scene.location_id.as_str(),
@@ -7647,103 +7627,6 @@ fn character_visual_prompt(
     ))
 }
 
-fn current_turn_npc_ids(runtime: &DialogRuntime, turn_no: i64) -> BTreeSet<String> {
-    runtime
-        .transcript
-        .iter()
-        .filter(|row| row.get("turn").and_then(Value::as_i64) == Some(turn_no))
-        .filter_map(|row| row.get("event"))
-        .filter(|event| event.get("kind").and_then(Value::as_str) == Some("npc_speech"))
-        .filter_map(|event| event.get("data"))
-        .filter_map(|data| data.get("npc_id").and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-fn missing_dialog_visuals(
-    runtime: &DialogRuntime,
-    turn_no: i64,
-    image_model: &str,
-    style: &str,
-) -> Vec<DialogVisualCandidate> {
-    let world = &runtime.session.world;
-    let mut candidates = Vec::new();
-
-    if let Some(key) = scene_visual_key(&world.scene) {
-        let phase = visuals::prompts::TimePhase::of(world);
-        if visuals::scene::needs_art(&runtime.visual_assets, &key, phase) {
-            candidates.push(DialogVisualCandidate {
-                kind: DialogVisualKind::Location,
-                key,
-                prompt: visuals::prompts::location_prompt(world, phase),
-                width: visuals::prompts::LOCATION_WIDTH,
-                height: visuals::prompts::LOCATION_HEIGHT,
-                variant: phase.as_str().to_string(),
-                art_input: Some(visuals::scene::art_input(world, phase, image_model, style)),
-            });
-        }
-    }
-
-    let player = &world.player_character;
-    if !player.name.trim().is_empty()
-        && !runtime
-            .visual_assets
-            .characters
-            .contains_key(PLAYER_VISUAL_ID)
-    {
-        candidates.push(DialogVisualCandidate {
-            kind: DialogVisualKind::Character,
-            key: PLAYER_VISUAL_ID.to_string(),
-            prompt: character_visual_prompt(
-                &player.name,
-                &player.class_role,
-                &player.age,
-                &player.physical_type,
-                &player.distinctive_features,
-                &player.current_appearance,
-                &player.condition,
-                &world.story_title,
-            ),
-            width: 768,
-            height: 1152,
-            variant: String::new(),
-            art_input: None,
-        });
-    }
-
-    let mut npc_ids = world.scene.present_npcs.clone();
-    npc_ids.extend(current_turn_npc_ids(runtime, turn_no));
-    for npc_id in npc_ids {
-        if runtime.visual_assets.characters.contains_key(&npc_id) {
-            continue;
-        }
-        let Some(npc) = world.npcs.get(&npc_id) else {
-            continue;
-        };
-        candidates.push(DialogVisualCandidate {
-            kind: DialogVisualKind::Character,
-            key: npc_id,
-            prompt: character_visual_prompt(
-                &npc.name,
-                &npc.role,
-                &npc.age,
-                &npc.physical_type,
-                &npc.distinctive_features,
-                &npc.current_appearance,
-                &npc.condition,
-                &world.story_title,
-            ),
-            width: 768,
-            height: 1152,
-            variant: String::new(),
-            art_input: None,
-        });
-    }
-    candidates
-}
-
 fn dialog_visual_asset(value: &Value) -> Result<DialogVisualAsset, String> {
     let image = value
         .get("images")
@@ -7777,104 +7660,6 @@ fn dialog_visual_asset(value: &Value) -> Result<DialogVisualAsset, String> {
             .to_string(),
         ..Default::default()
     })
-}
-
-async fn generate_missing_dialog_visuals(
-    state: &AppState,
-    runtime: &mut DialogRuntime,
-    turn_no: i64,
-) {
-    if !image_generation_enabled(state) {
-        return;
-    }
-    let provider = state.settings.image_provider(None);
-    if provider == IMAGE_PROVIDER_LOCAL && state.sidecar.is_none() {
-        return;
-    }
-    let image_model = state
-        .settings
-        .get()
-        .get("image_model")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let style = state.settings.image_style(None);
-    let candidates = missing_dialog_visuals(runtime, turn_no, &image_model, &style);
-    if let Some(key) = scene_visual_key(&runtime.session.world.scene) {
-        runtime.visual_assets.last_location = key;
-    }
-    if candidates.is_empty() {
-        return;
-    }
-    // The scene artist is the chat's own model, asked once per new location
-    // picture while the portraits are being drawn.
-    let artist: Arc<dyn gml_llm::Backend> = (runtime.session.npc_client_factory)();
-    artist.set_model(runtime.session.model_binding().model_id());
-
-    let results = join_all(candidates.into_iter().map(|mut candidate| {
-        let artist = artist.clone();
-        async move {
-            if let Some(input) = candidate.art_input.take() {
-                if let Some(art) =
-                    visuals::director::compose_scene_art(artist.as_ref(), &input).await
-                {
-                    candidate.prompt = art.prompt;
-                }
-            }
-            let request = json!({
-                "prompt": candidate.prompt,
-                "width": candidate.width,
-                "height": candidate.height,
-                "batch": 1,
-            });
-            let generated = generate_image_value(
-                state,
-                request
-                    .as_object()
-                    .expect("dialog visual request is an object"),
-            )
-            .await;
-            (candidate, generated)
-        }
-    }))
-    .await;
-
-    for (candidate, result) in results {
-        let asset = match result.and_then(|value| {
-            dialog_visual_asset(&value)
-                .map_err(|message| ImageServiceError::new(StatusCode::BAD_GATEWAY, message))
-        }) {
-            Ok(asset) => asset,
-            Err(error) => {
-                tracing::warn!(
-                    visual_kind = ?candidate.kind,
-                    visual_key = candidate.key,
-                    status = %error.status,
-                    error = %error.message,
-                    "dialog visual generation failed"
-                );
-                continue;
-            }
-        };
-        match candidate.kind {
-            DialogVisualKind::Character => {
-                runtime
-                    .visual_assets
-                    .characters
-                    .insert(candidate.key, asset);
-            }
-            DialogVisualKind::Location => {
-                runtime.visual_assets.location_meta.insert(
-                    candidate.key.clone(),
-                    gml_persistence::LocationArtMeta {
-                        variant: candidate.variant,
-                        prompt: candidate.prompt,
-                    },
-                );
-                runtime.visual_assets.locations.insert(candidate.key, asset);
-            }
-        }
-    }
 }
 
 async fn execute_turn(
@@ -8131,7 +7916,7 @@ async fn execute_turn(
     // characters who are present or spoke this turn. Failures are deliberately
     // non-fatal: the completed story turn remains saveable and a later turn can
     // retry an asset that is still absent.
-    generate_missing_dialog_visuals(&state, &mut rt, turn_no).await;
+    visuals::dialog::generate_missing_dialog_visuals(&state, &mut rt, turn_no).await;
     decorate_turn_scene_visuals(&mut rt, turn_no);
     if control.cancellation_requested() {
         return TurnDone::cancelled(request_id);

@@ -25,6 +25,13 @@ pub struct DialogVisualAsset {
     /// with the character's current look to see when it has gone out of date.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub look: String,
+    /// Turn the picture was drawn on, so a character is not redrawn every turn.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub turn: i64,
+}
+
+fn is_zero(value: &i64) -> bool {
+    *value == 0
 }
 
 impl DialogVisualAsset {

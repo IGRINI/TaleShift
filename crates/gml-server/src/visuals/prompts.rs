@@ -5,6 +5,11 @@ use gml_world::{Npc, PlayerCharacter, World};
 
 pub(crate) const LOCATION_WIDTH: u32 = 1024;
 pub(crate) const LOCATION_HEIGHT: u32 = 576;
+pub(crate) const PORTRAIT_WIDTH: u32 = 768;
+pub(crate) const PORTRAIT_HEIGHT: u32 = 1152;
+
+const NO_CLUTTER: &str =
+    "No text, captions, interface, frame, collage, extra characters, or watermark.";
 
 /// What a picture of one character has to show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -44,6 +49,69 @@ impl CharacterLook {
             current_appearance: npc.current_appearance.clone(),
             condition: npc.condition.clone(),
         }
+    }
+
+    /// What a picture of the character shows and a later change can be told by:
+    /// the current appearance, the visible condition and the lasting marks. Case
+    /// and spacing do not count as a change.
+    pub(crate) fn signature(&self) -> String {
+        [
+            &self.current_appearance,
+            &self.condition,
+            &self.distinctive_features,
+        ]
+        .iter()
+        .map(|part| {
+            part.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
+    }
+
+    fn identity(&self) -> String {
+        join_fields(&[
+            ("Name", &self.name),
+            ("Role", &self.role),
+            ("Age", &self.age),
+            ("Physical appearance", &self.physical_type),
+            ("Distinctive features", &self.distinctive_features),
+        ])
+    }
+
+    /// A portrait drawn from the description alone.
+    pub(crate) fn portrait_prompt(&self, context: &str) -> String {
+        super::super::character_visual_prompt(
+            &self.name,
+            &self.role,
+            &self.age,
+            &self.physical_type,
+            &self.distinctive_features,
+            &self.current_appearance,
+            &self.condition,
+            context,
+        )
+    }
+
+    /// The portrait drawn again as an edit of an earlier picture of the same
+    /// character: the face stays, the current look changes. The text carries the
+    /// whole description too, so a model that cannot take a reference still draws
+    /// the right person.
+    pub(crate) fn portrait_update_prompt(&self, context: &str) -> String {
+        bounded(format!(
+            "Edit <image1>: draw this same character again with their current look. Keep the face, \
+             hair, skin tone, body type and art style of <image1> identical, with the same vertical \
+             2:3 portrait framing and a simple unobtrusive background; change only what the \
+             description below says. {} {} {} {NO_CLUTTER}",
+            self.identity(),
+            join_fields(&[
+                ("Current appearance", &self.current_appearance),
+                ("Visible condition", &self.condition),
+            ]),
+            join_fields(&[("Context", context)]),
+        ))
     }
 }
 
@@ -178,6 +246,63 @@ pub(crate) fn place_prompt(name: &str, description: &str, phase: TimePhase) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mira() -> CharacterLook {
+        CharacterLook {
+            id: "mira".into(),
+            name: "Mira".into(),
+            role: "ranger".into(),
+            age: "29".into(),
+            physical_type: "lean, tanned".into(),
+            distinctive_features: "scar over the left brow".into(),
+            current_appearance: "green hooded cloak".into(),
+            condition: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_signature_follows_what_is_visible_and_ignores_wording_noise() {
+        let dry = mira();
+        let mut reworded = mira();
+        reworded.current_appearance = "  Green   hooded CLOAK ".into();
+        assert_eq!(dry.signature(), reworded.signature());
+
+        for change in [
+            |look: &mut CharacterLook| look.current_appearance = "soaked green cloak".into(),
+            |look: &mut CharacterLook| look.condition = "bleeding from the left arm".into(),
+            |look: &mut CharacterLook| look.distinctive_features += ", pale scar on the arm",
+        ] {
+            let mut changed = mira();
+            change(&mut changed);
+            assert_ne!(dry.signature(), changed.signature());
+        }
+
+        let mut renamed = mira();
+        renamed.role = "captain".into();
+        renamed.age = "30".into();
+        assert_eq!(
+            dry.signature(),
+            renamed.signature(),
+            "identity facts do not redraw a portrait"
+        );
+    }
+
+    #[test]
+    fn an_updated_portrait_is_an_edit_that_still_describes_the_whole_character() {
+        let mut look = mira();
+        look.current_appearance = "soaked through, hair plastered to the face".into();
+        look.condition = "shivering".into();
+        let prompt = look.portrait_update_prompt("Frontier tale");
+        assert!(prompt.starts_with("Edit <image1>:"));
+        assert!(prompt.contains("Name: Mira."));
+        assert!(prompt.contains("Current appearance: soaked through, hair plastered to the face."));
+        assert!(prompt.contains("Visible condition: shivering."));
+        assert!(prompt.contains("Distinctive features: scar over the left brow."));
+        assert!(prompt.chars().count() <= 1_000);
+
+        look.physical_type = "tall ".repeat(400);
+        assert!(look.portrait_update_prompt("x").chars().count() <= 1_000);
+    }
 
     #[test]
     fn the_style_leads_the_prompt_in_the_way_the_model_reads_it() {

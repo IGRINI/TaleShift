@@ -14,19 +14,17 @@ use gml_persistence::{DialogRuntime, DialogVisualAsset, LocationArtMeta};
 use serde_json::{json, Value};
 
 use super::super::{
-    active_chat, body_str, character_visual_prompt, decorate_turn_scene_visuals,
-    dialog_visual_asset, generate_image_value, json_response, ok_json, parse_body,
-    scene_visual_key, state_value, with_chat, with_chat_saved, AppState, ImageServiceError,
-    PLAYER_VISUAL_ID,
+    active_chat, body_str, decorate_turn_scene_visuals, dialog_visual_asset, generate_image_value,
+    json_response, ok_json, parse_body, scene_visual_key, state_value, with_chat, with_chat_saved,
+    AppState, ImageServiceError,
 };
+use super::dialog::look_of;
 use super::director::{compose_scene_art, SceneArtInput};
 use super::prompts::{
-    location_prompt, place_prompt, CharacterLook, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH,
+    location_prompt, place_prompt, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH, PORTRAIT_HEIGHT,
+    PORTRAIT_WIDTH,
 };
 use super::scene::art_input;
-
-const PORTRAIT_WIDTH: u32 = 768;
-const PORTRAIT_HEIGHT: u32 = 1152;
 
 fn chat_missing<E>(_: E) -> ImageServiceError {
     ImageServiceError::new(StatusCode::NOT_FOUND, "chat not found")
@@ -177,36 +175,22 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
     .await
 }
 
-fn look_of(runtime: &DialogRuntime, key: &str) -> Option<CharacterLook> {
-    let world = &runtime.session.world;
-    if key == PLAYER_VISUAL_ID {
-        Some(CharacterLook::from_player(key, &world.player_character))
-    } else {
-        world.npcs.get(key).map(CharacterLook::from_npc)
-    }
-}
-
 /// A portrait is drawn fresh: this is the way to change how a character looks.
 async fn portrait(state: &AppState, chat_id: &str, key: &str) -> Result<(), ImageServiceError> {
     let key = key.trim().to_string();
     let lookup = key.clone();
-    let prompt = read(state, chat_id, move |runtime| {
-        let look = look_of(runtime, &lookup)?;
-        Some(character_visual_prompt(
-            &look.name,
-            &look.role,
-            &look.age,
-            &look.physical_type,
-            &look.distinctive_features,
-            &look.current_appearance,
-            &look.condition,
-            &runtime.session.world.story_title,
-        ))
+    let (prompt, signature) = read(state, chat_id, move |runtime| {
+        let world = &runtime.session.world;
+        let look = look_of(world, &lookup)?;
+        Some((look.portrait_prompt(&world.story_title), look.signature()))
     })
     .await?
     .ok_or_else(|| not_found("no such character"))?;
     let asset = draw(state, &prompt, PORTRAIT_WIDTH, PORTRAIT_HEIGHT).await?;
     save(state, chat_id, move |runtime| {
+        let mut asset = asset;
+        asset.look = signature;
+        asset.turn = runtime.turn_count;
         runtime.visual_assets.characters.insert(key, asset);
     })
     .await
