@@ -14,14 +14,35 @@ $ControlDir = Join-Path $RepoRoot "target\server"
 $OutputLog = Join-Path $ControlDir "stdout.log"
 $ErrorLog = Join-Path $ControlDir "stderr.log"
 $StopFile = Join-Path $ControlDir "stop"
+$ProcessFile = Join-Path $ControlDir "process.json"
 $RepoKey = [System.IO.Path]::GetFullPath($RepoRoot).ToLowerInvariant()
 
 function Get-TaleShiftServer {
-    Get-CimInstance Win32_Process -Filter "Name='gml-app.exe'" |
-        Where-Object {
-            $_.ExecutablePath -eq $Executable -and
-            $_.CommandLine -match '(?:^|\s)"?(?:--server|--headless|serve)"?(?:\s|$)'
+    if (Test-Path -LiteralPath $ProcessFile -PathType Leaf) {
+        try {
+            $record = Get-Content -LiteralPath $ProcessFile -Raw | ConvertFrom-Json
+            $process = Get-Process -Id $record.pid -ErrorAction Stop
+            if ($process.Path -eq $Executable -and $process.StartTime.ToFileTimeUtc() -eq $record.started) {
+                return $process
+            }
+        } catch {
         }
+    }
+    try {
+        $legacy = Get-CimInstance Win32_Process -Filter "Name='gml-app.exe'" -ErrorAction Stop |
+            Where-Object {
+                $_.ExecutablePath -eq $Executable -and
+                $_.CommandLine -match '(?:^|\s)"?(?:--server|--headless|serve)"?(?:\s|$)'
+            }
+        foreach ($server in $legacy) {
+            $process = Get-Process -Id $server.ProcessId -ErrorAction SilentlyContinue
+            if ($process -and $process.Path -eq $Executable -and
+                [Math]::Abs(($process.StartTime - $server.CreationDate).TotalMilliseconds) -lt 1) {
+                $process
+            }
+        }
+    } catch [Microsoft.Management.Infrastructure.CimException] {
+    }
 }
 
 function Get-TaleShiftServerUrl([string]$LogPath) {
@@ -34,11 +55,7 @@ function Get-TaleShiftServerUrl([string]$LogPath) {
     }
 }
 
-function Test-ServerReady([string]$Url, [int]$ProcessId) {
-    $uri = [Uri]$Url
-    $listener = Get-NetTCPConnection -LocalPort $uri.Port -State Listen -ErrorAction SilentlyContinue |
-        Where-Object OwningProcess -eq $ProcessId
-    if (-not $listener) { return $false }
+function Test-ServerReady([string]$Url) {
     try {
         $response = Invoke-RestMethod -Uri "$Url/settings" -TimeoutSec 2
         return $response.ok -eq $true
@@ -50,7 +67,7 @@ function Test-ServerReady([string]$Url, [int]$ProcessId) {
 function Start-TaleShiftServer {
     $existing = @(Get-TaleShiftServer)
     if ($existing.Count -gt 0) {
-        Write-Host "TaleShift server is already running (PID $($existing.ProcessId -join ', '))."
+        Write-Host "TaleShift server is already running (PID $($existing.Id -join ', '))."
         return
     }
 
@@ -62,6 +79,9 @@ function Start-TaleShiftServer {
     try {
         $env:GM_SERVER_STOP_FILE = $StopFile
         $process = Start-Process -FilePath $Executable -ArgumentList "--server" -WorkingDirectory $RepoRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput $OutputLog -RedirectStandardError $ErrorLog
+        if ($process.HasExited) { throw "TaleShift exited during startup. See $ErrorLog." }
+        $record = @{ pid = $process.Id; started = $process.StartTime.ToFileTimeUtc() } | ConvertTo-Json -Compress
+        Write-Utf8FileAtomically $ProcessFile $record
     } finally {
         $env:GM_SERVER_STOP_FILE = $previousStopFile
     }
@@ -72,14 +92,14 @@ function Start-TaleShiftServer {
             throw "TaleShift exited during startup. See $ErrorLog."
         }
         $url = Get-TaleShiftServerUrl $OutputLog
-        if ($url -and (Test-ServerReady $url $process.Id)) {
+        if ($url -and (Test-ServerReady $url) -and -not $process.HasExited) {
             Write-Host "TaleShift server is running at $url (PID $($process.Id))."
             return
         }
         Start-Sleep -Milliseconds 250
     } while ([DateTime]::UtcNow -lt $deadline)
 
-    throw "TaleShift server PID $($process.Id) did not become ready. See $ControlDir."
+    throw "TaleShift server PID $($process.Id) is still starting. Check .\server.cmd status and $ErrorLog."
 }
 
 function Stop-TaleShiftServer {
@@ -91,14 +111,7 @@ function Stop-TaleShiftServer {
     New-Item -ItemType Directory -Path $ControlDir -Force | Out-Null
     New-Item -ItemType File -Path $StopFile -Force | Out-Null
     try {
-        foreach ($server in $servers) {
-            $process = Get-Process -Id $server.ProcessId -ErrorAction SilentlyContinue
-            if (-not $process -or $process.Path -ne $Executable) {
-                continue
-            }
-            if ([Math]::Abs(($process.StartTime - $server.CreationDate).TotalMilliseconds) -ge 1) {
-                continue
-            }
+        foreach ($process in $servers) {
             if (-not $process.WaitForExit(5000)) {
                 & (Join-Path $env:SystemRoot "System32\taskkill.exe") /PID $process.Id /T /F | Out-Null
                 if (-not $process.WaitForExit(5000)) {
@@ -112,6 +125,7 @@ function Stop-TaleShiftServer {
     if (@(Get-TaleShiftServer).Count -gt 0) {
         throw "A TaleShift server process is still running."
     }
+    Remove-Item -LiteralPath $ProcessFile -ErrorAction SilentlyContinue
     Write-Host "TaleShift server stopped."
 }
 
@@ -131,8 +145,7 @@ try {
     }
     if (-not $locked) { throw "Another TaleShift server command is still running." }
     if ($Action -in @("Start", "Restart")) {
-        $inferenceRoot = Resolve-InstalledInferenceRoot $RepoRoot
-        [void](Assert-GmlReleaseState $RepoRoot $inferenceRoot)
+        Assert-GmlLaunchable $RepoRoot
     }
     switch ($Action) {
         "Start" { Start-TaleShiftServer }
@@ -146,9 +159,9 @@ try {
             if ($servers.Count -eq 0) {
                 Write-Host "TaleShift server is stopped."
             } else {
-                Write-Host "TaleShift server is running (PID $($servers.ProcessId -join ', '))."
+                Write-Host "TaleShift server is running (PID $($servers.Id -join ', '))."
                 $url = Get-TaleShiftServerUrl $OutputLog
-                if ($url -and ($servers | Where-Object { Test-ServerReady $url $_.ProcessId })) {
+                if ($url -and (Test-ServerReady $url)) {
                     Write-Host $url
                 }
             }

@@ -45,6 +45,8 @@ INTEGRATION STATUS (see sidecar/README.md for the full doc) — all components W
     returned `index`; rerank errors propagate so orchestrator can report degraded retrieval.
     GM_RAG_RERANK_ENABLED toggles it.
 """
+from __future__ import annotations
+
 import base64
 import io
 import os
@@ -116,9 +118,6 @@ try:
 except Exception:
     pass
 
-import numpy as np
-import torch
-import soundfile as sf
 from fastapi import FastAPI, Request
 from fastapi.responses import Response, StreamingResponse, JSONResponse, FileResponse
 from pydantic import BaseModel
@@ -147,6 +146,11 @@ EMBEDDER_ENABLED = os.environ.get("EMBEDDER_ENABLED", "1") == "1"
 RERANKER_ENABLED = os.environ.get("RERANKER_ENABLED", "1") == "1"
 STT_ENABLED = os.environ.get("STT_ENABLED", "0") == "1"
 TTS_ENABLED = os.environ.get("TTS_ENABLED", "1") == "1"
+if EMBEDDER_ENABLED or RERANKER_ENABLED or STT_ENABLED or TTS_ENABLED:
+    import numpy as np
+    import torch
+if TTS_ENABLED:
+    import soundfile as sf
 ALLOW_RUNTIME_DOWNLOADS = os.environ.get("GMLAB_ALLOW_RUNTIME_DOWNLOADS", "0") == "1"
 _USE_FLASH_RAW = os.environ.get("USE_FLASH", "auto").strip().lower()
 if _USE_FLASH_RAW == "auto":

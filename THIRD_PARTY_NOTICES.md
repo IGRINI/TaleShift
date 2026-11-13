@@ -22,9 +22,8 @@ The complete machine-readable list, file names, sizes and SHA-256 values is in
 
 ## Important restrictions
 
-- `jina-reranker-v3` is licensed under CC BY-NC 4.0. The current `Rag`,
-  `Voice`, `Images` and `Full` profiles therefore are not suitable for
-  commercial use without separate permission or a replacement reranker.
+- `jina-reranker-v3` is licensed under CC BY-NC 4.0. Commercial use requires
+  separate permission or a replacement reranker.
 - The Comfy-Org repository used for the exact FP4 text encoder and VAE does not
   declare a license. Accepting the setup warning does not create a license
   grant. Do not redistribute or use these files commercially until their terms

@@ -9,7 +9,7 @@ host five optional components in one API:
 - Jina reranking (`POST /rerank`);
 - multilingual Whisper Small STT (`POST /transcribe` with raw WebM/WAV audio);
 - Qwen3 TTS (`POST /speak`, `POST /speak_stream`);
-- ComfyUI/FLUX.2 image generation (`POST /images/generate`).
+- ComfyUI image generation (`POST /images/generate`).
 
 The application starts this process on demand and waits for `GET /health`.
 PyAV decodes browser audio using libraries bundled in its wheel, so local STT
@@ -25,16 +25,17 @@ repository root run:
 .\setup.cmd -Profile Rag
 ```
 
-Available cumulative profiles are `Minimal`, `Rag`, `Voice`, `Images` and
-`Full`. The setup script creates reproducible environments from the lock files,
-downloads immutable model revisions from `models.json`, verifies SHA-256 values
-and writes readiness markers only after each component is complete.
+Setup reuses configured RAG model directories and looks for complete snapshots
+in the local Hugging Face cache. It verifies managed files against `models.json`.
+Use `setup.cmd -ComfyUrl <URL>` to connect an existing ComfyUI. For ComfyUI-only
+use, setup can create a lightweight Python environment in `comfy\.venv`.
 
 Default layout:
 
 ```text
 %LOCALAPPDATA%\gm-lab\inference\
   runtime\.venv\
+  comfy\.venv\
   models\embedder\
   models\reranker\
   models\stt\
@@ -54,7 +55,7 @@ the current public artifacts and are never persisted by setup.
 ## Important compatibility notes
 
 - Text models and TTS require NVIDIA Ampere/RTX 30 or newer with BF16 support.
-- The image profile uses NVFP4 and is supported on NVIDIA Blackwell / RTX 50
+- The managed FLUX.2 stack uses NVFP4 and requires NVIDIA Blackwell / RTX 50
   (compute capability 10 or newer).
 - Flash Attention is optional. `USE_FLASH=auto` enables it only when an
   importable compatible package is present.
@@ -96,6 +97,8 @@ Main environment variables:
 | `GMLAB_SIDECAR_PORT` | API port, default `8077` |
 | `GMLAB_ALLOW_RUNTIME_DOWNLOADS` | Opt in to ad-hoc embedder/reranker downloads; disabled by default. STT always loads locally only |
 | `IMAGE_COMFY_PORT` | ComfyUI port, default `8188` |
+| `IMAGE_COMFY_URL` | Base URL of an existing ComfyUI server |
+| `IMAGE_COMFY_WORKFLOW` | Existing compatible Qwen-Image workflow exported in API format |
 
 For integrity checks without downloading:
 

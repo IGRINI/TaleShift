@@ -5025,7 +5025,7 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
     } else if tts_requested && !tts_available {
         "Local TTS is not installed. Run setup.cmd with the Voice or Full profile."
     } else if local_image_requested && !local_image_available {
-        "Local image generation is not installed. Run setup.cmd with the Images or Full profile."
+        "Local image generation is not installed. Connect ComfyUI with setup.cmd -ComfyUrl <URL> or request -InstallComfyUI."
     } else {
         ""
     };
@@ -5298,7 +5298,7 @@ fn sidecar_components(
     let image = if image_provider == IMAGE_PROVIDER_LOCAL {
         let error = if image_enabled && !local_image_available {
             Value::String(
-                "Local image generation is not installed. Run setup.cmd with the Images or Full profile."
+                "Local image generation is not installed. Connect ComfyUI with setup.cmd -ComfyUrl <URL> or request -InstallComfyUI."
                     .to_string(),
             )
         } else {
@@ -8684,8 +8684,21 @@ async fn generate_image_value(
     }
     let provider = state.settings.image_provider(Some(&settings));
     let rating = state.settings.image_content_rating(Some(&settings));
-    let data = image_content::prepare_request(data, rating)?;
+    let mut data = image_content::prepare_request(data, rating)?;
     if provider == IMAGE_PROVIDER_LOCAL {
+        if !data
+            .get("model")
+            .and_then(Value::as_str)
+            .is_some_and(|model| !model.trim().is_empty())
+        {
+            if let Some(model) = settings
+                .get("image_model")
+                .and_then(Value::as_str)
+                .filter(|model| !model.is_empty())
+            {
+                data.insert("model".into(), Value::from(model));
+            }
+        }
         generate_local_image_value(state, &data).await
     } else {
         generate_remote_image_value(state, &data, &provider).await
@@ -8705,7 +8718,7 @@ async fn generate_local_image_value(
     if !sidecar.image_available() {
         return Err(ImageServiceError::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            "Local image generation is not installed. Run setup.cmd with the Images or Full profile.",
+            "Local image generation is not installed. Connect ComfyUI with setup.cmd -ComfyUrl <URL> or request -InstallComfyUI.",
         ));
     }
     sidecar.ensure_started(true).await.map_err(|error| {

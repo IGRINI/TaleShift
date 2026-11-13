@@ -3,6 +3,9 @@ param(
     [ValidateSet("Minimal", "Rag", "Voice", "Images", "Full")]
     [string]$Profile,
     [string]$InferenceHome,
+    [string]$ComfyUrl,
+    [switch]$InstallComfyUI,
+    [switch]$BuildOnly,
     [switch]$SkipBuild,
     [switch]$VerifyOnly,
     [switch]$NonInteractive,
@@ -17,7 +20,6 @@ $RepoRoot = $PSScriptRoot
 . (Join-Path $RepoRoot "scripts\install_state.ps1")
 $RuntimePythonVersion = "3.12.11"
 $ImagePythonVersion = "3.14.4"
-$RustVersion = "1.92.0"
 $UvVersion = "0.13.7"
 $UvInstallerUrl = "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-installer.ps1"
 $UvInstallerSha256 = "d9e70de578ea2653b631a5933c0296368fca4c91f412b46680661b81bbc399e0"
@@ -25,6 +27,7 @@ $ComfyRepository = "https://github.com/comfyanonymous/ComfyUI.git"
 $ComfyRevision = "1a510f04234e5a213d3985a1a54f65652623f4bc"
 $ManagedEnvStart = "# BEGIN GM-LAB SETUP"
 $ManagedEnvEnd = "# END GM-LAB SETUP"
+. (Join-Path $RepoRoot "scripts\setup_inference.ps1")
 
 function Write-Step([string]$Message) {
     Write-Host "`n==> $Message" -ForegroundColor Cyan
@@ -45,28 +48,8 @@ function Invoke-Checked([string]$FilePath, [string[]]$Arguments) {
     }
 }
 
-function Write-Utf8FileAtomically([string]$Path, [string]$Contents) {
-    $parent = Split-Path $Path -Parent
-    if (-not [string]::IsNullOrWhiteSpace($parent)) {
-        New-Item -ItemType Directory -Force -Path $parent | Out-Null
-    }
-    $temporary = "$Path.tmp-$([Guid]::NewGuid().ToString('N'))"
-    $backup = "$Path.bak-$([Guid]::NewGuid().ToString('N'))"
-    try {
-        [System.IO.File]::WriteAllText($temporary, $Contents, [System.Text.UTF8Encoding]::new($false))
-        if (Test-Path -LiteralPath $Path -PathType Leaf) {
-            [System.IO.File]::Replace($temporary, $Path, $backup)
-        } else {
-            [System.IO.File]::Move($temporary, $Path)
-        }
-    } finally {
-        Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
-    }
-}
-
 function Get-PythonVersion([string]$Python) {
-    $version = (& $Python -c "import platform; print(platform.python_version())").Trim()
+    $version = ([string](& $Python -c "import platform; print(platform.python_version())")).Trim()
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($version)) {
         throw "Cannot determine the Python version in $Python"
     }
@@ -128,14 +111,20 @@ function Assert-LockedEnvironment(
     }
     $expectedPackages = @($marker.packages | ForEach-Object { [string]$_ } | Sort-Object)
     $actualPackages = @(Get-PackageInventory $Uv $Python)
-    if (@(Compare-Object -ReferenceObject $expectedPackages -DifferenceObject $actualPackages).Count -ne 0) {
+    if (($expectedPackages -join "`n") -cne ($actualPackages -join "`n")) {
         throw "The Python environment package inventory has changed. Rerun setup without -VerifyOnly."
     }
 }
 
-function Assert-InstalledProfile([string]$InferenceRoot, [string]$SelectedProfile) {
-    [void](Assert-GmlReleaseState $RepoRoot $InferenceRoot $SelectedProfile)
-    Assert-ManagedEnv $InferenceRoot $SelectedProfile
+function Test-EnvironmentMarker([string]$Venv, [string]$PythonVersion, [string]$Requirements) {
+    $markerPath = Join-Path $Venv ".gml-environment.json"
+    try {
+        $marker = Get-Content -LiteralPath $markerPath -Raw | ConvertFrom-Json
+        return $marker.schema_version -eq 1 -and [string]$marker.python_version -eq $PythonVersion -and
+            [string]$marker.requirements_sha256 -eq (Get-GmlFileSha256 $Requirements)
+    } catch {
+        return $false
+    }
 }
 
 function Resolve-Profile {
@@ -149,15 +138,16 @@ function Resolve-Profile {
         }
         return $normalizedProfile
     }
-    if ($NonInteractive) {
-        throw "-Profile is required with -NonInteractive."
+    if ($ExistingProfile -in @("Minimal", "Rag", "Voice", "Images", "Full")) {
+        return $ExistingProfile
     }
+    if ($NonInteractive -or $VerifyOnly) { return "Minimal" }
     Write-Host "Select an installation profile:"
     Write-Host "  1. Minimal - application only (recommended for the first start)"
-    Write-Host "  2. Rag     - local memory search; non-commercial reranker license"
+    Write-Host "  2. Rag     - local memory search"
     Write-Host "  3. Voice   - Rag plus local speech recognition and text-to-speech"
-    Write-Host "  4. Images  - Rag plus experimental local images (RTX 50)"
-    Write-Host "  5. Full    - all local components (RTX 50)"
+    Write-Host "  4. Images  - Rag plus ComfyUI"
+    Write-Host "  5. Full    - Rag, voice, and ComfyUI"
     $choice = Read-Host "Profile [1]"
     if ([string]::IsNullOrWhiteSpace($choice)) { $choice = "1" }
     $profiles = @{ "1" = "Minimal"; "2" = "Rag"; "3" = "Voice"; "4" = "Images"; "5" = "Full" }
@@ -171,10 +161,12 @@ function Resolve-InferenceRoot {
     if (-not [string]::IsNullOrWhiteSpace($InferenceHome)) {
         return [System.IO.Path]::GetFullPath($InferenceHome)
     }
-    if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
-        throw "LOCALAPPDATA is unavailable. Pass -InferenceHome."
+    $configured = Get-SetupSetting "GM_INFERENCE_HOME"
+    if ($configured) { return Resolve-SetupPath $configured }
+    foreach ($base in @($env:LOCALAPPDATA, $env:APPDATA)) {
+        if ($base) { return Join-Path $base "gm-lab\inference" }
     }
-    return Join-Path $env:LOCALAPPDATA "gm-lab\inference"
+    throw "LOCALAPPDATA is unavailable. Pass -InferenceHome."
 }
 
 function Assert-Node([string]$Node) {
@@ -195,6 +187,25 @@ function Assert-Rust([string]$Cargo) {
     if ([version]$matches[1] -lt [version]"1.85.0") {
         throw "Rust/Cargo 1.85+ is required. Found $($matches[1])."
     }
+}
+
+function Ensure-WindowsRustToolchain {
+    $rustup = Get-RequiredCommand "rustup" "Install Rust from https://rustup.rs/."
+    $toolchainFile = Get-Content -LiteralPath (Join-Path $RepoRoot "rust-toolchain.toml") -Raw
+    $channel = [regex]::Match($toolchainFile, '(?m)^channel\s*=\s*"([^"\r\n]+)"').Groups[1].Value
+    $arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
+        "X64" { "x86_64" }
+        "Arm64" { "aarch64" }
+        "X86" { "i686" }
+    }
+    if (-not $channel -or -not $arch) { throw "Cannot resolve the pinned Windows Rust toolchain." }
+    $toolchain = "$channel-$arch-pc-windows-msvc"
+    $installed = @(& $rustup "toolchain" "list" | ForEach-Object { ($_ -split '\s+', 2)[0] })
+    if ($LASTEXITCODE -ne 0) { throw "Cannot list Rust toolchains through rustup." }
+    if ($toolchain -notin $installed) {
+        Invoke-Checked $rustup @("toolchain", "install", $toolchain, "--profile", "minimal")
+    }
+    return $toolchain
 }
 
 function Assert-WindowsBuildPrerequisites {
@@ -285,40 +296,39 @@ import sys
 import torch
 
 if not torch.cuda.is_available():
-    raise SystemExit("PyTorch cannot use CUDA. Update the NVIDIA driver and rerun setup.")
+    raise SystemExit('PyTorch cannot use CUDA. Update the NVIDIA driver and rerun setup.')
 major, minor = torch.cuda.get_device_capability()
 minimum = int(sys.argv[1])
 if major < minimum:
-    raise SystemExit(f"GPU compute capability {major}.{minor} is below the required {minimum}.0")
+    raise SystemExit(f'GPU compute capability {major}.{minor} is below the required {minimum}.0')
 if minimum == 8 and not torch.cuda.is_bf16_supported():
-    raise SystemExit("This GPU/driver combination does not support the required BF16 runtime.")
-print(f"CUDA ready: {torch.cuda.get_device_name(0)} (compute {major}.{minor}, torch {torch.__version__})")
+    raise SystemExit('This GPU/driver combination does not support the required BF16 runtime.')
+print(f'CUDA ready: {torch.cuda.get_device_name(0)} (compute {major}.{minor}, torch {torch.__version__})')
 '@
     Invoke-Checked $Python @("-c", $probe, $minimumMajor.ToString([Globalization.CultureInfo]::InvariantCulture))
 }
 
-function Assert-FreeSpace([string]$InferenceRoot, [string]$SelectedProfile) {
-    $manifest = Get-Content (Join-Path $RepoRoot "sidecar\models.json") -Raw | ConvertFrom-Json
+function Assert-FreeSpace([string]$InferenceRoot, $Plan) {
     [int64]$missingBytes = 0
-    foreach ($component in $manifest.components) {
-        if ($component.profiles -notcontains $SelectedProfile) { continue }
+    foreach ($component in $Plan.Components) {
         $destination = Join-Path $InferenceRoot $component.destination
         if ($component.kind -eq "hf_snapshot") {
-            $marker = Join-Path $destination ".gml-model.json"
+            $missing = @($component.files | Where-Object { -not (Test-Path -LiteralPath (Join-Path $destination $_) -PathType Leaf) })
+            if ($missing.Count -gt 0) { $missingBytes += [int64]$component.estimated_bytes }
         } else {
-            $marker = "$destination.gml-model.json"
-        }
-        if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) {
-            $missingBytes += [int64]$component.estimated_bytes
+            $file = Get-Item -LiteralPath $destination -ErrorAction SilentlyContinue
+            if ($null -eq $file -or $file.PSIsContainer -or $file.Length -ne [int64]$component.estimated_bytes) {
+                $missingBytes += [int64]$component.estimated_bytes
+            }
         }
     }
-    if ($SelectedProfile -ne "Minimal" -and -not (Test-Path (Join-Path $InferenceRoot "runtime\.venv"))) {
+    if ($Plan.NeedsRuntime -and -not (Test-Path -LiteralPath (Join-Path $Plan.RuntimeVenv "Scripts\python.exe"))) {
+        $missingBytes += $(if ($Plan.NeedsFullRuntime) { 8GB } else { 256MB })
+    }
+    if ($Plan.Comfy.Mode -eq "managed" -and -not (Test-Path -LiteralPath (Join-Path $InferenceRoot "image\.venv\Scripts\python.exe"))) {
         $missingBytes += 8GB
     }
-    if ($SelectedProfile -in @("Images", "Full") -and -not (Test-Path (Join-Path $InferenceRoot "image\.venv"))) {
-        $missingBytes += 8GB
-    }
-    $missingBytes += 2GB
+    if ($missingBytes -eq 0) { return }
 
     $fullPath = [System.IO.Path]::GetFullPath($InferenceRoot)
     $driveRoot = [System.IO.Path]::GetPathRoot($fullPath)
@@ -396,6 +406,15 @@ function Ensure-Venv(
     [string]$Requirements
 ) {
     $python = Join-Path $Venv "Scripts\python.exe"
+    if (Test-EnvironmentMarker $Venv $PythonVersion $Requirements) {
+        try {
+            Assert-LockedEnvironment $Uv $python $Venv $PythonVersion $Requirements
+            Write-Host "Reusing $Venv"
+            return $python
+        } catch {
+            Write-Warning "Repairing $Venv. $($_.Exception.Message)"
+        }
+    }
     $create = -not (Test-Path -LiteralPath $python -PathType Leaf)
     $recreate = $false
     if (-not $create) {
@@ -407,10 +426,10 @@ function Ensure-Venv(
     }
     if ($recreate) {
         Write-Host "Recreating $Venv with Python $PythonVersion"
-        Invoke-Checked $Uv @("python", "install", $PythonVersion)
+        Invoke-Checked $Uv @("python", "install", "--no-bin", "--no-registry", $PythonVersion)
         Invoke-Checked $Uv @("venv", "--clear", "--python", $PythonVersion, $Venv)
     } elseif ($create) {
-        Invoke-Checked $Uv @("python", "install", $PythonVersion)
+        Invoke-Checked $Uv @("python", "install", "--no-bin", "--no-registry", $PythonVersion)
         Invoke-Checked $Uv @("venv", "--python", $PythonVersion, $Venv)
     }
     Invoke-Checked $Uv @("pip", "sync", "--python", $python, $Requirements)
@@ -429,19 +448,27 @@ function Ensure-ComfyUi([string]$Git, [string]$ComfyDir) {
             }
         }
         New-Item -ItemType Directory -Force -Path (Split-Path $ComfyDir -Parent) | Out-Null
-        Invoke-Checked $Git @("clone", "--filter=blob:none", "--no-checkout", $ComfyRepository, $ComfyDir)
+        Invoke-Checked $Git @("clone", "--filter=blob:none", $ComfyRepository, $ComfyDir)
     }
-    $origin = (& $Git -C $ComfyDir "remote" "get-url" "origin" 2>$null).Trim()
+    $origin = ([string](& $Git -C $ComfyDir "remote" "get-url" "origin" 2>$null)).Trim()
     if ($LASTEXITCODE -ne 0 -or $origin.TrimEnd("/") -ne $ComfyRepository.TrimEnd("/")) {
-        throw "The managed ComfyUI directory has an unexpected Git origin: $ComfyDir"
+        throw "The ComfyUI directory has a different Git origin: $ComfyDir. Start it and pass -ComfyUrl to reuse it."
+    }
+    $current = [string](& $Git -C $ComfyDir "rev-parse" "HEAD" 2>$null)
+    if ($current -eq $ComfyRevision -and (Test-Path -LiteralPath (Join-Path $ComfyDir "main.py") -PathType Leaf)) {
+        Assert-ComfyUi $Git $ComfyDir
+        Write-Host "Reusing $ComfyDir"
+        return
+    }
+    $changes = @(& $Git -C $ComfyDir "status" "--porcelain" "--untracked-files=no")
+    if ($LASTEXITCODE -ne 0 -or $changes.Count -gt 0) {
+        throw "The managed ComfyUI checkout has local changes: $ComfyDir. Start it and pass -ComfyUrl to reuse it."
     }
     & $Git -C $ComfyDir "cat-file" "-e" "$ComfyRevision`^{commit}" 2>$null
     if ($LASTEXITCODE -ne 0) {
         Invoke-Checked $Git @("-C", $ComfyDir, "fetch", "--depth", "1", "origin", $ComfyRevision)
     }
-    # This directory is owned by setup. A forced checkout repairs deleted or
-    # modified tracked files while leaving untracked outputs untouched.
-    Invoke-Checked $Git @("-C", $ComfyDir, "checkout", "--detach", "--force", $ComfyRevision)
+    Invoke-Checked $Git @("-C", $ComfyDir, "checkout", "--detach", $ComfyRevision)
     Assert-ComfyUi $Git $ComfyDir
 }
 
@@ -449,7 +476,7 @@ function Assert-ComfyUi([string]$Git, [string]$ComfyDir) {
     if (-not (Test-Path -LiteralPath (Join-Path $ComfyDir ".git") -PathType Container)) {
         throw "The managed ComfyUI checkout was not found: $ComfyDir"
     }
-    $current = (& $Git -C $ComfyDir "rev-parse" "HEAD" 2>$null).Trim()
+    $current = ([string](& $Git -C $ComfyDir "rev-parse" "HEAD" 2>$null)).Trim()
     if ($LASTEXITCODE -ne 0 -or $current -ne $ComfyRevision) {
         throw "ComfyUI revision mismatch: expected $ComfyRevision, found $current"
     }
@@ -461,15 +488,18 @@ function Assert-ComfyUi([string]$Git, [string]$ComfyDir) {
         throw "Cannot inspect the managed ComfyUI checkout: $ComfyDir"
     }
     if (-not [string]::IsNullOrWhiteSpace(($changes -join "`n"))) {
-        throw "The managed ComfyUI tracked files do not match the pinned revision. Rerun setup without -VerifyOnly."
+        throw "The managed ComfyUI checkout has local changes: $ComfyDir. Start it and pass -ComfyUrl to reuse it."
     }
 }
 
-function Confirm-RestrictedLicenses([string]$SelectedProfile) {
-    if ($SelectedProfile -eq "Minimal" -or $AcceptRestrictedModelLicenses) { return }
+function Confirm-RestrictedLicenses($Plan, $PreviousState) {
+    $restricted = @($Plan.Components | Where-Object { $_.PSObject.Properties["restricted"] -and $_.restricted -and $_.id -notin $PreviousState })
+    if ($restricted.Count -eq 0 -or $AcceptRestrictedModelLicenses) { return }
     Write-Host ""
-    Write-Warning "This profile uses jina-reranker-v3 under CC BY-NC 4.0 (non-commercial only)."
-    if ($SelectedProfile -in @("Images", "Full")) {
+    if ($restricted.id -contains "reranker") {
+        Write-Warning "The managed jina-reranker-v3 uses CC BY-NC 4.0 (non-commercial only)."
+    }
+    if (@($restricted | Where-Object id -like "image-*").Count -gt 0) {
         Write-Warning "The Comfy-Org source does not declare a separate license for the FP4 text encoder/VAE."
     }
     Write-Host "Details: THIRD_PARTY_NOTICES.md"
@@ -480,51 +510,7 @@ function Confirm-RestrictedLicenses([string]$SelectedProfile) {
     if ($answer -cne "ACCEPT") { throw "Setup cancelled because the licenses were not accepted." }
 }
 
-function Get-ManagedEnvBlock(
-    [string]$InferenceRoot,
-    [string]$SelectedProfile,
-    [bool]$BuildComplete = $true
-) {
-    $rag = if ($BuildComplete -and $SelectedProfile -ne "Minimal") { "true" } else { "false" }
-    $stt = if ($BuildComplete -and $SelectedProfile -in @("Voice", "Full")) { "true" } else { "false" }
-    $tts = if ($BuildComplete -and $SelectedProfile -in @("Voice", "Full")) { "true" } else { "false" }
-    $imageProvider = if ($BuildComplete -and $SelectedProfile -in @("Images", "Full")) { "local" } else { "grok" }
-    $normalizedRoot = $InferenceRoot.Replace("\", "/")
-    $block = @"
-$ManagedEnvStart
-GM_INFERENCE_HOME="$normalizedRoot"
-GM_RAG_ENABLED=$rag
-GM_RAG_RERANK_ENABLED=$rag
-GM_STT_ENABLED=$stt
-GM_TTS_ENABLED=$tts
-GM_IMAGE_ENABLED=true
-GM_IMAGE_PROVIDER=$imageProvider
-USE_FLASH=auto
-$ManagedEnvEnd
-"@
-    return $block.TrimEnd()
-}
-
-function Assert-ManagedEnv([string]$InferenceRoot, [string]$SelectedProfile) {
-    $envPath = Join-Path $RepoRoot ".env"
-    if (-not (Test-Path -LiteralPath $envPath -PathType Leaf)) {
-        throw "The managed .env configuration is missing. Rerun setup without -VerifyOnly."
-    }
-    $body = [System.IO.File]::ReadAllText($envPath, [System.Text.Encoding]::UTF8)
-    $pattern = "(?ms)^$([regex]::Escape($ManagedEnvStart))\r?\n.*?^$([regex]::Escape($ManagedEnvEnd))"
-    $match = [regex]::Match($body, $pattern)
-    $expected = (Get-ManagedEnvBlock $InferenceRoot $SelectedProfile) -replace "\r\n?", "`n"
-    $actual = if ($match.Success) { $match.Value -replace "\r\n?", "`n" } else { "" }
-    if (-not $match.Success -or $actual.TrimEnd() -ne $expected.TrimEnd()) {
-        throw "The managed .env configuration does not match profile $SelectedProfile. Rerun setup without -VerifyOnly."
-    }
-}
-
-function Set-ManagedEnv(
-    [string]$InferenceRoot,
-    [string]$SelectedProfile,
-    [bool]$BuildComplete = $true
-) {
+function Set-ManagedEnv([string]$InferenceRoot, $Plan) {
     $envPath = Join-Path $RepoRoot ".env"
     $existing = if (Test-Path -LiteralPath $envPath -PathType Leaf) {
         [System.IO.File]::ReadAllText($envPath, [System.Text.Encoding]::UTF8)
@@ -533,9 +519,32 @@ function Set-ManagedEnv(
     }
     $pattern = "(?ms)^$([regex]::Escape($ManagedEnvStart))\r?\n.*?^$([regex]::Escape($ManagedEnvEnd))\r?\n?"
     $existing = [regex]::Replace($existing, $pattern, "").TrimEnd()
-    $block = Get-ManagedEnvBlock $InferenceRoot $SelectedProfile $BuildComplete
-    $body = if ([string]::IsNullOrWhiteSpace($existing)) { $block } else { "$existing`r`n`r`n$block" }
-    Write-Utf8FileAtomically $envPath ($body.TrimEnd() + "`r`n")
+    $values = [ordered]@{
+        GM_INFERENCE_HOME = $InferenceRoot.Replace("\", "/")
+        GM_RAG_ENABLED = $Plan.Embedder.Source -ne "off"
+        GM_RAG_RERANK_ENABLED = $Plan.Reranker.Source -ne "off"
+        GM_STT_ENABLED = $Plan.Stt
+        GM_TTS_ENABLED = $Plan.Tts
+        GM_IMAGE_ENABLED = $true
+        GM_IMAGE_PROVIDER = $(if ($Plan.Comfy.Mode -eq "off") { "grok" } else { "local" })
+    }
+    if ($Plan.Embedder.Source -eq "existing") { $values.GM_RAG_EMBEDDINGS_MODEL = $Plan.Embedder.Path.Replace("\", "/") }
+    if ($Plan.Reranker.Source -eq "existing") { $values.GM_RAG_RERANK_MODEL = $Plan.Reranker.Path.Replace("\", "/") }
+    if ($Plan.Comfy.Mode -eq "external") { $values.IMAGE_COMFY_URL = $Plan.Comfy.Url }
+    $serverPort = Resolve-ServerPort $Plan.Comfy
+    if ($serverPort) { $values.GM_PORT = $serverPort }
+    if ($Plan.NeedsRuntime -and $Plan.RuntimeLock -like "*requirements-comfy.lock") { $values.GMLAB_COMFY_BRIDGE = "1" }
+    if ($Plan.Comfy.Mode -eq "managed") { $values.IMAGE_COMFY_PORT = [string](Get-ManagedComfyPort) }
+    $lines = @($ManagedEnvStart)
+    foreach ($entry in $values.GetEnumerator()) {
+        if ($UserEnv.ContainsKey($entry.Key)) { continue }
+        $value = if ($entry.Value -is [bool]) { $entry.Value.ToString().ToLowerInvariant() } else { '"' + $entry.Value + '"' }
+        $lines += "$($entry.Key)=$value"
+    }
+    $lines += $ManagedEnvEnd
+    $block = $lines -join "`r`n"
+    $body = if ($existing) { "$existing`r`n`r`n$block" } else { $block }
+    Write-Utf8FileAtomically $envPath ($body + "`r`n")
 }
 
 function Build-Application([string]$Npm, [string]$Cargo) {
@@ -556,10 +565,101 @@ function Build-Application([string]$Npm, [string]$Cargo) {
     }
 }
 
-$SelectedProfile = Resolve-Profile
+function Ensure-ApplicationBuild {
+    try {
+        [void](Assert-GmlReleaseState $RepoRoot $BuildStatePath)
+        Write-Host "Reusing the TaleShift build."
+        return
+    } catch {
+    }
+    $executable = Get-GmlReleaseExecutablePath $RepoRoot
+    $running = Get-Process -Name "gml-app" -ErrorAction SilentlyContinue | Where-Object Path -eq $executable
+    if ($running) { throw "TaleShift is running. Close the desktop window or run .\server.cmd stop before rebuilding." }
+    $node = Get-RequiredCommand "node" "Install Node.js 20 LTS or 22+."
+    Assert-Node $node
+    $npm = Get-RequiredCommand "npm" "Install Node.js with npm."
+    Assert-WindowsBuildPrerequisites
+    $previousToolchain = $env:RUSTUP_TOOLCHAIN
+    $sourceFingerprint = Get-GmlSourceFingerprint $RepoRoot
+    Push-Location $RepoRoot
+    try {
+        if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+            $env:RUSTUP_TOOLCHAIN = Ensure-WindowsRustToolchain
+        }
+        $cargo = Get-RequiredCommand "cargo" "Install Rust through rustup."
+        Assert-Rust $cargo
+        Build-Application $npm $cargo
+    } finally {
+        $env:RUSTUP_TOOLCHAIN = $previousToolchain
+        Pop-Location
+    }
+    Assert-GmlLaunchable $RepoRoot
+    if ($sourceFingerprint -ne (Get-GmlSourceFingerprint $RepoRoot)) {
+        throw "TaleShift sources changed during the build. Run .\setup.cmd -BuildOnly again."
+    }
+    $build = [ordered]@{
+        schema_version = 1
+        source_fingerprint = $sourceFingerprint
+        executable_sha256 = Get-GmlFileSha256 (Get-GmlReleaseExecutablePath $RepoRoot)
+        web_dist_fingerprint = Get-GmlTreeFingerprint $RepoRoot (Join-Path $RepoRoot "web\dist")
+    } | ConvertTo-Json
+    Write-Utf8FileAtomically $BuildStatePath ($build + "`n")
+}
+
+function Update-SetupEnvironment([string]$Uv, [string]$Version, [string]$Venv, [string]$Requirements) {
+    $python = Join-Path $Venv "Scripts\python.exe"
+    if ($VerifyOnly) {
+        Assert-LockedEnvironment $Uv $python $Venv $Version $Requirements
+        return $python
+    }
+    Write-Step "Preparing $Venv"
+    return Ensure-Venv $Uv $Version $Venv $Requirements
+}
+
+$BuildStatePath = Join-Path $RepoRoot "target\taleshift-build.json"
+if ($BuildOnly) {
+    if ($VerifyOnly) { [void](Assert-GmlReleaseState $RepoRoot $BuildStatePath) } else { Ensure-ApplicationBuild }
+    return
+}
+if ($ComfyUrl -and $InstallComfyUI) { throw "Choose -ComfyUrl or -InstallComfyUI." }
+
+$envFile = Join-Path $RepoRoot ".env"
+$ExecutableEnv = Read-SetupEnvFile (Join-Path (Split-Path (Get-GmlReleaseExecutablePath $RepoRoot) -Parent) ".env")
+$SetupEnv = Read-SetupEnvFile $envFile
+$UserEnv = Read-SetupEnvFile $envFile -UserOnly
 $InferenceRoot = Resolve-InferenceRoot
-$NeedsLocalModels = $SelectedProfile -ne "Minimal"
-$NeedsImages = $SelectedProfile -in @("Images", "Full")
+$configuredRoot = Get-SetupSetting "GM_INFERENCE_HOME"
+$ExistingInferenceRoot = if ($configuredRoot) { Resolve-SetupPath $configuredRoot } else { $InferenceRoot }
+if ($InferenceHome -and (Get-SetupSetting "GM_INFERENCE_HOME" -UserOnly) -and $InferenceRoot -ne $ExistingInferenceRoot) {
+    throw "-InferenceHome conflicts with GM_INFERENCE_HOME. Update the existing setting to change directories."
+}
+if ($ComfyUrl -and (Get-SetupSetting "IMAGE_COMFY_URL" -UserOnly) -and
+    (ConvertTo-ComfyUrl $ComfyUrl) -ne (ConvertTo-ComfyUrl (Get-SetupSetting "IMAGE_COMFY_URL" -UserOnly))) {
+    throw "-ComfyUrl conflicts with IMAGE_COMFY_URL. Update the existing setting to change instances."
+}
+$installStatePath = Join-Path $InferenceRoot "install.json"
+$previousInstall = $null
+if (Test-Path -LiteralPath $installStatePath -PathType Leaf) {
+    try { $previousInstall = Get-Content -LiteralPath $installStatePath -Raw | ConvertFrom-Json } catch { }
+}
+$ExistingProfile = if ($previousInstall -and $previousInstall.PSObject.Properties["profile"]) { [string]$previousInstall.profile } else { "" }
+$PreviousSchema = if ($previousInstall -and $previousInstall.PSObject.Properties["schema_version"]) { $previousInstall.schema_version } else { 0 }
+$PreviousManagedImages = if ($PreviousSchema -eq 3 -and $previousInstall.PSObject.Properties["managed_comfy"]) {
+    $previousInstall.managed_comfy -eq $true
+} elseif ($PreviousSchema -eq 3 -and $previousInstall.PSObject.Properties["components"]) {
+    "image-diffusion" -in $previousInstall.components
+} else {
+    $PreviousSchema -eq 2 -and $ExistingProfile -in @("Images", "Full")
+}
+$acceptedModels = @()
+if ($previousInstall -and $previousInstall.PSObject.Properties["restricted_models"]) {
+    $acceptedModels = @($previousInstall.restricted_models)
+} elseif ($PreviousSchema -eq 2 -and $ExistingProfile -in @("Rag", "Voice", "Images", "Full")) {
+    $acceptedModels = @("reranker")
+    if ($ExistingProfile -in @("Images", "Full")) { $acceptedModels += @("image-text-encoder", "image-vae") }
+}
+$SelectedProfile = Resolve-Profile
+$Plan = Resolve-SetupPlan $InferenceRoot $SelectedProfile
 $previousHfToken = $env:HF_TOKEN
 $previousHfHubToken = $env:HUGGING_FACE_HUB_TOKEN
 $previousHfHome = $env:HF_HOME
@@ -567,7 +667,6 @@ $previousHfHubCache = $env:HF_HUB_CACHE
 $previousHfTelemetry = $env:HF_HUB_DISABLE_TELEMETRY
 $previousUvCache = $env:UV_CACHE_DIR
 $previousUvPythonInstall = $env:UV_PYTHON_INSTALL_DIR
-$tokenPointer = [IntPtr]::Zero
 Remove-Item Env:HF_TOKEN -ErrorAction SilentlyContinue
 Remove-Item Env:HUGGING_FACE_HUB_TOKEN -ErrorAction SilentlyContinue
 
@@ -575,153 +674,74 @@ try {
     Write-Host "TaleShift setup"
     Write-Host "Profile:        $SelectedProfile"
     Write-Host "Inference home: $InferenceRoot"
+    Write-SetupPlan $Plan
+    $managedImages = $Plan.Comfy.Mode -eq "managed"
+    if ($Plan.NeedsBf16 -or $managedImages) { Assert-Nvidia $managedImages }
+    if ($managedImages) { $git = Get-RequiredCommand "git" "Install Git for Windows." }
 
     if ($VerifyOnly) {
-        Assert-InstalledProfile $InferenceRoot $SelectedProfile
+        if (-not $SkipBuild) { [void](Assert-GmlReleaseState $RepoRoot $BuildStatePath) }
     } else {
-        Confirm-RestrictedLicenses $SelectedProfile
+        Confirm-RestrictedLicenses $Plan $acceptedModels
+        Assert-FreeSpace $InferenceRoot $Plan
+        if (-not $SkipBuild) { Ensure-ApplicationBuild }
+        if ($Plan.Comfy.Mode -eq "external" -and -not (Test-ComfyEndpoint $Plan.Comfy.Url)) {
+            Write-Warning "ComfyUI is offline at $($Plan.Comfy.Url). Start it before generating images."
+        }
     }
-    if ($NeedsLocalModels) {
-        Assert-Nvidia $NeedsImages
-        if (-not $VerifyOnly) { Assert-FreeSpace $InferenceRoot $SelectedProfile }
-    }
-
-    $git = $null
-    $cargo = $null
-    $npm = $null
-    if ($NeedsLocalModels) { $git = Get-RequiredCommand "git" "Install Git for Windows." }
-    if (-not $SkipBuild -and -not $VerifyOnly) {
-        $node = Get-RequiredCommand "node" "Install Node.js 20 LTS or 22+."
-        Assert-Node $node
-        $npm = Get-RequiredCommand "npm" "Install Node.js with npm."
-        Assert-WindowsBuildPrerequisites
-        $rustup = Get-RequiredCommand "rustup" "Install Rust from https://rustup.rs/."
-        Invoke-Checked $rustup @(
-            "toolchain", "install", $RustVersion,
-            "--profile", "minimal",
-            "--component", "rustfmt",
-            "--component", "clippy"
-        )
-        $cargo = Get-RequiredCommand "cargo" "Install Rust through rustup."
-        Assert-Rust $cargo
-    }
-
-    $runtimePython = $null
-    $imagePython = $null
-    if ($NeedsLocalModels) {
+    if ($Plan.NeedsRuntime) {
         $env:UV_CACHE_DIR = Join-Path $InferenceRoot "uv-cache"
         $env:UV_PYTHON_INSTALL_DIR = Join-Path $InferenceRoot "uv-python"
         $env:HF_HOME = Join-Path $InferenceRoot "hf"
         $env:HF_HUB_CACHE = Join-Path $env:HF_HOME "hub"
         $env:HF_HUB_DISABLE_TELEMETRY = "1"
-        $runtimeVenv = Join-Path $InferenceRoot "runtime\.venv"
-        $runtimePython = Join-Path $runtimeVenv "Scripts\python.exe"
         $uv = Get-Uv $InferenceRoot
-        if ($VerifyOnly) {
-            Assert-LockedEnvironment $uv $runtimePython $runtimeVenv $RuntimePythonVersion (Join-Path $RepoRoot "sidecar\requirements-runtime.lock")
-            if ($NeedsImages) {
-                $imageRoot = Join-Path $InferenceRoot "image"
-                $imageVenv = Join-Path $imageRoot ".venv"
-                $imagePython = Join-Path $imageVenv "Scripts\python.exe"
-                Assert-LockedEnvironment $uv $imagePython $imageVenv $ImagePythonVersion (Join-Path $RepoRoot "sidecar\requirements-image.lock")
-                Assert-ComfyUi $git (Join-Path $imageRoot "ComfyUI")
-            }
-        } else {
-            Write-Step "Preparing the local inference runtime"
-            $runtimePython = Ensure-Venv $uv $RuntimePythonVersion $runtimeVenv (Join-Path $RepoRoot "sidecar\requirements-runtime.lock")
-
-            if ($NeedsImages) {
-                $imageRoot = Join-Path $InferenceRoot "image"
-                $comfyDir = Join-Path $imageRoot "ComfyUI"
-                Write-Step "Preparing ComfyUI"
-                Ensure-ComfyUi $git $comfyDir
-                Write-Step "Preparing the image runtime"
-                [void](Ensure-Venv $uv $ImagePythonVersion (Join-Path $imageRoot ".venv") (Join-Path $RepoRoot "sidecar\requirements-image.lock"))
-                $imagePython = Join-Path $imageRoot ".venv\Scripts\python.exe"
-            }
+        $runtimePython = Update-SetupEnvironment $uv $RuntimePythonVersion $Plan.RuntimeVenv $Plan.RuntimeLock
+        if ($Plan.NeedsBf16) { Assert-TorchCuda $runtimePython $false }
+        if ($managedImages) {
+            $imageRoot = Join-Path $InferenceRoot "image"
+            $comfyDir = Join-Path $imageRoot "ComfyUI"
+            if ($VerifyOnly) { Assert-ComfyUi $git $comfyDir } else { Ensure-ComfyUi $git $comfyDir }
+            $imagePython = Update-SetupEnvironment $uv $ImagePythonVersion (Join-Path $imageRoot ".venv") (Join-Path $RepoRoot "sidecar\requirements-image.lock")
+            Assert-TorchCuda $imagePython $true
         }
 
-        Assert-TorchCuda $runtimePython $false
-        if ($NeedsImages) { Assert-TorchCuda $imagePython $true }
-
-        $modelHfToken = if ([string]::IsNullOrWhiteSpace($previousHfToken)) {
-            $previousHfHubToken
-        } else {
-            $previousHfToken
-        }
-        if (-not $VerifyOnly -and [string]::IsNullOrWhiteSpace($modelHfToken) -and -not $NonInteractive) {
-            Write-Host "All current models are public. You may provide an HF read token; it will not be saved."
-            $secureToken = Read-Host "Hugging Face token (Enter to skip)" -AsSecureString
-            $tokenPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
-            $plainToken = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($tokenPointer)
-            if (-not [string]::IsNullOrWhiteSpace($plainToken)) { $modelHfToken = $plainToken }
-            $plainToken = $null
-        }
-
-        Write-Step $(if ($VerifyOnly) { "Verifying models" } else { "Downloading and verifying models" })
-        $modelArguments = @(
-            (Join-Path $RepoRoot "sidecar\install_models.py"),
-            "--home", $InferenceRoot,
-            "--profile", $SelectedProfile,
-            "--accept-restricted"
-        )
-        if ($VerifyOnly) { $modelArguments += "--verify-only" }
-        try {
-            if (-not [string]::IsNullOrWhiteSpace($modelHfToken)) {
-                $env:HF_TOKEN = $modelHfToken
-            }
+        if ($Plan.Components.Count -gt 0) {
+            Write-Step $(if ($VerifyOnly) { "Verifying models" } else { "Checking managed models" })
+            $modelArguments = @((Join-Path $RepoRoot "sidecar\install_models.py"), "--home", $InferenceRoot, "--accept-restricted")
+            foreach ($component in $Plan.Components) { $modelArguments += @("--component", $component.id) }
+            if ($VerifyOnly) { $modelArguments += "--verify-only" }
+            $env:HF_TOKEN = if ($previousHfToken) { $previousHfToken } else { $previousHfHubToken }
             Invoke-Checked $runtimePython $modelArguments
-        } finally {
             Remove-Item Env:HF_TOKEN -ErrorAction SilentlyContinue
-            $modelHfToken = $null
-            if ($tokenPointer -ne [IntPtr]::Zero) {
-                [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($tokenPointer)
-                $tokenPointer = [IntPtr]::Zero
-            }
+        }
+        if ($VerifyOnly -and $Plan.Comfy.Mode -eq "external" -and -not (Test-ComfyEndpoint $Plan.Comfy.Url)) {
+            throw "ComfyUI did not respond at $($Plan.Comfy.Url). Start that instance and run verification again."
         }
     }
 
     if (-not $VerifyOnly) {
-        Set-ManagedEnv $InferenceRoot $SelectedProfile (-not $SkipBuild)
-        New-Item -ItemType Directory -Force -Path $InferenceRoot | Out-Null
-        if (-not $SkipBuild) { Build-Application $npm $cargo }
-        $sourceFingerprint = $null
-        $executableSha256 = $null
-        $webDistFingerprint = $null
-        if (-not $SkipBuild) {
-            $executable = Get-GmlReleaseExecutablePath $RepoRoot
-            if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
-                throw "The release build did not produce $executable."
-            }
-            $sourceFingerprint = Get-GmlSourceFingerprint $RepoRoot
-            $executableSha256 = Get-GmlFileSha256 $executable
-            $webDistFingerprint = Get-GmlTreeFingerprint $RepoRoot (Join-Path $RepoRoot "web\dist")
-        }
+        $acceptedModels += @($Plan.Components | Where-Object { $_.PSObject.Properties["restricted"] -and $_.restricted } | ForEach-Object id)
         $state = [ordered]@{
-            schema_version = 2
+            schema_version = 3
             profile = $SelectedProfile
-            repository = $RepoRoot
-            build_complete = -not $SkipBuild
-            source_fingerprint = $sourceFingerprint
-            executable_sha256 = $executableSha256
-            web_dist_fingerprint = $webDistFingerprint
-            updated_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            components = @($Plan.Components | ForEach-Object id)
+            restricted_models = @($acceptedModels | Sort-Object -Unique)
+            managed_comfy = $managedImages
         } | ConvertTo-Json
-        Write-Utf8FileAtomically (Join-Path $InferenceRoot "install.json") ($state + "`n")
+        Write-Utf8FileAtomically $installStatePath ($state + "`n")
+        Set-ManagedEnv $InferenceRoot $Plan
     }
 
     Write-Host "`nDone." -ForegroundColor Green
     if ($VerifyOnly) {
         Write-Host "Profile $SelectedProfile passed verification."
-    } elseif ($SkipBuild) {
-        Write-Host "Dependencies are installed. Run setup.cmd again without -SkipBuild to build the app."
+    } elseif ($SkipBuild -and -not (Test-Path -LiteralPath (Get-GmlReleaseExecutablePath $RepoRoot) -PathType Leaf)) {
+        Write-Host "Build the application with .\setup.cmd -BuildOnly."
     } else {
-        Write-Host "Run: .\run.cmd"
+        Write-Host "Start with .\run.cmd or .\server.cmd start."
     }
 } finally {
-    if ($tokenPointer -ne [IntPtr]::Zero) {
-        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($tokenPointer)
-    }
     foreach ($item in @(
             @{ Name = "HF_TOKEN"; Value = $previousHfToken },
             @{ Name = "HUGGING_FACE_HUB_TOKEN"; Value = $previousHfHubToken },

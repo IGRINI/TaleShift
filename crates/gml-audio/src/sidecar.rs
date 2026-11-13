@@ -156,8 +156,12 @@ impl SidecarConfig {
         let installed = installed_inference_features(&inference_home);
         let stt_available = capability_override(LOCAL_STT_AVAILABLE_ENV).unwrap_or(installed.stt);
         let tts_available = capability_override(LOCAL_TTS_AVAILABLE_ENV).unwrap_or(installed.tts);
-        let image_available =
-            capability_override(LOCAL_IMAGE_AVAILABLE_ENV).unwrap_or(installed.images);
+        let external_image = ["IMAGE_COMFY_URL", "IMAGE_COMFY_WORKFLOW"]
+            .iter()
+            .any(|key| std::env::var(key).is_ok_and(|value| !value.trim().is_empty()));
+        let image_available = capability_override(LOCAL_IMAGE_AVAILABLE_ENV).unwrap_or(
+            installed.images || (external_image && managed_python(&inference_home).is_some()),
+        );
         let spawn_dir = {
             let d = std::env::var(SPAWN_DIR_ENV).unwrap_or_default();
             if d.trim().is_empty() {
@@ -284,8 +288,7 @@ fn default_python(inference_home: &Path) -> String {
     if !from_env.trim().is_empty() {
         return from_env;
     }
-    let managed = venv_python(&inference_home.join("runtime").join(".venv"));
-    if managed.is_file() {
+    if let Some(managed) = managed_python(inference_home) {
         return managed.to_string_lossy().into_owned();
     }
     if cfg!(windows) {
@@ -293,6 +296,19 @@ fn default_python(inference_home: &Path) -> String {
     } else {
         "python3".to_string()
     }
+}
+
+fn managed_python(inference_home: &Path) -> Option<PathBuf> {
+    let prefer_bridge = std::env::var("GMLAB_COMFY_BRIDGE").as_deref() == Ok("1");
+    let paths = if prefer_bridge {
+        ["comfy/.venv", "runtime/.venv"]
+    } else {
+        ["runtime/.venv", "comfy/.venv"]
+    };
+    paths
+        .into_iter()
+        .map(|path| venv_python(&inference_home.join(path)))
+        .find(|path| path.is_file())
 }
 
 fn venv_python(venv: &Path) -> PathBuf {
@@ -352,6 +368,7 @@ pub fn default_inference_home() -> PathBuf {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct InferenceFeatures {
     pub rag: bool,
+    pub rerank: bool,
     pub stt: bool,
     pub tts: bool,
     pub images: bool,
@@ -385,11 +402,24 @@ fn completed_install_profile(body: &Value) -> Option<&str> {
 /// Read the managed installation without touching the network or loading a
 /// model. Markers are written only after the installer verifies each artifact.
 pub fn installed_inference_features(inference_home: &Path) -> InferenceFeatures {
-    let profile = std::fs::read_to_string(inference_home.join("install.json"))
+    let install = std::fs::read_to_string(inference_home.join("install.json"))
         .ok()
-        .and_then(|body| serde_json::from_str::<Value>(&body).ok())
-        .and_then(|body| completed_install_profile(&body).map(str::to_owned));
-    let profile = profile.as_deref().unwrap_or("Minimal");
+        .and_then(|body| serde_json::from_str::<Value>(&body).ok());
+    let profile = install
+        .as_ref()
+        .and_then(completed_install_profile)
+        .unwrap_or("Minimal");
+    let components = install
+        .as_ref()
+        .filter(|body| body.get("schema_version").and_then(Value::as_u64) == Some(3))
+        .and_then(|body| body.get("components"))
+        .and_then(Value::as_array);
+    let includes = |component: &str, legacy_profiles: &[&str]| {
+        components.map_or_else(
+            || legacy_profiles.contains(&profile),
+            |items| items.iter().any(|item| item.as_str() == Some(component)),
+        )
+    };
 
     let snapshot_ready = |relative: &str, component: &str| {
         let root = inference_home.join(relative);
@@ -409,23 +439,25 @@ pub fn installed_inference_features(inference_home: &Path) -> InferenceFeatures 
     };
     let runtime_ready = venv_python(&inference_home.join("runtime/.venv")).is_file();
 
-    let wants_rag = matches!(profile, "Rag" | "Voice" | "Images" | "Full");
+    let rag_profiles = &["Rag", "Voice", "Images", "Full"];
+    let voice_profiles = &["Voice", "Full"];
     let rag_ready = runtime_ready
-        && wants_rag
-        && snapshot_ready("models/embedder", "embedder")
+        && includes("embedder", rag_profiles)
+        && snapshot_ready("models/embedder", "embedder");
+    let rerank_ready = runtime_ready
+        && includes("reranker", rag_profiles)
         && snapshot_ready("models/reranker", "reranker");
-    let wants_stt = matches!(profile, "Voice" | "Full");
-    let stt_ready = runtime_ready && wants_stt && snapshot_ready("models/stt", "stt-model");
-    let wants_tts = matches!(profile, "Voice" | "Full");
+    let stt_ready = runtime_ready
+        && includes("stt-model", voice_profiles)
+        && snapshot_ready("models/stt", "stt-model");
     let tts_ready = runtime_ready
-        && wants_tts
+        && includes("tts-model", voice_profiles)
         && snapshot_ready("tts/qwen17b_base", "tts-model")
         && file_ready("tts/ref_audio.wav", "tts-male-voice")
         && file_ready("tts/ref_audio_2.wav", "tts-gm-voice")
         && file_ready("tts/ref_audio_3.wav", "tts-female-voice");
-    let wants_images = matches!(profile, "Images" | "Full");
     let image_ready = runtime_ready
-        && wants_images
+        && includes("image-diffusion", &["Images", "Full"])
         && inference_home.join("image/ComfyUI/main.py").is_file()
         && venv_python(&inference_home.join("image/.venv")).is_file()
         && file_ready(
@@ -443,6 +475,7 @@ pub fn installed_inference_features(inference_home: &Path) -> InferenceFeatures 
 
     InferenceFeatures {
         rag: rag_ready,
+        rerank: rerank_ready,
         stt: stt_ready,
         tts: tts_ready,
         images: image_ready,

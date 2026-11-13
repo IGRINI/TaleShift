@@ -434,6 +434,7 @@ function ConnectorSettingsCard({
 function SettingsModal({
   settings,
   settingsOptions,
+  sidecarStatus,
   currentModel,
   connectors,
   connectorAuthBusyIds,
@@ -460,6 +461,9 @@ function SettingsModal({
   const responseLanguages = installedResponseLanguage
     ? availableLanguages
     : [...availableLanguages, { code: rawResponseLanguage, name: rawResponseLanguage }];
+  const image = sidecarStatus?.components?.image;
+  const imageModels = image?.provider === "local" && Array.isArray(image.models) ? image.models : [];
+  const imageModel = draft.image_model || "";
 
   useEffect(() => {
     setDraft(settings);
@@ -768,6 +772,20 @@ function SettingsModal({
             ))}
           </select>
         </label>
+
+        {draft.image_provider === "local" && draft.image_enabled !== false && (
+          <label className="field">
+            <span className="toggle-label">
+              {t("settings:general.localImageModel")}
+              {image?.comfy_url && <small>{image.comfy_url}</small>}
+            </span>
+            <select value={imageModel} onChange={(event) => set({ image_model: event.target.value })}>
+              <option value="">{t("settings:general.automaticImageModel")}</option>
+              {imageModel && !imageModels.includes(imageModel) && <option value={imageModel}>{imageModel}</option>}
+              {imageModels.map((model) => <option key={model} value={model}>{model}</option>)}
+            </select>
+          </label>
+        )}
 
         <label className="field">
           <span className="toggle-label">
@@ -1088,6 +1106,7 @@ export default function Header({
         <SettingsModal
           settings={settings}
           settingsOptions={settingsOptions}
+          sidecarStatus={sidecarStatus}
           currentModel={currentModel}
           connectors={connectors}
           connectorAuthBusyIds={connectorAuthBusyIds}

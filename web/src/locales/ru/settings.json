@@ -97,7 +97,9 @@
     "tts": "Озвучка реплик (TTS)",
     "ttsAutoplay": "Автовоспроизведение озвучки (по очереди)",
     "images": "Генерация картинок",
-    "imageProvider": "Модель изображений",
+    "imageProvider": "Генератор изображений",
+    "localImageModel": "Модель ComfyUI",
+    "automaticImageModel": "Автоматически",
     "imageProviderHint": "Локальная модель загружается только когда выбрана. Grok использует сохранённый вход в SuperGrok.",
     "imageProviders": {
       "local": "Локальный ComfyUI",

@@ -1,0 +1,59 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+TaleShift is a local-first AI game master (Windows-first, Rust 1.92 pinned in `rust-toolchain.toml`). Stack: Rust workspace backend (Axum + SSE, Tauri desktop shell), React/Vite frontend, and an optional Python sidecar for local RAG/STT/TTS/image inference. Internal names keep the legacy `gm-lab` / `gml-` / `GM_*` prefixes for compatibility with existing installs — do not rename them.
+
+## Commands
+
+```powershell
+.\setup.cmd [-Profile Minimal|Rag|Voice|Images|Full] [-BuildOnly|-SkipBuild|-VerifyOnly|-NonInteractive]
+.\run.cmd                      # desktop app (uses existing target\release\gml-app.exe)
+.\server.cmd start|status|restart|stop   # headless server, loopback only
+
+cargo run -p gml-app                # dev desktop
+cargo run -p gml-app -- --server    # dev headless server
+cargo test --workspace --locked
+cargo test -p gml-orchestrator <test_name>   # single Rust test
+cargo clippy --workspace && cargo fmt --check
+
+cd web
+npm ci
+npm run dev                         # Vite dev server
+npm test                            # node --test tests/*.test.js
+node --test tests/turnRetry.test.js # single frontend test
+npm run build                       # emits web/dist/index.html (single-file, via vite-plugin-singlefile)
+
+cd sidecar
+python -m unittest discover tests   # sidecar tests (unittest, no pytest)
+```
+
+`run.cmd` / `server.cmd` do not rebuild: after backend or `web/` changes run `.\setup.cmd -BuildOnly` (or `npm run build` + `cargo build -p gml-app --release --locked`). The server serves `web/dist/index.html` and the Tauri shell embeds `web/dist` (`crates/gml-app/tauri.conf.json`), so build the web app before building/running `gml-app`.
+
+## Git
+
+The agent may create commits in this repository without asking for explicit permission (this overrides the global "no commits by default" rule). Make one commit per piece of work, with a short summary and notes in the description. Pushing, force-operations and history rewrites still require an explicit user request.
+
+## Architecture
+
+Data flow: React UI → Axum server (`gml-server`, SSE turn streaming) → orchestrator (GM + NPC agents) → LLM connector; state persists to SQLite; local inference goes through one Python sidecar on `127.0.0.1:8077`, started/stopped by the app (`gml-audio/src/sidecar.rs`, `sidecar/serve.py`).
+
+Crate layers (`crates/`):
+- `gml-types`, `gml-config` (env + runtime settings), `gml-prompts` (leaf/shared).
+- `gml-prompts`: all prompts are Markdown templates in `prompts/**/*.prompt.md`, embedded at compile time into a MiniJinja catalog with strict undefined vars. Delimiters are `<< value >>`, `<% stmt %>`, `<# comment #>` (not `{{ }}`), so JSON examples stay literal. Prompt output is cache-prefix byte-stable — avoid incidental whitespace/ordering changes.
+- `gml-world`, `gml-stories`, `gml-rag`, `gml-persistence`: world model/state/dice/canon, story catalog, per-world RAG, SQLite stores.
+- `gml-llm`: provider-neutral connector SDK (`Backend` trait, connector registry, immutable `ModelBinding`). Providers are isolated crates: `gml-codex`, `gml-supergrok`, `gml-openai-compatible`, `gml-mock` (+ `gml-mock-server`). **Invariant** (see `docs/CONNECTOR_ARCHITECTURE.md`): each chat/architect history is bound to one connector for life; the model may only change within that connector; child clients (NPC/character/location) are created by the history's connector.
+- `gml-agents`: GM/NPC/architect agents, tool definitions and guidance. `gml-orchestrator`: the turn loop (`turn.rs`), `Session`, tool dispatch, two-phase draft/commit, compaction, memory crystals. Turns are flattened into one event stream via an mpsc `Sink`.
+- `gml-audio`: STT/TTS client + sidecar process management. `gml-server`: HTTP API, SSE, TLS/share, payload shaping (large `lib.rs`). `gml-app`: binary — Tauri desktop or `--server` mode, `server_control.rs` backs `server.cmd`.
+
+Frontend (`web/src`): React 19 + Vite 8, i18next with `locales/{en,ru}` (both must stay in sync — `i18nCatalog.test.js` checks it); plain CSS files, `api.js` is the backend client; live-turn/timeline state in `liveTurnState.js`, `timelineStore.js`.
+
+Sidecar (`sidecar/`): `serve.py` is a single FastAPI process; `models.json` pins model sources/revisions/checksums; `install_models.py` provisions them; `requirements-*.lock` are pinned environments (runtime, image, comfy). Image generation targets local ComfyUI (`image_generation.py`) or a Grok provider.
+
+Setup/runtime scripts: `setup.ps1` (+ `scripts/install_state.ps1`, `setup_inference.ps1`, `server_control.ps1`) are PowerShell-first; inference envs/models live in `%LOCALAPPDATA%\gm-lab\inference`, user data under `%APPDATA%\gm-lab`.
+
+Tests/fixtures: `tests/reference/` holds golden fixtures (agents, persistence, prompts, RAG, dice) consumed by Rust golden tests (e.g. `crates/gml-agents/tests/golden.rs`); `tools/capture_*.py` captured them from the original Python implementation (not present in this repo), which the Rust crates are a byte-faithful port of. Treat fixture diffs as behavior changes.
+
+## Configuration
+
+`.env` (gitignored; template `.env.example`) drives `GM_*` and `IMAGE_*` settings. Server mode refuses a non-loopback `GM_HOST` and has no inbound auth. Docs in `docs/*_TZ.md` are design specs (Russian translations in `docs/ru`); `README.ru.md` and `sidecar/README.ru.md` mirror the English READMEs — update both together.

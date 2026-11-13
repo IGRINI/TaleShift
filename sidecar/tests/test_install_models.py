@@ -92,6 +92,25 @@ class InstallModelsTests(unittest.TestCase):
                     changed[field] = value
                     self.assertFalse(install_models.marker_matches(changed, destination))
 
+    def test_preexisting_verified_file_gets_marker_without_download(self) -> None:
+        payload = b"existing model"
+        component = {
+            "id": "fixture",
+            "kind": "http_file",
+            "destination": "fixture.bin",
+            "url": "https://example.invalid/fixture.bin",
+            "sha256": hashlib.sha256(payload).hexdigest(),
+            "estimated_bytes": len(payload),
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            destination = root / component["destination"]
+            destination.write_bytes(payload)
+            with mock.patch.object(install_models, "download_http_file") as download:
+                install_models.install_component(component, root, token=None)
+            download.assert_not_called()
+            self.assertTrue(install_models.marker_matches(component, destination))
+
     def test_repeat_install_repairs_same_size_corruption(self) -> None:
         expected = b"healthy"
         component = {

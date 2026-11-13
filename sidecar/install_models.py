@@ -312,6 +312,15 @@ def install_component(component: dict[str, Any], home: Path, token: str | None) 
         print(f"[models] {component['id']}: already installed")
         return
     marker = marker_path(component, destination)
+    if not marker.exists() and destination.exists():
+        try:
+            verify_component(component, home)
+        except InstallError:
+            pass
+        else:
+            write_marker(component, destination)
+            print(f"[models] {component['id']}: reused verified local files")
+            return
     repair_existing_install = marker.exists()
     marker.unlink(missing_ok=True)
     kind = component["kind"]
@@ -329,7 +338,7 @@ def install_component(component: dict[str, Any], home: Path, token: str | None) 
 def print_plan(components: list[dict[str, Any]], home: Path) -> None:
     total = sum(int(component.get("estimated_bytes", 0)) for component in components)
     print(f"Inference home: {home}")
-    print(f"Model download: {total / (1024 ** 3):.2f} GiB")
+    print(f"Managed model size: {total / (1024 ** 3):.2f} GiB")
     if not components:
         print("Components: none")
         return
@@ -343,7 +352,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Install pinned TaleShift inference models")
     parser.add_argument("--manifest", type=Path, default=Path(__file__).with_name("models.json"))
     parser.add_argument("--home", type=Path, required=True)
-    parser.add_argument("--profile", choices=PROFILES, required=True)
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--profile", choices=PROFILES)
+    selection.add_argument("--component", action="append")
     parser.add_argument("--accept-restricted", action="store_true")
     parser.add_argument("--plan", action="store_true")
     parser.add_argument("--verify-only", action="store_true")
@@ -355,7 +366,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         manifest = load_manifest(args.manifest.resolve())
         home = args.home.resolve()
-        components = selected_components(manifest, args.profile)
+        if args.component:
+            known = {component["id"]: component for component in manifest["components"]}
+            unknown = set(args.component) - known.keys()
+            if unknown:
+                raise InstallError(f"unknown model components: {', '.join(sorted(unknown))}")
+            components = [known[component] for component in dict.fromkeys(args.component)]
+        else:
+            components = selected_components(manifest, args.profile)
         restricted = [component for component in components if component.get("restricted")]
         if restricted and not args.accept_restricted:
             names = ", ".join(component["id"] for component in restricted)
@@ -363,13 +381,11 @@ def main(argv: list[str] | None = None) -> int:
                 f"profile contains restricted or unverified model licenses ({names}); "
                 "review THIRD_PARTY_NOTICES.md and pass --accept-restricted"
             )
-        print_plan(components, home)
         if args.plan:
+            print_plan(components, home)
             return 0
-        home.mkdir(parents=True, exist_ok=True)
         if args.verify_only:
             for component in components:
-                verify_component(component, home)
                 destination = safe_destination(home, component["destination"])
                 if not marker_matches(component, destination):
                     raise InstallError(
@@ -378,6 +394,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[verify] {component['id']}: OK")
             return 0
 
+        home.mkdir(parents=True, exist_ok=True)
         token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
         for component in components:
             install_component(component, home, token)

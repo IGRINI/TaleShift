@@ -24,9 +24,11 @@ IMAGE_OUTPUT_DIR = Path(os.environ.get("IMAGE_OUTPUT_DIR", str(IMAGE_RUNTIME_ROO
 IMAGE_HF_HOME = Path(os.environ.get("IMAGE_HF_HOME", str(IMAGE_RUNTIME_ROOT / "hf"))).resolve()
 IMAGE_COMFY_HOST = os.environ.get("IMAGE_COMFY_HOST", "127.0.0.1").strip() or "127.0.0.1"
 IMAGE_COMFY_PORT = int(os.environ.get("IMAGE_COMFY_PORT", "8188") or "8188")
-IMAGE_COMFY_URL = os.environ.get("IMAGE_COMFY_URL", f"http://{IMAGE_COMFY_HOST}:{IMAGE_COMFY_PORT}").rstrip("/")
+_configured_url = os.environ.get("IMAGE_COMFY_URL", "").strip()
+IMAGE_COMFY_URL = (_configured_url or f"http://{IMAGE_COMFY_HOST}:{IMAGE_COMFY_PORT}").rstrip("/")
 _workflow_path = os.environ.get("IMAGE_COMFY_WORKFLOW", "").strip()
 IMAGE_COMFY_WORKFLOW = Path(_workflow_path).resolve() if _workflow_path else None
+IMAGE_EXTERNAL = bool(_configured_url or IMAGE_COMFY_WORKFLOW)
 IMAGE_TIMEOUT_SECONDS = float(os.environ.get("IMAGE_TIMEOUT_SECONDS", "300") or "300")
 IMAGE_MAX_WIDTH = int(os.environ.get("IMAGE_MAX_WIDTH", "2048") or "2048")
 IMAGE_MAX_HEIGHT = int(os.environ.get("IMAGE_MAX_HEIGHT", "2048") or "2048")
@@ -48,6 +50,9 @@ STATE = {
     "image_error": "",
 }
 _image_lock = threading.Lock()
+_catalog_lock = threading.Lock()
+_catalog_cache: dict[str, str] | None = None
+_catalog_expires = 0.0
 
 
 class ImageRequestError(RuntimeError):
@@ -78,7 +83,7 @@ def _load_comfy_workflow() -> tuple[dict, dict, str]:
         prefix = inputs["SaveImage"]["filename_prefix"]
         if not isinstance(model_file, str) or not model_file or not isinstance(prefix, str) or not prefix:
             raise ValueError("UNETLoader and SaveImage must specify a model file and output prefix")
-        return graph, inputs, Path(model_file).stem
+        return graph, inputs, model_file
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise ImageRequestError(503, f"invalid ComfyUI workflow {IMAGE_COMFY_WORKFLOW}: {e}") from e
 
@@ -110,27 +115,84 @@ def _image_server_up(timeout: float = 2.0) -> bool:
         return False
 
 
+def _model_choices(node_type: str, input_name: str) -> list[str]:
+    info = _comfy_get_json(f"/object_info/{node_type}", timeout=2.0)
+    choices = info.get(node_type, {}).get("input", {}).get("required", {}).get(input_name, [])
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], list):
+        return []
+    return [name for name in choices[0] if isinstance(name, str) and name]
+
+
+def _external_models() -> dict[str, str]:
+    global _catalog_cache, _catalog_expires
+    with _catalog_lock:
+        if _catalog_cache is not None and time.monotonic() < _catalog_expires:
+            return _catalog_cache
+        models = {}
+        if IMAGE_COMFY_WORKFLOW:
+            _, _, default = _load_comfy_workflow()
+            models[default] = "workflow"
+        try:
+            for name in _model_choices("CheckpointLoaderSimple", "ckpt_name"):
+                models.setdefault(name, "checkpoint")
+        except (OSError, ValueError):
+            if not models:
+                raise
+        if not models:
+            unet, clip = IMAGE_PRESETS["nvfp4"]
+            if (unet in _model_choices("UNETLoader", "unet_name") and
+                    clip in _model_choices("CLIPLoader", "clip_name") and
+                    "flux2-vae.safetensors" in _model_choices("VAELoader", "vae_name")):
+                models["nvfp4"] = "flux"
+        _catalog_cache = models
+        _catalog_expires = time.monotonic() + 30.0
+        return models
+
+
+def _build_checkpoint_workflow(model: str, prompt: str, negative_prompt: str, steps: int,
+                               seed: int, width: int, height: int, batch: int, cfg: float,
+                               prefix: str) -> dict:
+    return {
+        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": model}},
+        "2": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["1", 1]}},
+        "3": {"class_type": "CLIPTextEncode", "inputs": {"text": negative_prompt, "clip": ["1", 1]}},
+        "4": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": batch}},
+        "5": {"class_type": "KSampler", "inputs": {"seed": seed, "steps": steps, "cfg": cfg,
+              "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0, "model": ["1", 0],
+              "positive": ["2", 0], "negative": ["3", 0], "latent_image": ["4", 0]}},
+        "6": {"class_type": "VAEDecode", "inputs": {"samples": ["5", 0], "vae": ["1", 2]}},
+        "7": {"class_type": "SaveImage", "inputs": {"images": ["6", 0], "filename_prefix": prefix}},
+    }
+
+
 def status() -> dict:
-    external = IMAGE_COMFY_WORKFLOW is not None
+    external = IMAGE_EXTERNAL
     models = [] if external else list(IMAGE_PRESETS)
     runtime_error = None
+    if external and IMAGE_ENABLED and IMAGE_COMFY_WORKFLOW:
+        try:
+            _, _, model = _load_comfy_workflow()
+            models = [model]
+        except ImageRequestError as e:
+            runtime_error = e.message
+    comfy_up = _image_server_up(timeout=0.5) if IMAGE_ENABLED else False
     if IMAGE_ENABLED:
-        if external:
+        if external and comfy_up and not runtime_error:
             try:
-                _, _, model = _load_comfy_workflow()
-                models.append(model)
-            except ImageRequestError as e:
-                runtime_error = e.message
-        else:
+                models = list(_external_models())
+                if not models:
+                    runtime_error = "No compatible ComfyUI models found. Add a checkpoint or configure IMAGE_COMFY_WORKFLOW."
+            except (ImageRequestError, OSError, ValueError) as e:
+                runtime_error = str(e)
+        elif not external:
             runtime_error = _image_runtime_error()
-    comfy_up = _image_server_up(timeout=0.2) if IMAGE_ENABLED else False
     runtime_ready = IMAGE_ENABLED and runtime_error is None
     warm = bool(runtime_ready and comfy_up and STATE.get("image_warm"))
-    error = runtime_error or STATE["image_error"]
+    error = runtime_error or ("" if external else STATE["image_error"])
     if external and IMAGE_ENABLED and not comfy_up and not error:
         error = f"ComfyUI is unavailable at {IMAGE_COMFY_URL}"
     return {
-        "up": runtime_ready and comfy_up if external else warm,
+        "up": (runtime_ready and comfy_up and bool(models)) if external else warm,
         "enabled": IMAGE_ENABLED,
         "external": external,
         "warm": warm,
@@ -151,7 +213,7 @@ def status() -> dict:
 def _ensure_image_server() -> None:
     if not IMAGE_ENABLED:
         raise ImageRequestError(503, "image generation disabled")
-    if IMAGE_COMFY_WORKFLOW is not None:
+    if IMAGE_EXTERNAL:
         if not _image_server_up():
             raise ImageRequestError(503, f"ComfyUI is unavailable at {IMAGE_COMFY_URL}")
         return
@@ -167,6 +229,8 @@ def _ensure_image_server() -> None:
         STATE["image_process"] = None
 
     if _image_server_up():
+        if STATE.get("image_process") is None:
+            raise ImageRequestError(503, f"Another ComfyUI is running at {IMAGE_COMFY_URL}. Configure IMAGE_COMFY_URL to use it.")
         return
 
     env = dict(os.environ)
@@ -234,6 +298,8 @@ def _comfy_post(path: str, payload: dict, timeout: float | None = None) -> dict:
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", errors="replace")
         raise ImageRequestError(e.code, detail[:2000])
+    except OSError as e:
+        raise ImageRequestError(503, f"ComfyUI request failed at {IMAGE_COMFY_URL}: {e}") from e
 
 
 def _comfy_get_json(path: str, timeout: float | None = None) -> dict:
@@ -349,7 +415,7 @@ def _clamp_int(value: int | None, default: int, min_value: int, max_value: int, 
 
 
 def start() -> dict:
-    if IMAGE_COMFY_WORKFLOW is not None:
+    if IMAGE_EXTERNAL:
         info = status()
         if not info["up"]:
             raise ImageRequestError(503, info["error"] or "image generation disabled")
@@ -365,31 +431,42 @@ def generate(req) -> dict:
     if not prompt:
         raise ImageRequestError(400, "empty prompt")
 
-    external = IMAGE_COMFY_WORKFLOW is not None
+    external = IMAGE_EXTERNAL
     if external:
-        graph, inputs, model = _load_comfy_workflow()
-        model_file = inputs["UNETLoader"]["unet_name"]
-        if req.model and req.model.strip().casefold() not in {model.casefold(), model_file.casefold()}:
-            raise ImageRequestError(400, f"the configured ComfyUI workflow uses {model}")
+        _ensure_image_server()
+        try:
+            models = _external_models()
+        except (OSError, ValueError) as e:
+            raise ImageRequestError(503, f"Could not read models from ComfyUI: {e}") from e
+        if not models:
+            raise ImageRequestError(503, "No compatible ComfyUI models found. Add a checkpoint or configure IMAGE_COMFY_WORKFLOW.")
+        requested = (req.model or "").strip().casefold()
+        model = next((name for name in models if requested in {name.casefold(), Path(name).stem.casefold()}), None)
+        if model is None and requested:
+            raise ImageRequestError(400, f"ComfyUI model is not available: {req.model}")
+        model = model or next(iter(models))
+        workflow = models[model]
     else:
         model = (req.model or "nvfp4").strip().lower()
         if model not in IMAGE_PRESETS:
             raise ImageRequestError(400, f"unknown image model: {model}")
+        workflow = "flux"
 
-    steps = _clamp_int(req.steps, min(30 if external else 4, IMAGE_MAX_STEPS), 1, IMAGE_MAX_STEPS, "steps")
+    steps = _clamp_int(req.steps, min(4 if workflow == "flux" else 30, IMAGE_MAX_STEPS), 1, IMAGE_MAX_STEPS, "steps")
     width = _clamp_int(req.width, 1024, 64, IMAGE_MAX_WIDTH, "width")
     height = _clamp_int(req.height, 1024, 64, IMAGE_MAX_HEIGHT, "height")
     batch_raw = req.batch if req.batch is not None else req.batch_size
     batch = _clamp_int(batch_raw, 1, 1, IMAGE_MAX_BATCH, "batch")
     negative_prompt = (req.negative_prompt or "").strip()
-    default_cfg = 3.0 if external and negative_prompt else 1.0
+    default_cfg = {"checkpoint": 7.0, "workflow": 3.0 if negative_prompt else 1.0, "flux": 1.0}[workflow]
     cfg = default_cfg if req.cfg is None else float(req.cfg)
     if not 0.0 < cfg <= 20.0:
         raise ImageRequestError(400, "cfg must be > 0 and <= 20")
     seed = int(req.seed) if req.seed is not None else random.randint(0, 2**31 - 1)
 
     run_id = uuid.uuid4().hex
-    if external:
+    if workflow == "workflow":
+        graph, inputs, model = _load_comfy_workflow()
         inputs["TextEncodeQwenImage21"].update(prompt=prompt, negative_prompt=negative_prompt)
         inputs["EmptyLatentImage"].update(width=width, height=height, batch_size=batch)
         inputs["KSampler"].update(
@@ -397,11 +474,14 @@ def generate(req) -> dict:
         )
         output = inputs["SaveImage"]
         output["filename_prefix"] = f"{output['filename_prefix']}_{run_id}"
+    elif workflow == "checkpoint":
+        graph = _build_checkpoint_workflow(model, prompt, negative_prompt, steps, seed, width, height, batch, cfg, f"gmlab_{run_id}")
     else:
         graph = _build_flux_workflow(prompt, steps, seed, width, height, batch, cfg, model, f"gmlab_{run_id}")
 
     with _image_lock:
-        _ensure_image_server()
+        if not external:
+            _ensure_image_server()
         elapsed, job_status, images, full = _submit_image_workflow(graph)
         if job_status != "success" or not images:
             detail = full.get("status", {}) if isinstance(full, dict) else full

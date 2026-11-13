@@ -11,45 +11,31 @@ function Get-GmlReleaseExecutablePath([string]$RepoRoot) {
     return Join-Path $RepoRoot "target\release\$executableName"
 }
 
-function Resolve-InstalledInferenceRoot([string]$RepoRoot) {
-    if (-not [string]::IsNullOrWhiteSpace($env:GM_INFERENCE_HOME)) {
-        return [System.IO.Path]::GetFullPath($env:GM_INFERENCE_HOME)
+function Assert-GmlLaunchable([string]$RepoRoot) {
+    $executable = Get-GmlReleaseExecutablePath $RepoRoot
+    if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
+        throw "The TaleShift build is missing. Run .\setup.cmd -BuildOnly."
     }
+}
 
-    $envPath = Join-Path $RepoRoot ".env"
-    if (Test-Path -LiteralPath $envPath -PathType Leaf) {
-        $body = [System.IO.File]::ReadAllText($envPath, [System.Text.Encoding]::UTF8)
-        $managed = [regex]::Match(
-            $body,
-            '(?ms)^# BEGIN GM-LAB SETUP\r?\n(?<block>.*?)^# END GM-LAB SETUP'
-        )
-        if ($managed.Success) {
-            $configuredHome = [regex]::Match(
-                $managed.Groups['block'].Value,
-                '(?m)^GM_INFERENCE_HOME\s*=\s*(?:"(?<quoted>[^"]*)"|(?<plain>[^\r\n#]+))\s*$'
-            )
-            if ($configuredHome.Success) {
-                $value = if ($configuredHome.Groups['quoted'].Success) {
-                    $configuredHome.Groups['quoted'].Value
-                } else {
-                    $configuredHome.Groups['plain'].Value.Trim()
-                }
-                if (-not [string]::IsNullOrWhiteSpace($value)) {
-                    if (-not [System.IO.Path]::IsPathRooted($value)) {
-                        $value = Join-Path $RepoRoot $value
-                    }
-                    return [System.IO.Path]::GetFullPath($value)
-                }
-            }
-        }
+function Write-Utf8FileAtomically([string]$Path, [string]$Contents) {
+    $parent = Split-Path $Path -Parent
+    if (-not [string]::IsNullOrWhiteSpace($parent)) {
+        New-Item -ItemType Directory -Force -Path $parent | Out-Null
     }
-
-    foreach ($base in @($env:LOCALAPPDATA, $env:APPDATA)) {
-        if (-not [string]::IsNullOrWhiteSpace($base)) {
-            return Join-Path $base "gm-lab\inference"
+    $temporary = "$Path.tmp-$([Guid]::NewGuid().ToString('N'))"
+    $backup = "$Path.bak-$([Guid]::NewGuid().ToString('N'))"
+    try {
+        [System.IO.File]::WriteAllText($temporary, $Contents, [System.Text.UTF8Encoding]::new($false))
+        if (Test-Path -LiteralPath $Path -PathType Leaf) {
+            [System.IO.File]::Replace($temporary, $Path, $backup)
+        } else {
+            [System.IO.File]::Move($temporary, $Path)
         }
+    } finally {
+        Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
     }
-    throw "Cannot resolve the TaleShift inference directory. Rerun .\setup.cmd."
 }
 
 function Get-GmlRelativeRepoPath([string]$RepoRoot, [string]$Path) {
@@ -82,27 +68,15 @@ function Get-GmlFileSetFingerprint([string]$RepoRoot, [object[]]$Files) {
 
 function Get-GmlSourceFingerprint([string]$RepoRoot) {
     $files = New-Object System.Collections.Generic.List[object]
+    $tauriGenerated = (Join-Path $RepoRoot "crates\gml-app\gen") + [IO.Path]::DirectorySeparatorChar
     foreach ($relative in @(
             "Cargo.toml",
             "Cargo.lock",
             "rust-toolchain.toml",
-            "setup.ps1",
-            "setup.cmd",
-            "run.ps1",
-            "run.cmd",
-            "server.cmd",
-            "scripts\install_state.ps1",
-            "scripts\server_control.ps1",
             "web\index.html",
             "web\package.json",
             "web\package-lock.json",
-            "web\vite.config.js",
-            "sidecar\image_generation.py",
-            "sidecar\install_models.py",
-            "sidecar\models.json",
-            "sidecar\requirements-runtime.lock",
-            "sidecar\requirements-image.lock",
-            "sidecar\serve.py"
+            "web\vite.config.js"
         )) {
         $candidate = Join-Path $RepoRoot $relative
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
@@ -113,7 +87,9 @@ function Get-GmlSourceFingerprint([string]$RepoRoot) {
         $directory = Join-Path $RepoRoot $relative
         if (Test-Path -LiteralPath $directory -PathType Container) {
             foreach ($file in Get-ChildItem -LiteralPath $directory -File -Recurse) {
-                $files.Add($file)
+                if (-not $file.FullName.StartsWith($tauriGenerated, [StringComparison]::OrdinalIgnoreCase)) {
+                    $files.Add($file)
+                }
             }
         }
     }
@@ -129,41 +105,30 @@ function Get-GmlTreeFingerprint([string]$RepoRoot, [string]$Path) {
 
 function Assert-GmlReleaseState(
     [string]$RepoRoot,
-    [string]$InferenceRoot,
-    [string]$ExpectedProfile = ""
+    [string]$StatePath
 ) {
-    $statePath = Join-Path $InferenceRoot "install.json"
-    if (-not (Test-Path -LiteralPath $statePath -PathType Leaf)) {
-        throw "No completed TaleShift installation was found. Run setup.cmd."
+    Assert-GmlLaunchable $RepoRoot
+    $webDist = Join-Path $RepoRoot "web\dist"
+    if (-not (Test-Path -LiteralPath (Join-Path $webDist "index.html") -PathType Leaf)) {
+        throw "The TaleShift web build is missing. Run .\setup.cmd -BuildOnly."
     }
     try {
         $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
     } catch {
-        throw "The installation state is invalid: $statePath. Rerun setup.cmd."
+        throw "The build record is missing or invalid. Run .\setup.cmd -BuildOnly."
     }
-    if ($state.schema_version -ne 2 -or
-        (-not [string]::IsNullOrWhiteSpace($ExpectedProfile) -and [string]$state.profile -ne $ExpectedProfile)) {
-        throw "The installation state is outdated or belongs to another profile. Rerun setup.cmd."
-    }
-    if ($state.build_complete -ne $true) {
-        throw "The TaleShift application build is incomplete. Rerun setup.cmd without -SkipBuild."
-    }
-
     $executable = Get-GmlReleaseExecutablePath $RepoRoot
-    if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
-        throw "The TaleShift executable was not found: $executable. Rerun setup.cmd."
-    }
-    $webDist = Join-Path $RepoRoot "web\dist"
     $expectedSource = [string]$state.source_fingerprint
     $expectedExecutable = [string]$state.executable_sha256
     $expectedWebDist = [string]$state.web_dist_fingerprint
-    if (-not (Test-GmlSha256 $expectedSource) -or
+    if ($state.schema_version -ne 1 -or
+        -not (Test-GmlSha256 $expectedSource) -or
         -not (Test-GmlSha256 $expectedExecutable) -or
         -not (Test-GmlSha256 $expectedWebDist) -or
         $expectedSource -ne (Get-GmlSourceFingerprint $RepoRoot) -or
         $expectedExecutable -ne (Get-GmlFileSha256 $executable) -or
         $expectedWebDist -ne (Get-GmlTreeFingerprint $RepoRoot $webDist)) {
-        throw "The release build does not match the current source tree. Rerun setup.cmd."
+        throw "The release build does not match the current source tree. Run .\setup.cmd -BuildOnly."
     }
     return $state
 }

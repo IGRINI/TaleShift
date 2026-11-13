@@ -35,11 +35,11 @@ Building the project requires:
 
 - Git;
 - Node.js 20.19+ or 22.12+;
-- Rust 1.92 through rustup (the repository pins this version; the code requires at least 1.85);
+- Rust 1.92 through rustup. Setup selects the MSVC toolchain;
 - Visual Studio Build Tools 2022 with the **Desktop development with C++** workload;
 - a Windows 10/11 SDK selected in Visual Studio Installer.
 
-Local RAG and TTS require an NVIDIA Ampere GPU or newer (RTX 30+, compute capability 8+) with BF16 support and a current driver. Local STT runs on either a CPU or an NVIDIA GPU, but it is part of the `Voice` profile, which also requires a GPU for TTS. The `Images` and `Full` profiles use NVFP4 and are supported only on Blackwell: a GeForce RTX 50 or compatible GPU with compute capability 10 or higher. The full stack has been tested on an RTX 5090 with 32 GB of VRAM; the minimum supported VRAM capacity has not yet been established. Reserve about 36 GB of free disk space for `Full`.
+Local RAG and TTS require an NVIDIA Ampere GPU or newer (RTX 30+, compute capability 8+) with BF16 support and a current driver. The optional managed FLUX.2 Klein NVFP4 stack requires NVIDIA Blackwell (RTX 50). For an existing ComfyUI instance, GPU requirements depend on its workflow. Reserve about 36 GB for a full installation with the managed models.
 
 The codebase remains cross-platform, but seamless installation on macOS and Linux is not ready and is not considered a supported scenario yet.
 
@@ -52,7 +52,7 @@ cd TaleShift
 .\run.cmd
 ```
 
-The installer checks system dependencies, asks you to choose a profile, prepares the Python environments, downloads the selected models, and builds the application. You do not need to install Python separately. The safe default profile is `Minimal`.
+On first run, `setup.cmd` offers `Minimal` as the default profile. On later runs without `-Profile`, it uses the saved profile and reuses working environments.
 
 If PowerShell blocks local scripts:
 
@@ -65,31 +65,31 @@ For an interactive installation, you can also double-click `setup.cmd`.
 
 ## Installation profiles
 
-Every extended profile includes `Rag`. `Voice` and `Images` add different capabilities, while `Full` combines them.
+| Profile | Default capabilities |
+| --- | --- |
+| `Minimal` | Application |
+| `Rag` | Local world memory and retrieval |
+| `Voice` | RAG, speech recognition, and text-to-speech |
+| `Images` | RAG and ComfyUI connection |
+| `Full` | RAG, voice, and ComfyUI connection |
 
-| Profile | Installed components | Best for |
-| --- | --- | --- |
-| `Minimal` | Application only, without local models | External LLM usage and the smallest installation |
-| `Rag` | `Minimal` + Qwen3 Embedding + Jina Reranker | Local world memory and fact retrieval |
-| `Voice` | `Rag` + Whisper Small STT + Qwen3 TTS | RAG, local voice input, and speech synthesis |
-| `Images` | `Rag` + ComfyUI + FLUX.2 Klein NVFP4 | RAG and local illustrations on an RTX 50 |
-| `Full` | `Rag` + STT + TTS + image generation | Every local capability |
+Setup honors explicit `.env` and process settings. For example, `GM_RAG_RERANK_ENABLED=false` skips installing and running the reranker. TaleShift verifies the checksums of the models it downloads.
 
-Profiles control only local models. Cloud image generation through SuperGrok remains available with `Minimal`, `Rag`, and `Voice`. `Rag`, `Voice`, `Images`, and `Full` include Jina Reranker under CC BY-NC 4.0 and are intended only for non-commercial use. Image profiles also contain files with unverified licensing and are considered experimental.
+### Connect existing ComfyUI and RAG models
 
-You can select a profile directly:
+Start your ComfyUI instance and run `.\setup.cmd -Profile Images`. Setup reads `IMAGE_COMFY_URL` and checks local ports `8188` and `8000`. If it finds no instance, enter its URL, press Enter to skip images, or enter `install` for the managed ComfyUI and FLUX.2 stack. You can also supply the URL directly.
 
 ```powershell
-.\setup.cmd -Profile Full
+.\setup.cmd -Profile Images -ComfyUrl http://127.0.0.1:8188
 ```
 
-Interrupted downloads can be resumed safely. The installer uses pinned model versions and verifies downloaded files.
+In TaleShift, open **Settings → Model**. Choose **Local ComfyUI** as the **Image provider**, then choose the **ComfyUI model**. Set `IMAGE_COMFY_WORKFLOW` to the API JSON file for an existing compatible Qwen-Image workflow. To connect only ComfyUI, use `-Profile Minimal -ComfyUrl <URL>`.
+
+For existing RAG models, set `GM_RAG_EMBEDDINGS_MODEL` and `GM_RAG_RERANK_MODEL` to their absolute directory paths in `.env`. Setup also looks for complete snapshots in the local Hugging Face cache. If it needs a model, it asks for a folder, offers to skip it, or downloads the pinned version.
 
 ### Hugging Face token
 
-All current models are publicly available, so a Hugging Face token is optional. The installer lets you provide one for gated repositories and download rate limits. A fine-grained token with read access is sufficient. It is used only during installation and is never written to `.env` or the application settings.
-
-For a non-interactive installation, pass the token only to the current PowerShell process:
+Public models can be downloaded without a token. To provide a read token, set it in the current PowerShell session. Setup uses it for model downloads.
 
 ```powershell
 $env:HF_TOKEN = "hf_..."
@@ -104,9 +104,12 @@ Before downloading private or restricted models, you must separately accept thei
 | Option | Purpose |
 | --- | --- |
 | `-InferenceHome <path>` | Store environments and models in another directory |
-| `-SkipBuild` | Prepare dependencies and models, leaving the installation incomplete until the next run without this flag |
-| `-VerifyOnly` | Verify models, configuration, locked Python environments, and whether the release build matches the current sources, without downloading or building |
-| `-NonInteractive` | Do not ask questions; all required values must be provided in advance |
+| `-ComfyUrl <URL>` | Connect an existing ComfyUI instance |
+| `-InstallComfyUI` | Request the managed ComfyUI and FLUX.2 Klein NVFP4 installation |
+| `-BuildOnly` | Build the application without provisioning local models |
+| `-SkipBuild` | Configure local components without rebuilding the application |
+| `-VerifyOnly` | Check selected environments, managed models, external ComfyUI and build freshness without downloading. Combine with `-SkipBuild` to skip the build check |
+| `-NonInteractive` | Use the supplied or saved profile, or `Minimal` on a new installation |
 | `-AcceptRestrictedModelLicenses` | Explicitly accept the terms of models with restricted or unverified licenses |
 
 Example: install models on another drive:
@@ -117,7 +120,7 @@ Example: install models on another drive:
 
 By default, local inference is stored in `%LOCALAPPDATA%\gm-lab\inference` and is not added to Git. The internal directory name `gm-lab` is preserved for compatibility with existing installations.
 
-`run.cmd` starts only a completed build that matches the current sources. After `git pull` or `-SkipBuild`, run `setup.cmd` again first.
+`run.cmd` and `server.cmd start` use the existing `target\release\gml-app.exe`. Run `.\setup.cmd -BuildOnly` to create or update the build.
 
 ## First run
 
@@ -139,10 +142,10 @@ The Hugging Face token is needed only by the installer. Playing requires separat
 ### Server mode
 
 ```powershell
-.\run.cmd -Server
+.\server.cmd start
 ```
 
-After startup, the interface is available at `http://127.0.0.1:8000`.
+The command prints the UI address. Use `.\server.cmd status`, `.\server.cmd restart`, and `.\server.cmd stop` to manage it. Run ``.\run.cmd -Server` to keep the server in the current terminal.
 
 The built-in server mode is intended only for localhost and rejects an external `GM_HOST`. It does not provide its own inbound authentication. For remote access, keep TaleShift bound to loopback and use a separately configured reverse proxy with TLS, authentication, and access restrictions.
 
@@ -198,10 +201,10 @@ Advanced configuration is available through `.env`; supported options and safe e
 
 ```powershell
 git pull
-.\setup.cmd -Profile Minimal
+.\setup.cmd -BuildOnly
 ```
 
-Replace `Minimal` with the profile you used during the initial installation. Existing valid downloads will be reused.
+Run `.\setup.cmd` to update the selected local components as well. It uses the saved profile and checks the existing files.
 
 ## Development
 
@@ -245,7 +248,7 @@ cargo build -p gml-app --release --locked
 
 Replace `Full` with your profile.
 
-**A port is already in use.** The server uses `8000`, local inference uses `8077`, and ComfyUI uses `8188`. Stop the old TaleShift process or set another port through the corresponding environment variable.
+**ComfyUI uses port 8000.** Setup selects port `8001` for TaleShift when `GM_PORT` is unset. If you set the port yourself, use different ports for `GM_PORT` and `IMAGE_COMFY_URL`.
 
 ## Licensing
 
@@ -255,7 +258,7 @@ Models are downloaded directly from their authors and have their own terms:
 
 - Qwen3 Embedding, OpenAI Whisper Small, and Qwen3 TTS: Apache 2.0;
 - FLUX.2 Klein 4B NVFP4: Apache 2.0;
-- Jina Reranker v3: CC BY-NC 4.0; commercial use is prohibited. This restriction affects every profile except `Minimal`;
+- Jina Reranker v3: CC BY-NC 4.0 (non-commercial use only);
 - reference voice recordings come from the MIT-licensed `faster-qwen3-tts` repository, but the rights to the voices themselves are not documented separately;
 - some image-pipeline files are published with unverified licensing and require informed acceptance of their terms before installation.
 

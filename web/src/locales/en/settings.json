@@ -97,7 +97,9 @@
     "tts": "Read dialogue aloud (TTS)",
     "ttsAutoplay": "Autoplay speech in sequence",
     "images": "Image generation",
-    "imageProvider": "Image model",
+    "imageProvider": "Image provider",
+    "localImageModel": "ComfyUI model",
+    "automaticImageModel": "Automatic",
     "imageProviderHint": "The local model is loaded only while selected. Grok uses the saved SuperGrok sign-in.",
     "imageProviders": {
       "local": "Local ComfyUI",

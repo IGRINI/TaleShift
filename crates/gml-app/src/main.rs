@@ -295,13 +295,12 @@ fn seed_inference_feature_env(inference_home: &std::path::Path) {
     );
     gate_bool_by_available(
         "GM_RAG_RERANK_ENABLED",
-        features.rag || local_model_configured("GM_RAG_RERANK_MODEL"),
+        features.rerank || local_model_configured("GM_RAG_RERANK_MODEL"),
     );
     set_bool_if_unset("GM_STT_ENABLED", features.stt);
     set_bool_if_unset("GM_LOCAL_STT_AVAILABLE", features.stt);
     set_bool_if_unset("GM_TTS_ENABLED", features.tts);
     set_bool_if_unset("GM_LOCAL_TTS_AVAILABLE", features.tts);
-    set_bool_if_unset("GM_LOCAL_IMAGE_AVAILABLE", features.images);
 }
 
 fn local_model_configured(key: &str) -> bool {
@@ -1265,9 +1264,24 @@ mod tests {
             installed_inference_features(root),
             InferenceFeatures {
                 rag: true,
+                rerank: true,
                 stt: true,
                 tts: true,
                 images: true,
+            }
+        );
+
+        std::fs::write(
+            root.join("install.json"),
+            r#"{"schema_version":3,"profile":"Full","components":["embedder","stt-model"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            installed_inference_features(root),
+            InferenceFeatures {
+                rag: true,
+                stt: true,
+                ..InferenceFeatures::default()
             }
         );
 

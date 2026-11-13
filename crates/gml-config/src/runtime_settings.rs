@@ -630,6 +630,15 @@ impl RuntimeSettings {
                 out.insert("image_provider".into(), Value::from(provider));
             }
         }
+        if let Some(model) = data
+            .get("image_model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+        {
+            if model.len() <= 1024 && !model.chars().any(char::is_control) {
+                out.insert("image_model".into(), Value::from(model));
+            }
+        }
 
         for key in [GM_CONTENT_RATING, IMAGE_CONTENT_RATING] {
             if let Some(rating) = data
