@@ -120,6 +120,10 @@
     "safe": "Safe",
     "adult": "Adult (18+)"
   },
+  "creativeMode": {
+    "label": "Creative mode",
+    "hint": "The game master and the architects accept your homebrew rules, powers, and world changes without pushing back. Logic, dice, and consistency still apply."
+  },
   "values": {
     "none": "off",
     "minimal": "minimal",

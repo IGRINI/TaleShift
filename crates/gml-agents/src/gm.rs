@@ -4,6 +4,9 @@
 //! `[system GM_SYSTEM][system world_setup (PUBLIC INTRO only)]`
 //! `[optional system "STORY SO FAR (compact): "+summary]`
 //! `[*append-only gm_messages]`.
+//! The live request splices the settings-driven policy blocks (content rating,
+//! optional creative mode) in right after `GM_SYSTEM`; see
+//! [`gm_policy_request_messages`].
 //!
 //! Snapshot-once design (GM_CONTEXT_TZ): the full engine-state snapshot is
 //! pushed into `gm_messages` ONCE at session start (and FRESH at every
@@ -183,20 +186,46 @@ pub fn gm_request_messages(world: &World, gm_messages: &[Value], summary: &str) 
     messages
 }
 
-pub(crate) fn gm_rated_request_messages(
+/// Runtime-settings policy blocks the GM receives right after the static system
+/// prompt. They ride as separate system messages so the byte-stable
+/// `GM_SYSTEM` prefix never changes; a default policy adds only the rating.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct GmRequestPolicy {
+    pub content_rating: ContentRating,
+    pub creative_mode: bool,
+}
+
+/// [`gm_request_messages`] with the policy blocks spliced in at index 1:
+/// `[system][content rating][creative mode?][world setup]...`.
+pub fn gm_policy_request_messages(
     world: &World,
     gm_messages: &[Value],
     summary: &str,
-    rating: ContentRating,
+    policy: GmRequestPolicy,
 ) -> Value {
     let mut messages = gm_request_messages(world, gm_messages, summary);
-    messages.insert(1, gm_content_rating_message(rating));
+    messages.splice(1..1, gm_policy_messages(policy));
     Value::Array(messages)
+}
+
+fn gm_policy_messages(policy: GmRequestPolicy) -> Vec<Value> {
+    let mut messages = vec![gm_content_rating_message(policy.content_rating)];
+    if policy.creative_mode {
+        messages.push(gm_creative_mode_message());
+    }
+    messages
 }
 
 pub(crate) fn gm_content_rating_message(rating: ContentRating) -> Value {
     json!({
         "role": "system",
         "content": render(PromptId::GmContentRating, json!({"rating": rating.as_str()})).trim(),
+    })
+}
+
+fn gm_creative_mode_message() -> Value {
+    json!({
+        "role": "system",
+        "content": render(PromptId::GmCreativeMode, json!({})).trim(),
     })
 }

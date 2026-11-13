@@ -27,13 +27,20 @@ use gml_llm::{Backend, BackendError};
 use gml_prompts::{render_prompt, PromptId};
 
 use crate::architect_runner::{
-    architect_messages_with_system_blocks, architect_turn, ArchitectConfig, ArchitectOutput,
-    ArchitectStream, ToolApplication,
+    architect_messages_with_system_blocks, architect_turn, creative_mode_block, ArchitectConfig,
+    ArchitectKind, ArchitectOutput, ArchitectStream, ToolApplication,
 };
 
 /// The story architect turn output — the generic [`ArchitectOutput`] under the
 /// domain name (mirrors `WorldArchitectOutput`).
 pub type StoryArchitectOutput = ArchitectOutput;
+
+/// Runtime-settings knobs for one story-architect turn (mirrors
+/// `WorldArchitectOptions`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StoryArchitectOptions {
+    pub creative_mode: bool,
+}
 
 /// Story-architect prompt retained as a public constant for compatibility.
 /// Runtime assembly uses [`story_architect_system`].
@@ -513,6 +520,7 @@ fn entry_name(entry: &Value) -> Option<&str> {
 /// world-lore block so the loop can inject it as a stable system message.
 struct StoryArchitectConfig {
     world_lore_block: String,
+    creative_mode: bool,
 }
 
 impl ArchitectConfig for StoryArchitectConfig {
@@ -522,11 +530,14 @@ impl ArchitectConfig for StoryArchitectConfig {
 
     fn extra_system_blocks(&self) -> Vec<String> {
         // The read-only bound-world lore, as a stable cache-prefix system block.
-        if self.world_lore_block.trim().is_empty() {
-            Vec::new()
-        } else {
-            vec![self.world_lore_block.clone()]
+        let mut blocks = Vec::new();
+        if !self.world_lore_block.trim().is_empty() {
+            blocks.push(self.world_lore_block.clone());
         }
+        if self.creative_mode {
+            blocks.push(creative_mode_block(ArchitectKind::Story));
+        }
+        blocks
     }
 
     fn tools(&self) -> Vec<Value> {
@@ -937,8 +948,31 @@ pub async fn story_architect_turn(
     user_text: &str,
     stream: &mut (dyn ArchitectStream + Send),
 ) -> Result<StoryArchitectOutput, BackendError> {
+    story_architect_turn_with_options(
+        client,
+        history,
+        world_lore_block,
+        draft,
+        user_text,
+        StoryArchitectOptions::default(),
+        stream,
+    )
+    .await
+}
+
+/// [`story_architect_turn`] with the runtime-settings options (creative mode).
+pub async fn story_architect_turn_with_options(
+    client: &dyn Backend,
+    history: &[Value],
+    world_lore_block: &str,
+    draft: &Value,
+    user_text: &str,
+    options: StoryArchitectOptions,
+    stream: &mut (dyn ArchitectStream + Send),
+) -> Result<StoryArchitectOutput, BackendError> {
     let config = StoryArchitectConfig {
         world_lore_block: world_lore_block.to_string(),
+        creative_mode: options.creative_mode,
     };
     architect_turn(&config, client, history, draft, user_text, stream).await
 }
@@ -1107,6 +1141,7 @@ mod tests {
     fn edit_facts_report_hits_and_misses() {
         let config = StoryArchitectConfig {
             world_lore_block: String::new(),
+            creative_mode: false,
         };
         let mut working = json!({
             "npcs": [{"id": "marya", "name": "Марья"}, {"id": "efim", "name": "Ефим"}],
@@ -1146,6 +1181,7 @@ mod tests {
     fn read_story_plot_renders_plain_text_not_json() {
         let config = StoryArchitectConfig {
             world_lore_block: String::new(),
+            creative_mode: false,
         };
         let working = json!({
             "hidden_truth": "Староста виноват.",
@@ -1172,6 +1208,35 @@ mod tests {
         assert!(out.contains("[marya] name: Марья; role: хозяйка; secret: боится культа"));
         assert!(out.contains("Unknown sections: nope"));
         assert!(!out.trim_start().starts_with('{'), "not JSON: {out}");
+    }
+
+    #[test]
+    fn creative_mode_block_follows_the_world_block_only_when_enabled() {
+        let world_block = "## BOUND WORLD BIBLE (read-only reference)\n{}".to_string();
+        let plain = StoryArchitectConfig {
+            world_lore_block: world_block.clone(),
+            creative_mode: false,
+        };
+        assert_eq!(plain.extra_system_blocks(), vec![world_block.clone()]);
+
+        let creative = StoryArchitectConfig {
+            world_lore_block: world_block.clone(),
+            creative_mode: true,
+        };
+        let blocks = creative.extra_system_blocks();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0], world_block);
+        assert!(blocks[1].starts_with("CREATIVE MODE is ON for this authoring session."));
+        assert!(blocks[1].contains("Bound world:"));
+        assert!(!blocks[1].contains("World bible:"));
+
+        let without_world = StoryArchitectConfig {
+            world_lore_block: String::new(),
+            creative_mode: true,
+        };
+        let blocks = without_world.extra_system_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert!(blocks[0].starts_with("CREATIVE MODE is ON"));
     }
 
     #[test]

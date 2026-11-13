@@ -24,6 +24,7 @@
 use serde_json::{json, Map, Value};
 
 use gml_llm::{Backend, BackendError, DeltaSink};
+use gml_prompts::{render_prompt, PromptId};
 use gml_types::Role;
 
 /// Safety cap on the architect agent loop (think → draft → reply, possibly
@@ -183,6 +184,33 @@ pub fn architect_messages_with_system_blocks(
     messages.extend(history.iter().filter_map(history_message));
     messages.push(user_msg);
     messages
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ArchitectKind {
+    World,
+    Story,
+    Character,
+}
+
+impl ArchitectKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::World => "world",
+            Self::Story => "story",
+            Self::Character => "character",
+        }
+    }
+}
+
+pub(crate) fn creative_mode_block(kind: ArchitectKind) -> String {
+    render_prompt(
+        PromptId::ArchitectCreativeMode,
+        json!({"kind": kind.as_str()}),
+    )
+    .expect("embedded architect creative-mode prompt must render")
+    .trim()
+    .to_string()
 }
 
 /// Run one architect turn against `client` using the domain `config`. This body

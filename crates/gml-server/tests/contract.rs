@@ -3498,6 +3498,78 @@ async fn world_architect_chat_tools_follow_image_generation_flag() {
     assert!(!props.contains_key("world_map_prompt_en"));
 }
 
+#[tokio::test]
+async fn creative_mode_setting_reaches_every_architect_as_the_last_system_block() {
+    for creative_mode in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = mock_state(&tmp);
+        let world_id = create_saved_world(&state, "Порог Второго Неба").await;
+        let spy = install_identity_spy(&mut state);
+
+        let (status, body) = post(
+            &state,
+            "/settings",
+            json!({"settings": {"creative_mode": creative_mode}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let saved: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(saved["settings"]["creative_mode"], json!(creative_mode));
+
+        for (path, payload) in [
+            ("/world-architect/chat", json!({"message": "Собери мир."})),
+            (
+                "/story-architect/chat",
+                json!({"message": "Сделай пролог.", "world_id": world_id}),
+            ),
+            (
+                "/character-architect/chat",
+                json!({"message": "Сделай героя.", "world_id": world_id}),
+            ),
+        ] {
+            let (status, body) = post(&state, path, payload).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert_eq!(architect_result(&body)["ok"], true, "{path}");
+        }
+
+        let spy = spy.lock().expect("identity spy lock");
+        assert_eq!(spy.messages.len(), 3, "one model call per architect");
+        for (messages, branch) in
+            spy.messages
+                .iter()
+                .zip(["World bible:", "Bound world:", "Hero sheet:"])
+        {
+            let system: Vec<&str> = messages
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|message| message["role"] == "system")
+                .filter_map(|message| message["content"].as_str())
+                .collect();
+            let creative_blocks: Vec<&str> = system
+                .iter()
+                .copied()
+                .filter(|content| {
+                    content.starts_with("CREATIVE MODE is ON for this authoring session.")
+                })
+                .collect();
+            assert_eq!(
+                creative_blocks.len(),
+                usize::from(creative_mode),
+                "{branch}"
+            );
+            if creative_mode {
+                assert!(creative_blocks[0].contains(branch), "{branch}");
+                assert_eq!(
+                    *system.last().unwrap(),
+                    creative_blocks[0],
+                    "{branch}: the mode block sits closest to the conversation"
+                );
+            }
+        }
+    }
+}
+
 // =========================================================================
 // С1 story architect (docs/CHARACTERS_AND_STORY_TZ.md §С1.1–С1.3)
 // =========================================================================

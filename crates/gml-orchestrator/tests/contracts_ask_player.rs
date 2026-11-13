@@ -587,3 +587,55 @@ fn tool_events_share_call_id_and_publish_changed_state_before_result() {
     assert!(position("player_character_update") < position("state_sync"));
     assert!(position("state_sync") < position("tool_result"));
 }
+
+// =========================================================================
+// run_turn: the creative-mode policy block rides every GM request, and only
+// while the runtime setting is on
+// =========================================================================
+
+fn settings_with_creative_mode(creative_mode: bool) -> RuntimeSettings {
+    let mut cfg = Config::from_env();
+    cfg.backend = "mock".to_string();
+    let path = std::env::temp_dir().join(format!(
+        "gml_orch_creative_mode_settings_{}_{}.json",
+        std::process::id(),
+        creative_mode
+    ));
+    let _ = std::fs::remove_file(&path);
+    let settings = RuntimeSettings::new(&cfg, path);
+    settings
+        .update(json!({"gm_suggest_options": false, "creative_mode": creative_mode}).as_object());
+    settings
+}
+
+#[test]
+fn run_turn_adds_the_creative_mode_policy_only_when_enabled() {
+    for creative_mode in [false, true] {
+        let client = Arc::new(ScriptedGm::new(
+            vec![Move::Final("Ты осматриваешь площадь.".to_string())],
+            None,
+        ));
+        let mut s = Session::new(client.clone());
+        let settings = settings_with_creative_mode(creative_mode);
+        let events = tokio_block_on(run_turn(&mut s, &settings, "Осматриваюсь."));
+        assert!(events.iter().all(|event| event.kind != "error"));
+
+        let requests = client.request_log.lock().unwrap();
+        assert!(!requests.is_empty(), "the GM was asked at least once");
+        for request in requests.iter() {
+            let policy_blocks: Vec<&str> = request
+                .iter()
+                .filter(|message| message["role"] == "system")
+                .filter_map(|message| message["content"].as_str())
+                .filter(|content| content.starts_with("CREATIVE MODE is ON."))
+                .collect();
+            assert_eq!(policy_blocks.len(), usize::from(creative_mode));
+            if creative_mode {
+                assert!(request[1]["content"]
+                    .as_str()
+                    .is_some_and(|content| content.starts_with("GM content rating is Safe.")));
+                assert_eq!(request[2]["content"], policy_blocks[0]);
+            }
+        }
+    }
+}

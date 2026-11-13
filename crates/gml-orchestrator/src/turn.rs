@@ -298,6 +298,10 @@ async fn drive(
     };
     let stream_gm_content = settings.stream_gm_content_enabled(None);
     let gm_content_rating = settings.gm_content_rating(None);
+    let gm_policy = gml_agents::GmRequestPolicy {
+        content_rating: gm_content_rating,
+        creative_mode: settings.creative_mode_enabled(None),
+    };
     let mut turn_visible_output_seen = false;
     let client = session.client.clone();
 
@@ -375,7 +379,7 @@ async fn drive(
                 &session.gm_summary,
                 Some(&session.loaded_gm_tools),
                 include_player_options_tool,
-                gm_content_rating,
+                gm_policy,
                 &mut collector,
             )
             .await

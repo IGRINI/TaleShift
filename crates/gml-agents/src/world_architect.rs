@@ -14,7 +14,8 @@ use gml_llm::{Backend, BackendError};
 use gml_prompts::{render_prompt, PromptId};
 
 use crate::architect_runner::{
-    architect_messages_with_user, architect_turn, ArchitectConfig, ArchitectOutput, ToolApplication,
+    architect_messages_with_user, architect_turn, creative_mode_block, ArchitectConfig,
+    ArchitectKind, ArchitectOutput, ToolApplication,
 };
 // Re-exported through this module's public surface (unchanged for callers).
 pub use crate::architect_runner::{ArchitectStream, NullArchitectStream};
@@ -28,6 +29,7 @@ static WORLD_ARCHITECT_SYSTEM: LazyLock<String> = LazyLock::new(|| {
 pub struct WorldArchitectOptions {
     pub image_prompts: bool,
     pub image_content_rating: ContentRating,
+    pub creative_mode: bool,
 }
 
 /// The world architect's turn output. The generic [`ArchitectOutput`] IS the
@@ -47,15 +49,19 @@ impl ArchitectConfig for WorldArchitectConfig {
     }
 
     fn extra_system_blocks(&self) -> Vec<String> {
-        if !self.options.image_prompts {
-            return Vec::new();
+        let mut blocks = Vec::new();
+        if self.options.image_prompts {
+            let instruction = render_prompt(
+                PromptId::ImagePromptContentRating,
+                json!({"rating": self.options.image_content_rating.as_str()}),
+            )
+            .expect("embedded image prompt content rating must render");
+            blocks.push(instruction.trim().to_string());
         }
-        let instruction = render_prompt(
-            PromptId::ImagePromptContentRating,
-            json!({"rating": self.options.image_content_rating.as_str()}),
-        )
-        .expect("embedded image prompt content rating must render");
-        vec![instruction.trim().to_string()]
+        if self.options.creative_mode {
+            blocks.push(creative_mode_block(ArchitectKind::World));
+        }
+        blocks
     }
 
     fn tools(&self) -> Vec<Value> {
@@ -947,6 +953,38 @@ mod tests {
         assert!(out.contains("## title\nКарагай"));
         assert!(out.contains("No such sections: nope"));
         assert!(!out.trim_start().starts_with('{'), "not JSON: {out}");
+    }
+
+    #[test]
+    fn creative_mode_block_joins_the_stable_prefix_only_when_enabled() {
+        let plain = WorldArchitectConfig {
+            options: WorldArchitectOptions::default(),
+        };
+        assert!(plain.extra_system_blocks().is_empty());
+
+        let creative = WorldArchitectConfig {
+            options: WorldArchitectOptions {
+                creative_mode: true,
+                ..WorldArchitectOptions::default()
+            },
+        };
+        let blocks = creative.extra_system_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert!(blocks[0].starts_with("CREATIVE MODE is ON for this authoring session."));
+        assert!(blocks[0].contains("World bible:"));
+        assert!(!blocks[0].contains("Hero sheet:"));
+
+        let with_images = WorldArchitectConfig {
+            options: WorldArchitectOptions {
+                image_prompts: true,
+                creative_mode: true,
+                ..WorldArchitectOptions::default()
+            },
+        };
+        let blocks = with_images.extra_system_blocks();
+        assert_eq!(blocks.len(), 2);
+        assert!(blocks[0].contains("Image prompt rating is Safe"));
+        assert!(blocks[1].starts_with("CREATIVE MODE is ON"));
     }
 
     #[test]

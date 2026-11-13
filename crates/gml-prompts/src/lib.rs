@@ -31,6 +31,7 @@ pub enum PromptId {
     NpcCompactSystem,
     ResponseLanguage,
     GmContentRating,
+    GmCreativeMode,
     ImagePromptContentRating,
     WorldArchitectSystem,
     StoryArchitectSystem,
@@ -64,6 +65,7 @@ pub enum PromptId {
     StoryArchitectDraftSuccess,
     CharacterArchitectDraftSuccess,
     ArchitectEditSuccess,
+    ArchitectCreativeMode,
     GmToolSearchNext,
     GmToolSchemaNext,
     OrchestratorVisibleContinuation,
@@ -105,6 +107,7 @@ impl PromptId {
         Self::NpcCompactSystem,
         Self::ResponseLanguage,
         Self::GmContentRating,
+        Self::GmCreativeMode,
         Self::ImagePromptContentRating,
         Self::WorldArchitectSystem,
         Self::StoryArchitectSystem,
@@ -138,6 +141,7 @@ impl PromptId {
         Self::StoryArchitectDraftSuccess,
         Self::CharacterArchitectDraftSuccess,
         Self::ArchitectEditSuccess,
+        Self::ArchitectCreativeMode,
         Self::GmToolSearchNext,
         Self::GmToolSchemaNext,
         Self::OrchestratorVisibleContinuation,
@@ -179,6 +183,7 @@ impl PromptId {
             Self::NpcCompactSystem => "npc/compact_system.prompt.md",
             Self::ResponseLanguage => "shared/response_language.prompt.md",
             Self::GmContentRating => "gm/content_rating.prompt.md",
+            Self::GmCreativeMode => "gm/creative_mode.prompt.md",
             Self::ImagePromptContentRating => "shared/image_prompt_content_rating.prompt.md",
             Self::WorldArchitectSystem => "architects/world/system.prompt.md",
             Self::StoryArchitectSystem => "architects/story/system.prompt.md",
@@ -218,6 +223,7 @@ impl PromptId {
             Self::StoryArchitectDraftSuccess => "architects/story/draft_success.prompt.md",
             Self::CharacterArchitectDraftSuccess => "architects/character/draft_success.prompt.md",
             Self::ArchitectEditSuccess => "architects/shared/edit_success.prompt.md",
+            Self::ArchitectCreativeMode => "architects/shared/creative_mode.prompt.md",
             Self::GmToolSearchNext => "gm/tool_search_next.prompt.md",
             Self::GmToolSchemaNext => "gm/tool_schema_next.prompt.md",
             Self::OrchestratorVisibleContinuation => {
@@ -1155,5 +1161,69 @@ mod tests {
         ));
         assert!(prompt.contains("If the field is empty,\n  keep physical actions visually neutral"));
         assert!(prompt.contains("Never add a new persistent mark or\n  feature yourself"));
+    }
+
+    #[test]
+    fn gm_creative_mode_overrides_reality_corrections_and_keeps_logic() {
+        let prompt = render_prompt(PromptId::GmCreativeMode, serde_json::json!({})).unwrap();
+        assert!(prompt.starts_with("CREATIVE MODE is ON."));
+        for overridden in [
+            "FREE ROLEPLAY POLICY",
+            "Material limits",
+            "TURN RESOLUTION CHECK",
+            "STATE CONTRACT",
+            "CANON WORLD",
+        ] {
+            assert!(prompt.contains(overridden), "{overridden}");
+        }
+        assert!(prompt.contains("PLAYER CHARACTER CARD is the player's own rulebook"));
+        assert!(prompt.contains("record it with update_character"));
+        assert!(prompt.contains("rolls for uncertain outcomes, NPC agency"));
+        assert!(prompt.contains("NPCs still decide for themselves through ask_npc"));
+        assert!(prompt.contains("a hundred thousand levels"));
+        assert!(
+            !prompt.contains("TaleShift"),
+            "the mock backend routes architect requests by their TaleShift marker"
+        );
+        assert!(!prompt.ends_with(['\r', '\n']));
+    }
+
+    #[test]
+    fn architect_creative_mode_renders_one_branch_per_kind() {
+        let render = |kind: &str| {
+            render_prompt(
+                PromptId::ArchitectCreativeMode,
+                serde_json::json!({ "kind": kind }),
+            )
+            .unwrap()
+        };
+        let world = render("world");
+        let story = render("story");
+        let character = render("character");
+
+        for block in [&world, &story, &character] {
+            assert!(block.starts_with("CREATIVE MODE is ON for this authoring session."));
+            assert!(block.contains("Say yes and build it as asked."));
+            assert!(block.contains("Logic still applies."));
+            assert!(block.contains("a hundred thousand levels"));
+            assert!(
+                !block.contains("TaleShift"),
+                "the mock backend routes architect requests by their TaleShift marker"
+            );
+            assert!(!block.ends_with(['\r', '\n']));
+            assert!(!block.contains("\n\n"), "no stray blank lines: {block}");
+            assert_eq!(block.matches("\n- ").count(), 5, "{block}");
+        }
+
+        assert!(world.contains("World bible:") && world.contains("edit_world_bible"));
+        assert!(!world.contains("Bound world:") && !world.contains("Hero sheet:"));
+        assert!(story.contains("Bound world:") && story.contains("Do not edit the world"));
+        assert!(!story.contains("World bible:") && !story.contains("Hero sheet:"));
+        assert!(character.contains("Hero sheet:") && character.contains("keep every feature"));
+        assert!(!character.contains("World bible:") && !character.contains("Bound world:"));
+
+        let error = render_prompt(PromptId::ArchitectCreativeMode, serde_json::json!({}))
+            .expect_err("kind is a required variable");
+        assert_eq!(error.kind(), minijinja::ErrorKind::UndefinedError);
     }
 }

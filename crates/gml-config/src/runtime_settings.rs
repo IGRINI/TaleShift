@@ -51,6 +51,7 @@ pub const MAX_TOOL_HOPS_CAP: i64 = 100;
 
 const GM_CONTENT_RATING: &str = "gm_content_rating";
 const IMAGE_CONTENT_RATING: &str = "image_content_rating";
+const CREATIVE_MODE: &str = "creative_mode";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ContentRating {
@@ -430,6 +431,12 @@ impl RuntimeSettings {
         normalize_image_provider(&string_of(values.get("image_provider"))).to_string()
     }
 
+    /// Creative mode (default off): the game master and the architects accept the
+    /// user's homebrew rules instead of enforcing canon prohibitions against them.
+    pub fn creative_mode_enabled(&self, settings: Option<&SettingsMap>) -> bool {
+        self.bool_setting(settings, CREATIVE_MODE, false)
+    }
+
     pub fn gm_content_rating(&self, settings: Option<&SettingsMap>) -> ContentRating {
         self.content_rating(settings, GM_CONTENT_RATING)
     }
@@ -657,6 +664,7 @@ impl RuntimeSettings {
             "tts_enabled",
             "tts_autoplay",
             "image_enabled",
+            CREATIVE_MODE,
         ] {
             if data.contains_key(key) {
                 out.insert(key.into(), Value::from(bool_of(data.get(key), false)));
@@ -996,6 +1004,7 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
         Value::from(config::env_bool("GM_TTS_AUTOPLAY", false)),
     );
     defaults.insert("image_enabled".into(), Value::from(cfg.image_enabled));
+    defaults.insert(CREATIVE_MODE.into(), Value::from(false));
     for key in [GM_CONTENT_RATING, IMAGE_CONTENT_RATING] {
         defaults.insert(key.into(), Value::from(ContentRating::default().as_str()));
     }
@@ -1247,6 +1256,36 @@ mod tests {
         reloaded.update(Some(&update));
         assert_eq!(reloaded.gm_content_rating(None), ContentRating::Adult);
         assert_eq!(reloaded.image_content_rating(None), ContentRating::Adult);
+    }
+
+    #[test]
+    fn creative_mode_defaults_off_persists_and_coerces_booleans() {
+        let (settings, _dir) = temp_settings();
+        assert!(!settings.creative_mode_enabled(None));
+        assert_eq!(
+            settings.defaults().get(CREATIVE_MODE),
+            Some(&Value::from(false))
+        );
+
+        let mut update = Map::new();
+        update.insert(CREATIVE_MODE.into(), Value::from(true));
+        let saved = settings.update(Some(&update));
+        assert_eq!(saved.get(CREATIVE_MODE), Some(&Value::from(true)));
+        assert!(settings.creative_mode_enabled(None));
+        assert!(settings.creative_mode_enabled(Some(&saved)));
+
+        let reloaded = RuntimeSettings::new(&Config::from_env(), settings.settings_path().into());
+        assert!(reloaded.creative_mode_enabled(None));
+
+        let mut unrelated = Map::new();
+        unrelated.insert("gm_suggest_options".into(), Value::from(true));
+        let after = reloaded.update(Some(&unrelated));
+        assert_eq!(after.get(CREATIVE_MODE), Some(&Value::from(true)));
+
+        update.insert(CREATIVE_MODE.into(), Value::from("off"));
+        let off = reloaded.update(Some(&update));
+        assert_eq!(off.get(CREATIVE_MODE), Some(&Value::from(false)));
+        assert!(!reloaded.creative_mode_enabled(None));
     }
 
     #[test]

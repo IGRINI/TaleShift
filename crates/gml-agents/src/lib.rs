@@ -52,14 +52,16 @@ pub use character::{character_generator_messages, generate_character};
 pub use character_architect::{
     character_architect_base_unavailable_block, character_architect_messages,
     character_architect_story_block, character_architect_system, character_architect_tools,
-    character_architect_turn, character_architect_world_block, CharacterArchitectOutput,
+    character_architect_turn, character_architect_turn_with_options,
+    character_architect_world_block, CharacterArchitectOptions, CharacterArchitectOutput,
     CHARACTER_ARCHITECT_SYSTEM, CHARACTER_ARCHITECT_SYSTEM_BASED,
 };
 pub use coerce::{as_list, claims, norm_npc, norm_npc_with_reasoning, text};
 pub use gm::{
-    gm_messages_have_snapshot, gm_options_notice_message, gm_request_messages, gm_snapshot_message,
-    gm_system, gm_user_message, gm_world_setup, gm_world_snapshot, is_snapshot_message,
-    OPTIONS_NOTICE_PREFIX, PLAYER_ACTION_HEADER, SNAPSHOT_HEADER, SNAPSHOT_PREFIX,
+    gm_messages_have_snapshot, gm_options_notice_message, gm_policy_request_messages,
+    gm_request_messages, gm_snapshot_message, gm_system, gm_user_message, gm_world_setup,
+    gm_world_snapshot, is_snapshot_message, GmRequestPolicy, OPTIONS_NOTICE_PREFIX,
+    PLAYER_ACTION_HEADER, SNAPSHOT_HEADER, SNAPSHOT_PREFIX,
 };
 pub use location::{generate_location, location_generator_messages};
 pub use npc::{
@@ -71,7 +73,8 @@ pub use npc::{
 pub use seed::{build_world_seed, extract_scene_delta};
 pub use story_architect::{
     story_architect_messages, story_architect_system, story_architect_tools, story_architect_turn,
-    story_architect_world_lore_block, StoryArchitectOutput, STORY_ARCHITECT_SYSTEM,
+    story_architect_turn_with_options, story_architect_world_lore_block, StoryArchitectOptions,
+    StoryArchitectOutput, STORY_ARCHITECT_SYSTEM,
 };
 pub use tools::{
     build_canon_gm_tools, build_gm_tools, build_gm_tools_for_model,
@@ -104,7 +107,8 @@ pub async fn gm_turn(
     loaded_tool_names: Option<&std::collections::BTreeSet<String>>,
     include_player_options_tool: bool,
 ) -> Result<ChatOutput, BackendError> {
-    let messages = gm::gm_rated_request_messages(world, gm_messages, summary, ContentRating::Safe);
+    let messages =
+        gm::gm_policy_request_messages(world, gm_messages, summary, GmRequestPolicy::default());
     let tools = Value::Array(if client.supports_native_tool_search() {
         build_gm_tools_for_native_tool_search(include_player_options_tool)
     } else {
@@ -124,10 +128,10 @@ pub async fn gm_turn_stream(
     summary: &str,
     loaded_tool_names: Option<&std::collections::BTreeSet<String>>,
     include_player_options_tool: bool,
-    content_rating: ContentRating,
+    policy: GmRequestPolicy,
     sink: &mut (dyn DeltaSink + Send),
 ) -> Result<ChatStreamOutput, BackendError> {
-    let messages = gm::gm_rated_request_messages(world, gm_messages, summary, content_rating);
+    let messages = gm::gm_policy_request_messages(world, gm_messages, summary, policy);
     let tools = Value::Array(if client.supports_native_tool_search() {
         build_gm_tools_for_native_tool_search(include_player_options_tool)
     } else {

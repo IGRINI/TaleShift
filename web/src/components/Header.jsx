@@ -680,6 +680,13 @@ function SettingsModal({
           </select>
         </label>
 
+        <ToggleField
+          label={t("settings:creativeMode.label")}
+          hint={t("settings:creativeMode.hint")}
+          checked={!!draft.creative_mode}
+          onChange={(on) => set({ creative_mode: on })}
+        />
+
         <label className="field">
           <span>{t("settings:general.verbosity")}</span>
           <select

@@ -2806,6 +2806,7 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
         let architect_options = gml_agents::WorldArchitectOptions {
             image_prompts: app.config.image_enabled && app.settings.image_enabled(Some(&settings)),
             image_content_rating: app.settings.image_content_rating(Some(&settings)),
+            creative_mode: app.settings.creative_mode_enabled(Some(&settings)),
         };
         match gml_agents::world_architect_turn_with_options(
             client.as_ref(),
@@ -3177,12 +3178,16 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
         };
         client.set_session_identity(cache_session_id.as_deref(), cache_thread_id.as_deref());
         let mut sink = ArchitectStreamSink { tx: tx.clone() };
-        match gml_agents::story_architect_turn(
+        let architect_options = gml_agents::StoryArchitectOptions {
+            creative_mode: app.settings.creative_mode_enabled(None),
+        };
+        match gml_agents::story_architect_turn_with_options(
             client.as_ref(),
             &history,
             &resolved.lore_block,
             &draft,
             &message,
+            architect_options,
             &mut sink,
         )
         .await
@@ -4006,12 +4011,16 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
         };
         client.set_session_identity(cache_session_id.as_deref(), cache_thread_id.as_deref());
         let mut sink = ArchitectStreamSink { tx: tx.clone() };
-        match gml_agents::character_architect_turn(
+        let architect_options = gml_agents::CharacterArchitectOptions {
+            creative_mode: app.settings.creative_mode_enabled(None),
+        };
+        match gml_agents::character_architect_turn_with_options(
             client.as_ref(),
             &history,
             &base.context_blocks,
             &draft,
             &message,
+            architect_options,
             &mut sink,
         )
         .await

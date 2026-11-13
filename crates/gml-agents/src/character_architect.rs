@@ -36,13 +36,20 @@ use gml_llm::{Backend, BackendError};
 use gml_prompts::{render_prompt, PromptId};
 
 use crate::architect_runner::{
-    architect_messages_with_system_blocks, architect_turn, ArchitectConfig, ArchitectOutput,
-    ArchitectStream, ToolApplication,
+    architect_messages_with_system_blocks, architect_turn, creative_mode_block, ArchitectConfig,
+    ArchitectKind, ArchitectOutput, ArchitectStream, ToolApplication,
 };
 
 /// The character architect turn output — the generic [`ArchitectOutput`] under
 /// the domain name (mirrors `StoryArchitectOutput`).
 pub type CharacterArchitectOutput = ArchitectOutput;
+
+/// Runtime-settings knobs for one character-architect turn (mirrors
+/// `WorldArchitectOptions`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CharacterArchitectOptions {
+    pub creative_mode: bool,
+}
 
 /// Standalone character-architect prompt retained as a public constant for
 /// compatibility. Runtime assembly uses [`character_architect_system`].
@@ -642,6 +649,7 @@ fn entry_name(entry: &Value) -> Option<&str> {
 /// ride as extra STABLE system messages like the story architect's world bible.
 struct CharacterArchitectConfig {
     context_blocks: Vec<String>,
+    creative_mode: bool,
 }
 
 impl ArchitectConfig for CharacterArchitectConfig {
@@ -650,11 +658,16 @@ impl ArchitectConfig for CharacterArchitectConfig {
     }
 
     fn extra_system_blocks(&self) -> Vec<String> {
-        self.context_blocks
+        let mut blocks: Vec<String> = self
+            .context_blocks
             .iter()
             .filter(|b| !b.trim().is_empty())
             .cloned()
-            .collect()
+            .collect();
+        if self.creative_mode {
+            blocks.push(creative_mode_block(ArchitectKind::Character));
+        }
+        blocks
     }
 
     fn tools(&self) -> Vec<Value> {
@@ -1032,8 +1045,31 @@ pub async fn character_architect_turn(
     user_text: &str,
     stream: &mut (dyn ArchitectStream + Send),
 ) -> Result<CharacterArchitectOutput, BackendError> {
+    character_architect_turn_with_options(
+        client,
+        history,
+        context_blocks,
+        draft,
+        user_text,
+        CharacterArchitectOptions::default(),
+        stream,
+    )
+    .await
+}
+
+/// [`character_architect_turn`] with the runtime-settings options (creative mode).
+pub async fn character_architect_turn_with_options(
+    client: &dyn Backend,
+    history: &[Value],
+    context_blocks: &[String],
+    draft: &Value,
+    user_text: &str,
+    options: CharacterArchitectOptions,
+    stream: &mut (dyn ArchitectStream + Send),
+) -> Result<CharacterArchitectOutput, BackendError> {
     let config = CharacterArchitectConfig {
         context_blocks: context_blocks.to_vec(),
+        creative_mode: options.creative_mode,
     };
     architect_turn(&config, client, history, draft, user_text, stream).await
 }
@@ -1110,6 +1146,39 @@ mod tests {
         for op in ["set", "add", "remove", "replace"] {
             assert!(props.contains_key(op), "edit op {op} missing");
         }
+    }
+
+    #[test]
+    fn creative_mode_trails_the_base_blocks_and_keeps_the_prompt_variant() {
+        // A standalone hero stays on the STANDALONE prompt: the mode block is
+        // not a base block and must never flip the variant.
+        let standalone = CharacterArchitectConfig {
+            context_blocks: Vec::new(),
+            creative_mode: true,
+        };
+        assert!(standalone.system_prompt().contains("standalone"));
+        let blocks = standalone.extra_system_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert!(blocks[0].starts_with("CREATIVE MODE is ON for this authoring session."));
+        assert!(blocks[0].contains("Hero sheet:"));
+
+        let world_block =
+            character_architect_world_block(&json!({"name": "Эмберфолл", "genre": "fantasy"}));
+        let based = CharacterArchitectConfig {
+            context_blocks: vec![world_block.clone(), "  ".to_string()],
+            creative_mode: true,
+        };
+        assert!(based.system_prompt().contains("base reference"));
+        let blocks = based.extra_system_blocks();
+        assert_eq!(blocks.len(), 2, "the blank block is dropped");
+        assert_eq!(blocks[0], world_block);
+        assert!(blocks[1].starts_with("CREATIVE MODE is ON"));
+
+        let off = CharacterArchitectConfig {
+            context_blocks: vec![world_block.clone()],
+            creative_mode: false,
+        };
+        assert_eq!(off.extra_system_blocks(), vec![world_block]);
     }
 
     #[test]
@@ -1199,6 +1268,7 @@ mod tests {
     fn edit_facts_report_hits_and_misses() {
         let config = CharacterArchitectConfig {
             context_blocks: Vec::new(),
+            creative_mode: false,
         };
         let mut working = json!({
             "spells": [{"name": "Свет", "level": 0}],
@@ -1248,6 +1318,7 @@ mod tests {
     fn read_player_character_renders_plain_text_not_json() {
         let config = CharacterArchitectConfig {
             context_blocks: Vec::new(),
+            creative_mode: false,
         };
         let mut working = json!({
             "name": "Ариан",
@@ -1280,6 +1351,7 @@ mod tests {
         // cannot see.
         let config = CharacterArchitectConfig {
             context_blocks: Vec::new(),
+            creative_mode: false,
         };
         let mut working = json!({
             "name": "Ариан",
