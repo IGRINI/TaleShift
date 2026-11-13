@@ -198,7 +198,7 @@ function Assert-Rust([string]$Cargo) {
 }
 
 function Assert-WindowsBuildPrerequisites {
-    if ($env:OS -ne "Windows_NT") { return }
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
 
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
     if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {

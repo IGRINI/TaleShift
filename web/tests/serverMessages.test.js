@@ -85,6 +85,25 @@ test("legacy media and credential errors map to localized codes", async () => {
   );
 });
 
+test("xAI regional denial survives the authorization error wrapper", async () => {
+  const t = await localeTranslator("ru");
+  const response = createServerMessageError({
+    ok: false,
+    error: "xAI rejected the request because of the connection region.",
+    detail: "connector 'xai' authorization failed (HTTP 403): xAI is not available in your region",
+  });
+  const status = createServerMessageError({
+    state: "expired",
+    message: "xAI is not available in your region",
+  });
+  for (const error of [response, status]) {
+    assert.equal(
+      localizeServerMessage(error, t, { fallbackText: "Не удалось подключить SuperGrok" }),
+      "xAI отклонил запрос из-за региона подключения."
+    );
+  }
+});
+
 test("architect wildcard codes resolve to a stable translated category", async () => {
   const t = await localeTranslator("en");
 

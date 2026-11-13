@@ -69,3 +69,9 @@ docs/LIVING_WORLD_*.html
 
 .codex/
 /.codegraph/
+
+# MemPalace local memory
+.mempalace/
+mempalace.yaml
+entities.json
+

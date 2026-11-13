@@ -42,7 +42,7 @@ fn reference_dir() -> std::path::PathBuf {
 }
 
 /// Build the settings used to capture the golden fixtures: gm_suggest_options
-/// enabled (the fixtures show ask_player gating + the "no ask_player" error),
+/// enabled (the mock completes with narration and skips ask_player),
 /// stream_gm_content default true, max_tool_hops default 0 (unlimited).
 fn capture_settings() -> RuntimeSettings {
     let mut cfg = Config::from_env();

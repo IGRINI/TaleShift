@@ -31,9 +31,14 @@ const KNOWN_CODES = new Set([
   "empty_text",
   "api_key_required",
   "tts_unavailable",
+  "image_prompt_requires_adult",
+  "connector_auth_expired",
+  "xai_region_unavailable",
 ]);
 
 const LEGACY_MESSAGES = [
+  ["xai_region_unavailable", /(?:xAI is not available in your region|This service is not available in your region|xAI rejected the request because of the connection region|xAI отклонил запрос из-за региона подключения)/i],
+  ["connector_auth_expired", /(?:SuperGrok authorization expired|SuperGrok authorization was denied)/i],
   ["model_call_failed", /(?:ошибка вызова модели|model (?:call|request) failed|failed to call (?:the )?model)/i],
   ["architect_world_save_failed", /(?:не удалось сохранить черновик мира|failed to save (?:the )?world draft)/i],
   ["architect_story_save_failed", /(?:не удалось сохранить черновик (?:истории|сюжета)|failed to save (?:the )?(?:story|plot) draft)/i],

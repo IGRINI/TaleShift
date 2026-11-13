@@ -40,6 +40,7 @@ pub mod world_architect;
 
 use serde_json::{json, Map, Value};
 
+use gml_config::ContentRating;
 use gml_llm::{Backend, BackendError, ChatOutput, ChatStreamOutput, DeltaSink, JsonStreamOutput};
 use gml_prompts::{render_prompt, PromptId};
 use gml_types::Role;
@@ -103,7 +104,7 @@ pub async fn gm_turn(
     loaded_tool_names: Option<&std::collections::BTreeSet<String>>,
     include_player_options_tool: bool,
 ) -> Result<ChatOutput, BackendError> {
-    let messages = Value::Array(gm_request_messages(world, gm_messages, summary));
+    let messages = gm::gm_rated_request_messages(world, gm_messages, summary, ContentRating::Safe);
     let tools = Value::Array(if client.supports_native_tool_search() {
         build_gm_tools_for_native_tool_search(include_player_options_tool)
     } else {
@@ -123,9 +124,10 @@ pub async fn gm_turn_stream(
     summary: &str,
     loaded_tool_names: Option<&std::collections::BTreeSet<String>>,
     include_player_options_tool: bool,
+    content_rating: ContentRating,
     sink: &mut (dyn DeltaSink + Send),
 ) -> Result<ChatStreamOutput, BackendError> {
-    let messages = Value::Array(gm_request_messages(world, gm_messages, summary));
+    let messages = gm::gm_rated_request_messages(world, gm_messages, summary, content_rating);
     let tools = Value::Array(if client.supports_native_tool_search() {
         build_gm_tools_for_native_tool_search(include_player_options_tool)
     } else {
@@ -167,6 +169,7 @@ pub async fn gm_prelude_stream(
     player_text: &str,
     calls: &[Value],
     prelude_callbrief_chars: usize,
+    content_rating: ContentRating,
     sink: &mut (dyn DeltaSink + Send),
 ) -> Result<ChatStreamOutput, BackendError> {
     let mut call_brief: Vec<Value> = Vec::new();
@@ -199,6 +202,7 @@ pub async fn gm_prelude_stream(
     );
     let messages = json!([
         {"role": "system", "content": system},
+        gm::gm_content_rating_message(content_rating),
         {"role": "user", "content": user},
     ]);
     client

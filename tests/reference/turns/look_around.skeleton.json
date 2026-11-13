@@ -96,10 +96,6 @@
     "agent": "GM"
   },
   {
-    "kind": "error",
-    "agent": "GM"
-  },
-  {
     "kind": "meta_total",
     "agent": null
   }

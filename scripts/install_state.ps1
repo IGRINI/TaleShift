@@ -7,8 +7,49 @@ function Test-GmlSha256([string]$Value) {
 }
 
 function Get-GmlReleaseExecutablePath([string]$RepoRoot) {
-    $executableName = if ($env:OS -eq "Windows_NT") { "gml-app.exe" } else { "gml-app" }
+    $executableName = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { "gml-app.exe" } else { "gml-app" }
     return Join-Path $RepoRoot "target\release\$executableName"
+}
+
+function Resolve-InstalledInferenceRoot([string]$RepoRoot) {
+    if (-not [string]::IsNullOrWhiteSpace($env:GM_INFERENCE_HOME)) {
+        return [System.IO.Path]::GetFullPath($env:GM_INFERENCE_HOME)
+    }
+
+    $envPath = Join-Path $RepoRoot ".env"
+    if (Test-Path -LiteralPath $envPath -PathType Leaf) {
+        $body = [System.IO.File]::ReadAllText($envPath, [System.Text.Encoding]::UTF8)
+        $managed = [regex]::Match(
+            $body,
+            '(?ms)^# BEGIN GM-LAB SETUP\r?\n(?<block>.*?)^# END GM-LAB SETUP'
+        )
+        if ($managed.Success) {
+            $configuredHome = [regex]::Match(
+                $managed.Groups['block'].Value,
+                '(?m)^GM_INFERENCE_HOME\s*=\s*(?:"(?<quoted>[^"]*)"|(?<plain>[^\r\n#]+))\s*$'
+            )
+            if ($configuredHome.Success) {
+                $value = if ($configuredHome.Groups['quoted'].Success) {
+                    $configuredHome.Groups['quoted'].Value
+                } else {
+                    $configuredHome.Groups['plain'].Value.Trim()
+                }
+                if (-not [string]::IsNullOrWhiteSpace($value)) {
+                    if (-not [System.IO.Path]::IsPathRooted($value)) {
+                        $value = Join-Path $RepoRoot $value
+                    }
+                    return [System.IO.Path]::GetFullPath($value)
+                }
+            }
+        }
+    }
+
+    foreach ($base in @($env:LOCALAPPDATA, $env:APPDATA)) {
+        if (-not [string]::IsNullOrWhiteSpace($base)) {
+            return Join-Path $base "gm-lab\inference"
+        }
+    }
+    throw "Cannot resolve the TaleShift inference directory. Rerun .\setup.cmd."
 }
 
 function Get-GmlRelativeRepoPath([string]$RepoRoot, [string]$Path) {
@@ -21,16 +62,16 @@ function Get-GmlRelativeRepoPath([string]$RepoRoot, [string]$Path) {
 }
 
 function Get-GmlFileSetFingerprint([string]$RepoRoot, [object[]]$Files) {
-    $records = New-Object System.Collections.Generic.List[string]
-    foreach ($file in @($Files | Sort-Object -Property FullName -Unique)) {
+    $records = [System.Collections.Generic.SortedDictionary[string, string]]::new([StringComparer]::Ordinal)
+    foreach ($file in $Files) {
         if ($null -eq $file -or -not $file.Exists) { continue }
         $relative = Get-GmlRelativeRepoPath $RepoRoot $file.FullName
-        $records.Add("$relative`n$($file.Length)`n$(Get-GmlFileSha256 $file.FullName)`n")
+        $records[$relative] = "$relative`n$($file.Length)`n$(Get-GmlFileSha256 $file.FullName)`n"
     }
     if ($records.Count -eq 0) {
         throw "No files were found for the build fingerprint."
     }
-    $payload = [System.Text.Encoding]::UTF8.GetBytes(($records -join ''))
+    $payload = [System.Text.Encoding]::UTF8.GetBytes(($records.Values -join ''))
     $sha256 = [System.Security.Cryptography.SHA256]::Create()
     try {
         return ([System.BitConverter]::ToString($sha256.ComputeHash($payload))).Replace('-', '').ToLowerInvariant()
@@ -49,11 +90,14 @@ function Get-GmlSourceFingerprint([string]$RepoRoot) {
             "setup.cmd",
             "run.ps1",
             "run.cmd",
+            "server.cmd",
             "scripts\install_state.ps1",
+            "scripts\server_control.ps1",
             "web\index.html",
             "web\package.json",
             "web\package-lock.json",
             "web\vite.config.js",
+            "sidecar\image_generation.py",
             "sidecar\install_models.py",
             "sidecar\models.json",
             "sidecar\requirements-runtime.lock",

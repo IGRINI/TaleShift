@@ -48,7 +48,7 @@ import {
   locationTravelIntent,
 } from "./locationTransition.js";
 import { acceptStateSyncEvent, applyStateSyncEvent } from "./liveTurnState.js";
-import { localizeServerMessage } from "./serverMessages.js";
+import { createServerMessageError, localizeServerMessage } from "./serverMessages.js";
 import {
   connectorAuthState,
   connectorAuthUrl,
@@ -661,7 +661,7 @@ export default function App() {
     const request = (async () => {
       try {
         const data = await api.connectorModels(connectorId);
-        if (!data.ok) throw new Error(data.error || appText("errors.connectorModelsLoad"));
+        if (!data.ok) throw createServerMessageError(data);
         if (data.connector_id && data.connector_id !== connectorId) {
           throw new Error(appText("errors.connectorModelsMismatch"));
         }
@@ -673,7 +673,7 @@ export default function App() {
         connectorModelsLoadedRef.current.add(connectorId);
         return nextModels;
       } catch (error) {
-      notify(userErrorText(error, appText("errors.connectorModelsLoad")));
+        notify(userErrorText(error, appText("errors.connectorModelsLoad")));
         return [];
       } finally {
         connectorModelsRequestsRef.current.delete(connectorId);
@@ -2238,7 +2238,7 @@ export default function App() {
       const authState = connectorAuthState(auth);
       if (authState === "signed_in" || authState === "not_required") return auth;
       if (authState === "expired") {
-        throw new Error(userErrorText(auth, appText("errors.authExpired")));
+        throw createServerMessageError(auth);
       }
       if (Date.now() >= deadline) {
         throw lastStatusError || new Error(appText("errors.authExpired"));
@@ -2255,7 +2255,7 @@ export default function App() {
         const data = await api.connectorAuthStatus(connectorId, {
           signal: operation.controller.signal,
         });
-        if (!data.ok) throw new Error(data.error || appText("errors.authStatusUnavailable"));
+        if (!data.ok) throw createServerMessageError(data);
         auth = data.auth || {};
         lastStatusError = null;
         consecutiveStatusFailures = 0;
@@ -2291,7 +2291,7 @@ export default function App() {
       const data = await api.connectorAuthStart(connectorId, methodId, {
         signal: operation.controller.signal,
       });
-      if (!data.ok) throw new Error(data.error || appText("errors.connectorConnect", { name }));
+      if (!data.ok) throw createServerMessageError(data);
       updateConnectorAuth(connectorId, data.auth);
 
       const start = data.start || { kind: "complete" };
@@ -2312,7 +2312,7 @@ export default function App() {
       if (operation.cancelRequested || operation.disposed) return;
       if (operation.timedOut) notify(appText("errors.authExpired"));
       else if (!isAbortError(e)) {
-      notify(userErrorText(e, appText("errors.connectorConnect", { name })));
+        notify(userErrorText(e, appText("errors.connectorConnect", { name })));
       }
     } finally {
       if (!operation.cancelRequested && finishConnectorAuthOperation(connectorId, operation)) {

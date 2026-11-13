@@ -1013,7 +1013,10 @@ impl Sidecar {
         for (env_key, health_key) in expected {
             if self.env_enabled(env_key) {
                 any_expected = true;
-                if !health_component_up(body, health_key) {
+                let external_image = health_key == "image"
+                    && body.pointer("/image/external") == Some(&Value::Bool(true))
+                    && body.pointer("/image/enabled") == Some(&Value::Bool(true));
+                if !external_image && !health_component_up(body, health_key) {
                     return false;
                 }
             }
@@ -1125,42 +1128,11 @@ fn reap_exited_child(g: &mut Inner) -> Option<String> {
     Some(message)
 }
 
-#[cfg(test)]
-fn sidecar_env_enabled(cfg: &SidecarConfig, key: &str) -> bool {
-    cfg.envs
-        .iter()
-        .rev()
-        .find(|(k, _)| k == key)
-        .map(|(_, v)| v.trim() == "1")
-        .unwrap_or(false)
-}
-
 fn health_component_up(body: &Value, key: &str) -> bool {
     body.get(key)
         .and_then(|v| v.get("up"))
         .and_then(Value::as_bool)
         .unwrap_or(false)
-}
-
-#[cfg(test)]
-fn health_payload_ready(cfg: &SidecarConfig, body: &Value) -> bool {
-    let expected = [
-        ("EMBEDDER_ENABLED", "embedder"),
-        ("RERANKER_ENABLED", "reranker"),
-        ("STT_ENABLED", "stt"),
-        ("TTS_ENABLED", "tts"),
-        ("IMAGE_ENABLED", "image"),
-    ];
-    let mut any_expected = false;
-    for (env_key, health_key) in expected {
-        if sidecar_env_enabled(cfg, env_key) {
-            any_expected = true;
-            if !health_component_up(body, health_key) {
-                return false;
-            }
-        }
-    }
-    any_expected
 }
 
 #[cfg(test)]
@@ -1251,39 +1223,43 @@ mod tests {
     #[test]
     fn health_payload_requires_enabled_components() {
         let mut cfg = SidecarConfig::from_env();
+        cfg.image_available = true;
         cfg.envs
             .push(("EMBEDDER_ENABLED".to_string(), "1".to_string()));
         cfg.envs
             .push(("RERANKER_ENABLED".to_string(), "1".to_string()));
         cfg.envs.push(("STT_ENABLED".to_string(), "1".to_string()));
         cfg.envs.push(("TTS_ENABLED".to_string(), "0".to_string()));
+        let sidecar = Sidecar::new(cfg);
 
-        assert!(health_payload_ready(
-            &cfg,
-            &json!({
-                "embedder": {"up": true},
-                "reranker": {"up": true},
-                "stt": {"up": true},
-                "tts": {"up": false}
-            })
-        ));
-        assert!(!health_payload_ready(
-            &cfg,
-            &json!({
-                "embedder": {"up": true},
-                "reranker": {"up": false},
-                "stt": {"up": true},
-                "tts": {"up": true}
-            })
-        ));
-        assert!(!health_payload_ready(
-            &cfg,
-            &json!({
-                "embedder": {"up": true},
-                "reranker": {"up": true},
-                "stt": {"up": false}
-            })
-        ));
+        assert!(sidecar.health_payload_ready(&json!({
+            "embedder": {"up": true},
+            "reranker": {"up": true},
+            "stt": {"up": true},
+            "tts": {"up": false}
+        })));
+        assert!(!sidecar.health_payload_ready(&json!({
+            "embedder": {"up": true},
+            "reranker": {"up": false},
+            "stt": {"up": true},
+            "tts": {"up": true}
+        })));
+        assert!(!sidecar.health_payload_ready(&json!({
+            "embedder": {"up": true},
+            "reranker": {"up": true},
+            "stt": {"up": false}
+        })));
+
+        sidecar.set_env("IMAGE_ENABLED", "1");
+        let mut health = json!({
+            "embedder": {"up": true},
+            "reranker": {"up": true},
+            "stt": {"up": true},
+            "image": {"enabled": true, "up": false}
+        });
+        assert!(!sidecar.health_payload_ready(&health));
+        health["image"]["external"] = json!(true);
+        assert!(sidecar.health_payload_ready(&health));
     }
 
     #[test]

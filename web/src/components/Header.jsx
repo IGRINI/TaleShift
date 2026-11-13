@@ -662,6 +662,21 @@ function SettingsModal({
         </label>
 
         <label className="field">
+          <span className="toggle-label">
+            {t("settings:contentRating.gm")}
+            <small>{t("settings:contentRating.gmHint")}</small>
+          </span>
+          <select
+            value={draft.gm_content_rating || "safe"}
+            onChange={(event) => set({ gm_content_rating: event.target.value })}
+          >
+            {(settingsOptions.content_ratings || ["safe", "adult"]).map((value) => (
+              <option key={value} value={value}>{t(`settings:contentRating.${value}`)}</option>
+            ))}
+          </select>
+        </label>
+
+        <label className="field">
           <span>{t("settings:general.verbosity")}</span>
           <select
             value={draft.text_verbosity || "default"}
@@ -750,6 +765,22 @@ function SettingsModal({
               <option key={value} value={value}>
                 {t(`settings:general.imageProviders.${value}`)}
               </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="field">
+          <span className="toggle-label">
+            {t("settings:contentRating.images")}
+            <small>{t("settings:contentRating.imagesHint")}</small>
+          </span>
+          <select
+            value={draft.image_content_rating || "safe"}
+            onChange={(event) => set({ image_content_rating: event.target.value })}
+            disabled={draft.image_enabled === false}
+          >
+            {(settingsOptions.content_ratings || ["safe", "adult"]).map((value) => (
+              <option key={value} value={value}>{t(`settings:contentRating.${value}`)}</option>
             ))}
           </select>
         </label>

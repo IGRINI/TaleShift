@@ -103,9 +103,9 @@ pub trait ArchitectConfig: Send + Sync {
     fn system_prompt(&self) -> &str;
 
     /// Extra STABLE system blocks placed right after the system prompt, before
-    /// history — part of the cacheable prefix. The world architect returns none;
-    /// the story architect returns its read-only bound-world lore block (`§С1.2`)
-    /// so the cache prefix holds across turns. Default: none.
+    /// history — part of the cacheable prefix. The world architect can set an
+    /// image content rating, and the story architect adds its bound-world lore.
+    /// Default: none.
     fn extra_system_blocks(&self) -> Vec<String> {
         Vec::new()
     }

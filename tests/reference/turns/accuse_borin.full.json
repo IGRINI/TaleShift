@@ -657,12 +657,6 @@
     "sid": "s6"
   },
   {
-    "kind": "error",
-    "agent": "GM",
-    "data": "Модель завершила ход без ask_player, хотя варианты игрока включены.",
-    "sid": null
-  },
-  {
     "kind": "meta_total",
     "agent": null,
     "data": {

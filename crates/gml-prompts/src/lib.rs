@@ -30,6 +30,8 @@ pub enum PromptId {
     NpcCard,
     NpcCompactSystem,
     ResponseLanguage,
+    GmContentRating,
+    ImagePromptContentRating,
     WorldArchitectSystem,
     StoryArchitectSystem,
     StoryArchitectWorldReference,
@@ -102,6 +104,8 @@ impl PromptId {
         Self::NpcCard,
         Self::NpcCompactSystem,
         Self::ResponseLanguage,
+        Self::GmContentRating,
+        Self::ImagePromptContentRating,
         Self::WorldArchitectSystem,
         Self::StoryArchitectSystem,
         Self::StoryArchitectWorldReference,
@@ -174,6 +178,8 @@ impl PromptId {
             Self::NpcCard => "npc/card.prompt.md",
             Self::NpcCompactSystem => "npc/compact_system.prompt.md",
             Self::ResponseLanguage => "shared/response_language.prompt.md",
+            Self::GmContentRating => "gm/content_rating.prompt.md",
+            Self::ImagePromptContentRating => "shared/image_prompt_content_rating.prompt.md",
             Self::WorldArchitectSystem => "architects/world/system.prompt.md",
             Self::StoryArchitectSystem => "architects/story/system.prompt.md",
             Self::StoryArchitectWorldReference => "architects/story/world_reference.prompt.md",
@@ -668,9 +674,9 @@ mod tests {
 
     // Hashes and lengths intentionally pin the cacheable English prompt prefix.
     // The selected response language is injected separately at request time.
-    const GM_SYSTEM_SHA: &str = "198f38e1b364bbdf04bb67ef4498a87f04e0938b88b7c72374428f6630e59ffb";
+    const GM_SYSTEM_SHA: &str = "d603d446e014a4db24be244058306d8547b4f5e7a6bfbddec567548b4a0aaef0";
     const NPC_SYSTEM_STATIC_SHA: &str =
-        "abf06e47f2ef6b3b598bd3af634d780f5608fdbc76b5cd2659e7b78599cad197";
+        "a21531b5ddd4c2dbc2fc111c0eb275198933352c87e11677135db2be28b291a3";
     const NPC_CARD_TEMPLATE_SHA: &str =
         "7996b4189350ed25fac6bfafa96d3fff4fe00e6f1ef15576403ef2a4b331a147";
     const NPC_COMPACT_SYSTEM_SHA: &str =
@@ -691,16 +697,16 @@ mod tests {
     fn gm_system_byte_identical() {
         assert_bytes_eq!(gm_system(), "GM_SYSTEM.txt");
         assert_eq!(sha256_hex(GM_SYSTEM), GM_SYSTEM_SHA);
-        assert_eq!(GM_SYSTEM.chars().count(), 58634);
-        assert_eq!(GM_SYSTEM.len(), 58705);
+        assert_eq!(GM_SYSTEM.chars().count(), 58974);
+        assert_eq!(GM_SYSTEM.len(), 59045);
     }
 
     #[test]
     fn npc_system_static_byte_identical() {
         assert_bytes_eq!(npc_system_static(), "NPC_SYSTEM_STATIC.txt");
         assert_eq!(sha256_hex(NPC_SYSTEM_STATIC), NPC_SYSTEM_STATIC_SHA);
-        assert_eq!(NPC_SYSTEM_STATIC.chars().count(), 7779);
-        assert_eq!(NPC_SYSTEM_STATIC.len(), 7779);
+        assert_eq!(NPC_SYSTEM_STATIC.chars().count(), 8964);
+        assert_eq!(NPC_SYSTEM_STATIC.len(), 8964);
     }
 
     #[test]

@@ -22,6 +22,14 @@ travel-geography addition for the engine to validate and commit.
    not establish it.
    Never turn the order of exploration into containment.
 
+## Prose Style
+Describe the place directly through observable features, activity, and useful
+spatial relationships. Avoid decorative contrast formulas such as "X, not Y"
+or "not X but Y", paired denials, and concluding aphorisms. Remove an invented
+rejected alternative when the main point stands on its own. Keep negation and
+contrast when they establish a physical limit, correct an actual assertion, or
+distinguish meaningful routes or choices.
+
 ## Visibility
 Write every natural-language JSON value in the configured response language. Keep
 field names, supplied ids, and anti_repeat_key exactly as specified. The English

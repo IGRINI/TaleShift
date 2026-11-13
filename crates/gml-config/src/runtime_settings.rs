@@ -49,6 +49,33 @@ pub const IMAGE_PROVIDERS: [&str; 3] = [
 /// `MAX_TOOL_HOPS_CAP = 100`.
 pub const MAX_TOOL_HOPS_CAP: i64 = 100;
 
+const GM_CONTENT_RATING: &str = "gm_content_rating";
+const IMAGE_CONTENT_RATING: &str = "image_content_rating";
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ContentRating {
+    #[default]
+    Safe,
+    Adult,
+}
+
+impl ContentRating {
+    const ALL: [Self; 2] = [Self::Safe, Self::Adult];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Safe => "safe",
+            Self::Adult => "adult",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|rating| value.trim().eq_ignore_ascii_case(rating.as_str()))
+    }
+}
+
 /// The reasoning role string keys, in `config.REASONING_ROLES` order.
 fn reasoning_role_keys() -> [&'static str; 5] {
     [
@@ -167,6 +194,10 @@ impl RuntimeSettings {
                     .map(|provider| Value::from(*provider))
                     .collect::<Vec<_>>(),
             ),
+        );
+        m.insert(
+            "content_ratings".into(),
+            Value::from(ContentRating::ALL.map(ContentRating::as_str).to_vec()),
         );
         m.insert("max_tool_hops_max".into(), Value::from(MAX_TOOL_HOPS_CAP));
         m.insert(
@@ -399,6 +430,30 @@ impl RuntimeSettings {
         normalize_image_provider(&string_of(values.get("image_provider"))).to_string()
     }
 
+    pub fn gm_content_rating(&self, settings: Option<&SettingsMap>) -> ContentRating {
+        self.content_rating(settings, GM_CONTENT_RATING)
+    }
+
+    pub fn image_content_rating(&self, settings: Option<&SettingsMap>) -> ContentRating {
+        self.content_rating(settings, IMAGE_CONTENT_RATING)
+    }
+
+    fn content_rating(&self, settings: Option<&SettingsMap>, key: &str) -> ContentRating {
+        let owned;
+        let values = match settings {
+            Some(values) => values,
+            None => {
+                owned = self.get();
+                &owned
+            }
+        };
+        values
+            .get(key)
+            .and_then(Value::as_str)
+            .and_then(ContentRating::parse)
+            .unwrap_or_default()
+    }
+
     /// BCP-47 tag used for newly generated user-visible model text.
     pub fn response_language(&self, settings: Option<&SettingsMap>) -> String {
         let owned;
@@ -573,6 +628,16 @@ impl RuntimeSettings {
             let provider = string_of(data.get("image_provider")).trim().to_lowercase();
             if IMAGE_PROVIDERS.contains(&provider.as_str()) {
                 out.insert("image_provider".into(), Value::from(provider));
+            }
+        }
+
+        for key in [GM_CONTENT_RATING, IMAGE_CONTENT_RATING] {
+            if let Some(rating) = data
+                .get(key)
+                .and_then(Value::as_str)
+                .and_then(ContentRating::parse)
+            {
+                out.insert(key.into(), Value::from(rating.as_str()));
             }
         }
 
@@ -922,6 +987,9 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
         Value::from(config::env_bool("GM_TTS_AUTOPLAY", false)),
     );
     defaults.insert("image_enabled".into(), Value::from(cfg.image_enabled));
+    for key in [GM_CONTENT_RATING, IMAGE_CONTENT_RATING] {
+        defaults.insert(key.into(), Value::from(ContentRating::default().as_str()));
+    }
     defaults.insert(
         "image_provider".into(),
         Value::from(normalize_image_provider(&env_lower_or(
@@ -1149,6 +1217,27 @@ mod tests {
             unchanged.get("image_provider"),
             Some(&Value::from(IMAGE_PROVIDER_GROK_QUALITY))
         );
+    }
+
+    #[test]
+    fn content_ratings_default_to_safe_and_persist_independently() {
+        let (settings, _dir) = temp_settings();
+        assert_eq!(settings.gm_content_rating(None), ContentRating::Safe);
+        assert_eq!(settings.image_content_rating(None), ContentRating::Safe);
+
+        let mut update = Map::new();
+        update.insert(IMAGE_CONTENT_RATING.into(), Value::from(" Adult "));
+        settings.update(Some(&update));
+
+        let reloaded = RuntimeSettings::new(&Config::from_env(), settings.settings_path().into());
+        assert_eq!(reloaded.gm_content_rating(None), ContentRating::Safe);
+        assert_eq!(reloaded.image_content_rating(None), ContentRating::Adult);
+
+        update.insert(GM_CONTENT_RATING.into(), Value::from("adult"));
+        update.insert(IMAGE_CONTENT_RATING.into(), Value::from("unknown"));
+        reloaded.update(Some(&update));
+        assert_eq!(reloaded.gm_content_rating(None), ContentRating::Adult);
+        assert_eq!(reloaded.image_content_rating(None), ContentRating::Adult);
     }
 
     #[test]

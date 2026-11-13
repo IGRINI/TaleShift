@@ -100,7 +100,7 @@
     "imageProvider": "Image model",
     "imageProviderHint": "The local model is loaded only while selected. Grok uses the saved SuperGrok sign-in.",
     "imageProviders": {
-      "local": "Local Flux",
+      "local": "Local ComfyUI",
       "grok": "Grok Imagine",
       "grok_quality": "Grok Imagine — quality"
     },
@@ -109,6 +109,14 @@
     "unlimited": "unlimited",
     "toolHopNote": "Set a number to stop an excessively long chain of actions.",
     "outputLimit": "Response limit"
+  },
+  "contentRating": {
+    "gm": "GM content rating",
+    "gmHint": "Safe keeps narration suitable for a general audience. Adult allows mature themes.",
+    "images": "Image content rating",
+    "imagesHint": "Safe blocks common explicit tags. Adult allows mature prompts within the image provider's limits.",
+    "safe": "Safe",
+    "adult": "Adult (18+)"
   },
   "values": {
     "none": "off",

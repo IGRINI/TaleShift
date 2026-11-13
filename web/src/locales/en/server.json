@@ -20,6 +20,9 @@
     "turn_not_running": "The turn is no longer running on the server.",
     "empty_text": "Enter some text.",
     "api_key_required": "This model requires an API key.",
-    "tts_unavailable": "Text-to-speech is currently unavailable."
+    "tts_unavailable": "Text-to-speech is currently unavailable.",
+    "image_prompt_requires_adult": "The image prompt contains tags restricted to Adult mode.",
+    "connector_auth_expired": "Authorization did not complete. Start sign-in again.",
+    "xai_region_unavailable": "xAI rejected the request because of the connection region."
   }
 }

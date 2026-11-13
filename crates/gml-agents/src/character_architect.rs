@@ -357,11 +357,11 @@ fn draft_player_character_schema() -> Value {
     );
     properties.insert(
         "personality".into(),
-        json!({"type": "string", "description": "Personality traits."}),
+        json!({"type": "string", "description": "Personality traits expressed through concrete habits and reactions."}),
     );
     properties.insert(
         "values".into(),
-        json!({"type": "string", "description": "What the hero values / their drives."}),
+        json!({"type": "string", "description": "The hero's priorities and drives, expressed directly through decisions and behavior. Give specific choices that reveal what matters to them."}),
     );
     properties.insert(
         "gm_notes".into(),

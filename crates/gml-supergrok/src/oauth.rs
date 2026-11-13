@@ -38,6 +38,8 @@ pub enum OAuthError {
     DeviceCodeExpired,
     #[error("SuperGrok authorization was denied")]
     AccessDenied,
+    #[error("xAI is not available in your region")]
+    RegionUnavailable,
     #[error("SuperGrok subscription does not permit xAI API access: {0}")]
     TierDenied(String),
     #[error("SuperGrok login is required again: {0}")]
@@ -298,13 +300,24 @@ impl SuperGrokOAuth {
         let mut interval =
             Duration::from_secs(authorization.challenge.poll_interval_seconds.max(1));
         loop {
-            if Instant::now() >= authorization.deadline {
+            let remaining = authorization
+                .deadline
+                .saturating_duration_since(Instant::now());
+            if remaining <= interval {
+                tokio::time::sleep(remaining).await;
                 return Err(OAuthError::DeviceCodeExpired);
             }
-            let response = self
+            tokio::time::sleep(interval).await;
+            let remaining = authorization
+                .deadline
+                .saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(OAuthError::DeviceCodeExpired);
+            }
+            let response = match self
                 .http
                 .post(&authorization.token_endpoint)
-                .timeout(self.config.oauth_timeout)
+                .timeout(self.config.oauth_timeout.min(remaining))
                 .header(reqwest::header::ACCEPT, "application/json")
                 .form(&[
                     ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
@@ -313,7 +326,14 @@ impl SuperGrokOAuth {
                 ])
                 .send()
                 .await
-                .map_err(|error| OAuthError::Transport(error.to_string()))?;
+            {
+                Ok(response) => response,
+                Err(error) if error.is_timeout() => {
+                    interval = interval.saturating_mul(2);
+                    continue;
+                }
+                Err(error) => return Err(OAuthError::Transport(error.to_string())),
+            };
             let status = response.status();
             let body = response
                 .text()
@@ -340,13 +360,6 @@ impl SuperGrokOAuth {
                 Some("access_denied") => return Err(OAuthError::AccessDenied),
                 _ => return Err(provider_error(status, &body)),
             }
-            let remaining = authorization
-                .deadline
-                .saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(OAuthError::DeviceCodeExpired);
-            }
-            tokio::time::sleep(interval.min(remaining)).await;
         }
     }
 
@@ -891,6 +904,9 @@ fn validate_xai_https_url(value: &str, field: &str) -> Result<Url, OAuthError> {
 }
 
 fn refresh_error(status: StatusCode, body: &str) -> OAuthError {
+    if is_region_denied(status, body) {
+        return OAuthError::RegionUnavailable;
+    }
     let message = oauth_error_message(body);
     let code = oauth_error_code(body).unwrap_or_default();
     if matches!(code.as_str(), "invalid_grant" | "invalid_token") {
@@ -919,11 +935,21 @@ fn can_reuse_after_unauthorized(
 }
 
 fn provider_error(status: StatusCode, body: &str) -> OAuthError {
+    if is_region_denied(status, body) {
+        return OAuthError::RegionUnavailable;
+    }
     OAuthError::Provider {
         status: status.as_u16(),
         code: oauth_error_code(body).unwrap_or_default(),
         message: oauth_error_message(body),
     }
+}
+
+pub(crate) fn is_region_denied(status: StatusCode, body: &str) -> bool {
+    status == StatusCode::FORBIDDEN
+        && body
+            .to_ascii_lowercase()
+            .contains("not available in your region")
 }
 
 fn oauth_error_code(body: &str) -> Option<String> {
@@ -947,6 +973,9 @@ fn oauth_error_message(body: &str) -> String {
                 .or_else(|| value.get("error").and_then(Value::as_str))
         })
         .unwrap_or(body);
+    if message.trim_start().starts_with('<') || message.trim().is_empty() {
+        return "Unexpected response from xAI".to_string();
+    }
     let compact = message.split_whitespace().collect::<Vec<_>>().join(" ");
     compact.chars().take(1_000).collect()
 }
@@ -1202,6 +1231,21 @@ mod tests {
         assert!(refresh_token_is_invalid(r#"{"error":"invalid_grant"}"#));
         assert!(!refresh_token_is_invalid(r#"{"error":"invalid_token"}"#));
         assert!(!refresh_token_is_invalid(r#"{"error":"invalid_request"}"#));
+    }
+
+    #[test]
+    fn provider_classifies_region_denial_without_exposing_html() {
+        let body = "<!doctype html><p>This service is not available in your region.</p><script>challenge</script>";
+        for error in [
+            provider_error(StatusCode::FORBIDDEN, body),
+            refresh_error(StatusCode::FORBIDDEN, body),
+        ] {
+            assert!(matches!(error, OAuthError::RegionUnavailable));
+            assert_eq!(error.to_string(), "xAI is not available in your region");
+        }
+        let other = provider_error(StatusCode::BAD_GATEWAY, "<html>Bad gateway</html>");
+        assert!(matches!(other, OAuthError::Provider { status: 502, .. }));
+        assert!(!other.to_string().contains("<html>"));
     }
 
     #[test]

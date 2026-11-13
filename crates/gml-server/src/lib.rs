@@ -11,6 +11,7 @@
 //! [`RuntimeSettings`] + [`Config`], the sidecar HTTP client, and a per-chat
 //! `tokio::sync::Mutex` held across a streamed `/turn`.
 
+mod image_content;
 pub mod openai_key;
 pub mod payload;
 pub mod search;
@@ -1024,7 +1025,12 @@ fn localized_http_error(
     let contains = |english: &str, russian: &str| {
         raw_lower.contains(english) || (!russian.is_empty() && raw_lower.contains(russian))
     };
-    let pair = if code == "model_call_failed" || contains("model call", "ошибка вызова модели")
+    let pair = if contains("xai is not available in your region", "") {
+        (
+            "xAI отклонил запрос из-за региона подключения.",
+            "xAI rejected the request because of the connection region.",
+        )
+    } else if code == "model_call_failed" || contains("model call", "ошибка вызова модели")
     {
         (
             "Не удалось получить ответ от модели.",
@@ -1090,6 +1096,11 @@ fn localized_http_error(
         )
     } else if code == "empty_text" || contains("empty text", "пустой текст") {
         ("Введите текст.", "Enter some text.")
+    } else if code == "image_prompt_requires_adult" {
+        (
+            "В промпте есть теги, доступные в режиме Adult.",
+            "The image prompt contains tags restricted to Adult mode.",
+        )
     } else if contains("message is required", "") {
         ("Введите сообщение.", "Enter a message.")
     } else if contains("title is required", "") {
@@ -2791,8 +2802,10 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
         };
         client.set_session_identity(cache_session_id.as_deref(), cache_thread_id.as_deref());
         let mut sink = ArchitectStreamSink { tx: tx.clone() };
+        let settings = app.settings.get();
         let architect_options = gml_agents::WorldArchitectOptions {
-            image_prompts: image_generation_enabled(&app),
+            image_prompts: app.config.image_enabled && app.settings.image_enabled(Some(&settings)),
+            image_content_rating: app.settings.image_content_rating(Some(&settings)),
         };
         match gml_agents::world_architect_turn_with_options(
             client.as_ref(),
@@ -5697,7 +5710,7 @@ async fn get_connector_models(
             "models": models,
         })),
         Err(error) => json_response(
-            StatusCode::BAD_REQUEST,
+            connector_http_status(&error),
             &json!({"ok": false, "error": error.to_string(), "models": []}),
         ),
     }
@@ -5759,10 +5772,17 @@ async fn post_connector_auth_start(
             }))
         }
         Err(error) => json_response(
-            StatusCode::BAD_REQUEST,
+            connector_http_status(&error),
             &json!({"ok": false, "error": error.to_string()}),
         ),
     }
+}
+
+fn connector_http_status(error: &gml_llm::ConnectorError) -> StatusCode {
+    error
+        .http_status()
+        .and_then(|status| StatusCode::from_u16(status).ok())
+        .unwrap_or(StatusCode::BAD_REQUEST)
 }
 
 async fn post_connector_auth_logout(
@@ -7598,7 +7618,7 @@ fn character_visual_prompt(
          Name: {name}. Role: {role}. Age: {age}. Physical appearance: {physical_type}. \
          Distinctive features: {distinctive_features}. Current appearance: {current_appearance}. \
          Condition: {condition}. Context: {context}. No text, captions, interface, frame, collage, \
-         extra characters, or watermark. Non-sexual presentation."
+         extra characters, or watermark."
     ))
 }
 
@@ -7764,10 +7784,8 @@ async fn generate_missing_dialog_visuals(
 
     for (candidate, result) in results {
         let asset = match result.and_then(|value| {
-            dialog_visual_asset(&value).map_err(|message| ImageServiceError {
-                status: StatusCode::BAD_GATEWAY,
-                message,
-            })
+            dialog_visual_asset(&value)
+                .map_err(|message| ImageServiceError::new(StatusCode::BAD_GATEWAY, message))
         }) {
             Ok(asset) => asset,
             Err(error) => {
@@ -8626,6 +8644,7 @@ fn placeholder_session(
 struct ImageServiceError {
     status: StatusCode,
     message: String,
+    code: Option<&'static str>,
 }
 
 impl ImageServiceError {
@@ -8633,6 +8652,7 @@ impl ImageServiceError {
         Self {
             status,
             message: message.into(),
+            code: None,
         }
     }
 }
@@ -8641,7 +8661,13 @@ async fn post_generate_image(State(state): State<AppState>, body: Bytes) -> Resp
     let data = parse_body(&body);
     match generate_image_value(&state, &data).await {
         Ok(value) => ok_json(&value),
-        Err(error) => json_response(error.status, &json!({"ok": false, "error": error.message})),
+        Err(error) => {
+            let mut body = json!({"ok": false, "error": error.message});
+            if let Some(code) = error.code {
+                body["code"] = json!(code);
+            }
+            json_response(error.status, &body)
+        }
     }
 }
 
@@ -8649,17 +8675,20 @@ async fn generate_image_value(
     state: &AppState,
     data: &Map<String, Value>,
 ) -> Result<Value, ImageServiceError> {
-    if !image_generation_enabled(state) {
+    let settings = state.settings.get();
+    if !state.config.image_enabled || !state.settings.image_enabled(Some(&settings)) {
         return Err(ImageServiceError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "image generation disabled",
         ));
     }
-    let provider = state.settings.image_provider(None);
+    let provider = state.settings.image_provider(Some(&settings));
+    let rating = state.settings.image_content_rating(Some(&settings));
+    let data = image_content::prepare_request(data, rating)?;
     if provider == IMAGE_PROVIDER_LOCAL {
-        generate_local_image_value(state, data).await
+        generate_local_image_value(state, &data).await
     } else {
-        generate_remote_image_value(state, data, &provider).await
+        generate_remote_image_value(state, &data, &provider).await
     }
 }
 
@@ -11668,7 +11697,6 @@ mod dialog_visual_tests {
         assert!(prompt.contains("vertical 2:3"));
         assert!(prompt.contains("Visual novel character portrait"));
         assert!(prompt.contains("No text, captions"));
-        assert!(prompt.contains("Non-sexual presentation"));
         assert!(prompt.chars().count() <= 1_000);
         assert_eq!(PLAYER_VISUAL_ID, "player");
     }

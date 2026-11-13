@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
+use gml_config::ContentRating;
 use gml_prompts::{render_prompt, PromptId};
 use gml_world::World;
 
@@ -180,4 +181,22 @@ pub fn gm_request_messages(world: &World, gm_messages: &[Value], summary: &str) 
     }
     messages.extend(gm_messages.iter().cloned());
     messages
+}
+
+pub(crate) fn gm_rated_request_messages(
+    world: &World,
+    gm_messages: &[Value],
+    summary: &str,
+    rating: ContentRating,
+) -> Value {
+    let mut messages = gm_request_messages(world, gm_messages, summary);
+    messages.insert(1, gm_content_rating_message(rating));
+    Value::Array(messages)
+}
+
+pub(crate) fn gm_content_rating_message(rating: ContentRating) -> Value {
+    json!({
+        "role": "system",
+        "content": render(PromptId::GmContentRating, json!({"rating": rating.as_str()})).trim(),
+    })
 }

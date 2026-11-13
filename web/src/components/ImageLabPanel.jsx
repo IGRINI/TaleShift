@@ -12,8 +12,8 @@ function statusLabel(sidecarStatus, t) {
   const image = sidecarStatus?.components?.image || {};
   if (image.enabled === false) return t("imageLab.status.disabled");
   if (image.up) return t("imageLab.status.ready");
+  if (image.error || sidecarStatus?.state === "failed") return t("imageLab.status.failed");
   if (image.runtime_ready) return t("imageLab.status.warming");
-  if (sidecarStatus?.state === "failed") return t("imageLab.status.failed");
   return t("imageLab.status.loading");
 }
 
@@ -30,6 +30,7 @@ export default function ImageLabPanel({ locked, sidecarStatus, onGenerateImage }
   const [result, setResult] = useState(null);
 
   const imageReady = isImageReady(sidecarStatus);
+  const imageError = error || (!imageReady && sidecarStatus?.components?.image?.error);
   const promptText = textValue(prompt);
   const canGenerate = !!promptText && !busy && !locked && imageReady && typeof onGenerateImage === "function";
   const label = useMemo(() => statusLabel(sidecarStatus, t), [sidecarStatus, t]);
@@ -109,7 +110,7 @@ export default function ImageLabPanel({ locked, sidecarStatus, onGenerateImage }
           )}
         </div>
 
-        {error && <div className="image-lab-error">{error}</div>}
+        {imageError && <div className="image-lab-error">{imageError}</div>}
 
         <div className="image-lab-output" aria-live="polite">
           {result?.url ? (

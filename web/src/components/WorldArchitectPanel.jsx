@@ -470,7 +470,6 @@ export default function WorldArchitectPanel({
       const isMap = outputField === "world_map_url";
       const data = await onGenerateImage({
         prompt,
-        model: "nvfp4",
         width: isMap ? 1536 : 1024,
         height: 1024,
       });

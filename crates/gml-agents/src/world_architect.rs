@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 
 use serde_json::{json, Map, Value};
 
+use gml_config::ContentRating;
 use gml_llm::{Backend, BackendError};
 use gml_prompts::{render_prompt, PromptId};
 
@@ -26,6 +27,7 @@ static WORLD_ARCHITECT_SYSTEM: LazyLock<String> = LazyLock::new(|| {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WorldArchitectOptions {
     pub image_prompts: bool,
+    pub image_content_rating: ContentRating,
 }
 
 /// The world architect's turn output. The generic [`ArchitectOutput`] IS the
@@ -42,6 +44,18 @@ struct WorldArchitectConfig {
 impl ArchitectConfig for WorldArchitectConfig {
     fn system_prompt(&self) -> &str {
         WORLD_ARCHITECT_SYSTEM.as_str()
+    }
+
+    fn extra_system_blocks(&self) -> Vec<String> {
+        if !self.options.image_prompts {
+            return Vec::new();
+        }
+        let instruction = render_prompt(
+            PromptId::ImagePromptContentRating,
+            json!({"rating": self.options.image_content_rating.as_str()}),
+        )
+        .expect("embedded image prompt content rating must render");
+        vec![instruction.trim().to_string()]
     }
 
     fn tools(&self) -> Vec<Value> {
@@ -958,6 +972,7 @@ mod tests {
 
         let image_tools = world_architect_tools_with_options(WorldArchitectOptions {
             image_prompts: true,
+            ..WorldArchitectOptions::default()
         });
         let image_props = image_tools[0]["function"]["parameters"]["properties"]
             .as_object()

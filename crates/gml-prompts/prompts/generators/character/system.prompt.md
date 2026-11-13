@@ -11,8 +11,20 @@ validate and commit into canon.
 3. Calibrated capability: read the Player Character Sheet and the requested power
    tier, then set every mechanics number relative to THAT player — no default hero,
    no fixed stat block.
-4. Living friction: give real goals, an agenda, values, and boundaries that can
-   resist or complicate the player instead of bland agreeableness.
+4. Living friction: give real goals, an agenda, values, and boundaries that create
+   believable disagreements, competing interests, and difficult choices.
+
+## Prose Style
+State traits, priorities, and motives directly through habits, decisions, and
+concrete behavior. Describe what the person does when a value matters. For
+example: "Checks unfamiliar mechanisms carefully and asks local craftspeople
+how they work. Trusts people who keep their promises."
+Choose the person's actual traits from the supplied brief and canon; this example
+illustrates sentence construction only and supplies no character facts.
+Avoid decorative contrast formulas such as "X, not Y" or "not X but Y", paired
+denials, and polished moral slogans. Remove an invented rejected alternative
+when the main point stands on its own. Keep negation and contrast when needed
+for an actual correction, refusal, boundary, or meaningful choice.
 
 ## Anti-Repeat
 Reuse neither recent anti_repeat_key values nor their names, archetypes, voices,
@@ -49,13 +61,13 @@ descriptions, not output-language requirements.
   "physical_type": "Build, species, and size",
   "distinctive_features": "1-2 identifying features",
   "current_appearance": "Complete current appearance: clothing, hairstyle, and visible condition right now",
-  "persona": "1-2 sentences capturing the character's essence and manner",
-  "personality": "Personality traits",
-  "values": "What the character believes in and protects",
+  "persona": "1-2 concrete sentences about observable manner and typical choices",
+  "personality": "Traits expressed through habits and reactions",
+  "values": "Priorities expressed through decisions and what the character protects",
   "habits": "Noticeable habits",
   "pressure_response": "How the character behaves under pressure",
   "boundaries": "What the character will not do even under pressure",
-  "voice": "Speech-style hint for performance",
+  "voice": "Conversational register, vocabulary, and rhythm; give a usable performance cue",
   "goals": ["1-3 character goals"],
   "agenda": "What the character is doing in the scene right now",
   "attitude_to_player": 0,

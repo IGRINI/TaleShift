@@ -12,7 +12,7 @@ use std::time::Instant;
 use serde_json::{json, Map, Value};
 use tokio::sync::mpsc;
 
-use gml_config::RuntimeSettings;
+use gml_config::{ContentRating, RuntimeSettings};
 use gml_llm::{channel, BackendError, ChatStreamOutput, DeltaSink};
 use gml_prompts::{render_prompt, PromptId};
 use gml_types::{event_kind, Event, NpcBeat, ParsedCall, Role, ToolExecutionResult};
@@ -297,6 +297,7 @@ async fn drive(
             .unwrap_or(configured_player_options),
     };
     let stream_gm_content = settings.stream_gm_content_enabled(None);
+    let gm_content_rating = settings.gm_content_rating(None);
     let mut turn_visible_output_seen = false;
     let client = session.client.clone();
 
@@ -374,6 +375,7 @@ async fn drive(
                 &session.gm_summary,
                 Some(&session.loaded_gm_tools),
                 include_player_options_tool,
+                gm_content_rating,
                 &mut collector,
             )
             .await
@@ -446,6 +448,7 @@ async fn drive(
                 ));
                 sync_scene_delta(session, &final_text, metas, sink).await;
                 emit_state_sync_if_changed(session, sink, &mut turn_tool_state);
+                turn_visible_output_seen = true;
             }
             fell_through = false;
             break;
@@ -468,6 +471,7 @@ async fn drive(
                 &calls,
                 metas,
                 stream_gm_content,
+                gm_content_rating,
                 sink,
             )
             .await;
@@ -578,7 +582,7 @@ async fn drive(
             message,
             retryable: true,
         };
-    } else if include_player_options_tool && !player_options_shown {
+    } else if include_player_options_tool && !player_options_shown && !turn_visible_output_seen {
         let message = content_text(
             session.world.world_canon.content_locale,
             "Модель завершила ход без ask_player, хотя варианты игрока включены.",
@@ -667,6 +671,7 @@ async fn generate_pre_tool_prelude(
     calls: &[ParsedCall],
     metas: &mut Vec<Value>,
     stream_gm_content: bool,
+    content_rating: ContentRating,
     sink: &Sink,
 ) -> String {
     let sid = session.next_sid();
@@ -687,6 +692,7 @@ async fn generate_pre_tool_prelude(
             player_text,
             &calls_value,
             PRELUDE_CALLBRIEF_CHARS,
+            content_rating,
             &mut collector,
         )
         .await

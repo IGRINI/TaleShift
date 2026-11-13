@@ -12,7 +12,8 @@ use gml_llm::{
     SessionIdentity,
 };
 
-use crate::oauth::{OAuthCredential, OAuthError, SuperGrokOAuth};
+use crate::config::is_grok_47_model;
+use crate::oauth::{is_region_denied, OAuthCredential, OAuthError, SuperGrokOAuth};
 use crate::protocol::{attach_reasoning_items, build_request, raw_tool_calls};
 use crate::stream::{StreamAccumulator, StreamDelta, StreamResult};
 use crate::{SuperGrokConfig, DEFAULT_MODEL_ID};
@@ -23,6 +24,7 @@ const MODEL_CATALOG_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const BASE_RETRY_DELAY_MS: u64 = 500;
 const MAX_RETRY_JITTER_MS: u64 = 250;
 const MAX_RETRY_AFTER_SECONDS: u64 = 10;
+const MIN_RESPONSES_EVENT_TIMEOUT: Duration = Duration::from_secs(900);
 
 pub struct SuperGrokClient {
     config: Arc<SuperGrokConfig>,
@@ -98,35 +100,37 @@ impl SuperGrokClient {
         json_mode: bool,
         reasoning_role: &str,
     ) -> Value {
-        let prompt_cache_key = self.prompt_cache_key();
-        let reasoning_scope = self.thread_id();
-        self.payload_with_scope(
-            messages,
-            tools,
-            json_mode,
-            reasoning_role,
-            &prompt_cache_key,
-            &reasoning_scope,
-        )
+        self.request_payload(messages, tools, json_mode, None, reasoning_role)
+            .0
     }
 
-    fn payload_with_scope(
+    fn request_payload(
         &self,
         messages: &Value,
         tools: Option<&Value>,
         json_mode: bool,
+        think: Option<bool>,
         reasoning_role: &str,
-        prompt_cache_key: &str,
-        reasoning_scope: &str,
-    ) -> Value {
-        build_request(
-            &self.model_for_role(reasoning_role),
+    ) -> (Value, String) {
+        let model = self.model_for_role(reasoning_role);
+        let reasoning_scope = self.thread_id();
+        let mut payload = build_request(
+            &model,
             messages,
             tools,
             json_mode,
-            prompt_cache_key,
-            reasoning_scope,
-        )
+            &self.prompt_cache_key(),
+            &reasoning_scope,
+        );
+        if is_grok_47_model(&model) {
+            let effort = if think == Some(false) {
+                "low"
+            } else {
+                "medium"
+            };
+            payload["reasoning"] = json!({"effort": effort});
+        }
+        (payload, reasoning_scope)
     }
 
     fn model_for_role(&self, reasoning_role: &str) -> String {
@@ -144,8 +148,7 @@ impl SuperGrokClient {
             .get("data")
             .or_else(|| body.get("models"))
             .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+            .ok_or_else(|| BackendError::new("SuperGrok returned an invalid model catalog"))?;
         let mut models = Vec::new();
         for item in items {
             let Some(id) = item
@@ -385,9 +388,11 @@ impl SuperGrokClient {
             return Ok((result, started.elapsed().as_secs_f64() * 1_000.0));
         }
 
+        let idle_timeout = self.config.effective_responses_idle_timeout();
         let mut result = collect_sse_body(
             response.bytes_stream(),
-            self.config.effective_responses_idle_timeout(),
+            idle_timeout,
+            MIN_RESPONSES_EVENT_TIMEOUT.max(idle_timeout),
             sink,
             content_only,
         )
@@ -457,32 +462,18 @@ impl Backend for SuperGrokClient {
     }
 
     async fn list_models(&self) -> Vec<Value> {
-        match self.list_models_inner().await {
-            Ok(models) if !models.is_empty() => models,
-            _ => {
-                let model = self.model();
-                vec![json!({"id": model, "name": model, "supported": true})]
-            }
-        }
+        self.list_models_inner().await.unwrap_or_default()
     }
 
     async fn chat(
         &self,
         messages: &Value,
         tools: Option<&Value>,
-        _think: Option<bool>,
+        think: Option<bool>,
         reasoning_role: &str,
     ) -> Result<ChatOutput, BackendError> {
-        let prompt_cache_key = self.prompt_cache_key();
-        let reasoning_scope = self.thread_id();
-        let payload = self.payload_with_scope(
-            messages,
-            tools,
-            false,
-            reasoning_role,
-            &prompt_cache_key,
-            &reasoning_scope,
-        );
+        let (payload, reasoning_scope) =
+            self.request_payload(messages, tools, false, think, reasoning_role);
         let mut sink = gml_llm::NullSink;
         let (result, elapsed_ms) = self.collect_stream(&payload, &mut sink, false).await?;
         self.remember("chat", result.usage.as_ref(), elapsed_ms);
@@ -492,10 +483,10 @@ impl Backend for SuperGrokClient {
     async fn chat_json(
         &self,
         messages: &Value,
-        _think: Option<bool>,
+        think: Option<bool>,
         reasoning_role: &str,
     ) -> Result<Map<String, Value>, BackendError> {
-        let payload = self.payload(messages, None, true, reasoning_role);
+        let (payload, _) = self.request_payload(messages, None, true, think, reasoning_role);
         let mut sink = gml_llm::NullSink;
         let (result, elapsed_ms) = self.collect_stream(&payload, &mut sink, true).await?;
         self.remember("chat_json", result.usage.as_ref(), elapsed_ms);
@@ -527,20 +518,12 @@ impl Backend for SuperGrokClient {
         &self,
         messages: &Value,
         tools: Option<&Value>,
-        _think: Option<bool>,
+        think: Option<bool>,
         reasoning_role: &str,
         sink: &mut (dyn DeltaSink + Send),
     ) -> Result<ChatStreamOutput, BackendError> {
-        let prompt_cache_key = self.prompt_cache_key();
-        let reasoning_scope = self.thread_id();
-        let payload = self.payload_with_scope(
-            messages,
-            tools,
-            false,
-            reasoning_role,
-            &prompt_cache_key,
-            &reasoning_scope,
-        );
+        let (payload, reasoning_scope) =
+            self.request_payload(messages, tools, false, think, reasoning_role);
         let (result, elapsed_ms) = self.collect_stream(&payload, sink, false).await?;
         let stats = self.remember("chat_stream", result.usage.as_ref(), elapsed_ms);
         let output = chat_output(result, &reasoning_scope);
@@ -556,11 +539,11 @@ impl Backend for SuperGrokClient {
     async fn chat_json_stream(
         &self,
         messages: &Value,
-        _think: Option<bool>,
+        think: Option<bool>,
         reasoning_role: &str,
         sink: &mut (dyn DeltaSink + Send),
     ) -> Result<JsonStreamOutput, BackendError> {
-        let payload = self.payload(messages, None, true, reasoning_role);
+        let (payload, _) = self.request_payload(messages, None, true, think, reasoning_role);
         let (result, elapsed_ms) = self.collect_stream(&payload, sink, true).await?;
         let stats = self.remember("chat_json_stream", result.usage.as_ref(), elapsed_ms);
         Ok(JsonStreamOutput {
@@ -598,6 +581,7 @@ fn object_from_text(text: &str) -> Map<String, Value> {
 async fn collect_sse_body<S, B, E>(
     stream: S,
     idle_timeout: Duration,
+    event_timeout: Duration,
     sink: &mut (dyn DeltaSink + Send),
     content_only: bool,
 ) -> Result<StreamResult, BackendError>
@@ -612,14 +596,22 @@ where
     let mut data_lines = Vec::<String>::new();
     let mut saw_event = false;
     let mut ended = false;
-    let mut deadline = tokio::time::Instant::now() + idle_timeout;
+    let started = tokio::time::Instant::now();
+    let mut idle_deadline = started + idle_timeout;
+    let mut event_deadline = started + event_timeout;
 
     'body: loop {
-        let next = tokio::time::timeout_at(deadline, stream.next())
+        let next = tokio::time::timeout_at(idle_deadline.min(event_deadline), stream.next())
             .await
             .map_err(|_| {
+                if event_deadline <= idle_deadline {
+                    return BackendError::new(format!(
+                        "SuperGrok sent no Responses events for {:.1} seconds",
+                        event_timeout.as_secs_f64()
+                    ));
+                }
                 BackendError::new(format!(
-                    "SuperGrok Responses stream was idle for {:.1} seconds without a complete SSE event",
+                    "SuperGrok Responses stream was idle for {:.1} seconds without a complete SSE event or keepalive",
                     idle_timeout.as_secs_f64()
                 ))
             })?;
@@ -644,7 +636,11 @@ where
                 break 'body;
             }
             if completed_event {
-                deadline = tokio::time::Instant::now() + idle_timeout;
+                let now = tokio::time::Instant::now();
+                event_deadline = now + event_timeout;
+                idle_deadline = now + idle_timeout;
+            } else if line.starts_with(':') {
+                idle_deadline = tokio::time::Instant::now() + idle_timeout;
             }
         }
     }
@@ -853,6 +849,9 @@ fn provider_error_from_body(
     retry_after: Option<String>,
     body: &str,
 ) -> BackendError {
+    if is_region_denied(status, body) {
+        return BackendError::new(OAuthError::RegionUnavailable);
+    }
     let message = serde_json::from_str::<Value>(body)
         .ok()
         .and_then(|value| {
@@ -986,6 +985,23 @@ mod tests {
     }
 
     #[test]
+    fn grok_47_requests_set_reasoning_effort_explicitly() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = SuperGrokConfig::new(dir.path().join("auth.json"));
+        config.model = "grok-4.7".to_string();
+        config.compact_model = "grok-4.5".to_string();
+        let client = SuperGrokClient::new(Arc::new(config)).unwrap();
+        let messages = json!([{"role":"user","content":"hello"}]);
+
+        let (gm, _) = client.request_payload(&messages, None, false, Some(true), "gm");
+        let (prelude, _) = client.request_payload(&messages, None, false, Some(false), "gm");
+        let (compact, _) = client.request_payload(&messages, None, false, Some(true), "compact");
+        assert_eq!(gm["reasoning"]["effort"], "medium");
+        assert_eq!(prelude["reasoning"]["effort"], "low");
+        assert!(compact.get("reasoning").is_none());
+    }
+
+    #[test]
     fn model_change_rotates_provider_cache_identity() {
         let dir = tempfile::tempdir().unwrap();
         let mut config = SuperGrokConfig::new(dir.path().join("auth.json"));
@@ -1063,6 +1079,7 @@ mod tests {
         let result = collect_sse_body(
             delayed_chunks(chunks),
             Duration::from_millis(500),
+            Duration::from_secs(2),
             &mut sink,
             false,
         )
@@ -1070,6 +1087,61 @@ mod tests {
         .unwrap();
 
         assert_eq!(result.content, "ab");
+    }
+
+    #[tokio::test]
+    async fn sse_keepalives_preserve_connection_without_emitting_deltas() {
+        let chunks = vec![
+            (
+                Duration::ZERO,
+                b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"a\"}\n\n".to_vec(),
+            ),
+            (Duration::from_millis(250), b": keepalive\r\n\r\n".to_vec()),
+            (Duration::from_millis(250), b": keepalive\n\n".to_vec()),
+            (
+                Duration::from_millis(250),
+                b"data: {\"type\":\"response.completed\",\"response\":{}}\n\n".to_vec(),
+            ),
+        ];
+        let mut sink = Sink(Vec::new());
+        let result = collect_sse_body(
+            delayed_chunks(chunks),
+            Duration::from_millis(500),
+            Duration::from_secs(2),
+            &mut sink,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.content, "a");
+        assert_eq!(
+            sink.0,
+            [(gml_llm::channel::CONTENT.to_string(), "a".to_string())]
+        );
+    }
+
+    #[tokio::test]
+    async fn sse_keepalives_cannot_keep_a_stuck_generation_open() {
+        let chunks = vec![
+            (Duration::ZERO, b": keepalive\n\n".to_vec()),
+            (Duration::from_millis(200), b": keepalive\n\n".to_vec()),
+            (Duration::from_millis(200), b": keepalive\n\n".to_vec()),
+            (Duration::from_millis(200), b": keepalive\n\n".to_vec()),
+        ];
+        let mut sink = Sink(Vec::new());
+        let result = collect_sse_body(
+            delayed_chunks(chunks),
+            Duration::from_millis(350),
+            Duration::from_millis(500),
+            &mut sink,
+            false,
+        )
+        .await;
+        let Err(error) = result else {
+            panic!("keepalives must not extend the deadline for a Responses event");
+        };
+        assert!(error.to_string().contains("sent no Responses events"));
+        assert!(sink.0.is_empty());
     }
 
     #[tokio::test]
@@ -1093,6 +1165,7 @@ mod tests {
         let error = match collect_sse_body(
             delayed_chunks(chunks),
             Duration::from_millis(200),
+            Duration::from_secs(2),
             &mut sink,
             false,
         )

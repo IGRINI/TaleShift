@@ -20,6 +20,9 @@
     "turn_not_running": "Ход уже не выполняется на сервере.",
     "empty_text": "Введите текст.",
     "api_key_required": "Для этой модели нужен API-ключ.",
-    "tts_unavailable": "Озвучивание сейчас недоступно."
+    "tts_unavailable": "Озвучивание сейчас недоступно.",
+    "image_prompt_requires_adult": "В промпте есть теги, доступные в режиме Adult.",
+    "connector_auth_expired": "Авторизация не завершена. Запустите вход снова.",
+    "xai_region_unavailable": "xAI отклонил запрос из-за региона подключения."
   }
 }

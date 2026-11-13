@@ -1,0 +1,472 @@
+import json
+import os
+import random
+import re
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+
+
+IMAGE_ENABLED = os.environ.get("IMAGE_ENABLED", "1") == "1"
+_IMAGE_RUNTIME_DEFAULT = Path(os.environ.get("GM_INFERENCE_HOME", ".")) / "image"
+IMAGE_RUNTIME_ROOT = Path(os.environ.get("IMAGE_RUNTIME_ROOT", str(_IMAGE_RUNTIME_DEFAULT))).resolve()
+IMAGE_COMFY_DIR = Path(os.environ.get("IMAGE_COMFY_DIR", str(IMAGE_RUNTIME_ROOT / "ComfyUI"))).resolve()
+IMAGE_PYTHON = Path(os.environ.get(
+    "IMAGE_PYTHON",
+    str(IMAGE_RUNTIME_ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")),
+)).resolve()
+IMAGE_OUTPUT_DIR = Path(os.environ.get("IMAGE_OUTPUT_DIR", str(IMAGE_RUNTIME_ROOT / "generated"))).resolve()
+IMAGE_HF_HOME = Path(os.environ.get("IMAGE_HF_HOME", str(IMAGE_RUNTIME_ROOT / "hf"))).resolve()
+IMAGE_COMFY_HOST = os.environ.get("IMAGE_COMFY_HOST", "127.0.0.1").strip() or "127.0.0.1"
+IMAGE_COMFY_PORT = int(os.environ.get("IMAGE_COMFY_PORT", "8188") or "8188")
+IMAGE_COMFY_URL = os.environ.get("IMAGE_COMFY_URL", f"http://{IMAGE_COMFY_HOST}:{IMAGE_COMFY_PORT}").rstrip("/")
+_workflow_path = os.environ.get("IMAGE_COMFY_WORKFLOW", "").strip()
+IMAGE_COMFY_WORKFLOW = Path(_workflow_path).resolve() if _workflow_path else None
+IMAGE_TIMEOUT_SECONDS = float(os.environ.get("IMAGE_TIMEOUT_SECONDS", "300") or "300")
+IMAGE_MAX_WIDTH = int(os.environ.get("IMAGE_MAX_WIDTH", "2048") or "2048")
+IMAGE_MAX_HEIGHT = int(os.environ.get("IMAGE_MAX_HEIGHT", "2048") or "2048")
+IMAGE_MAX_BATCH = int(os.environ.get("IMAGE_MAX_BATCH", "4") or "4")
+IMAGE_MAX_STEPS = int(os.environ.get("IMAGE_MAX_STEPS", "50") or "50")
+IMAGE_WARMUP_MODEL = os.environ.get("IMAGE_WARMUP_MODEL", "nvfp4").strip().lower() or "nvfp4"
+IMAGE_WARMUP_STEPS = int(os.environ.get("IMAGE_WARMUP_STEPS", "1") or "1")
+IMAGE_WARMUP_WIDTH = int(os.environ.get("IMAGE_WARMUP_WIDTH", "1024") or "1024")
+IMAGE_WARMUP_HEIGHT = int(os.environ.get("IMAGE_WARMUP_HEIGHT", "1024") or "1024")
+IMAGE_COMFY_LOG = Path(os.environ.get("IMAGE_COMFY_LOG", str(IMAGE_COMFY_DIR / "server_image.log"))).resolve()
+
+IMAGE_PRESETS = {
+    "nvfp4": ("flux-2-klein-4b-nvfp4.safetensors", "qwen_3_4b_fp4_flux2.safetensors"),
+}
+
+STATE = {
+    "image_process": None,
+    "image_warm": False,
+    "image_error": "",
+}
+_image_lock = threading.Lock()
+
+
+class ImageRequestError(RuntimeError):
+    def __init__(self, status_code: int, message: str):
+        super().__init__(message)
+        self.status_code = status_code
+        self.message = message
+
+
+def _load_comfy_workflow() -> tuple[dict, dict, str]:
+    editable = {"UNETLoader", "TextEncodeQwenImage21", "EmptyLatentImage", "KSampler", "SaveImage"}
+    try:
+        graph = json.loads(IMAGE_COMFY_WORKFLOW.read_text(encoding="utf-8-sig"))
+        if not isinstance(graph, dict):
+            raise ValueError("expected an API graph keyed by node ID")
+        inputs = {}
+        for node in graph.values():
+            if not isinstance(node, dict) or not isinstance(node.get("inputs"), dict):
+                raise ValueError("expected ComfyUI API format")
+            node_type = node["class_type"]
+            if node_type in editable:
+                if node_type in inputs:
+                    raise ValueError(f"expected one {node_type} node")
+                inputs[node_type] = node["inputs"]
+        if missing := editable - inputs.keys():
+            raise ValueError(f"missing nodes: {', '.join(sorted(missing))}")
+        model_file = inputs["UNETLoader"]["unet_name"]
+        prefix = inputs["SaveImage"]["filename_prefix"]
+        if not isinstance(model_file, str) or not model_file or not isinstance(prefix, str) or not prefix:
+            raise ValueError("UNETLoader and SaveImage must specify a model file and output prefix")
+        return graph, inputs, Path(model_file).stem
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise ImageRequestError(503, f"invalid ComfyUI workflow {IMAGE_COMFY_WORKFLOW}: {e}") from e
+
+
+def _image_runtime_error() -> str | None:
+    checks = [
+        (IMAGE_RUNTIME_ROOT, "image runtime root"),
+        (IMAGE_COMFY_DIR, "ComfyUI dir"),
+        (IMAGE_COMFY_DIR / "main.py", "ComfyUI main.py"),
+        (IMAGE_PYTHON, "image Python"),
+        (IMAGE_COMFY_DIR / "models" / "vae" / "flux2-vae.safetensors", "Flux VAE"),
+    ]
+    for path, label in checks:
+        if not path.exists():
+            return f"missing {label}: {path}"
+    for model, (unet, clip) in IMAGE_PRESETS.items():
+        if not (IMAGE_COMFY_DIR / "models" / "diffusion_models" / unet).exists():
+            return f"missing image diffusion model for {model}: {unet}"
+        if not (IMAGE_COMFY_DIR / "models" / "text_encoders" / clip).exists():
+            return f"missing image text encoder for {model}: {clip}"
+    return None
+
+
+def _image_server_up(timeout: float = 2.0) -> bool:
+    try:
+        stats = _comfy_get_json("/system_stats", timeout=timeout)
+        return isinstance(stats, dict) and "system" in stats and "devices" in stats
+    except (OSError, ValueError):
+        return False
+
+
+def status() -> dict:
+    external = IMAGE_COMFY_WORKFLOW is not None
+    models = [] if external else list(IMAGE_PRESETS)
+    runtime_error = None
+    if IMAGE_ENABLED:
+        if external:
+            try:
+                _, _, model = _load_comfy_workflow()
+                models.append(model)
+            except ImageRequestError as e:
+                runtime_error = e.message
+        else:
+            runtime_error = _image_runtime_error()
+    comfy_up = _image_server_up(timeout=0.2) if IMAGE_ENABLED else False
+    runtime_ready = IMAGE_ENABLED and runtime_error is None
+    warm = bool(runtime_ready and comfy_up and STATE.get("image_warm"))
+    error = runtime_error or STATE["image_error"]
+    if external and IMAGE_ENABLED and not comfy_up and not error:
+        error = f"ComfyUI is unavailable at {IMAGE_COMFY_URL}"
+    return {
+        "up": runtime_ready and comfy_up if external else warm,
+        "enabled": IMAGE_ENABLED,
+        "external": external,
+        "warm": warm,
+        "runtime_ready": runtime_ready,
+        "runtime_root": str(IMAGE_RUNTIME_ROOT),
+        "output_dir": str(IMAGE_OUTPUT_DIR),
+        "comfy_url": IMAGE_COMFY_URL,
+        "comfy_up": comfy_up,
+        "models": models,
+        "max_width": IMAGE_MAX_WIDTH,
+        "max_height": IMAGE_MAX_HEIGHT,
+        "max_batch": IMAGE_MAX_BATCH,
+        "max_steps": IMAGE_MAX_STEPS,
+        "error": error,
+    }
+
+
+def _ensure_image_server() -> None:
+    if not IMAGE_ENABLED:
+        raise ImageRequestError(503, "image generation disabled")
+    if IMAGE_COMFY_WORKFLOW is not None:
+        if not _image_server_up():
+            raise ImageRequestError(503, f"ComfyUI is unavailable at {IMAGE_COMFY_URL}")
+        return
+    runtime_error = _image_runtime_error()
+    if runtime_error:
+        raise ImageRequestError(503, runtime_error)
+    IMAGE_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    IMAGE_HF_HOME.mkdir(parents=True, exist_ok=True)
+    IMAGE_COMFY_LOG.parent.mkdir(parents=True, exist_ok=True)
+
+    proc = STATE.get("image_process")
+    if proc is not None and proc.poll() is not None:
+        STATE["image_process"] = None
+
+    if _image_server_up():
+        return
+
+    env = dict(os.environ)
+    env.setdefault("HF_HOME", str(IMAGE_HF_HOME))
+    env.setdefault("HF_HUB_CACHE", str(IMAGE_HF_HOME / "hub"))
+    flags = 0
+    if os.name == "nt":
+        flags |= getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+    print(f"[sidecar] starting ComfyUI image server at {IMAGE_COMFY_URL}", flush=True)
+    with open(IMAGE_COMFY_LOG, "ab", buffering=0) as log:
+        proc = subprocess.Popen(
+            [str(IMAGE_PYTHON), "main.py", "--port", str(IMAGE_COMFY_PORT), "--listen", IMAGE_COMFY_HOST, "--fast"],
+            cwd=str(IMAGE_COMFY_DIR),
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            env=env,
+            creationflags=flags,
+        )
+    STATE["image_process"] = proc
+
+    deadline = time.time() + IMAGE_TIMEOUT_SECONDS
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            STATE["image_process"] = None
+            raise ImageRequestError(503, f"ComfyUI exited during startup; see {IMAGE_COMFY_LOG}")
+        if _image_server_up(timeout=3.0):
+            print("[sidecar] ComfyUI image server ready", flush=True)
+            return
+        time.sleep(0.75)
+    raise ImageRequestError(503, f"ComfyUI did not become ready within {IMAGE_TIMEOUT_SECONDS:.0f}s")
+
+
+def _build_flux_workflow(prompt: str, steps: int, seed: int, width: int, height: int,
+                         batch: int, cfg: float, model: str, prefix: str) -> dict:
+    unet, clip = IMAGE_PRESETS[model]
+    return {
+        "10": {"class_type": "UNETLoader", "inputs": {"unet_name": unet, "weight_dtype": "default"}},
+        "11": {"class_type": "CLIPLoader", "inputs": {"clip_name": clip, "type": "flux2", "device": "default"}},
+        "12": {"class_type": "VAELoader", "inputs": {"vae_name": "flux2-vae.safetensors"}},
+        "13": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["11", 0]}},
+        "14": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["13", 0]}},
+        "15": {"class_type": "CFGGuider", "inputs": {"model": ["10", 0], "positive": ["13", 0], "negative": ["14", 0], "cfg": cfg}},
+        "16": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+        "17": {"class_type": "Flux2Scheduler", "inputs": {"steps": steps, "width": width, "height": height}},
+        "18": {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": width, "height": height, "batch_size": batch}},
+        "19": {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}},
+        "20": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["19", 0], "guider": ["15", 0], "sampler": ["16", 0], "sigmas": ["17", 0], "latent_image": ["18", 0]}},
+        "21": {"class_type": "VAEDecode", "inputs": {"samples": ["20", 0], "vae": ["12", 0]}},
+        "22": {"class_type": "SaveImage", "inputs": {"images": ["21", 0], "filename_prefix": prefix}},
+    }
+
+
+def _comfy_post(path: str, payload: dict, timeout: float | None = None) -> dict:
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        f"{IMAGE_COMFY_URL}{path}",
+        data=data,
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout or IMAGE_TIMEOUT_SECONDS) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="replace")
+        raise ImageRequestError(e.code, detail[:2000])
+
+
+def _comfy_get_json(path: str, timeout: float | None = None) -> dict:
+    with urllib.request.urlopen(f"{IMAGE_COMFY_URL}{path}", timeout=timeout or IMAGE_TIMEOUT_SECONDS) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _submit_image_workflow(graph: dict) -> tuple[float, str, list[tuple[str, str, str]], dict]:
+    response = _comfy_post("/prompt", {"prompt": graph})
+    prompt_id = response.get("prompt_id")
+    if not prompt_id:
+        raise ImageRequestError(502, f"ComfyUI did not return prompt_id: {response}")
+    t0 = time.time()
+    deadline = t0 + IMAGE_TIMEOUT_SECONDS
+    while time.time() < deadline:
+        history = _comfy_get_json(f"/history/{prompt_id}", timeout=10)
+        if prompt_id in history:
+            item = history[prompt_id]
+            status = item.get("status", {})
+            images = [
+                (img["filename"], img.get("subfolder", ""), img.get("type", "output"))
+                for output in item.get("outputs", {}).values()
+                for img in output.get("images", [])
+                if img.get("filename")
+            ]
+            return time.time() - t0, status.get("status_str", ""), images, item
+        time.sleep(0.1)
+    raise ImageRequestError(504, f"image generation timed out after {IMAGE_TIMEOUT_SECONDS:.0f}s")
+
+
+def _delete_comfy_outputs(images: list[tuple[str, str, str]]) -> None:
+    output_root = (IMAGE_COMFY_DIR / "output").resolve()
+    for filename, subfolder, typ in images:
+        if typ != "output":
+            continue
+        path = (output_root / subfolder / filename).resolve()
+        try:
+            path.relative_to(output_root)
+        except ValueError:
+            continue
+        try:
+            path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def _warmup_image_model(model: str | None = None) -> dict:
+    model = (model or IMAGE_WARMUP_MODEL or "nvfp4").strip().lower()
+    if model not in IMAGE_PRESETS:
+        raise ImageRequestError(400, f"unknown image warmup model: {model}")
+    if STATE.get("image_warm") and _image_server_up():
+        return {"ok": True, "warm": True, "model": model, "skipped": True, "image": status()}
+
+    try:
+        STATE["image_warm"] = False
+        STATE["image_error"] = ""
+        _ensure_image_server()
+        steps = _clamp_int(IMAGE_WARMUP_STEPS, 1, 1, IMAGE_MAX_STEPS, "warmup steps")
+        width = _clamp_int(IMAGE_WARMUP_WIDTH, 1024, 64, IMAGE_MAX_WIDTH, "warmup width")
+        height = _clamp_int(IMAGE_WARMUP_HEIGHT, 1024, 64, IMAGE_MAX_HEIGHT, "warmup height")
+        seed = 1
+        prefix = f"gmlab_warmup_{uuid.uuid4().hex}"
+        graph = _build_flux_workflow(
+            "warmup, simple neutral test image",
+            steps,
+            seed,
+            width,
+            height,
+            1,
+            1.0,
+            model,
+            prefix,
+        )
+        elapsed, job_status, images, full = _submit_image_workflow(graph)
+        if job_status != "success" or not images:
+            detail = full.get("status", {}) if isinstance(full, dict) else full
+            raise ImageRequestError(502, f"ComfyUI image warmup failed: {detail}")
+        _delete_comfy_outputs(images)
+        STATE["image_warm"] = True
+        STATE["image_error"] = ""
+        print(
+            f"[sidecar] image model warm ({model}, {width}x{height}, steps={steps}, {elapsed:.1f}s)",
+            flush=True,
+        )
+        return {
+            "ok": True,
+            "warm": True,
+            "model": model,
+            "steps": steps,
+            "width": width,
+            "height": height,
+            "elapsed_seconds": elapsed,
+            "image": status(),
+        }
+    except Exception as e:
+        STATE["image_warm"] = False
+        STATE["image_error"] = str(e)
+        raise
+
+
+def _fetch_image_blob(filename: str, subfolder: str, typ: str) -> bytes:
+    query = urllib.parse.urlencode({"filename": filename, "subfolder": subfolder, "type": typ})
+    with urllib.request.urlopen(f"{IMAGE_COMFY_URL}/view?{query}", timeout=IMAGE_TIMEOUT_SECONDS) as resp:
+        return resp.read()
+
+
+def _clamp_int(value: int | None, default: int, min_value: int, max_value: int, label: str) -> int:
+    if value is None:
+        return default
+    if value < min_value or value > max_value:
+        raise ImageRequestError(400, f"{label} must be between {min_value} and {max_value}")
+    return value
+
+
+def start() -> dict:
+    if IMAGE_COMFY_WORKFLOW is not None:
+        info = status()
+        if not info["up"]:
+            raise ImageRequestError(503, info["error"] or "image generation disabled")
+        return {"ok": True, "warm": info["warm"], "model": info["models"][0], "image": info}
+    with _image_lock:
+        return _warmup_image_model()
+
+
+def generate(req) -> dict:
+    if not IMAGE_ENABLED:
+        raise ImageRequestError(503, "image generation disabled")
+    prompt = (req.prompt or "").strip()
+    if not prompt:
+        raise ImageRequestError(400, "empty prompt")
+
+    external = IMAGE_COMFY_WORKFLOW is not None
+    if external:
+        graph, inputs, model = _load_comfy_workflow()
+        model_file = inputs["UNETLoader"]["unet_name"]
+        if req.model and req.model.strip().casefold() not in {model.casefold(), model_file.casefold()}:
+            raise ImageRequestError(400, f"the configured ComfyUI workflow uses {model}")
+    else:
+        model = (req.model or "nvfp4").strip().lower()
+        if model not in IMAGE_PRESETS:
+            raise ImageRequestError(400, f"unknown image model: {model}")
+
+    steps = _clamp_int(req.steps, min(30 if external else 4, IMAGE_MAX_STEPS), 1, IMAGE_MAX_STEPS, "steps")
+    width = _clamp_int(req.width, 1024, 64, IMAGE_MAX_WIDTH, "width")
+    height = _clamp_int(req.height, 1024, 64, IMAGE_MAX_HEIGHT, "height")
+    batch_raw = req.batch if req.batch is not None else req.batch_size
+    batch = _clamp_int(batch_raw, 1, 1, IMAGE_MAX_BATCH, "batch")
+    negative_prompt = (req.negative_prompt or "").strip()
+    default_cfg = 3.0 if external and negative_prompt else 1.0
+    cfg = default_cfg if req.cfg is None else float(req.cfg)
+    if not 0.0 < cfg <= 20.0:
+        raise ImageRequestError(400, "cfg must be > 0 and <= 20")
+    seed = int(req.seed) if req.seed is not None else random.randint(0, 2**31 - 1)
+
+    run_id = uuid.uuid4().hex
+    if external:
+        inputs["TextEncodeQwenImage21"].update(prompt=prompt, negative_prompt=negative_prompt)
+        inputs["EmptyLatentImage"].update(width=width, height=height, batch_size=batch)
+        inputs["KSampler"].update(
+            seed=seed, steps=steps, cfg=cfg, sampler_name="euler", scheduler="simple", denoise=1.0,
+        )
+        output = inputs["SaveImage"]
+        output["filename_prefix"] = f"{output['filename_prefix']}_{run_id}"
+    else:
+        graph = _build_flux_workflow(prompt, steps, seed, width, height, batch, cfg, model, f"gmlab_{run_id}")
+
+    with _image_lock:
+        _ensure_image_server()
+        elapsed, job_status, images, full = _submit_image_workflow(graph)
+        if job_status != "success" or not images:
+            detail = full.get("status", {}) if isinstance(full, dict) else full
+            raise ImageRequestError(502, f"ComfyUI generation failed: {detail}")
+
+        run_dir = IMAGE_OUTPUT_DIR / run_id
+        run_dir.mkdir(parents=True, exist_ok=False)
+        out = []
+        for index, (filename, subfolder, typ) in enumerate(images):
+            blob = _fetch_image_blob(filename, subfolder, typ)
+            out_name = f"image_{index}.png"
+            out_path = run_dir / out_name
+            out_path.write_bytes(blob)
+            out.append({
+                "filename": out_name,
+                "url": f"/image-files/{run_id}/{out_name}",
+                "bytes": len(blob),
+            })
+        if not external:
+            _delete_comfy_outputs(images)
+        STATE["image_warm"] = True
+        STATE["image_error"] = ""
+
+    return {
+        "ok": True,
+        "run_id": run_id,
+        "seed": seed,
+        "model": model,
+        "steps": steps,
+        "width": width,
+        "height": height,
+        "batch": batch,
+        "cfg": cfg,
+        "elapsed_seconds": elapsed,
+        "images": out,
+    }
+
+
+def shutdown() -> None:
+    proc = STATE.get("image_process")
+    if proc is None:
+        return
+    if proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=10)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    STATE["image_process"] = None
+
+
+def generated_image_path(run_id: str, filename: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", run_id or ""):
+        raise ImageRequestError(400, "invalid run_id")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", filename or ""):
+        raise ImageRequestError(400, "invalid filename")
+    root = IMAGE_OUTPUT_DIR.resolve()
+    path = (root / run_id / filename).resolve()
+    try:
+        path.relative_to(root)
+    except ValueError:
+        raise ImageRequestError(400, "invalid image path")
+    if not path.is_file():
+        raise ImageRequestError(404, "image not found")
+    return path

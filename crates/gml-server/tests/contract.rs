@@ -3421,9 +3421,14 @@ async fn world_architect_chat_restores_cache_identity_and_returns_model_history(
     assert_eq!(spy.thread_id, thread_1);
     let sent = spy.messages.last().unwrap().as_array().unwrap();
     assert_eq!(sent[0]["role"], "system");
+    assert_eq!(sent[1]["role"], "system");
+    assert!(sent[1]["content"]
+        .as_str()
+        .unwrap()
+        .contains("Image prompt rating is Safe"));
     // History entry = the turn-1 user TEXT, verbatim, with no digest/draft.
-    assert_eq!(sent[1]["role"], "user");
-    assert_eq!(sent[1]["content"], "Собери основу мира.");
+    assert_eq!(sent[2]["role"], "user");
+    assert_eq!(sent[2]["content"], "Собери основу мира.");
     // CACHE INVARIANT: the tail is the RAW user text — byte-equal to what the
     // server stores in history, so the whole prefix stays cacheable. State
     // never rides in messages (the model reads it via read_world_bible).
@@ -3435,6 +3440,13 @@ async fn world_architect_chat_tools_follow_image_generation_flag() {
     let tmp = tempfile::tempdir().unwrap();
     let mut state = mock_state(&tmp);
     let spy = install_identity_spy(&mut state);
+    let (status, _) = post(
+        &state,
+        "/settings",
+        json!({"settings": {"image_content_rating": "adult"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
 
     let (status, _body) = post(
         &state,
@@ -3446,6 +3458,12 @@ async fn world_architect_chat_tools_follow_image_generation_flag() {
 
     let tools = {
         let spy = spy.lock().expect("identity spy lock");
+        let messages = spy.messages.last().and_then(Value::as_array).unwrap();
+        assert_eq!(messages[1]["role"], "system");
+        assert!(messages[1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Image prompt rating is Adult"));
         spy.tools.last().cloned().expect("architect tools")
     };
     let props = draft_world_bible_properties(&tools);

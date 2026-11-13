@@ -128,7 +128,12 @@ impl SuperGrokConnector {
                 if state.generation == generation {
                     state.phase = AuthFlowPhase::Failed(error.to_string());
                 }
-                return Err(ConnectorError::operation(Self::id(), error));
+                return Err(match error {
+                    OAuthError::RegionUnavailable => {
+                        ConnectorError::http_operation(Self::id(), "authorization", 403, error)
+                    }
+                    _ => ConnectorError::operation(Self::id(), error),
+                });
             }
         };
         let challenge = authorization.challenge().clone();
@@ -291,29 +296,32 @@ impl ModelConnector for SuperGrokConnector {
     }
 
     async fn list_models(&self) -> Result<Vec<ModelDescriptor>, ConnectorError> {
-        let fallback = self.fallback_model();
-        let client = self.client(&fallback);
         let auth_epoch = self.oauth.auth_epoch();
-        let mut models = Vec::new();
-        let mut seen = HashSet::new();
-        let values = match client.list_models_inner().await {
+        let auth = self.oauth.status();
+        if !auth.authenticated {
+            return match auth.error {
+                Some(error) => Err(ConnectorError::operation(Self::id(), error)),
+                None => Ok(Vec::new()),
+            };
+        }
+        let client = self.client(&self.fallback_model());
+        let result = client.list_models_inner().await;
+        if self.oauth.auth_epoch() != auth_epoch {
+            return Ok(self.cached_models());
+        }
+        let values = match result {
             Ok(values) => values,
             Err(error) => {
-                tracing::warn!(error = %error, "using cached SuperGrok model catalog");
                 let cached = self.cached_models();
-                if !cached.is_empty() {
-                    return Ok(cached);
+                if cached.is_empty() {
+                    return Err(ConnectorError::operation(Self::id(), error));
                 }
-                return Ok(vec![ModelDescriptor::new(&fallback, fallback.clone())?]);
-            }
-        };
-        if self.oauth.auth_epoch() != auth_epoch {
-            let cached = self.cached_models();
-            if !cached.is_empty() {
+                tracing::warn!(error = %error, "using cached SuperGrok model catalog");
                 return Ok(cached);
             }
-            return Ok(vec![ModelDescriptor::new(&fallback, fallback.clone())?]);
-        }
+        };
+        let mut models = Vec::new();
+        let mut seen = HashSet::new();
         for value in values {
             let Some(id) = value
                 .get("id")
@@ -340,15 +348,7 @@ impl ModelConnector for SuperGrokConnector {
                 models.push(model.with_selectable(selectable));
             }
         }
-        if models.is_empty() {
-            let cached = self.cached_models();
-            if !cached.is_empty() {
-                return Ok(cached);
-            }
-            models.push(ModelDescriptor::new(&fallback, fallback.clone())?);
-        } else {
-            self.cache_models(auth_epoch, &models);
-        }
+        self.cache_models(auth_epoch, &models);
         Ok(models)
     }
 
@@ -432,6 +432,7 @@ mod tests {
             connector.auth_status().await.unwrap(),
             ConnectorAuthStatus::SignedOut
         );
+        assert!(connector.list_models().await.unwrap().is_empty());
         connector.logout_auth().await.unwrap();
         assert_eq!(
             connector.auth_status().await.unwrap(),

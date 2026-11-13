@@ -6,8 +6,8 @@
 //!     ask_player; the GM's second request sees the PLAYER OPTIONS tool message;
 //!     exactly one tool message carrying the next-step instruction
 //!     (Python AskPlayerToolClient ≈ 2193-2322),
-//!   - missing ask_player with options enabled -> "without ask_player" error, no
-//!     player_options, no ask_player gm_tool_call (Python MissingAskPlayerClient),
+//!   - missing ask_player with options enabled -> commit visible narration
+//!     without player_options (Python MissingAskPlayerClient),
 //!   - missing-narration fallback: a bare ask_player call (no prelude content)
 //!     still emits a prelude before player_options (Python
 //!     AskPlayerWithoutNarrationClient ≈ 2236-2337).
@@ -408,43 +408,48 @@ fn run_turn_ask_player_engine_handled() {
 }
 
 // =========================================================================
-// run_turn: missing ask_player with options enabled -> error, no options
+// run_turn: missing ask_player with options enabled -> keep the narrated turn
 // =========================================================================
 
 #[test]
-fn run_turn_missing_ask_player_errors() {
-    for (locale, expected_error) in [
-        (
-            ContentLocale::Russian,
-            "Модель завершила ход без ask_player, хотя варианты игрока включены.",
-        ),
-        (
-            ContentLocale::English,
-            "The model ended the turn without ask_player even though player options are enabled.",
-        ),
-    ] {
-        // GM ends the turn with final narration, never calling ask_player.
-        let client = Arc::new(ScriptedGm::new(
-            vec![Move::Final(
-                "Ты оставляешь себе секунду на выбор следующего шага.".to_string(),
-            )],
-            None,
-        ));
-        let mut session = Session::new(client);
-        session.world.world_canon.content_locale = locale;
-        let settings = settings_options_on();
-        let events = tokio_block_on(run_turn(&mut session, &settings, "Жду."));
+fn run_turn_keeps_narration_when_model_skips_ask_player() {
+    let narration = "Ты оставляешь себе секунду на выбор следующего шага.";
+    let client = Arc::new(ScriptedGm::new(
+        vec![Move::Final(narration.to_string())],
+        None,
+    ));
+    let mut session = Session::new(client.clone());
+    let settings = settings_options_on();
+    let events = tokio_block_on(run_turn(&mut session, &settings, "Жду."));
 
-        // No player_options payloads, no ask_player gm_tool_call.
-        assert!(!events.iter().any(|event| event.kind == "player_options"));
-        assert!(!has_ask_player_tool_event(&events));
-        assert!(
-            events
-                .iter()
-                .any(|event| event.kind == "error" && event.data.as_str() == Some(expected_error)),
-            "expected localized missing-ask_player error for {locale:?}"
-        );
-    }
+    let requests = client.request_log.lock().unwrap();
+    assert!(requests[0].iter().any(|message| {
+        message["role"] == "system"
+            && message["content"]
+                .as_str()
+                .is_some_and(|content| content.contains("GM content rating is Safe"))
+    }));
+    assert!(events
+        .iter()
+        .any(|event| { event.kind == "gm_narration" && event.data.as_str() == Some(narration) }));
+    assert!(!events
+        .iter()
+        .any(|event| event.kind == "error" || event.kind == "player_options"));
+    assert!(!has_ask_player_tool_event(&events));
+}
+
+#[test]
+fn run_turn_rejects_empty_output_when_model_skips_ask_player() {
+    let client = Arc::new(ScriptedGm::new(vec![Move::Final(String::new())], None));
+    let mut session = Session::new(client);
+    session.world.world_canon.content_locale = ContentLocale::English;
+    let settings = settings_options_on();
+    let events = tokio_block_on(run_turn(&mut session, &settings, "Wait."));
+
+    assert!(events.iter().any(|event| event.kind == "error"));
+    assert!(!events
+        .iter()
+        .any(|event| event.kind == "gm_narration" || event.kind == "player_options"));
 }
 
 // =========================================================================
@@ -470,7 +475,19 @@ fn run_turn_bare_ask_player_emits_prelude_before_options() {
     ));
     let mut s = Session::new(client.clone());
     let settings = settings_options_on();
+    settings.update(json!({"gm_content_rating": "adult"}).as_object());
     let events = tokio_block_on(run_turn(&mut s, &settings, "Что можно сделать?"));
+
+    let requests = client.request_log.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    for request in requests.iter() {
+        assert!(request.iter().any(|message| {
+            message["role"] == "system"
+                && message["content"]
+                    .as_str()
+                    .is_some_and(|content| content.contains("GM content rating is Adult"))
+        }));
+    }
 
     let prelude_idx = events
         .iter()

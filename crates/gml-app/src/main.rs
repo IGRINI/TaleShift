@@ -32,6 +32,8 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+mod server_control;
+
 #[cfg(test)]
 use gml_audio::InferenceFeatures;
 use gml_audio::{default_inference_home, installed_inference_features, Sidecar, SidecarConfig};
@@ -57,6 +59,7 @@ const DEFAULT_HTTPS_PORT: u16 = 8443;
 const DESKTOP_LOOPBACK_PORT: u16 = 8313;
 
 fn main() {
+    gml_config::load_dotenv();
     init_tracing();
     let args = Args::parse(std::env::args().skip(1));
 
@@ -286,13 +289,25 @@ fn set_if_unset(key: &str, value: PathBuf) {
 /// explicit environment or `.env` value always wins.
 fn seed_inference_feature_env(inference_home: &std::path::Path) {
     let features = installed_inference_features(inference_home);
-    gate_bool_by_available("GM_RAG_ENABLED", features.rag);
-    gate_bool_by_available("GM_RAG_RERANK_ENABLED", features.rag);
+    gate_bool_by_available(
+        "GM_RAG_ENABLED",
+        features.rag || local_model_configured("GM_RAG_EMBEDDINGS_MODEL"),
+    );
+    gate_bool_by_available(
+        "GM_RAG_RERANK_ENABLED",
+        features.rag || local_model_configured("GM_RAG_RERANK_MODEL"),
+    );
     set_bool_if_unset("GM_STT_ENABLED", features.stt);
     set_bool_if_unset("GM_LOCAL_STT_AVAILABLE", features.stt);
     set_bool_if_unset("GM_TTS_ENABLED", features.tts);
     set_bool_if_unset("GM_LOCAL_TTS_AVAILABLE", features.tts);
     set_bool_if_unset("GM_LOCAL_IMAGE_AVAILABLE", features.images);
+}
+
+fn local_model_configured(key: &str) -> bool {
+    std::env::var_os(key)
+        .filter(|path| !path.is_empty())
+        .is_some_and(|path| PathBuf::from(path).join("config.json").is_file())
 }
 
 fn gate_bool_by_available(key: &str, available: bool) {
@@ -361,9 +376,6 @@ async fn build_app() -> Result<App, String> {
     let dirs = AppDirs::resolve();
     dirs.ensure();
 
-    // Load explicit user configuration before seeding per-OS path defaults so
-    // setup.ps1's custom inference directory is allowed to win.
-    gml_config::load_dotenv();
     seed_path_env(&dirs);
 
     let config = Arc::new(Config::from_env());
@@ -626,6 +638,14 @@ async fn run_server() {
         std::net::IpAddr::V4(address) => address.to_string(),
         std::net::IpAddr::V6(address) => format!("[{address}]"),
     };
+    let http_addr = std::net::SocketAddr::new(bind_host, port);
+    let listener = tokio::net::TcpListener::bind(http_addr)
+        .await
+        .unwrap_or_else(|error| {
+            eprintln!("gml-app: cannot listen on {http_addr}: {error}");
+            std::process::exit(1);
+        });
+    let port = listener.local_addr().expect("bound address").port();
 
     let app = match build_app().await {
         Ok(a) => a,
@@ -700,18 +720,20 @@ async fn run_server() {
 
     println!("Ctrl+C to stop.");
 
-    // Graceful shutdown: kill the sidecar on Ctrl+C.
     let sidecar = app.sidecar.clone();
-    let http_addr = std::net::SocketAddr::new(bind_host, port);
     let router = build_router(app.state.clone());
-
+    let http = axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    );
+    let stop_file = std::env::var_os("GM_SERVER_STOP_FILE").map(PathBuf::from);
     tokio::select! {
-        res = gml_server::run_http(http_addr, router) => {
+        res = http => {
             if let Err(e) = res {
                 eprintln!("HTTP listener stopped: {e}");
             }
         }
-        _ = tokio::signal::ctrl_c() => {
+        _ = server_control::wait_for_shutdown(stop_file.as_deref()) => {
             println!("\nstopping…");
         }
     }

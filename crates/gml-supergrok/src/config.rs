@@ -12,6 +12,10 @@ pub const DEFAULT_STT_LANGUAGE: &str = "";
 pub const DEFAULT_STT_MAX_AUDIO_BYTES: usize = 32 * 1024 * 1024;
 pub const MIN_RESPONSES_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
+pub(crate) fn is_grok_47_model(model: &str) -> bool {
+    model == "grok-4.7" || model.starts_with("grok-4.7-")
+}
+
 /// Connector-owned settings. The app may override every value at composition
 /// time; no provider setting leaks into the core model contract.
 #[derive(Clone, Debug)]
