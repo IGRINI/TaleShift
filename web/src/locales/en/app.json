@@ -96,6 +96,7 @@
     "connectorCancelNotConfirmed": "Cancellation of the {{name}} connection was not confirmed",
     "connectorDisconnect": "Could not disconnect {{name}}",
     "connectorDisconnectNotConfirmed": "Disconnection of {{name}} was not confirmed",
-    "gameReset": "Could not reset the game"
+    "gameReset": "Could not reset the game",
+    "visualRegenerate": "Could not generate the picture"
   }
 }

@@ -271,7 +271,9 @@
     "updateSource": "Обновить «{{title}}»",
     "saveAsNew": "Сохранить как нового",
     "saving": "Сохраняю…",
-    "saveToLibrary": "Сохранить в библиотеку"
+    "saveToLibrary": "Сохранить в библиотеку",
+    "regeneratePortrait": "Сгенерировать портрет заново: {{name}}",
+    "regenerateLocation": "Сгенерировать картинку локации заново"
   },
   "composer": {
     "placeholder": "Действие игрока…",
@@ -415,7 +417,15 @@
       "turnTotal": "Σ за ход:",
       "tokenCount": "{{count}} токенов",
       "totalDetails": " ({{input}}↑ ввод / {{output}}↓ вывод){{cached}} · {{calls}} вызовов",
-      "labels": { "narration": "ГМ — нарратив", "decision": "ГМ — решение", "prelude": "ГМ — прелюдия", "sceneSync": "Синхронизация сцены", "gm": "ГМ", "background": "Фоновая задача", "model": "Модель" }
+      "labels": {
+        "narration": "ГМ — нарратив",
+        "decision": "ГМ — решение",
+        "prelude": "ГМ — прелюдия",
+        "sceneSync": "Синхронизация сцены",
+        "gm": "ГМ",
+        "background": "Фоновая задача",
+        "model": "Модель"
+      }
     }
   },
   "dice": {
@@ -502,5 +512,17 @@
     "characters_other": "{{count}} символов",
     "endpointPrefix": "Бесплатная ручка OpenAI",
     "endpointSuffix": " — модель не запускается. Отдаёт только число, без разбивки."
+  },
+  "regenerate": {
+    "default": "Сгенерировать заново",
+    "busy": "Генерация…"
+  },
+  "stage": {
+    "title": "Сцена",
+    "regenerateBackground": "Сгенерировать картинку локации заново",
+    "regenerateSprite": "Сгенерировать спрайт заново: {{name}}",
+    "rearrange": "Расставить персонажей заново",
+    "baseOutfit": "обычный наряд",
+    "pending": "Рисуем персонажей…"
   }
 }

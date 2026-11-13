@@ -375,6 +375,27 @@ export default function CharacterArchitectPanel({
     setExternalRev((v) => v + 1);
   };
 
+  // Draw the saved character's portrait again. The server replaces the stored
+  // picture; the sheet only takes over the new URL, so edits in progress stay.
+  const regeneratePortrait = async () => {
+    if (!currentCharacterId) return;
+    try {
+      const data = await api.regenerateCharacterPortrait(currentCharacterId);
+      if (!data?.ok) throw createServerMessageError(data);
+      const saved = asObject(asObject(data.character?.payload)?.player_character);
+      const url = textValue(saved?.portrait_url);
+      if (!url) return;
+      if (dirty) {
+        setSheet((current) => ({ ...current, portrait_url: url }));
+      } else {
+        adoptSheet(saved);
+      }
+      onCharacterPersisted?.(data.character);
+    } catch (error) {
+      notify?.(localizeServerMessage(error, t, { fallbackCode: "architect_character_save_failed" }));
+    }
+  };
+
   // Reseed the row buffers whenever the sheet was replaced wholesale.
   useEffect(() => {
     const s = sheetRef.current;
@@ -833,6 +854,10 @@ export default function CharacterArchitectPanel({
                 src={portraitUrl}
                 alt={heroName || t("character.unnamed")}
                 title={heroName || t("character.unnamed")}
+                onRegenerate={
+                  currentCharacterId && !editDisabled ? regeneratePortrait : undefined
+                }
+                regenerateLabel={t("character.regeneratePortrait")}
               />
             )}
             <div className="world-field-grid">

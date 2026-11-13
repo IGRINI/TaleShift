@@ -4,6 +4,8 @@ import { ZoomableImage } from "./ImagePreview.jsx";
 import Modal from "./Modal.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import NpcTooltip from "./NpcTooltip.jsx";
+import RegenerateButton from "./RegenerateButton.jsx";
+import { sceneVisualKey } from "../stageLayout.js";
 
 // Player-facing detail modal for the world HUD: shows either the current
 // location (scene) or the player's own character sheet. All data comes from
@@ -258,8 +260,9 @@ function npcHint(n) {
   return [n?.role, n?.physical_type, n?.current_appearance, n?.distinctive_features, n?.condition].filter(Boolean).join(" · ");
 }
 
-function LocationDetail({ scene, npcs, statusLabels }) {
+function LocationDetail({ scene, npcs, statusLabels, onRegenerate }) {
   const { t } = useTranslation("studio");
+  const regen = typeof onRegenerate === "function" ? (body) => () => onRegenerate(body) : () => undefined;
   const description = txt(scene?.description);
   const roster = arr(npcs);
   const presentIds = new Set(arr(scene?.present_npcs));
@@ -287,6 +290,8 @@ function LocationDetail({ scene, npcs, statusLabels }) {
           src={scene.image_url}
           alt={txt(scene?.title) || t("worldDetail.location.title")}
           title={txt(scene?.title)}
+          onRegenerate={regen({ kind: "location", key: sceneVisualKey(scene) })}
+          regenerateLabel={t("game:scenePanel.regenerateLocation")}
         />
       )}
       {description && <p className="wd-desc">{description}</p>}
@@ -310,6 +315,14 @@ function LocationDetail({ scene, npcs, statusLabels }) {
                 <b style={{ color: npcColor(n) }}>{npcName(n, t)}</b>
               </NpcTooltip>
               {npcHint(n) && <span className="wd-npc-hint">{npcHint(n)}</span>}
+              {txt(n?.portrait_url) && (
+                <RegenerateButton
+                  className="regen-btn--inline"
+                  size={12}
+                  label={t("game:scenePanel.regeneratePortrait", { name: npcName(n, t) })}
+                  onRegenerate={regen({ kind: "portrait", key: String(n.id) })}
+                />
+              )}
             </div>
           ))}
         </div>
@@ -342,6 +355,14 @@ function LocationDetail({ scene, npcs, statusLabels }) {
                   <b style={{ color: npcColor(n) }}>{npcName(n, t)}</b>
                 </NpcTooltip>
                 <span className="wd-npc-hint">{statusText(w.status)} · {place}</span>
+                {txt(n?.portrait_url) && (
+                  <RegenerateButton
+                    className="regen-btn--inline"
+                    size={12}
+                    label={t("game:scenePanel.regeneratePortrait", { name: npcName(n, t) })}
+                    onRegenerate={regen({ kind: "portrait", key: String(n.id) })}
+                  />
+                )}
               </div>
             );
           })}
@@ -380,8 +401,9 @@ function LocationDetail({ scene, npcs, statusLabels }) {
   );
 }
 
-function CharacterDetail({ pc }) {
+function CharacterDetail({ pc, onRegenerate }) {
   const { t } = useTranslation("studio");
+  const regen = typeof onRegenerate === "function" ? (body) => () => onRegenerate(body) : () => undefined;
   const pronounCode = String(pc?.pronouns || "").toUpperCase();
   const lifeCode = String(pc?.life_status || "").toLowerCase();
   const pronoun = t(`worldDetail.pronouns.${pronounCode}`, { defaultValue: txt(pc?.pronouns) });
@@ -406,6 +428,10 @@ function CharacterDetail({ pc }) {
           src={pc.portrait_url}
           alt={txt(pc?.name) || t("worldDetail.character.about")}
           title={txt(pc?.name)}
+          onRegenerate={regen({ kind: "portrait", key: "player" })}
+          regenerateLabel={t("game:scenePanel.regeneratePortrait", {
+            name: txt(pc?.name) || t("worldDetail.character.playerCharacter"),
+          })}
         />
       )}
       {hasVitals && (
@@ -493,6 +519,7 @@ export default function WorldDetailModal({
   npcs,
   statusLabels,
   onClose,
+  onRegenerate,
   closeOnEscape = true,
   footer = null,
 }) {
@@ -517,7 +544,7 @@ export default function WorldDetailModal({
         className="wd-modal"
         footer={footer}
       >
-        <LocationDetail scene={scene} npcs={npcs} statusLabels={statusLabels} />
+        <LocationDetail scene={scene} npcs={npcs} statusLabels={statusLabels} onRegenerate={onRegenerate} />
       </Modal>
     );
   }
@@ -536,7 +563,7 @@ export default function WorldDetailModal({
         className="wd-modal"
         footer={footer}
       >
-        <CharacterDetail pc={pc} />
+        <CharacterDetail pc={pc} onRegenerate={onRegenerate} />
       </Modal>
     );
   }

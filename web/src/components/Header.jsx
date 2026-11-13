@@ -765,6 +765,16 @@ function SettingsModal({
           />
         </label>
 
+        <label className="field check-field" title={t("settings:general.imageSpritesHint")}>
+          <span>{t("settings:general.imageSprites")}</span>
+          <input
+            type="checkbox"
+            checked={draft.image_sprites !== false}
+            onChange={(e) => set({ image_sprites: e.target.checked })}
+            disabled={draft.image_enabled === false}
+          />
+        </label>
+
         <label className="field" title={t("settings:general.imageProviderHint")}>
           <span>{t("settings:general.imageProvider")}</span>
           <select

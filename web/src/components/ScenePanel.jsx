@@ -4,6 +4,9 @@ import WorldDetailModal from "./WorldDetailModal.jsx";
 import Icon from "./Icon.jsx";
 import { ZoomableImage } from "./ImagePreview.jsx";
 import NpcTooltip from "./NpcTooltip.jsx";
+import RegenerateButton from "./RegenerateButton.jsx";
+import Stage from "./Stage.jsx";
+import { sceneVisualKey } from "../stageLayout.js";
 import { useTranslation } from "react-i18next";
 
 // The right-side scene panel (UI_REDESIGN_TZ §Игра). It replaces the old inline
@@ -38,8 +41,15 @@ export default function ScenePanel({
   characters = [],
   canSaveCharacter = false,
   onSaveCharacter,
+  stage = null,
+  visuals = null,
+  onRegenerate,
 }) {
   const { t } = useTranslation("game");
+  // `regen({kind, key, sprite_id})` is a click handler that draws that picture
+  // again, or nothing when the host app offers no regeneration.
+  const regen = typeof onRegenerate === "function" ? (body) => () => onRegenerate(body) : () => undefined;
+  const sceneKey = sceneVisualKey(scene);
   // `detail` = which read-only modal is open: "scene" | "character".
   const [detail, setDetail] = useState(null);
   // Save-hero control state: null (idle), true (choice row open), "busy" (in flight).
@@ -116,14 +126,31 @@ export default function ScenePanel({
         </button>
         <section className="scene-group">
           <div className="scene-group-kicker">{t("scenePanel.scene")}</div>
-          {txt(scene?.image_url) && (
-            <ZoomableImage
-              className="scene-location-art"
-              src={scene.image_url}
-              alt={sceneTitle || t("scenePanel.locationTitle")}
+          {stage && txt(stage.background_url) ? (
+            <Stage
+              stage={stage}
               title={sceneTitle || t("scenePanel.locationTitle")}
+              onRegenerateBackground={regen({ kind: "location", key: sceneKey })}
+              onRegenerateActor={
+                typeof onRegenerate === "function"
+                  ? (actor) => onRegenerate({ kind: "sprite", key: actor.id, sprite_id: actor.spriteId })
+                  : undefined
+              }
+              onRearrange={regen({ kind: "stage" })}
             />
+          ) : (
+            txt(scene?.image_url) && (
+              <ZoomableImage
+                className="scene-location-art"
+                src={scene.image_url}
+                alt={sceneTitle || t("scenePanel.locationTitle")}
+                title={sceneTitle || t("scenePanel.locationTitle")}
+                onRegenerate={regen({ kind: "location", key: sceneKey })}
+                regenerateLabel={t("scenePanel.regenerateLocation")}
+              />
+            )
           )}
+          {visuals?.pending && <p className="scene-empty">{t("stage.pending")}</p>}
           <div className="scene-row">
             <span>{t("scenePanel.location")}</span>
             {sceneClickable ? (
@@ -177,6 +204,16 @@ export default function ScenePanel({
                   <NpcTooltip npc={n} label={npcName(n, t("scene.characterFallback"))}>
                     <b style={{ color: npcColor(n) }}>{npcName(n, t("scene.characterFallback"))}</b>
                   </NpcTooltip>
+                  {txt(n?.portrait_url) && (
+                    <RegenerateButton
+                      className="regen-btn--inline"
+                      size={12}
+                      label={t("scenePanel.regeneratePortrait", {
+                        name: npcName(n, t("scene.characterFallback")),
+                      })}
+                      onRegenerate={regen({ kind: "portrait", key: String(n.id) })}
+                    />
+                  )}
                 </div>
               ))}
             </div>
@@ -194,6 +231,10 @@ export default function ScenePanel({
                 src={playerCharacter.portrait_url}
                 alt={pcName || t("scene.characterFallback")}
                 title={pcName || t("scene.characterFallback")}
+                onRegenerate={regen({ kind: "portrait", key: "player" })}
+                regenerateLabel={t("scenePanel.regeneratePortrait", {
+                  name: pcName || t("scene.characterFallback"),
+                })}
               />
             )}
             {pcName && (
@@ -284,6 +325,7 @@ export default function ScenePanel({
           playerCharacter={playerCharacter}
           npcs={npcs}
           statusLabels={statusLabels}
+          onRegenerate={onRegenerate}
           onClose={() => setDetail(null)}
         />
       )}

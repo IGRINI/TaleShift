@@ -8,6 +8,7 @@ import "./styles.css";
 import "./styles-redesign.css";
 import "./styles-wizard.css";
 import "./styles-studio.css";
+import "./styles-visuals.css";
 import "./styles-search.css";
 import "./styles-connectors.css";
 

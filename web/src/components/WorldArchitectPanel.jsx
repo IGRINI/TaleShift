@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
 import ImageThumbnail from "./ImagePreview.jsx";
+import RegenerateButton from "./RegenerateButton.jsx";
 import useConnectorModelBinding from "../useConnectorModelBinding.js";
 import { bindingReady } from "../connectorCatalog.js";
 import {
@@ -493,6 +494,15 @@ export default function WorldArchitectPanel({
     }
   }, [onGenerateImage, setImageJob, t, updateWorldLore]);
 
+  // "Generate again" for one picture: the same prompt, a new seed. Runs straight
+  // away (a picture already being drawn is left alone); the new URL joins the
+  // draft and is stored with the world the way a first generation is.
+  const regenerateVisual = useCallback((promptField, outputField) => {
+    const prompt = imagePromptLatestRef.current[promptField];
+    if (!prompt || typeof onGenerateImage !== "function") return undefined;
+    return runVisualGeneration(promptField, outputField, prompt, imageScopeRef.current);
+  }, [onGenerateImage, runVisualGeneration]);
+
   const drainVisualQueue = useCallback(async () => {
     if (imageQueueRunningRef.current) return;
     const next = imageQueueRef.current.shift();
@@ -887,6 +897,18 @@ export default function WorldArchitectPanel({
                         <div className="world-visual-card-head">
                           <b>{outputLabel}</b>
                           <span className="world-visual-state">{visualJobLabel(job, prompt, imageUrl, t)}</span>
+                          {prompt && !job.loading && !job.queued && (
+                            <RegenerateButton
+                              className="regen-btn--inline"
+                              label={t("world.visual.regenerate", { name: outputLabel })}
+                              disabled={locked || architectBusy}
+                              onRegenerate={
+                                typeof onGenerateImage === "function"
+                                  ? () => regenerateVisual(field, outputField)
+                                  : undefined
+                              }
+                            />
+                          )}
                         </div>
                         {imageUrl ? (
                           <ImageThumbnail

@@ -210,6 +210,16 @@ export const api = {
 
   generateImage: (body) => _post("/images/generate", body),
 
+  // POST /visuals/regenerate {kind: "location"|"portrait"|"sprite"|"stage", key?,
+  // sprite_id?} — draw one picture of the ACTIVE game again. Resolves to
+  // {ok, state} (the fresh game state) or {ok:false, error}.
+  regenerateVisual: (body) => _post("/visuals/regenerate", body),
+
+  // POST /characters/{id}/portrait/regenerate -> {ok, character} — draw the saved
+  // character's portrait again and replace the stored one.
+  regenerateCharacterPortrait: (id) =>
+    _post(`/characters/${encodeURIComponent(id)}/portrait/regenerate`),
+
   // --- Phase 5: share UX (export / import / reveal library folder) ---
   // Open the library root in the OS file manager. Returns {ok, path} or {ok:false,error}.
   revealLibrary: () => getJSON("/library/reveal", { method: "POST" }),

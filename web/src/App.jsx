@@ -136,6 +136,8 @@ const EMPTY_SRV = {
   entities: { byKey: {} },
   statusLabels: {},
   locationGraph: null,
+  stage: null,
+  visuals: null,
 };
 
 // Settings values and option enums are owned by the backend and delivered through
@@ -473,6 +475,8 @@ export default function App() {
       entities: normalizeEntities(s.entities, s.npcs),
       statusLabels: s.status_labels || {},
       locationGraph: s.location_graph || null,
+      stage: s.stage || null,
+      visuals: s.visuals || null,
     };
     publishServerState(nextSrv, { animateLocationChange });
     if (s.settings) setSettings((prev) => ({ ...prev, ...s.settings }));
@@ -2413,6 +2417,46 @@ export default function App() {
     }
   }, [store, setStateFromServer, refreshChats, notify, notifyApiError]);
 
+  // Draw one picture of the running game again. The answer is the fresh game
+  // state, so the new picture shows up everywhere at once.
+  const onRegenerateVisual = useCallback(async (body) => {
+    try {
+      const data = await api.regenerateVisual(body);
+      if (!data.ok) {
+        notifyApiError(data, appText("errors.visualRegenerate"));
+        return false;
+      }
+      if (data.state) setStateFromServer(data.state);
+      return true;
+    } catch (e) {
+      notify(userErrorText(e, appText("errors.visualRegenerate")));
+      return false;
+    }
+  }, [setStateFromServer, notify, notifyApiError]);
+
+  // Sprites are drawn after the turn is saved; keep refreshing the scene until
+  // the server says the work is done.
+  const visualsPending = srv.visuals?.pending === true;
+  useEffect(() => {
+    if (!visualsPending || mainView !== "chat") return undefined;
+    let cancelled = false;
+    const timer = window.setInterval(async () => {
+      if (turnInFlightRef.current) return;
+      try {
+        const next = await api.state();
+        if (!cancelled && next?.scene !== undefined && !turnInFlightRef.current) {
+          setStateFromServer(next);
+        }
+      } catch {
+        // The next tick tries again.
+      }
+    }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [visualsPending, mainView, setStateFromServer]);
+
   const onExportJson = useCallback(() => api.export(), []);
   const openLocationMap = useCallback(() => {
     setLocationTransition(null);
@@ -2663,6 +2707,9 @@ export default function App() {
                 characters={characters}
                 canSaveCharacter={!!activeChatId && !!srv.playerCharacter}
                 onSaveCharacter={onSaveCharacter}
+                stage={srv.stage}
+                visuals={srv.visuals}
+                onRegenerate={onRegenerateVisual}
               />
               <Chat
                 key={activeChatId || "active-chat"}
@@ -2758,6 +2805,7 @@ export default function App() {
           npcs={srv.npcs}
           statusLabels={srv.statusLabels}
           onTravelRequest={requestMappedLocationTravel}
+          onRegenerate={onRegenerateVisual}
           travelBusy={interactionBusy}
           onClose={() => setLocationMapOpen(false)}
         />

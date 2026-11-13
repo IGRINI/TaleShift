@@ -271,7 +271,9 @@
     "updateSource": "Update “{{title}}”",
     "saveAsNew": "Save as new",
     "saving": "Saving…",
-    "saveToLibrary": "Save to library"
+    "saveToLibrary": "Save to library",
+    "regeneratePortrait": "Generate {{name}}'s portrait again",
+    "regenerateLocation": "Generate the location picture again"
   },
   "composer": {
     "placeholder": "Player action…",
@@ -415,7 +417,15 @@
       "turnTotal": "Σ this turn:",
       "tokenCount": "{{count}} tokens",
       "totalDetails": " ({{input}}↑ input / {{output}}↓ output){{cached}} · {{calls}} calls",
-      "labels": { "narration": "GM — narration", "decision": "GM — decision", "prelude": "GM — prelude", "sceneSync": "Scene sync", "gm": "GM", "background": "Background task", "model": "Model" }
+      "labels": {
+        "narration": "GM — narration",
+        "decision": "GM — decision",
+        "prelude": "GM — prelude",
+        "sceneSync": "Scene sync",
+        "gm": "GM",
+        "background": "Background task",
+        "model": "Model"
+      }
     }
   },
   "dice": {
@@ -502,5 +512,17 @@
     "characters_other": "{{count}} characters",
     "endpointPrefix": "The free OpenAI endpoint",
     "endpointSuffix": " does not run the model. It returns only the total count, without a breakdown."
+  },
+  "regenerate": {
+    "default": "Generate again",
+    "busy": "Generating…"
+  },
+  "stage": {
+    "title": "Scene",
+    "regenerateBackground": "Generate the location picture again",
+    "regenerateSprite": "Generate {{name}}'s sprite again",
+    "rearrange": "Rearrange the characters",
+    "baseOutfit": "default outfit",
+    "pending": "Drawing the characters…"
   }
 }

@@ -96,6 +96,7 @@
     "connectorCancelNotConfirmed": "Отмена подключения {{name}} не подтверждена",
     "connectorDisconnect": "Не удалось отключить {{name}}",
     "connectorDisconnectNotConfirmed": "Отключение {{name}} не подтверждено",
-    "gameReset": "Не удалось сбросить партию"
+    "gameReset": "Не удалось сбросить партию",
+    "visualRegenerate": "Не удалось сгенерировать картинку"
   }
 }

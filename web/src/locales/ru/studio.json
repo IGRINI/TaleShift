@@ -180,7 +180,8 @@
         "promptLabel": "Промпт карты мира (EN)",
         "promptPlaceholder": "English prompt for a readable world map: geography, regions, borders, routes, settlements, labels, cartography style.",
         "outputLabel": "Карта мира"
-      }
+      },
+      "regenerate": "Сгенерировать заново: {{name}}"
     },
     "lore": {
       "title": "Библия мира",
@@ -468,7 +469,8 @@
       "sheet": "Лист персонажа",
       "play": "▶ Играть им"
     },
-    "saveNote": "Правьте лист вручную и жмите «Сохранить лист» — либо продолжайте диалог с архитектором: черновик уезжает с каждым сообщением. Для запуска нужно имя."
+    "saveNote": "Правьте лист вручную и жмите «Сохранить лист» — либо продолжайте диалог с архитектором: черновик уезжает с каждым сообщением. Для запуска нужно имя.",
+    "regeneratePortrait": "Сгенерировать портрет заново"
   },
   "sheet": {
     "untitled": "Без названия",

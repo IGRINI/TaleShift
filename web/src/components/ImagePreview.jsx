@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import RegenerateButton from "./RegenerateButton.jsx";
 
 const MIN_SCALE = 0.35;
 const MAX_SCALE = 8;
@@ -9,7 +10,9 @@ function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
 
-export function ImageViewer({ src, title, alt, onClose }) {
+// `children` replaces the plain <img> with other content (the sprite stage) that
+// still gets the viewer's pan and zoom.
+export function ImageViewer({ src, title, alt, onClose, children }) {
   const { t } = useTranslation("game");
   const overlayRef = useRef(null);
   const stageRef = useRef(null);
@@ -190,7 +193,9 @@ export function ImageViewer({ src, title, alt, onClose }) {
           className="image-viewer-canvas"
           style={{ "--preview-scale": String(scale), "--preview-x": `${offset.x}px`, "--preview-y": `${offset.y}px` }}
         >
-          {loadError ? (
+          {children ? (
+            children
+          ) : loadError ? (
             <div className="image-viewer-empty">{t("image.loadFailed")}</div>
           ) : (
             <img src={src} alt={alt || title || t("image.defaultAlt")} draggable={false} onError={() => setLoadError(true)} />
@@ -224,7 +229,7 @@ export function ImageViewer({ src, title, alt, onClose }) {
   );
 }
 
-function useImageViewerPortal(src, title, alt) {
+export function useImageViewerPortal(src, title, alt, content = null) {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -233,7 +238,12 @@ function useImageViewerPortal(src, title, alt) {
 
   const viewer =
     open && typeof document !== "undefined"
-      ? createPortal(<ImageViewer src={src} title={title} alt={alt} onClose={() => setOpen(false)} />, document.body)
+      ? createPortal(
+          <ImageViewer src={src} title={title} alt={alt} onClose={() => setOpen(false)}>
+            {content}
+          </ImageViewer>,
+          document.body
+        )
       : null;
 
   return { openViewer: () => setOpen(true), viewer };
@@ -247,6 +257,9 @@ export function ZoomableImage({
   imageClassName = "",
   loading,
   decoding = "async",
+  onRegenerate,
+  regenerateLabel = "",
+  hostClassName = "",
 }) {
   const { t } = useTranslation("game");
   const label = title || alt || t("image.defaultAlt");
@@ -254,24 +267,45 @@ export function ZoomableImage({
 
   if (!src) return null;
 
+  const zoom = (
+    <button
+      type="button"
+      className={["zoomable-image", className].filter(Boolean).join(" ")}
+      onClick={openViewer}
+      aria-label={label}
+      title={title || undefined}
+    >
+      <img
+        className={imageClassName || undefined}
+        src={src}
+        alt={alt || label}
+        loading={loading}
+        decoding={decoding}
+        draggable={false}
+      />
+    </button>
+  );
+
+  // The "draw again" control is a sibling of the zoom button (a button inside a
+  // button is invalid), pinned to the corner of the picture.
+  if (typeof onRegenerate !== "function") {
+    return (
+      <>
+        {zoom}
+        {viewer}
+      </>
+    );
+  }
   return (
     <>
-      <button
-        type="button"
-        className={["zoomable-image", className].filter(Boolean).join(" ")}
-        onClick={openViewer}
-        aria-label={label}
-        title={title || undefined}
-      >
-        <img
-          className={imageClassName || undefined}
-          src={src}
-          alt={alt || label}
-          loading={loading}
-          decoding={decoding}
-          draggable={false}
+      <span className={["regen-host", hostClassName].filter(Boolean).join(" ")}>
+        {zoom}
+        <RegenerateButton
+          className="regen-btn--corner"
+          label={regenerateLabel}
+          onRegenerate={onRegenerate}
         />
-      </button>
+      </span>
       {viewer}
     </>
   );

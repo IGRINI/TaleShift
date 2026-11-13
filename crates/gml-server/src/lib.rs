@@ -769,6 +769,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/stories/{id}", post(post_update_story))
         .route("/characters/{id}", post(post_update_character))
         .route("/characters/{id}/draft", post(post_character_draft))
+        .route(
+            "/characters/{id}/portrait/regenerate",
+            post(post_regenerate_character_portrait),
+        )
         .route("/characters/{id}/delete", post(post_delete_character))
         .route("/worlds/{id}", post(post_update_world))
         .route("/worlds/{id}/delete", post(post_delete_world))
@@ -9519,15 +9523,45 @@ async fn ensure_character_portrait(
     if provider == IMAGE_PROVIDER_LOCAL && state.sidecar.is_none() {
         return character;
     }
-    let Some(player) = character
+    if character
         .get("payload")
         .and_then(|payload| payload.get("player_character"))
-    else {
-        return character;
-    };
-    if character_prompt_field(player, "name").is_empty() {
+        .is_none_or(|player| character_prompt_field(player, "name").is_empty())
+    {
         return character;
     }
+    match draw_character_portrait(state, character_id, &character).await {
+        Ok(saved) => saved,
+        Err(error) => {
+            tracing::warn!(
+                character_id,
+                status = %error.status,
+                error = %error.message,
+                "character architect portrait generation failed"
+            );
+            character
+        }
+    }
+}
+
+/// Draw a new portrait for a library character, store it in the package and
+/// return the updated character.
+async fn draw_character_portrait(
+    state: &AppState,
+    character_id: &str,
+    character: &Value,
+) -> Result<Value, ImageServiceError> {
+    let failed = |message: String| ImageServiceError::new(StatusCode::BAD_GATEWAY, message);
+    let player = character
+        .get("payload")
+        .and_then(|payload| payload.get("player_character"))
+        .filter(|player| !character_prompt_field(player, "name").is_empty())
+        .ok_or_else(|| {
+            ImageServiceError::new(
+                StatusCode::BAD_REQUEST,
+                "the character needs a name before a portrait can be drawn",
+            )
+        })?;
     let context = [
         character_prompt_field(player, "background"),
         character_prompt_field(player, "personality"),
@@ -9552,80 +9586,32 @@ async fn ensure_character_portrait(
         "height": 1152,
         "batch": 1,
     });
-    let generated = match generate_image_value(
+    let generated = generate_image_value(
         state,
         request
             .as_object()
             .expect("character portrait request is an object"),
     )
-    .await
-    {
-        Ok(value) => value,
-        Err(error) => {
-            tracing::warn!(
-                character_id,
-                status = %error.status,
-                error = %error.message,
-                "character architect portrait generation failed"
-            );
-            return character;
-        }
-    };
-    let generated_asset = match dialog_visual_asset(&generated) {
-        Ok(asset) => asset,
-        Err(error) => {
-            tracing::warn!(
-                character_id,
-                error,
-                "character architect portrait response invalid"
-            );
-            return character;
-        }
-    };
-    let bytes = match fetch_generated_image_bytes(state, &generated_asset.url).await {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            tracing::warn!(
-                character_id,
-                error,
-                "character architect portrait read failed"
-            );
-            return character;
-        }
-    };
-    let Some(extension) = image_extension_from_bytes(&bytes) else {
-        tracing::warn!(
-            character_id,
-            "character architect portrait format unsupported"
-        );
-        return character;
-    };
+    .await?;
+    let generated_asset = dialog_visual_asset(&generated).map_err(failed)?;
+    let bytes = fetch_generated_image_bytes(state, &generated_asset.url)
+        .await
+        .map_err(failed)?;
+    let extension = image_extension_from_bytes(&bytes)
+        .ok_or_else(|| failed("character portrait format unsupported".to_string()))?;
     let filename = format!("portrait_{}.{}", uuid::Uuid::new_v4().simple(), extension);
     let store = state.character_store.clone();
     let id = character_id.to_string();
     let filename_for_write = filename.clone();
-    let write = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let store = store.lock().expect("character store lock poisoned");
         store.write_asset(&id, &filename_for_write, &bytes)
     })
-    .await;
-    if let Err(error) = write
-        .map_err(|error| error.to_string())
-        .and_then(|result| result.map_err(|error| error.to_string()))
-    {
-        tracing::warn!(
-            character_id,
-            error,
-            "character architect portrait save failed"
-        );
-        return character;
-    }
+    .await
+    .map_err(|error| failed(error.to_string()))?
+    .map_err(|error| failed(format!("character portrait save failed: {error}")))?;
 
-    let mut player = character
-        .get("payload")
-        .and_then(|payload| payload.get("player_character"))
-        .cloned()
-        .unwrap_or_else(|| Value::Object(Map::new()));
+    let mut player = player.clone();
     if let Some(player) = player.as_object_mut() {
         player.insert(
             "portrait_url".to_string(),
@@ -9634,24 +9620,75 @@ async fn ensure_character_portrait(
     }
     let store = state.character_store.clone();
     let id = character_id.to_string();
-    match tokio::task::spawn_blocking(move || {
+    let mut saved = tokio::task::spawn_blocking(move || {
         let mut store = store.lock().expect("character store lock poisoned");
         snapshot_and_retitle(&mut store, &id, player)
     })
     .await
-    {
-        Ok(Ok(mut saved)) => {
-            rewrite_character_asset_url(&mut saved);
-            saved
-        }
-        Ok(Err(error)) => {
-            tracing::warn!(character_id, error = %error, "character portrait manifest save failed");
-            character
+    .map_err(|error| failed(error.to_string()))?
+    .map_err(|error| failed(format!("character portrait manifest save failed: {error}")))?;
+    rewrite_character_asset_url(&mut saved);
+    Ok(saved)
+}
+
+/// `POST /characters/{id}/portrait/regenerate` — draw the portrait again and
+/// replace the stored one. Returns `{ok, character}`.
+async fn post_regenerate_character_portrait(
+    State(state): State<AppState>,
+    AxPath(id): AxPath<String>,
+) -> Response {
+    let id = urlencoding::decode(&id)
+        .map(|c| c.into_owned())
+        .unwrap_or(id);
+    let _architect_guard = state.architect_lock("character", &id).lock_owned().await;
+    let respond = |error: ImageServiceError| {
+        json_response(error.status, &json!({"ok": false, "error": error.message}))
+    };
+    if !image_generation_enabled(&state) {
+        return respond(ImageServiceError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "image generation disabled",
+        ));
+    }
+    let character = {
+        let store = state
+            .character_store
+            .lock()
+            .expect("character store lock poisoned");
+        store.get_character(&id)
+    };
+    let character = match character {
+        Ok(character) => character,
+        Err(gml_persistence::StoreError::CharacterNotFound(_)) => {
+            return respond(ImageServiceError::new(
+                StatusCode::NOT_FOUND,
+                format!("character not found: {id}"),
+            ))
         }
         Err(error) => {
-            tracing::warn!(character_id, error = %error, "character portrait manifest task failed");
-            character
+            return respond(ImageServiceError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                error.to_string(),
+            ))
         }
+    };
+    let previous = character
+        .get("payload")
+        .and_then(|payload| payload.get("player_character"))
+        .and_then(character_package_portrait_filename)
+        .map(str::to_string);
+    match draw_character_portrait(&state, &id, &character).await {
+        Ok(saved) => {
+            if let Some(previous) = previous {
+                let store = state
+                    .character_store
+                    .lock()
+                    .expect("character store lock poisoned");
+                let _ = std::fs::remove_file(store.asset_path(&id, &previous));
+            }
+            ok_json(&json!({"ok": true, "character": saved}))
+        }
+        Err(error) => respond(error),
     }
 }
 

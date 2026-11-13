@@ -408,6 +408,7 @@ export default function LocationMapOverlay({
   onClose,
   onLocationSelect,
   onTravelRequest,
+  onRegenerate,
   travelBusy = false,
   currentScene = null,
   npcs = [],
@@ -1061,6 +1062,7 @@ export default function LocationMapOverlay({
           npcs={selectedLocation?.id === layout.currentLocationId ? npcs : []}
           statusLabels={statusLabels}
           closeOnEscape={false}
+          onRegenerate={onRegenerate}
           onClose={() => setSelectedLocationId(null)}
           footer={selectedLocationIsCurrent ? (
             <div className="location-map-detail-status is-current" role="status">

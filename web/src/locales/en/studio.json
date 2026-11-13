@@ -180,7 +180,8 @@
         "promptLabel": "World map prompt (EN)",
         "promptPlaceholder": "English prompt for a readable world map: geography, regions, borders, routes, settlements, labels, cartography style.",
         "outputLabel": "World map"
-      }
+      },
+      "regenerate": "Generate {{name}} again"
     },
     "lore": {
       "title": "World bible",
@@ -468,7 +469,8 @@
       "sheet": "Character sheet",
       "play": "▶ Play as this character"
     },
-    "saveNote": "Edit the sheet manually and select “Save sheet,” or continue the conversation with the architect: the draft is sent with every message. A name is required to launch."
+    "saveNote": "Edit the sheet manually and select “Save sheet,” or continue the conversation with the architect: the draft is sent with every message. A name is required to launch.",
+    "regeneratePortrait": "Generate the portrait again"
   },
   "sheet": {
     "untitled": "Untitled",
