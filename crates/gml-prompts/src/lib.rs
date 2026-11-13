@@ -94,6 +94,10 @@ pub enum PromptId {
     NpcGeneratorCommittedNote,
     NpcGeneratorCreatedMessage,
     NpcGeneratorCommitRejectedMessage,
+    VisualSceneArtistSystem,
+    VisualSceneArtistUser,
+    VisualStageDirectorSystem,
+    VisualStageDirectorUser,
 }
 
 impl PromptId {
@@ -170,6 +174,10 @@ impl PromptId {
         Self::NpcGeneratorCommittedNote,
         Self::NpcGeneratorCreatedMessage,
         Self::NpcGeneratorCommitRejectedMessage,
+        Self::VisualSceneArtistSystem,
+        Self::VisualSceneArtistUser,
+        Self::VisualStageDirectorSystem,
+        Self::VisualStageDirectorUser,
     ];
 
     pub(crate) const fn path(self) -> &'static str {
@@ -280,6 +288,10 @@ impl PromptId {
             Self::NpcGeneratorCommitRejectedMessage => {
                 "orchestrator/npc_generator/commit_rejected_message.prompt.md"
             }
+            Self::VisualSceneArtistSystem => "visual/scene_artist_system.prompt.md",
+            Self::VisualSceneArtistUser => "visual/scene_artist_user.prompt.md",
+            Self::VisualStageDirectorSystem => "visual/stage_director_system.prompt.md",
+            Self::VisualStageDirectorUser => "visual/stage_director_user.prompt.md",
         }
     }
 }
@@ -1102,6 +1114,53 @@ mod tests {
             "a `place_id` copied exactly\nfrom the request's `allowed_access_place_ids`"
         ));
         assert!(prompt.contains("must be passable with no\nblocker or required facts"));
+    }
+
+    #[test]
+    fn visual_director_prompts_render_with_every_field() {
+        let artist = render_prompt(
+            PromptId::VisualSceneArtistSystem,
+            serde_json::json!({"guide": "Natural-language sentences."}),
+        )
+        .expect("scene artist system prompt");
+        assert!(artist.starts_with("You are the TaleShift scene artist."));
+        assert!(artist.contains("Visual footprints of hidden truths"));
+        assert!(artist.contains("No characters"));
+        assert!(artist.trim_end().ends_with("Natural-language sentences."));
+
+        let artist_user = render_prompt(
+            PromptId::VisualSceneArtistUser,
+            serde_json::json!({
+                "location": "Old Mill", "time": "Day 3, 21:10", "phase": "night",
+                "mood": "uneasy", "visible_items": "a lantern", "hidden_truth": "The miller hid a key.",
+                "hidden_events": "(none)", "hidden_items": "iron key under the third step",
+                "features": "a broken wheel", "story": "The Grain Oath",
+            }),
+        )
+        .expect("scene artist user prompt");
+        assert!(artist_user.contains("Day 3, 21:10 (night)"));
+        assert!(artist_user.contains("iron key under the third step"));
+        assert!(artist_user.trim_end().ends_with("Return JSON only."));
+
+        let director = render_prompt(PromptId::VisualStageDirectorSystem, serde_json::json!({}))
+            .expect("stage director system prompt");
+        assert!(director.contains("\"new_sprite\": null"));
+        assert!(director.contains("Edit <image1>:"));
+        assert!(director.contains("opposite halves"));
+
+        let director_user = render_prompt(
+            PromptId::VisualStageDirectorUser,
+            serde_json::json!({
+                "scene": "Old Mill", "time": "21:10", "mood": "tense",
+                "narration": "Mira draws her sword.", "characters": "- mira: ranger; sprites: base",
+                "previous": "(none)",
+            }),
+        )
+        .expect("stage director user prompt");
+        assert!(director_user.contains("- mira: ranger; sprites: base"));
+        assert!(director_user.trim_end().ends_with("Return JSON only."));
+
+        assert!(render_prompt(PromptId::VisualStageDirectorUser, serde_json::json!({})).is_err());
     }
 
     #[test]

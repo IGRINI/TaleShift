@@ -12,6 +12,7 @@
 //! `tokio::sync::Mutex` held across a streamed `/turn`.
 
 mod image_content;
+mod visuals;
 pub mod openai_key;
 pub mod payload;
 pub mod search;
@@ -734,6 +735,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/codex/status", get(get_codex_status))
         .route("/sidecar/status", get(get_sidecar_status))
         .route("/images/generate", post(post_generate_image))
+        .route("/visuals/regenerate", post(visuals::regen::post_regenerate))
         .route("/image-files/{run_id}/{filename}", get(get_generated_image))
         .route("/images/{run_id}/{filename}", get(get_generated_image))
         .route(
@@ -1823,12 +1825,31 @@ async fn get_state(State(state): State<AppState>) -> Response {
     // Best-effort, once per process: sharpen the system-prompt token baseline via
     // OpenAI's input-token counter when a dev key is configured (else no-op).
     sys_tokens::ensure(&state.http);
-    let cfg = state.config.clone();
-    let settings = state.settings.clone();
-    match with_active(&state, move |rt| payload::state(rt, &cfg, &settings)).await {
+    match state_value(&state).await {
         Ok(v) => ok_json(&v),
         Err(resp) => resp,
     }
+}
+
+/// The active chat's player-visible state with the sprite job status attached.
+async fn state_value(state: &AppState) -> Result<Value, Response> {
+    let cfg = state.config.clone();
+    let settings = state.settings.clone();
+    let (mut value, chat_id) = with_active(state, move |rt| {
+        (payload::state(rt, &cfg, &settings), rt.chat_id.clone())
+    })
+    .await?;
+    value["visuals"] = visuals_status(state, &chat_id);
+    Ok(value)
+}
+
+/// Whether sprite work is possible here and still running for the chat, so the
+/// interface knows to keep refreshing the state.
+fn visuals_status(state: &AppState, chat_id: &str) -> Value {
+    json!({
+        "sprites": visuals::jobs::enabled(state),
+        "pending": visuals::jobs::is_busy(chat_id),
+    })
 }
 
 async fn get_debug(State(state): State<AppState>) -> Response {
@@ -7440,6 +7461,10 @@ struct DialogVisualCandidate {
     prompt: String,
     width: u32,
     height: u32,
+    /// Time-of-day phase a location was painted for.
+    variant: String,
+    /// What the scene artist is told for a location; `None` keeps `prompt`.
+    art_input: Option<visuals::director::SceneArtInput>,
 }
 
 pub(crate) fn scene_visual_key(scene: &gml_world::SceneState) -> Option<String> {
@@ -7515,6 +7540,8 @@ pub(crate) fn decorate_player_state_visuals(state: &mut Value, visual_assets: &D
             npc.insert("portrait_url".to_string(), Value::String(url));
         }
     }
+
+    visuals::state::decorate(state, visual_assets);
 
     let Some(nodes) = state
         .get_mut("location_graph")
@@ -7631,17 +7658,6 @@ fn character_visual_prompt(
     ))
 }
 
-fn location_visual_prompt(world: &World) -> String {
-    let scene = &world.scene;
-    bounded_visual_prompt(format!(
-        "Visual novel location background, cinematic horizontal 16:9 composition, detailed polished \
-         digital illustration, strong atmosphere, coherent architecture and lighting, environmental \
-         storytelling. Location: {}. Description: {}. Tension or mood: {}. Story: {}. \
-         No text, captions, interface, frame, collage, close-up character portrait, or watermark.",
-        scene.title, scene.description, scene.tension, world.story_title
-    ))
-}
-
 fn current_turn_npc_ids(runtime: &DialogRuntime, turn_no: i64) -> BTreeSet<String> {
     runtime
         .transcript
@@ -7657,18 +7673,25 @@ fn current_turn_npc_ids(runtime: &DialogRuntime, turn_no: i64) -> BTreeSet<Strin
         .collect()
 }
 
-fn missing_dialog_visuals(runtime: &DialogRuntime, turn_no: i64) -> Vec<DialogVisualCandidate> {
+fn missing_dialog_visuals(
+    runtime: &DialogRuntime,
+    turn_no: i64,
+    image_model: &str,
+) -> Vec<DialogVisualCandidate> {
     let world = &runtime.session.world;
     let mut candidates = Vec::new();
 
     if let Some(key) = scene_visual_key(&world.scene) {
-        if !runtime.visual_assets.locations.contains_key(&key) {
+        let phase = visuals::prompts::TimePhase::of(world);
+        if visuals::scene::needs_art(&runtime.visual_assets, &key, phase) {
             candidates.push(DialogVisualCandidate {
                 kind: DialogVisualKind::Location,
                 key,
-                prompt: location_visual_prompt(world),
-                width: 1024,
-                height: 576,
+                prompt: visuals::prompts::location_prompt(world, phase),
+                width: visuals::prompts::LOCATION_WIDTH,
+                height: visuals::prompts::LOCATION_HEIGHT,
+                variant: phase.as_str().to_string(),
+                art_input: Some(visuals::scene::art_input(world, phase, image_model)),
             });
         }
     }
@@ -7695,6 +7718,8 @@ fn missing_dialog_visuals(runtime: &DialogRuntime, turn_no: i64) -> Vec<DialogVi
             ),
             width: 768,
             height: 1152,
+            variant: String::new(),
+            art_input: None,
         });
     }
 
@@ -7722,6 +7747,8 @@ fn missing_dialog_visuals(runtime: &DialogRuntime, turn_no: i64) -> Vec<DialogVi
             ),
             width: 768,
             height: 1152,
+            variant: String::new(),
+            art_input: None,
         });
     }
     candidates
@@ -7768,26 +7795,49 @@ async fn generate_missing_dialog_visuals(
     if provider == IMAGE_PROVIDER_LOCAL && state.sidecar.is_none() {
         return;
     }
-    let candidates = missing_dialog_visuals(runtime, turn_no);
+    let image_model = state
+        .settings
+        .get()
+        .get("image_model")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let candidates = missing_dialog_visuals(runtime, turn_no, &image_model);
+    if let Some(key) = scene_visual_key(&runtime.session.world.scene) {
+        runtime.visual_assets.last_location = key;
+    }
     if candidates.is_empty() {
         return;
     }
+    // The scene artist is the chat's own model, asked once per new location
+    // picture while the portraits are being drawn.
+    let artist: Arc<dyn gml_llm::Backend> = (runtime.session.npc_client_factory)();
+    artist.set_model(runtime.session.model_binding().model_id());
 
-    let results = join_all(candidates.into_iter().map(|candidate| async move {
-        let request = json!({
-            "prompt": candidate.prompt,
-            "width": candidate.width,
-            "height": candidate.height,
-            "batch": 1,
-        });
-        let generated = generate_image_value(
-            state,
-            request
-                .as_object()
-                .expect("dialog visual request is an object"),
-        )
-        .await;
-        (candidate, generated)
+    let results = join_all(candidates.into_iter().map(|mut candidate| {
+        let artist = artist.clone();
+        async move {
+            if let Some(input) = candidate.art_input.take() {
+                if let Some(art) = visuals::director::compose_scene_art(artist.as_ref(), &input).await
+                {
+                    candidate.prompt = art.prompt;
+                }
+            }
+            let request = json!({
+                "prompt": candidate.prompt,
+                "width": candidate.width,
+                "height": candidate.height,
+                "batch": 1,
+            });
+            let generated = generate_image_value(
+                state,
+                request
+                    .as_object()
+                    .expect("dialog visual request is an object"),
+            )
+            .await;
+            (candidate, generated)
+        }
     }))
     .await;
 
@@ -7816,6 +7866,13 @@ async fn generate_missing_dialog_visuals(
                     .insert(candidate.key, asset);
             }
             DialogVisualKind::Location => {
+                runtime.visual_assets.location_meta.insert(
+                    candidate.key.clone(),
+                    gml_persistence::LocationArtMeta {
+                        variant: candidate.variant,
+                        prompt: candidate.prompt,
+                    },
+                );
                 runtime.visual_assets.locations.insert(candidate.key, asset);
             }
         }
@@ -8099,13 +8156,16 @@ async fn execute_turn(
     .await
     {
         Ok(Err(TurnCommitCancelled)) => TurnDone::cancelled(request_id),
-        Ok(Ok(Ok(()))) => TurnDone::completed(
-            request_id,
-            destination_chat_id,
-            false,
-            turn_no,
-            !legacy_resume,
-        ),
+        Ok(Ok(Ok(()))) => {
+            visuals::jobs::schedule(&state, &destination_chat_id, turn_no);
+            TurnDone::completed(
+                request_id,
+                destination_chat_id,
+                false,
+                turn_no,
+                !legacy_resume,
+            )
+        }
         Ok(Ok(Err(error))) => {
             send_turn_error(&control, format!("Failed to save the turn: {error}"));
             TurnDone::failed(request_id, true)
@@ -8684,6 +8744,50 @@ async fn generate_image_value(
     state: &AppState,
     data: &Map<String, Value>,
 ) -> Result<Value, ImageServiceError> {
+    generate_image_with_references(state, data, &[]).await
+}
+
+/// Statuses that mean "this provider cannot take reference images" rather
+/// than "the service is down", so the picture is drawn from the prompt alone.
+fn reference_rejection(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::BAD_REQUEST
+            | StatusCode::NOT_FOUND
+            | StatusCode::METHOD_NOT_ALLOWED
+            | StatusCode::PAYLOAD_TOO_LARGE
+            | StatusCode::UNSUPPORTED_MEDIA_TYPE
+            | StatusCode::UNPROCESSABLE_ENTITY
+    )
+}
+
+/// Generate an image that keeps the subject of `references` (an existing
+/// picture of the character, addressed as `<image1>` in the prompt). A provider
+/// that rejects references gets the same request again without them, so a
+/// missing edit capability never costs the player a picture.
+async fn generate_image_with_references(
+    state: &AppState,
+    data: &Map<String, Value>,
+    references: &[gml_llm::ImageReference],
+) -> Result<Value, ImageServiceError> {
+    match generate_image_once(state, data, references).await {
+        Err(error) if !references.is_empty() && reference_rejection(error.status) => {
+            tracing::warn!(
+                status = %error.status,
+                error = %error.message,
+                "image provider rejected reference images; generating from the prompt alone"
+            );
+            generate_image_once(state, data, &[]).await
+        }
+        other => other,
+    }
+}
+
+async fn generate_image_once(
+    state: &AppState,
+    data: &Map<String, Value>,
+    references: &[gml_llm::ImageReference],
+) -> Result<Value, ImageServiceError> {
     let settings = state.settings.get();
     if !state.config.image_enabled || !state.settings.image_enabled(Some(&settings)) {
         return Err(ImageServiceError::new(
@@ -8708,15 +8812,16 @@ async fn generate_image_value(
                 data.insert("model".into(), Value::from(model));
             }
         }
-        generate_local_image_value(state, &data).await
+        generate_local_image_value(state, &data, references).await
     } else {
-        generate_remote_image_value(state, &data, &provider).await
+        generate_remote_image_value(state, &data, &provider, references).await
     }
 }
 
 async fn generate_local_image_value(
     state: &AppState,
     data: &Map<String, Value>,
+    references: &[gml_llm::ImageReference],
 ) -> Result<Value, ImageServiceError> {
     let Some(sidecar) = &state.sidecar else {
         return Err(ImageServiceError::new(
@@ -8739,11 +8844,28 @@ async fn generate_local_image_value(
 
     let url = format!("{}/images/generate", state.config.infer_base_url);
     let timeout = std::time::Duration::from_secs_f64(state.config.image_timeout_seconds + 10.0);
+    let mut body = data.clone();
+    if !references.is_empty() {
+        use base64::Engine as _;
+        body.insert(
+            "references".to_string(),
+            Value::Array(
+                references
+                    .iter()
+                    .map(|reference| {
+                        Value::String(
+                            base64::engine::general_purpose::STANDARD.encode(&reference.bytes),
+                        )
+                    })
+                    .collect(),
+            ),
+        );
+    }
     let response = state
         .http
         .post(url)
         .timeout(timeout)
-        .json(data)
+        .json(&body)
         .send()
         .await
         .map_err(|error| {
@@ -8786,6 +8908,7 @@ async fn generate_remote_image_value(
     state: &AppState,
     data: &Map<String, Value>,
     provider: &str,
+    references: &[gml_llm::ImageReference],
 ) -> Result<Value, ImageServiceError> {
     let prompt = data
         .get("prompt")
@@ -8835,6 +8958,7 @@ async fn generate_remote_image_value(
                 width: Some(width),
                 height: Some(height),
                 count: batch,
+                references: references.to_vec(),
             },
         )
         .await
@@ -8858,6 +8982,7 @@ async fn generate_remote_image_value(
         "width": width,
         "height": height,
         "batch": images.len(),
+        "references_used": references.len(),
         "elapsed_seconds": elapsed,
         "images": images,
     }))

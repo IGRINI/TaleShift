@@ -124,6 +124,13 @@ impl SuperGrokConfig {
             self.inference_base_url.trim_end_matches('/')
         )
     }
+
+    pub(crate) fn image_edits_url(&self) -> String {
+        format!(
+            "{}/images/edits",
+            self.inference_base_url.trim_end_matches('/')
+        )
+    }
 }
 
 fn set_string(target: &mut String, key: &str) {

@@ -23,8 +23,8 @@ pub use backend::{
 pub use connector::{
     ConnectorAuthKind, ConnectorAuthMethod, ConnectorAuthStart, ConnectorAuthStatus,
     ConnectorCapability, ConnectorDescriptor, ConnectorError, ConnectorId, ConnectorRegistry,
-    GeneratedImage, ImageGenerationRequest, ImageGenerationResult, ModelBinding, ModelConnector,
-    ModelDescriptor,
+    GeneratedImage, ImageGenerationRequest, ImageGenerationResult, ImageReference, ModelBinding,
+    ModelConnector, ModelDescriptor,
 };
 pub use identity::SessionIdentity;
 pub use json_helpers::{

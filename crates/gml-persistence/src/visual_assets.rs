@@ -47,6 +47,10 @@ pub struct DialogSprite {
     pub description: String,
     /// Transparent PNG, trimmed to the figure so the bottom edge is the feet.
     pub url: String,
+    /// The picture the cutout was made from (figure on a plain background). It
+    /// is what later outfits are drawn from, so identity carries over.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source_url: String,
     #[serde(default)]
     pub width: u32,
     #[serde(default)]

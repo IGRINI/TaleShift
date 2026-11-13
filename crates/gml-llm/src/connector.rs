@@ -211,6 +211,14 @@ pub enum ConnectorCapability {
     ImageGeneration,
 }
 
+/// An existing picture the provider should keep the subject of, so a new image
+/// of a known character does not lose their appearance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageReference {
+    pub bytes: Vec<u8>,
+    pub media_type: String,
+}
+
 /// Provider-neutral request for one batch of generated images.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageGenerationRequest {
@@ -219,6 +227,9 @@ pub struct ImageGenerationRequest {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub count: u32,
+    /// Pictures to edit or to keep the subject of, addressed as `<image1>`,
+    /// `<image2>`, ... in the prompt. Empty for plain text-to-image.
+    pub references: Vec<ImageReference>,
 }
 
 /// One generated image returned as owned bytes so provider URLs never leak
@@ -1472,6 +1483,7 @@ mod tests {
             width: Some(1024),
             height: Some(1024),
             count: 1,
+            references: Vec::new(),
         };
         let unadvertised = ConnectorRegistry::new();
         unadvertised

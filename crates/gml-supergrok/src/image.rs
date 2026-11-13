@@ -14,6 +14,7 @@ const CONNECTOR_ID: &str = "xai";
 const DEFAULT_IMAGE_MODEL: &str = "grok-imagine-image";
 const QUALITY_IMAGE_MODEL: &str = "grok-imagine-image-quality";
 const MAX_IMAGES_PER_REQUEST: u32 = 4;
+const MAX_REFERENCES: usize = 3;
 const MAX_BASE64_CHARS: usize = 64 * 1024 * 1024;
 const MAX_TRANSIENT_RETRIES: usize = 2;
 
@@ -34,7 +35,22 @@ pub(crate) async fn generate(
         )));
     }
     let model = normalized_model(request.model.as_deref())?;
+    if request.references.len() > MAX_REFERENCES {
+        return Err(operation_error(format!(
+            "at most {MAX_REFERENCES} reference images are supported"
+        )));
+    }
+    for reference in &request.references {
+        if reference.bytes.is_empty() || image_media_type(&reference.bytes).is_none() {
+            return Err(operation_error("unsupported reference image format"));
+        }
+    }
     let payload = request_payload(request, prompt, model, count);
+    let url = if request.references.is_empty() {
+        config.images_url()
+    } else {
+        config.image_edits_url()
+    };
 
     let mut rejected_access_token = None;
     for authentication_attempt in 0..2 {
@@ -47,7 +63,7 @@ pub(crate) async fn generate(
         }
         .map_err(|error| operation_error(error.to_string()))?;
         let response =
-            send_with_retry(config, http, oauth, auth_epoch, &credential, &payload).await?;
+            send_with_retry(config, http, oauth, auth_epoch, &credential, &url, &payload).await?;
         if response.status() == StatusCode::UNAUTHORIZED && authentication_attempt == 0 {
             rejected_access_token = Some(credential.access_token);
             continue;
@@ -64,12 +80,13 @@ async fn send_with_retry(
     oauth: &SuperGrokOAuth,
     auth_epoch: u64,
     credential: &OAuthCredential,
+    url: &str,
     payload: &Value,
 ) -> Result<Response, ConnectorError> {
     for retry in 0..=MAX_TRANSIENT_RETRIES {
         ensure_auth_epoch(oauth, auth_epoch)?;
         let result = http
-            .post(config.images_url())
+            .post(url)
             .timeout(config.image_timeout)
             .header(
                 AUTHORIZATION,
@@ -125,6 +142,29 @@ fn request_payload(
         "n": count,
         "response_format": "b64_json",
     });
+    if !request.references.is_empty() {
+        // An edit keeps the framing of its source image, so no aspect ratio.
+        let mut images: Vec<Value> = request
+            .references
+            .iter()
+            .map(|reference| {
+                let media_type = image_media_type(&reference.bytes).unwrap_or("image/png");
+                json!({
+                    "url": format!(
+                        "data:{media_type};base64,{}",
+                        base64::engine::general_purpose::STANDARD.encode(&reference.bytes)
+                    ),
+                    "type": "image_url",
+                })
+            })
+            .collect();
+        if images.len() == 1 {
+            payload["image"] = images.remove(0);
+        } else {
+            payload["images"] = Value::Array(images);
+        }
+        return payload;
+    }
     if let (Some(width), Some(height)) = (request.width, request.height) {
         payload["aspect_ratio"] = Value::String(nearest_aspect_ratio(width, height).to_string());
         payload["resolution"] = Value::String(
@@ -319,12 +359,51 @@ mod tests {
             width: Some(1_920),
             height: Some(1_080),
             count: 2,
+            references: Vec::new(),
         };
         let payload = request_payload(&request, "test", DEFAULT_IMAGE_MODEL, 2);
         assert_eq!(payload["aspect_ratio"], "16:9");
         assert_eq!(payload["resolution"], "2k");
         assert_eq!(payload["response_format"], "b64_json");
         assert_eq!(payload["n"], 2);
+        assert!(payload.get("image").is_none() && payload.get("images").is_none());
+    }
+
+    #[test]
+    fn references_turn_the_request_into_an_edit_that_keeps_the_source_framing() {
+        let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
+        let reference = || gml_llm::ImageReference {
+            bytes: png.clone(),
+            media_type: "image/png".to_string(),
+        };
+        let mut request = ImageGenerationRequest {
+            prompt: "Edit <image1>: red coat".to_string(),
+            model: None,
+            width: Some(768),
+            height: Some(1_344),
+            count: 1,
+            references: vec![reference()],
+        };
+        let single = request_payload(&request, "p", DEFAULT_IMAGE_MODEL, 1);
+        assert_eq!(single["image"]["type"], "image_url");
+        assert!(single["image"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,"));
+        assert!(single.get("images").is_none());
+        assert!(single.get("aspect_ratio").is_none() && single.get("resolution").is_none());
+
+        request.references.push(reference());
+        let several = request_payload(&request, "p", DEFAULT_IMAGE_MODEL, 1);
+        assert_eq!(several["images"].as_array().unwrap().len(), 2);
+        assert!(several.get("image").is_none());
+    }
+
+    #[test]
+    fn edits_use_their_own_endpoint() {
+        let config = SuperGrokConfig::new("auth.json");
+        assert!(config.images_url().ends_with("/images/generations"));
+        assert!(config.image_edits_url().ends_with("/images/edits"));
     }
 
     #[test]

@@ -49,6 +49,9 @@ pub const LOCAL_TTS_AVAILABLE_ENV: &str = "GM_LOCAL_TTS_AVAILABLE";
 pub const LOCAL_STT_AVAILABLE_ENV: &str = "GM_LOCAL_STT_AVAILABLE";
 /// Advanced override for a custom local image installation.
 pub const LOCAL_IMAGE_AVAILABLE_ENV: &str = "GM_LOCAL_IMAGE_AVAILABLE";
+pub const LOCAL_CUTOUT_AVAILABLE_ENV: &str = "GM_LOCAL_CUTOUT_AVAILABLE";
+/// Sidecar environment flag for the sprite cutout component.
+pub const CUTOUT_ENABLED_ENV: &str = "SPRITE_CUTOUT_ENABLED";
 
 /// Default sidecar script, relative to the resolved sidecar directory.
 pub const DEFAULT_SCRIPT: &str = "serve.py";
@@ -142,6 +145,8 @@ pub struct SidecarConfig {
     pub tts_available: bool,
     /// Whether all files required by managed local image generation are installed.
     pub image_available: bool,
+    /// Whether the managed Python runtime that can cut sprites out is installed.
+    pub cutout_available: bool,
 }
 
 impl SidecarConfig {
@@ -162,6 +167,8 @@ impl SidecarConfig {
         let image_available = capability_override(LOCAL_IMAGE_AVAILABLE_ENV).unwrap_or(
             installed.images || (external_image && managed_python(&inference_home).is_some()),
         );
+        let cutout_available = capability_override(LOCAL_CUTOUT_AVAILABLE_ENV)
+            .unwrap_or(managed_python(&inference_home).is_some());
         let spawn_dir = {
             let d = std::env::var(SPAWN_DIR_ENV).unwrap_or_default();
             if d.trim().is_empty() {
@@ -260,6 +267,7 @@ impl SidecarConfig {
             stt_available,
             tts_available,
             image_available,
+            cutout_available,
         }
     }
 }
@@ -839,6 +847,11 @@ impl Sidecar {
         self.cfg.image_available
     }
 
+    /// Whether the managed Python runtime that cuts sprites out is installed.
+    pub fn cutout_available(&self) -> bool {
+        self.cfg.cutout_available
+    }
+
     /// Override one spawn environment variable for future starts.
     pub fn set_env(&self, key: impl Into<String>, value: impl Into<String>) {
         let key = key.into();
@@ -846,6 +859,7 @@ impl Sidecar {
         if (key == "STT_ENABLED" && !self.stt_available())
             || (key == "TTS_ENABLED" && !self.tts_available())
             || (key == "IMAGE_ENABLED" && !self.image_available())
+            || (key == CUTOUT_ENABLED_ENV && !self.cutout_available())
         {
             value = "0".to_string();
         }
@@ -930,6 +944,7 @@ impl Sidecar {
             "STT_ENABLED",
             "TTS_ENABLED",
             "IMAGE_ENABLED",
+            CUTOUT_ENABLED_ENV,
         ];
         let has_component_configuration = envs
             .iter()
@@ -1041,6 +1056,7 @@ impl Sidecar {
             ("STT_ENABLED", "stt"),
             ("TTS_ENABLED", "tts"),
             ("IMAGE_ENABLED", "image"),
+            (CUTOUT_ENABLED_ENV, "cutout"),
         ];
         let mut any_expected = false;
         for (env_key, health_key) in expected {
@@ -1293,6 +1309,19 @@ mod tests {
         assert!(!sidecar.health_payload_ready(&health));
         health["image"]["external"] = json!(true);
         assert!(sidecar.health_payload_ready(&health));
+
+        // The cutout component can keep the sidecar alive on its own and must
+        // report itself up before the sidecar counts as ready.
+        let mut cutout_only = SidecarConfig::from_env();
+        cutout_only.cutout_available = true;
+        cutout_only
+            .envs
+            .push((CUTOUT_ENABLED_ENV.to_string(), "1".to_string()));
+        let cutout_only = Sidecar::new(cutout_only);
+        assert!(!cutout_only.health_payload_ready(&json!({"cutout": {"up": false}})));
+        assert!(cutout_only.health_payload_ready(&json!({"cutout": {"up": true}})));
+        cutout_only.set_env(CUTOUT_ENABLED_ENV, "1");
+        assert!(cutout_only.cutout_available());
     }
 
     #[test]
@@ -1385,6 +1414,7 @@ mod tests {
             stt_available: false,
             tts_available: false,
             image_available: false,
+            cutout_available: false,
         };
         let s = Sidecar::new(cfg);
         let err = s.ensure_started(false).await.unwrap_err();
@@ -1406,6 +1436,7 @@ mod tests {
             stt_available: false,
             tts_available: false,
             image_available: false,
+            cutout_available: false,
         };
         let sidecar = Sidecar::new(cfg);
         sidecar.set_env("STT_ENABLED", "1");
@@ -1428,6 +1459,7 @@ mod tests {
             stt_available: false,
             tts_available: false,
             image_available: false,
+            cutout_available: false,
         };
         let s = Sidecar::new(cfg);
         let err = s.ensure_started(true).await.unwrap_err();
@@ -1458,6 +1490,7 @@ mod tests {
             stt_available: false,
             tts_available: false,
             image_available: false,
+            cutout_available: false,
         };
         let s = Sidecar::new(cfg);
         let err = s.ensure_started(true).await.unwrap_err();
