@@ -18,9 +18,9 @@ $RepoRoot = $PSScriptRoot
 $RuntimePythonVersion = "3.12.11"
 $ImagePythonVersion = "3.14.4"
 $RustVersion = "1.92.0"
-$UvVersion = "0.9.13"
+$UvVersion = "0.13.7"
 $UvInstallerUrl = "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-installer.ps1"
-$UvInstallerSha256 = "799852b8bf24a1911c3160fe8bfa1adbacabf3c995cc7ff3c67b76cf6af49435"
+$UvInstallerSha256 = "d9e70de578ea2653b631a5933c0296368fca4c91f412b46680661b81bbc399e0"
 $ComfyRepository = "https://github.com/comfyanonymous/ComfyUI.git"
 $ComfyRevision = "1a510f04234e5a213d3985a1a54f65652623f4bc"
 $ManagedEnvStart = "# BEGIN GM-LAB SETUP"
@@ -331,46 +331,62 @@ function Assert-FreeSpace([string]$InferenceRoot, [string]$SelectedProfile) {
     }
 }
 
-function Get-Uv {
-    $existing = Get-Command "uv" -ErrorAction SilentlyContinue
-    if ($null -ne $existing) {
-        $installedVersion = [string](& $existing.Source --version)
-        $installedVersion = $installedVersion.Trim()
-        if ($LASTEXITCODE -eq 0 -and $installedVersion -match "^uv\s+$([regex]::Escape($UvVersion))(?:\s|$)") {
-            return $existing.Source
-        }
-        if ($VerifyOnly) {
-            throw "uv $UvVersion is required for verification. Found: $installedVersion"
-        }
+function Test-PinnedUv([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    try {
+        $version = [string](& $Path --version 2>$null)
+        return $LASTEXITCODE -eq 0 -and $version.Trim() -match "^uv\s+$([regex]::Escape($UvVersion))(?:\s|$)"
+    } catch {
+        return $false
+    }
+}
+
+function Get-Uv([string]$InferenceRoot) {
+    $installDir = Join-Path $InferenceRoot "uv\$UvVersion"
+    $uv = Join-Path $installDir "uv.exe"
+    if (Test-PinnedUv $uv) { return $uv }
+    foreach ($command in @(Get-Command "uv.exe" -CommandType Application -All -ErrorAction SilentlyContinue)) {
+        if (Test-PinnedUv $command.Source) { return $command.Source }
     }
     if ($VerifyOnly) {
-        throw "uv was not found. Run a normal setup first."
+        throw "uv $UvVersion was not found. Rerun setup without -VerifyOnly."
     }
 
     Write-Step "Installing uv $UvVersion"
-    $temporary = Join-Path ([System.IO.Path]::GetTempPath()) ("gm-lab-uv-" + [System.IO.Path]::GetRandomFileName() + ".ps1")
+    $stagingDir = Join-Path $installDir (".install-" + [Guid]::NewGuid().ToString("N"))
+    $installer = Join-Path $stagingDir "uv-installer.ps1"
+    $stagedUv = Join-Path $stagingDir "uv.exe"
+    $previousInstallDir = $env:UV_INSTALL_DIR
+    $previousUnmanagedInstall = $env:UV_UNMANAGED_INSTALL
+    [void][System.IO.Directory]::CreateDirectory($stagingDir)
     try {
-        Invoke-WebRequest $UvInstallerUrl -UseBasicParsing -OutFile $temporary | Out-Null
-        $actualInstallerSha256 = Get-GmlFileSha256 $temporary
+        Invoke-WebRequest $UvInstallerUrl -UseBasicParsing -OutFile $installer | Out-Null
+        $actualInstallerSha256 = Get-GmlFileSha256 $installer
         if ($actualInstallerSha256 -ne $UvInstallerSha256) {
             throw "The uv installer checksum is invalid. Expected $UvInstallerSha256, found $actualInstallerSha256."
         }
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $temporary | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw "The uv installer failed with exit code $LASTEXITCODE." }
+        $env:UV_INSTALL_DIR = $stagingDir
+        $env:UV_UNMANAGED_INSTALL = $stagingDir
+        Invoke-Checked "powershell.exe" @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $installer)
+        if (-not (Test-PinnedUv $stagedUv)) {
+            throw "The uv installer did not produce a working uv $UvVersion."
+        }
+        if (Test-PinnedUv $uv) { return $uv }
+        try {
+            if (Test-Path -LiteralPath $uv -PathType Leaf) {
+                [System.IO.File]::Replace($stagedUv, $uv, (Join-Path $stagingDir "uv.previous.exe"))
+            } else {
+                [System.IO.File]::Move($stagedUv, $uv)
+            }
+        } catch {
+            if (-not (Test-PinnedUv $uv)) { throw }
+        }
     } finally {
-        Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+        $env:UV_INSTALL_DIR = $previousInstallDir
+        $env:UV_UNMANAGED_INSTALL = $previousUnmanagedInstall
+        Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
     }
-    $candidates = @(
-        (Join-Path $env:USERPROFILE ".local\bin\uv.exe"),
-        (Join-Path $env:USERPROFILE ".cargo\bin\uv.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs\uv\uv.exe")
-    )
-    foreach ($candidate in $candidates) {
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
-    }
-    $installed = Get-Command "uv" -ErrorAction SilentlyContinue
-    if ($null -eq $installed) { throw "uv was installed but uv.exe was not found. Restart PowerShell." }
-    return $installed.Source
+    return $uv
 }
 
 function Ensure-Venv(
@@ -600,7 +616,7 @@ try {
         $env:HF_HUB_DISABLE_TELEMETRY = "1"
         $runtimeVenv = Join-Path $InferenceRoot "runtime\.venv"
         $runtimePython = Join-Path $runtimeVenv "Scripts\python.exe"
-        $uv = Get-Uv
+        $uv = Get-Uv $InferenceRoot
         if ($VerifyOnly) {
             Assert-LockedEnvironment $uv $runtimePython $runtimeVenv $RuntimePythonVersion (Join-Path $RepoRoot "sidecar\requirements-runtime.lock")
             if ($NeedsImages) {
