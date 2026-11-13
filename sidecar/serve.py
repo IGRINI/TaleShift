@@ -8,6 +8,7 @@ Endpoints (drop-in for the Rust gml-rag client + gml-audio TTS proxy):
   POST /speak           {text, voice:"gm|male|female"} -> audio/wav
   POST /speak_stream    {text, voice} -> raw PCM16 mono stream + X-Sample-Rate header
   POST /images/generate {prompt,[negative_prompt],[steps],[seed],[width],[height],[batch],[cfg],[model]} -> generated image metadata
+  POST /images/cutout   raw PNG/JPEG/WebP bytes -> transparent PNG trimmed to the figure (character sprites)
   GET  /image-files/{run_id}/{filename} -> generated PNG
   GET  /health          -> {status, per-model up flags, voices, embed dim}
 
@@ -125,8 +126,10 @@ from starlette.concurrency import run_in_threadpool
 
 if __package__:
     from . import image_generation as image
+    from . import sprite_cutout as cutout
 else:
     import image_generation as image
+    import sprite_cutout as cutout
 
 
 def _int_or_none(raw):
@@ -489,6 +492,7 @@ class ImageGenerateReq(BaseModel):
     batch_size: int | None = None
     cfg: float | None = None
     model: str | None = None
+    references: list[str] | None = None  # base64 images the model should keep the subject of
 
 
 # ── Health ──────────────────────────────────────────────────────────────────
@@ -513,6 +517,7 @@ def health():
         "tts": {"up": STATE["tts"] is not None, "model": TTS_MODEL_ID,
                 "voices": list(VOICES) if STATE["tts"] is not None else []},
         "image": image.status(),
+        "cutout": cutout.status(),
         "flash": USE_FLASH,
         "rerank_top_n_default": RERANK_TOP_N,
     }
@@ -724,6 +729,23 @@ async def images_generate(req: ImageGenerateReq):
     try:
         return await run_in_threadpool(image.generate, req)
     except image.ImageRequestError as e:
+        return JSONResponse({"ok": False, "error": e.message}, status_code=e.status_code)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+@app.post("/images/cutout")
+async def images_cutout(request: Request):
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        declared = 0
+    if cutout.CUTOUT_MAX_BYTES and declared > cutout.CUTOUT_MAX_BYTES:
+        return JSONResponse({"ok": False, "error": "image is too large"}, status_code=413)
+    data = await request.body()
+    try:
+        return await run_in_threadpool(cutout.process, data, image.IMAGE_OUTPUT_DIR)
+    except cutout.CutoutError as e:
         return JSONResponse({"ok": False, "error": e.message}, status_code=e.status_code)
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)

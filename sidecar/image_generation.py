@@ -1,3 +1,6 @@
+import base64
+import hashlib
+import io
 import json
 import os
 import random
@@ -34,6 +37,9 @@ IMAGE_MAX_WIDTH = int(os.environ.get("IMAGE_MAX_WIDTH", "2048") or "2048")
 IMAGE_MAX_HEIGHT = int(os.environ.get("IMAGE_MAX_HEIGHT", "2048") or "2048")
 IMAGE_MAX_BATCH = int(os.environ.get("IMAGE_MAX_BATCH", "4") or "4")
 IMAGE_MAX_STEPS = int(os.environ.get("IMAGE_MAX_STEPS", "50") or "50")
+IMAGE_MAX_REFERENCES = int(os.environ.get("IMAGE_MAX_REFERENCES", "3") or "3")
+IMAGE_REFERENCE_MAX_BYTES = int(os.environ.get("IMAGE_REFERENCE_MAX_BYTES", str(24 * 1024 * 1024)) or "0")
+IMAGE_REFERENCE_MAX_PIXELS = int(os.environ.get("IMAGE_REFERENCE_MAX_PIXELS", "1100000") or "1100000")
 IMAGE_WARMUP_MODEL = os.environ.get("IMAGE_WARMUP_MODEL", "nvfp4").strip().lower() or "nvfp4"
 IMAGE_WARMUP_STEPS = int(os.environ.get("IMAGE_WARMUP_STEPS", "1") or "1")
 IMAGE_WARMUP_WIDTH = int(os.environ.get("IMAGE_WARMUP_WIDTH", "1024") or "1024")
@@ -266,9 +272,10 @@ def _ensure_image_server() -> None:
 
 
 def _build_flux_workflow(prompt: str, steps: int, seed: int, width: int, height: int,
-                         batch: int, cfg: float, model: str, prefix: str) -> dict:
+                         batch: int, cfg: float, model: str, prefix: str,
+                         reference_names: list[str] | None = None) -> dict:
     unet, clip = IMAGE_PRESETS[model]
-    return {
+    graph = {
         "10": {"class_type": "UNETLoader", "inputs": {"unet_name": unet, "weight_dtype": "default"}},
         "11": {"class_type": "CLIPLoader", "inputs": {"clip_name": clip, "type": "flux2", "device": "default"}},
         "12": {"class_type": "VAELoader", "inputs": {"vae_name": "flux2-vae.safetensors"}},
@@ -283,6 +290,125 @@ def _build_flux_workflow(prompt: str, steps: int, seed: int, width: int, height:
         "21": {"class_type": "VAEDecode", "inputs": {"samples": ["20", 0], "vae": ["12", 0]}},
         "22": {"class_type": "SaveImage", "inputs": {"images": ["21", 0], "filename_prefix": prefix}},
     }
+    positive, negative = ["13", 0], ["14", 0]
+    for index, name in enumerate(reference_names or [], 1):
+        load, encoded = f"ref_load_{index}", f"ref_latent_{index}"
+        graph[load] = {"class_type": "LoadImage", "inputs": {"image": name}}
+        graph[encoded] = {"class_type": "VAEEncode", "inputs": {"pixels": [load, 0], "vae": ["12", 0]}}
+        for side, source in (("pos", positive), ("neg", negative)):
+            node = f"ref_{side}_{index}"
+            graph[node] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": source, "latent": [encoded, 0]}}
+            if side == "pos":
+                positive = [node, 0]
+            else:
+                negative = [node, 0]
+    graph["15"]["inputs"]["positive"] = positive
+    graph["15"]["inputs"]["negative"] = negative
+    return graph
+
+
+def _node_id(graph: dict, class_type: str) -> str | None:
+    return next((key for key, node in graph.items() if node.get("class_type") == class_type), None)
+
+
+def _attach_qwen_references(graph: dict, names: list[str]) -> bool:
+    """Feed reference images to a Qwen-Image 2.1 workflow the way the edit mode of
+    comfy_gen does: LoadImage nodes into TextEncodeQwenImage21 `images.image_N`,
+    with the VAE the encoder needs to read them."""
+    encoder_id = _node_id(graph, "TextEncodeQwenImage21")
+    if encoder_id is None or not names:
+        return False
+    encoder = graph[encoder_id]["inputs"]
+    if "vae" not in encoder:
+        vae_id = _node_id(graph, "VAELoader")
+        if vae_id is None:
+            return False
+        encoder["vae"] = [vae_id, 0]
+    for index, name in enumerate(names, 1):
+        load = f"gmlab_ref_{index}"
+        graph[load] = {"class_type": "LoadImage", "inputs": {"image": name}}
+        encoder[f"images.image_{index}"] = [load, 0]
+    return True
+
+
+def _prepare_reference(blob: bytes) -> bytes:
+    """A reference becomes an opaque PNG small enough to encode cheaply."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return blob
+    try:
+        image = Image.open(io.BytesIO(blob))
+        image.load()
+    except Exception as e:
+        raise ImageRequestError(400, f"unreadable reference image: {e}") from e
+    if image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info:
+        rgba = image.convert("RGBA")
+        flat = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        flat.alpha_composite(rgba)
+        image = flat
+    image = image.convert("RGB")
+    pixels = image.width * image.height
+    if pixels > IMAGE_REFERENCE_MAX_PIXELS:
+        ratio = (IMAGE_REFERENCE_MAX_PIXELS / pixels) ** 0.5
+        image = image.resize(
+            (max(16, int(image.width * ratio) // 16 * 16), max(16, int(image.height * ratio) // 16 * 16)),
+            Image.LANCZOS,
+        )
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
+def _reference_blobs(raw) -> list[bytes]:
+    blobs = []
+    for item in list(raw or [])[:IMAGE_MAX_REFERENCES]:
+        try:
+            blob = base64.b64decode(str(item), validate=False)
+        except (ValueError, TypeError) as e:
+            raise ImageRequestError(400, f"reference image is not valid base64: {e}") from e
+        if not blob:
+            continue
+        if len(blob) > IMAGE_REFERENCE_MAX_BYTES:
+            raise ImageRequestError(413, "reference image is too large")
+        blobs.append(blob)
+    return blobs
+
+
+def _comfy_upload(blob: bytes, name: str, subfolder: str = "gmlab") -> str:
+    boundary = uuid.uuid4().hex
+    parts = [
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
+        for key, value in (("overwrite", "true"), ("type", "input"), ("subfolder", subfolder))
+    ]
+    parts.append(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{name}"\r\n'
+        f"Content-Type: image/png\r\n\r\n".encode() + blob + b"\r\n"
+    )
+    parts.append(f"--{boundary}--\r\n".encode())
+    req = urllib.request.Request(
+        f"{IMAGE_COMFY_URL}/upload/image",
+        data=b"".join(parts),
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            result = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise ImageRequestError(e.code, e.read().decode("utf-8", errors="replace")[:2000]) from e
+    except OSError as e:
+        raise ImageRequestError(503, f"ComfyUI upload failed at {IMAGE_COMFY_URL}: {e}") from e
+    stored = result.get("name") or name
+    return f"{result['subfolder']}/{stored}" if result.get("subfolder") else stored
+
+
+def _upload_references(blobs: list[bytes]) -> list[str]:
+    names = []
+    for blob in blobs:
+        prepared = _prepare_reference(blob)
+        digest = hashlib.sha1(prepared).hexdigest()[:16]
+        names.append(_comfy_upload(prepared, f"gmlab_ref_{digest}.png"))
+    return names
 
 
 def _comfy_post(path: str, payload: dict, timeout: float | None = None) -> dict:
@@ -465,23 +591,31 @@ def generate(req) -> dict:
     seed = int(req.seed) if req.seed is not None else random.randint(0, 2**31 - 1)
 
     run_id = uuid.uuid4().hex
-    if workflow == "workflow":
-        graph, inputs, model = _load_comfy_workflow()
-        inputs["TextEncodeQwenImage21"].update(prompt=prompt, negative_prompt=negative_prompt)
-        inputs["EmptyLatentImage"].update(width=width, height=height, batch_size=batch)
-        inputs["KSampler"].update(
-            seed=seed, steps=steps, cfg=cfg, sampler_name="euler", scheduler="simple", denoise=1.0,
-        )
-        output = inputs["SaveImage"]
-        output["filename_prefix"] = f"{output['filename_prefix']}_{run_id}"
-    elif workflow == "checkpoint":
-        graph = _build_checkpoint_workflow(model, prompt, negative_prompt, steps, seed, width, height, batch, cfg, f"gmlab_{run_id}")
-    else:
-        graph = _build_flux_workflow(prompt, steps, seed, width, height, batch, cfg, model, f"gmlab_{run_id}")
+    references = _reference_blobs(getattr(req, "references", None)) if workflow in ("workflow", "flux") else []
+
+    def build_graph(reference_names: list[str]) -> tuple[dict, str, int]:
+        if workflow == "workflow":
+            graph, inputs, resolved = _load_comfy_workflow()
+            inputs["TextEncodeQwenImage21"].update(prompt=prompt, negative_prompt=negative_prompt)
+            inputs["EmptyLatentImage"].update(width=width, height=height, batch_size=batch)
+            inputs["KSampler"].update(
+                seed=seed, steps=steps, cfg=cfg, sampler_name="euler", scheduler="simple", denoise=1.0,
+            )
+            output = inputs["SaveImage"]
+            output["filename_prefix"] = f"{output['filename_prefix']}_{run_id}"
+            attached = _attach_qwen_references(graph, reference_names)
+            return graph, resolved, len(reference_names) if attached else 0
+        if workflow == "checkpoint":
+            graph = _build_checkpoint_workflow(model, prompt, negative_prompt, steps, seed, width, height, batch, cfg, f"gmlab_{run_id}")
+            return graph, model, 0
+        graph = _build_flux_workflow(prompt, steps, seed, width, height, batch, cfg, model, f"gmlab_{run_id}", reference_names)
+        return graph, model, len(reference_names)
 
     with _image_lock:
         if not external:
             _ensure_image_server()
+        reference_names = _upload_references(references) if references else []
+        graph, model, references_used = build_graph(reference_names)
         elapsed, job_status, images, full = _submit_image_workflow(graph)
         if job_status != "success" or not images:
             detail = full.get("status", {}) if isinstance(full, dict) else full
@@ -515,6 +649,7 @@ def generate(req) -> dict:
         "height": height,
         "batch": batch,
         "cfg": cfg,
+        "references_used": references_used,
         "elapsed_seconds": elapsed,
         "images": out,
     }

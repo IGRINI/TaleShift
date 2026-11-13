@@ -9,7 +9,8 @@
 - реранкинг Jina (`POST /rerank`);
 - мультиязычное распознавание речи Whisper Small (`POST /transcribe` с необработанным аудио WebM/WAV);
 - синтез речи Qwen3 (`POST /speak`, `POST /speak_stream`);
-- генерацию изображений через ComfyUI (`POST /images/generate`).
+- генерацию изображений через ComfyUI (`POST /images/generate`);
+- удаление фона у спрайтов персонажей (`POST /images/cutout`).
 
 Приложение запускает этот процесс по мере необходимости и ожидает `GET /health`.
 PyAV декодирует аудио из браузера с помощью библиотек, включённых в wheel-пакет, поэтому для
@@ -99,6 +100,30 @@ $env:IMAGE_ENABLED = "0"
 | `IMAGE_COMFY_PORT` | Порт ComfyUI, по умолчанию `8188` |
 | `IMAGE_COMFY_URL` | Адрес существующего сервера ComfyUI |
 | `IMAGE_COMFY_WORKFLOW` | Совместимый Qwen-Image workflow, экспортированный в API-формате |
+| `SPRITE_CUTOUT_BACKEND` | `auto` (по умолчанию), `comfy`, `onnx` или `fallback` |
+| `SPRITE_CUTOUT_COMFY_MODEL` | Модель `BiRefNetRMBG`, по умолчанию `BiRefNet_toonout` |
+| `SPRITE_CUTOUT_MODEL` | ONNX-модель матирования, по умолчанию `<inference-home>/models/cutout/birefnet_lite.onnx` |
+
+## Спрайты: референсы и удаление фона
+
+Спрайты персонажей рисуются в полный рост на простом белом фоне, фон вырезается потом.
+
+- `POST /images/generate` принимает `references` — список картинок в base64 (не больше трёх),
+  у которых модель должна сохранить персонажа; в промте они называются `<image1>`, `<image2>`.
+  Workflow Qwen-Image 2.1 получает их через `TextEncodeQwenImage21` (`images.image_N`, так же,
+  как режим правки по референсам в инструментах художника для ComfyUI), управляемый FLUX.2 Klein —
+  через `ReferenceLatent`. Чекпоинты SDXL их игнорируют. В ответе есть `references_used`.
+- `POST /images/cutout` принимает необработанные байты PNG, JPEG или WebP и сохраняет прозрачный PNG,
+  обрезанный по фигуре: в последней строке стопы касаются земли. Маска берётся из первого рабочего
+  источника: узла `BiRefNetRMBG` из ComfyUI-RMBG на подключённом сервере ComfyUI, ONNX-модели в
+  стиле BiRefNet через onnxruntime, затем эвристики по однотонному фону. В ответе поле `method`
+  называет использованный способ (`comfy`, `model` или `fallback`). Эвристика — только запасной
+  вариант: белая одежда на границе с фоном страдает, поэтому поставьте один из модельных способов.
+
+ONNX-модель должна принимать картинку `1x3xHxW` типа float (среднее и стандартное отклонение
+ImageNet, переопределяются `SPRITE_CUTOUT_MEAN` и `SPRITE_CUTOUT_STD`) и возвращать маску; логиты
+пропускаются через сигмоиду. `SPRITE_CUTOUT_OUTPUT_INDEX` выбирает выход у моделей с несколькими
+выходами.
 
 Проверка целостности без скачивания:
 

@@ -34,7 +34,10 @@ pub use character_store::{
 pub use chat_search::{
     ChatSearchHit, ChatSearchPage, ChatSearchQuery, ChatSearchScope, ChatSearchSort,
 };
-pub use visual_assets::{DialogVisualAsset, DialogVisualAssets};
+pub use visual_assets::{
+    DialogSprite, DialogStage, DialogVisualAsset, DialogVisualAssets, LocationArtMeta,
+    StageActor, MAX_SPRITES_PER_CHARACTER,
+};
 pub use world_store::{WorldStore, ASSETS_DIR as ASSETS_DIR_NAME};
 
 /// `SCHEMA_VERSION = 1` — hard-checked on load (no migrations exist).

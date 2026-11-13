@@ -9,7 +9,8 @@ host five optional components in one API:
 - Jina reranking (`POST /rerank`);
 - multilingual Whisper Small STT (`POST /transcribe` with raw WebM/WAV audio);
 - Qwen3 TTS (`POST /speak`, `POST /speak_stream`);
-- ComfyUI image generation (`POST /images/generate`).
+- ComfyUI image generation (`POST /images/generate`);
+- background removal for character sprites (`POST /images/cutout`).
 
 The application starts this process on demand and waits for `GET /health`.
 PyAV decodes browser audio using libraries bundled in its wheel, so local STT
@@ -99,6 +100,29 @@ Main environment variables:
 | `IMAGE_COMFY_PORT` | ComfyUI port, default `8188` |
 | `IMAGE_COMFY_URL` | Base URL of an existing ComfyUI server |
 | `IMAGE_COMFY_WORKFLOW` | Existing compatible Qwen-Image workflow exported in API format |
+| `SPRITE_CUTOUT_BACKEND` | `auto` (default), `comfy`, `onnx` or `fallback` |
+| `SPRITE_CUTOUT_COMFY_MODEL` | `BiRefNetRMBG` model name, default `BiRefNet_toonout` |
+| `SPRITE_CUTOUT_MODEL` | ONNX matting model, default `<inference-home>/models/cutout/birefnet_lite.onnx` |
+
+## Sprites: reference images and background removal
+
+Character sprites are drawn full-body on a plain white background and cut out afterwards.
+
+- `POST /images/generate` accepts `references`, a list of base64 images (at most three) that the
+  model must keep the subject of; the prompt addresses them as `<image1>`, `<image2>`. A Qwen-Image
+  2.1 workflow gets them through `TextEncodeQwenImage21` (`images.image_N`, the same way the
+  reference-edit mode of the ComfyUI artist tools builds it), the managed FLUX.2 Klein through
+  `ReferenceLatent`. SDXL checkpoints ignore them. The response reports `references_used`.
+- `POST /images/cutout` takes raw PNG, JPEG or WebP bytes and stores a transparent PNG trimmed to
+  the figure, so the last row is where the feet touch the ground. The matte comes from the first
+  source that works: the `BiRefNetRMBG` node of ComfyUI-RMBG on the connected ComfyUI server, a
+  BiRefNet-style ONNX model through onnxruntime, then a flat-background heuristic. The response
+  names the one used in `method` (`comfy`, `model` or `fallback`). The heuristic is only a safety
+  net: white clothes touching the background suffer, so install one of the model backends.
+
+An ONNX model must take a `1x3xHxW` float image (ImageNet mean and standard deviation, override
+with `SPRITE_CUTOUT_MEAN` and `SPRITE_CUTOUT_STD`) and return a matte; logits are passed through a
+sigmoid. `SPRITE_CUTOUT_OUTPUT_INDEX` picks the output of multi-output models.
 
 For integrity checks without downloading:
 
