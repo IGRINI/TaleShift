@@ -20,12 +20,10 @@ use super::super::{
     PLAYER_VISUAL_ID,
 };
 use super::director::{compose_scene_art, SceneArtInput};
-use super::jobs;
 use super::prompts::{
     location_prompt, place_prompt, CharacterLook, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH,
 };
 use super::scene::art_input;
-use super::sprites::{generate_sprite, SpriteAnchor, SpriteSpec};
 
 const PORTRAIT_WIDTH: u32 = 768;
 const PORTRAIT_HEIGHT: u32 = 1152;
@@ -206,80 +204,11 @@ async fn portrait(state: &AppState, chat_id: &str, key: &str) -> Result<(), Imag
     .await
 }
 
-/// The base sprite is redrawn from the portrait so the face stays the one the
-/// player knows; an outfit is redrawn from the base sprite's picture.
-async fn sprite(
-    state: &AppState,
-    chat_id: &str,
-    key: &str,
-    sprite_id: &str,
-) -> Result<(), ImageServiceError> {
-    let key = key.trim().to_string();
-    let sprite_id = if sprite_id.trim().is_empty() {
-        "base".to_string()
-    } else {
-        sprite_id.trim().to_string()
-    };
-    let lookup = (key.clone(), sprite_id);
-    let spec = read(state, chat_id, move |runtime| {
-        let (key, sprite_id) = lookup;
-        let look = look_of(runtime, &key)?;
-        let assets = &runtime.visual_assets;
-        let existing = assets.sprite(&key, &sprite_id);
-        if existing.is_none() && sprite_id != "base" {
-            return None;
-        }
-        let anchor = if sprite_id == "base" {
-            assets
-                .characters
-                .get(&key)
-                .map(|portrait| SpriteAnchor::Portrait(portrait.url.clone()))
-        } else {
-            assets
-                .sprite(&key, "base")
-                .filter(|base| !base.source_url.is_empty())
-                .map(|base| SpriteAnchor::BaseSprite(base.source_url.clone()))
-        };
-        let outfit = existing
-            .map(|sprite| sprite.description.clone())
-            .filter(|description| !description.is_empty())
-            .unwrap_or_else(|| look.current_appearance.clone());
-        Some(SpriteSpec {
-            label: existing
-                .map(|sprite| sprite.label.clone())
-                .unwrap_or_default(),
-            instruction: String::new(),
-            context: runtime.session.world.story_title.clone(),
-            anchor: anchor.unwrap_or(SpriteAnchor::Fresh),
-            sprite_id,
-            outfit,
-            look,
-        })
-    })
-    .await?
-    .ok_or_else(|| not_found("no such sprite"))?;
-    if !jobs::enabled(state) {
-        return Err(ImageServiceError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "sprites are disabled or cannot be cut out on this installation",
-        ));
-    }
-    let drawn = generate_sprite(state, &spec).await?;
-    save(state, chat_id, move |runtime| {
-        runtime.visual_assets.upsert_sprite(&key, drawn);
-    })
-    .await
-}
-
-/// `POST /visuals/regenerate` — `{kind, key?, sprite_id?}` for the active chat;
-/// answers with the fresh game state.
+/// `POST /visuals/regenerate` — `{kind, key?}` for the active chat; answers with
+/// the fresh game state.
 pub(crate) async fn post_regenerate(State(state): State<AppState>, body: Bytes) -> Response {
     let data = parse_body(&body);
-    let (kind, key, sprite_id) = (
-        body_str(&data, "kind"),
-        body_str(&data, "key"),
-        body_str(&data, "sprite_id"),
-    );
+    let (kind, key) = (body_str(&data, "kind"), body_str(&data, "key"));
     let chat_id = match active_chat(&state) {
         Ok(chat_id) => chat_id,
         Err(response) => return response,
@@ -287,11 +216,9 @@ pub(crate) async fn post_regenerate(State(state): State<AppState>, body: Bytes) 
     let done = match kind.as_str() {
         "location" => location(&state, &chat_id, &key).await,
         "portrait" => portrait(&state, &chat_id, &key).await,
-        "sprite" => sprite(&state, &chat_id, &key, &sprite_id).await,
-        "stage" => jobs::restage(&state, &chat_id).await,
         _ => Err(ImageServiceError::new(
             StatusCode::BAD_REQUEST,
-            "kind must be location, portrait, sprite or stage",
+            "kind must be location or portrait",
         )),
     };
     match done {

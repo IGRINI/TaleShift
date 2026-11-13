@@ -10,9 +10,7 @@ function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
 
-// `children` replaces the plain <img> with other content (the sprite stage) that
-// still gets the viewer's pan and zoom.
-export function ImageViewer({ src, title, alt, onClose, children }) {
+export function ImageViewer({ src, title, alt, onClose }) {
   const { t } = useTranslation("game");
   const overlayRef = useRef(null);
   const stageRef = useRef(null);
@@ -193,9 +191,7 @@ export function ImageViewer({ src, title, alt, onClose, children }) {
           className="image-viewer-canvas"
           style={{ "--preview-scale": String(scale), "--preview-x": `${offset.x}px`, "--preview-y": `${offset.y}px` }}
         >
-          {children ? (
-            children
-          ) : loadError ? (
+          {loadError ? (
             <div className="image-viewer-empty">{t("image.loadFailed")}</div>
           ) : (
             <img src={src} alt={alt || title || t("image.defaultAlt")} draggable={false} onError={() => setLoadError(true)} />
@@ -229,7 +225,7 @@ export function ImageViewer({ src, title, alt, onClose, children }) {
   );
 }
 
-export function useImageViewerPortal(src, title, alt, content = null) {
+function useImageViewerPortal(src, title, alt) {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -238,12 +234,7 @@ export function useImageViewerPortal(src, title, alt, content = null) {
 
   const viewer =
     open && typeof document !== "undefined"
-      ? createPortal(
-          <ImageViewer src={src} title={title} alt={alt} onClose={() => setOpen(false)}>
-            {content}
-          </ImageViewer>,
-          document.body
-        )
+      ? createPortal(<ImageViewer src={src} title={title} alt={alt} onClose={() => setOpen(false)} />, document.body)
       : null;
 
   return { openViewer: () => setOpen(true), viewer };

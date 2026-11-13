@@ -5,7 +5,7 @@ import Modal from "./Modal.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import NpcTooltip from "./NpcTooltip.jsx";
 import RegenerateButton from "./RegenerateButton.jsx";
-import { sceneVisualKey } from "../stageLayout.js";
+import { sceneVisualKey } from "../sceneVisualKey.js";
 
 // Player-facing detail modal for the world HUD: shows either the current
 // location (scene) or the player's own character sheet. All data comes from

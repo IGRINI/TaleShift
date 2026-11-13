@@ -1835,25 +1835,11 @@ async fn get_state(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The active chat's player-visible state with the sprite job status attached.
+/// The active chat's player-visible state.
 async fn state_value(state: &AppState) -> Result<Value, Response> {
     let cfg = state.config.clone();
     let settings = state.settings.clone();
-    let (mut value, chat_id) = with_active(state, move |rt| {
-        (payload::state(rt, &cfg, &settings), rt.chat_id.clone())
-    })
-    .await?;
-    value["visuals"] = visuals_status(state, &chat_id);
-    Ok(value)
-}
-
-/// Whether sprite work is possible here and still running for the chat, so the
-/// interface knows to keep refreshing the state.
-fn visuals_status(state: &AppState, chat_id: &str) -> Value {
-    json!({
-        "sprites": visuals::jobs::enabled(state),
-        "pending": visuals::jobs::is_busy(chat_id),
-    })
+    with_active(state, move |rt| payload::state(rt, &cfg, &settings)).await
 }
 
 async fn get_debug(State(state): State<AppState>) -> Response {
@@ -7545,8 +7531,6 @@ pub(crate) fn decorate_player_state_visuals(state: &mut Value, visual_assets: &D
         }
     }
 
-    visuals::state::decorate(state, visual_assets);
-
     let Some(nodes) = state
         .get_mut("location_graph")
         .and_then(|graph| graph.get_mut("nodes"))
@@ -8161,16 +8145,13 @@ async fn execute_turn(
     .await
     {
         Ok(Err(TurnCommitCancelled)) => TurnDone::cancelled(request_id),
-        Ok(Ok(Ok(()))) => {
-            visuals::jobs::schedule(&state, &destination_chat_id, turn_no);
-            TurnDone::completed(
-                request_id,
-                destination_chat_id,
-                false,
-                turn_no,
-                !legacy_resume,
-            )
-        }
+        Ok(Ok(Ok(()))) => TurnDone::completed(
+            request_id,
+            destination_chat_id,
+            false,
+            turn_no,
+            !legacy_resume,
+        ),
         Ok(Ok(Err(error))) => {
             send_turn_error(&control, format!("Failed to save the turn: {error}"));
             TurnDone::failed(request_id, true)
@@ -9110,10 +9091,7 @@ async fn get_generated_image(
         }
     }
 
-    // Sprites are cut out by the sidecar even when the pictures themselves come
-    // from a remote provider, so their files live there too.
-    let sprites_hosted = image_generation_enabled(&state) && visuals::cutout::available(&state);
-    if !local_image_generation_enabled(&state, None) && !sprites_hosted {
+    if !local_image_generation_enabled(&state, None) {
         return not_found();
     }
     let Some(sidecar) = &state.sidecar else {
@@ -9122,9 +9100,6 @@ async fn get_generated_image(
             &json!({"ok": false, "error": "sidecar manager is not attached"}),
         );
     };
-    if sprites_hosted {
-        sidecar.set_env(gml_audio::sidecar::CUTOUT_ENABLED_ENV, "1");
-    }
     if let Err(e) = sidecar.ensure_started(true).await {
         return json_response(
             StatusCode::SERVICE_UNAVAILABLE,

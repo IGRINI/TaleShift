@@ -97,27 +97,3 @@ test("an older state sync cannot roll the UI back after a newer sequence", () =>
   assert.equal(acceptStateSyncEvent(seen, sync(1, {})), false);
   assert.equal(acceptStateSyncEvent(seen, sync(3, {})), true);
 });
-
-test("the stage follows the location: replaced, kept, or dropped", () => {
-  const stage = { background_url: "/market.png", actors: [{ id: "liza", url: "/liza-sprite.png" }] };
-  const current = {
-    scene: { scene_id: "market", location_id: "market", image_url: "/market.png" },
-    stage,
-  };
-
-  const kept = applyStateSyncEvent(current, sync(4, { scene: { scene_id: "market", location_id: "market" } }));
-  assert.equal(kept.stage, stage);
-
-  const replacement = { background_url: "/market.png", actors: [] };
-  const replaced = applyStateSyncEvent(current, sync(5, { stage: replacement }));
-  assert.equal(replaced.stage, replacement);
-
-  const moved = applyStateSyncEvent(
-    current,
-    sync(6, { scene: { scene_id: "castle", location_id: "castle", title: "Замок" } })
-  );
-  assert.equal(moved.stage, null);
-
-  const cleared = applyStateSyncEvent(current, sync(7, { stage: null }));
-  assert.equal(cleared.stage, null);
-});

@@ -130,14 +130,6 @@ export function applyStateSyncEvent(current, event) {
     next.scene = mergeSceneVisual(current?.scene, state.scene);
     changed = true;
   }
-  // The stage belongs to one location: a projection that carries it replaces
-  // it, one that moves the player elsewhere drops it, anything else keeps it.
-  if (hasOwn(state, "stage")) {
-    next.stage = state.stage || null;
-    changed = true;
-  } else if (hasOwn(state, "scene") && !sameScene(current?.scene, state.scene)) {
-    next.stage = null;
-  }
   if (hasOwn(state, "npcs")) {
     next.npcs = mergeNpcVisuals(current?.npcs, state.npcs);
     changed = true;

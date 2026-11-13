@@ -1,19 +1,15 @@
-//! The model as scene artist and stage director.
+//! The model as scene artist.
 //!
 //! The connector's own model stays the brain of image work: it writes the
 //! prompt for a location picture from what the world knows (including GM-only
-//! facts that leave a visible trace), and decides who stands where on it and
-//! which prepared outfit each character wears. Whatever it returns is checked in
-//! [`super::layout`] and [`SceneArt::sanitized`]; a failed call simply means the
-//! deterministic prompt and layout are used.
+//! facts that leave a visible trace). Whatever it returns is checked in
+//! [`SceneArt::sanitized`]; a failed call simply means the deterministic prompt
+//! is used.
 
 use gml_llm::Backend;
-use gml_persistence::DialogSprite;
 use gml_prompts::{render_prompt, PromptId};
 use gml_types::Role;
-use serde_json::{json, Map, Value};
-
-use super::layout::{self, Direction, LayoutActor};
+use serde_json::{json, Value};
 
 const NATURAL_GUIDE: &str = "A natural-language image model. Write full sentences, medium and \
     style first (for example 'An anime illustration of...' or 'A detailed digital painting \
@@ -35,7 +31,7 @@ const TAG_MODELS: [&str; 8] = [
 const NO_PEOPLE: &str = "No people, no characters, no text, captions, interface, frame, collage, \
     or watermark.";
 const MAX_ART_PROMPT_CHARS: usize = 900;
-/// A model that stops answering must not hold a turn (or a stage) hostage.
+/// A model that stops answering must not hold a turn hostage.
 const MODEL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// How the image model wants to be spoken to.
@@ -145,78 +141,12 @@ pub(crate) async fn compose_scene_art(
     )
 }
 
-#[derive(Clone, Debug, Default)]
-pub(crate) struct StageInput {
-    pub scene: String,
-    pub time: String,
-    pub mood: String,
-    pub narration: String,
-    pub characters: String,
-    pub previous: String,
-}
-
-/// One line of the director's cast list.
-pub(crate) fn cast_line(id: &str, description: &str, sprites: &[DialogSprite]) -> String {
-    let outfits = if sprites.is_empty() {
-        "none yet".to_string()
-    } else {
-        sprites
-            .iter()
-            .map(|sprite| {
-                if sprite.label.is_empty() {
-                    sprite.id.clone()
-                } else {
-                    format!("{} (\"{}\")", sprite.id, sprite.label)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    format!("- {id}: {description}; sprites: {outfits}")
-}
-
-/// Ask the model to arrange the stage. `None` when the call fails or names no
-/// usable character, so the caller falls back to the default layout.
-pub(crate) async fn direct_stage(
-    client: &dyn Backend,
-    input: &StageInput,
-    allowed: &[LayoutActor],
-) -> Option<Direction> {
-    let system = render_prompt(PromptId::VisualStageDirectorSystem, json!({})).ok()?;
-    let user = render_prompt(
-        PromptId::VisualStageDirectorUser,
-        json!({
-            "scene": none_if_empty(&input.scene),
-            "time": none_if_empty(&input.time),
-            "mood": none_if_empty(&input.mood),
-            "narration": none_if_empty(&input.narration),
-            "characters": none_if_empty(&input.characters),
-            "previous": none_if_empty(&input.previous),
-        }),
-    )
-    .ok()?;
-    let messages = json!([
-        {"role": "system", "content": system},
-        {"role": "user", "content": user},
-    ]);
-    let reply: Map<String, Value> = tokio::time::timeout(
-        MODEL_TIMEOUT,
-        client.chat_json(&messages, Some(true), Role::Compact.as_str()),
-    )
-    .await
-    .map_err(|_| tracing::warn!("stage director call timed out"))
-    .ok()?
-    .map_err(|error| tracing::warn!(%error, "stage director call failed"))
-    .ok()?;
-    let direction = layout::parse_direction(&reply, allowed);
-    (!direction.actors.is_empty()).then_some(direction)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use async_trait::async_trait;
     use gml_llm::{BackendError, ChatOutput, ChatStreamOutput, DeltaSink, JsonStreamOutput};
+    use serde_json::Map;
     use std::sync::Mutex;
 
     struct Scripted {
@@ -357,74 +287,5 @@ mod tests {
         let art = compose_scene_art(&long, &art_input()).await.unwrap();
         assert!(art.prompt.chars().count() <= MAX_ART_PROMPT_CHARS);
         assert!(art.prompt.ends_with(NO_PEOPLE));
-    }
-
-    fn cast() -> Vec<LayoutActor> {
-        vec![
-            LayoutActor {
-                id: "player".into(),
-                sprites: vec!["base".into()],
-            },
-            LayoutActor {
-                id: "mira".into(),
-                sprites: vec!["base".into(), "armor".into()],
-            },
-        ]
-    }
-
-    #[tokio::test]
-    async fn stage_director_reply_becomes_a_validated_direction() {
-        let backend = Scripted::replying(json!({
-            "actors": [
-                {"id": "player", "sprite": "base", "x": 0.3, "y": 0.92, "facing": "right"},
-                {"id": "mira", "sprite": "armor", "x": 0.7, "y": 0.88, "facing": "left"}
-            ],
-            "new_sprite": null,
-            "note": "They face each other."
-        }));
-        let input = StageInput {
-            scene: "Old Mill".into(),
-            narration: "Mira draws her sword.".into(),
-            characters: cast_line("mira", "Mira, ranger", &[]),
-            ..StageInput::default()
-        };
-        let direction = direct_stage(&backend, &input, &cast()).await.unwrap();
-        assert_eq!(direction.actors.len(), 2);
-        assert_eq!(direction.actors[1].sprite, "armor");
-        assert!(direction.actors[1].flip);
-        assert!(direction.outfit.is_none());
-        let sent = backend.seen.lock().unwrap()[0].to_string();
-        assert!(sent.contains("- mira: Mira, ranger; sprites: none yet"));
-        assert!(sent.contains("Mira draws her sword."));
-    }
-
-    #[tokio::test]
-    async fn a_director_without_usable_actors_defers_to_the_default_layout() {
-        let silent = Scripted::replying(json!({"actors": [{"id": "ghost"}]}));
-        assert!(direct_stage(&silent, &StageInput::default(), &cast())
-            .await
-            .is_none());
-        assert!(
-            direct_stage(&Scripted::failing(), &StageInput::default(), &cast())
-                .await
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn cast_lines_list_outfits_with_their_labels() {
-        let sprite = |id: &str, label: &str| DialogSprite {
-            id: id.into(),
-            label: label.into(),
-            ..DialogSprite::default()
-        };
-        assert_eq!(
-            cast_line(
-                "mira",
-                "ranger",
-                &[sprite("base", "Everyday"), sprite("armor", "")]
-            ),
-            "- mira: ranger; sprites: base (\"Everyday\"), armor"
-        );
     }
 }

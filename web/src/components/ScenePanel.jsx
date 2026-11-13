@@ -5,8 +5,7 @@ import Icon from "./Icon.jsx";
 import { ZoomableImage } from "./ImagePreview.jsx";
 import NpcTooltip from "./NpcTooltip.jsx";
 import RegenerateButton from "./RegenerateButton.jsx";
-import Stage from "./Stage.jsx";
-import { sceneVisualKey } from "../stageLayout.js";
+import { sceneVisualKey } from "../sceneVisualKey.js";
 import { useTranslation } from "react-i18next";
 
 // The right-side scene panel (UI_REDESIGN_TZ §Игра). It replaces the old inline
@@ -41,13 +40,11 @@ export default function ScenePanel({
   characters = [],
   canSaveCharacter = false,
   onSaveCharacter,
-  stage = null,
-  visuals = null,
   onRegenerate,
 }) {
   const { t } = useTranslation("game");
-  // `regen({kind, key, sprite_id})` is a click handler that draws that picture
-  // again, or nothing when the host app offers no regeneration.
+  // `regen({kind, key})` is a click handler that draws that picture again, or
+  // nothing when the host app offers no regeneration.
   const regen = typeof onRegenerate === "function" ? (body) => () => onRegenerate(body) : () => undefined;
   const sceneKey = sceneVisualKey(scene);
   // `detail` = which read-only modal is open: "scene" | "character".
@@ -126,32 +123,17 @@ export default function ScenePanel({
         </button>
         <section className="scene-group">
           <div className="scene-group-kicker">{t("scenePanel.scene")}</div>
-          {stage && txt(stage.background_url) ? (
-            <Stage
-              stage={stage}
+          {txt(scene?.image_url) && (
+            <ZoomableImage
+              className="scene-location-art"
+              src={scene.image_url}
+              alt={sceneTitle || t("scenePanel.locationTitle")}
               title={sceneTitle || t("scenePanel.locationTitle")}
-              onRegenerateBackground={regen({ kind: "location", key: sceneKey })}
-              onRegenerateActor={
-                typeof onRegenerate === "function"
-                  ? (actor) => onRegenerate({ kind: "sprite", key: actor.id, sprite_id: actor.spriteId })
-                  : undefined
-              }
-              onRearrange={regen({ kind: "stage" })}
+              onRegenerate={regen({ kind: "location", key: sceneKey })}
+              regenerateLabel={t("scenePanel.regenerateLocation")}
+              hostClassName="scene-art-host"
             />
-          ) : (
-            txt(scene?.image_url) && (
-              <ZoomableImage
-                className="scene-location-art"
-                src={scene.image_url}
-                alt={sceneTitle || t("scenePanel.locationTitle")}
-                title={sceneTitle || t("scenePanel.locationTitle")}
-                onRegenerate={regen({ kind: "location", key: sceneKey })}
-                regenerateLabel={t("scenePanel.regenerateLocation")}
-                hostClassName="scene-art-host"
-              />
-            )
           )}
-          {visuals?.pending && <p className="scene-empty">{t("stage.pending")}</p>}
           <div className="scene-row">
             <span>{t("scenePanel.location")}</span>
             {sceneClickable ? (

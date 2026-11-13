@@ -96,8 +96,6 @@ pub enum PromptId {
     NpcGeneratorCommitRejectedMessage,
     VisualSceneArtistSystem,
     VisualSceneArtistUser,
-    VisualStageDirectorSystem,
-    VisualStageDirectorUser,
 }
 
 impl PromptId {
@@ -176,8 +174,6 @@ impl PromptId {
         Self::NpcGeneratorCommitRejectedMessage,
         Self::VisualSceneArtistSystem,
         Self::VisualSceneArtistUser,
-        Self::VisualStageDirectorSystem,
-        Self::VisualStageDirectorUser,
     ];
 
     pub(crate) const fn path(self) -> &'static str {
@@ -290,8 +286,6 @@ impl PromptId {
             }
             Self::VisualSceneArtistSystem => "visual/scene_artist_system.prompt.md",
             Self::VisualSceneArtistUser => "visual/scene_artist_user.prompt.md",
-            Self::VisualStageDirectorSystem => "visual/stage_director_system.prompt.md",
-            Self::VisualStageDirectorUser => "visual/stage_director_user.prompt.md",
         }
     }
 }
@@ -1117,7 +1111,7 @@ mod tests {
     }
 
     #[test]
-    fn visual_director_prompts_render_with_every_field() {
+    fn scene_artist_prompts_render_with_every_field() {
         let artist = render_prompt(
             PromptId::VisualSceneArtistSystem,
             serde_json::json!({"guide": "Natural-language sentences."}),
@@ -1142,25 +1136,7 @@ mod tests {
         assert!(artist_user.contains("iron key under the third step"));
         assert!(artist_user.trim_end().ends_with("Return JSON only."));
 
-        let director = render_prompt(PromptId::VisualStageDirectorSystem, serde_json::json!({}))
-            .expect("stage director system prompt");
-        assert!(director.contains("\"new_sprite\": null"));
-        assert!(director.contains("Edit <image1>:"));
-        assert!(director.contains("opposite halves"));
-
-        let director_user = render_prompt(
-            PromptId::VisualStageDirectorUser,
-            serde_json::json!({
-                "scene": "Old Mill", "time": "21:10", "mood": "tense",
-                "narration": "Mira draws her sword.", "characters": "- mira: ranger; sprites: base",
-                "previous": "(none)",
-            }),
-        )
-        .expect("stage director user prompt");
-        assert!(director_user.contains("- mira: ranger; sprites: base"));
-        assert!(director_user.trim_end().ends_with("Return JSON only."));
-
-        assert!(render_prompt(PromptId::VisualStageDirectorUser, serde_json::json!({})).is_err());
+        assert!(render_prompt(PromptId::VisualSceneArtistUser, serde_json::json!({})).is_err());
     }
 
     #[test]

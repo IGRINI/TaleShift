@@ -96,46 +96,6 @@ impl MockState {
 /// `STATE` — the canned `/state` payload. Always rebuilt fresh so it tracks the
 /// current `settings` (the Python `STATE["settings"]` aliases the SETTINGS dict,
 /// which POST /settings mutates).
-/// SVG as a `data:` URI, so the dev UI can show pictures without any files.
-fn data_uri(svg: &str) -> String {
-    format!(
-        "data:image/svg+xml;utf8,{}",
-        svg.replace('%', "%25")
-            .replace('#', "%23")
-            .replace('<', "%3C")
-            .replace('>', "%3E")
-    )
-}
-
-fn mock_background() -> String {
-    data_uri(
-        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 576'>         <defs><linearGradient id='sky' x1='0' y1='0' x2='0' y2='1'>         <stop offset='0' stop-color='rgb(46,64,92)'/><stop offset='0.55' stop-color='rgb(150,172,196)'/>         </linearGradient></defs>         <rect width='1024' height='576' fill='url(#sky)'/>         <rect y='330' width='1024' height='246' fill='rgb(88,96,108)'/>         <rect x='120' y='170' width='170' height='170' fill='rgb(60,52,56)'/>         <rect x='640' y='120' width='260' height='220' fill='rgb(70,60,64)'/></svg>",
-    )
-}
-
-fn mock_sprite(coat: &str) -> String {
-    data_uri(&format!(
-        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 480'>         <ellipse cx='100' cy='58' rx='32' ry='38' fill='rgb(228,192,162)'/>         <path d='M48 108 Q100 88 152 108 L168 300 L32 300 Z' fill='{coat}'/>         <rect x='54' y='298' width='40' height='172' rx='12' fill='rgb(46,46,62)'/>         <rect x='106' y='298' width='40' height='172' rx='12' fill='rgb(46,46,62)'/></svg>"
-    ))
-}
-
-fn mock_stage() -> Value {
-    json!({
-        "location_key": "ice-port",
-        "background_url": mock_background(),
-        "turn": 3,
-        "note": "Борин и Лиза стоят друг напротив друга.",
-        "actors": [
-            {"id": "n_borin", "name": "Борин", "sprite_id": "base", "sprite_label": "",
-             "url": mock_sprite("rgb(150,60,60)"), "aspect": 0.4167,
-             "x": 0.3, "y": 0.9, "scale": 0.62, "flip": false},
-            {"id": "n_liza", "name": "Лиза", "sprite_id": "market", "sprite_label": "Рыночный наряд",
-             "url": mock_sprite("rgb(86,70,140)"), "aspect": 0.4167,
-             "x": 0.7, "y": 0.84, "scale": 0.56, "flip": true},
-        ],
-    })
-}
-
 fn state_payload(settings: &Value) -> Value {
     json!({
         "model": "qwen2.5:14b",
@@ -144,13 +104,9 @@ fn state_payload(settings: &Value) -> Value {
         "public": SCENE,
         "scene": {
             "title": "Ледяной порт",
-            "location_id": "ice-port",
-            "image_url": mock_background(),
             "present_npcs": ["n_borin", "n_liza"],
             "npc_whereabouts": {"n_maret": {"status": "likely", "location_name": "у причала"}}
         },
-        "stage": mock_stage(),
-        "visuals": {"sprites": true, "pending": false},
         "npcs": npcs_array(),
         "status_labels": status_labels(),
         "settings": settings,

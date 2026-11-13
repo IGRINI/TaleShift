@@ -417,12 +417,6 @@ impl RuntimeSettings {
         self.bool_setting(settings, "image_enabled", true)
     }
 
-    /// Whether the scene shows full-body character sprites on the location
-    /// picture (default on; needs image generation).
-    pub fn image_sprites_enabled(&self, settings: Option<&SettingsMap>) -> bool {
-        self.bool_setting(settings, "image_sprites", true)
-    }
-
     /// Selected image-generation provider. Invalid persisted values safely
     /// fall back to the local sidecar.
     pub fn image_provider(&self, settings: Option<&SettingsMap>) -> String {
@@ -670,7 +664,6 @@ impl RuntimeSettings {
             "tts_enabled",
             "tts_autoplay",
             "image_enabled",
-            "image_sprites",
             CREATIVE_MODE,
         ] {
             if data.contains_key(key) {
@@ -1011,7 +1004,6 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
         Value::from(config::env_bool("GM_TTS_AUTOPLAY", false)),
     );
     defaults.insert("image_enabled".into(), Value::from(cfg.image_enabled));
-    defaults.insert("image_sprites".into(), Value::from(true));
     defaults.insert(CREATIVE_MODE.into(), Value::from(false));
     for key in [GM_CONTENT_RATING, IMAGE_CONTENT_RATING] {
         defaults.insert(key.into(), Value::from(ContentRating::default().as_str()));

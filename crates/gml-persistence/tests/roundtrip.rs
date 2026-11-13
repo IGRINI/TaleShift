@@ -88,31 +88,6 @@ fn visual_assets_roundtrip_with_dialog_history() {
             model: "grok-imagine-image".to_string(),
         },
     );
-    runtime.visual_assets.upsert_sprite(
-        "npc-1",
-        gml_persistence::DialogSprite {
-            id: "base".to_string(),
-            label: "Everyday".to_string(),
-            url: "/image-files/run/sprite_0.png".to_string(),
-            width: 480,
-            height: 1100,
-            cutout: "model".to_string(),
-            ..Default::default()
-        },
-    );
-    runtime.visual_assets.stage = Some(gml_persistence::DialogStage {
-        location_key: "hall".to_string(),
-        turn: 2,
-        actors: vec![gml_persistence::StageActor {
-            id: "npc-1".to_string(),
-            sprite: "base".to_string(),
-            x: 0.4,
-            y: 0.92,
-            scale: 0.64,
-            flip: false,
-        }],
-        note: String::new(),
-    });
     runtime.visual_assets.last_location = "hall".to_string();
     store.save(&mut runtime).expect("save visuals");
 

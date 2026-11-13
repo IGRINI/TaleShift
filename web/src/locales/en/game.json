@@ -516,13 +516,5 @@
   "regenerate": {
     "default": "Generate again",
     "busy": "Generating…"
-  },
-  "stage": {
-    "title": "Scene",
-    "regenerateBackground": "Generate the location picture again",
-    "regenerateSprite": "Generate {{name}}'s sprite again",
-    "rearrange": "Rearrange the characters",
-    "baseOutfit": "default outfit",
-    "pending": "Drawing the characters…"
   }
 }

@@ -1083,17 +1083,6 @@ async fn get_state_has_reference_keys() {
 }
 
 #[tokio::test]
-async fn state_reports_the_sprite_job_status_and_no_stage_without_sprites() {
-    let tmp = tempfile::tempdir().unwrap();
-    let state = mock_state(&tmp);
-    let (status, body) = get(&state, "/state").await;
-    assert_eq!(status, StatusCode::OK);
-    let got: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(got["visuals"], json!({"sprites": false, "pending": false}));
-    assert!(got.get("stage").is_none());
-}
-
-#[tokio::test]
 async fn visual_regeneration_validates_what_it_is_asked_to_redraw() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);
@@ -1104,14 +1093,9 @@ async fn visual_regeneration_validates_what_it_is_asked_to_redraw() {
             StatusCode::NOT_FOUND,
         ),
         (
-            json!({"kind": "sprite", "key": "nobody"}),
-            StatusCode::NOT_FOUND,
-        ),
-        (
             json!({"kind": "location", "key": "nowhere"}),
             StatusCode::BAD_REQUEST,
         ),
-        (json!({"kind": "stage"}), StatusCode::CONFLICT),
     ];
     for (request, expected) in cases {
         let (status, body) = post(&state, "/visuals/regenerate", request.clone()).await;

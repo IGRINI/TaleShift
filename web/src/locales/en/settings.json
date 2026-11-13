@@ -110,9 +110,7 @@
     "toolHopSubtitle": "How many internal tools the GM can call during one turn.",
     "unlimited": "unlimited",
     "toolHopNote": "Set a number to stop an excessively long chain of actions.",
-    "outputLimit": "Response limit",
-    "imageSprites": "Character sprites on the scene",
-    "imageSpritesHint": "Draws each character full-body, cuts the background out and stands them on the location picture. Needs image generation and the sidecar's cutout."
+    "outputLimit": "Response limit"
   },
   "contentRating": {
     "gm": "GM content rating",
