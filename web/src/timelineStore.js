@@ -310,6 +310,7 @@ export function createTimeline() {
         sid,
         name: a,
         npc_id: d?.npc_id,
+        portrait_url: typeof d?.portrait_url === "string" ? d.portrait_url : "",
         response: "",
         beats: [],
         speech: "",
@@ -330,6 +331,7 @@ export function createTimeline() {
             ? d.response
             : [d.action, d.speech].filter((item) => item && String(item).trim()).join(" ");
         update(i, {
+          ...(typeof d.portrait_url === "string" && d.portrait_url ? { portrait_url: d.portrait_url } : null),
           typing: false,
           revealed: true,
           response,

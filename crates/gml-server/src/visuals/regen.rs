@@ -204,6 +204,7 @@ async fn portrait(state: &AppState, chat_id: &str, key: &str) -> Result<(), Imag
         let mut asset = asset;
         asset.look = signature;
         asset.turn = runtime.turn_count;
+        let asset = asset.replacing(runtime.visual_assets.characters.get(&key), true);
         runtime.visual_assets.characters.insert(key, asset);
     })
     .await

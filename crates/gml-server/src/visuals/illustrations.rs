@@ -33,7 +33,7 @@ pub(crate) async fn draw(
     let edit_prompt = as_edit_of_portrait(prompt);
     let reference = portrait
         .filter(|asset| asset.drawn_in(&style))
-        .map(|asset| (asset.url.as_str(), edit_prompt.as_str()));
+        .map(|asset| (asset.identity_url(), edit_prompt.as_str()));
     let generated = generate_picture(
         state,
         client,

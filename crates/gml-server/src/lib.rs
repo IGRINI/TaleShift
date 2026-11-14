@@ -7930,6 +7930,7 @@ async fn execute_turn(
     let pictures = rt.session.take_pending_pictures();
     visuals::dialog::generate_missing_dialog_visuals(&state, &mut rt, turn_no).await;
     visuals::illustrations::draw_requested(&state, &mut rt, &control, pictures, turn_no).await;
+    visuals::dialog::stamp_portraits(&mut rt, turn_no);
     decorate_turn_scene_visuals(&mut rt, turn_no);
     let redraw_portraits = visuals::redraw::needed(&state, &rt);
     if control.cancellation_requested() {

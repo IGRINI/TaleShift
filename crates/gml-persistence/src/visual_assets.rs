@@ -28,13 +28,58 @@ pub struct DialogVisualAsset {
     /// Turn the picture was drawn on, so a character is not redrawn every turn.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub turn: i64,
+    /// The picture that fixes how the character looks: the last one drawn from
+    /// the description alone. Redraws for a changed look are edits of this one,
+    /// so the face does not drift edit after edit. Empty means the picture itself.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub base: String,
+    /// Every picture this one replaced, oldest first. The files are never deleted,
+    /// so the very first portrait can always be found again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previous: Vec<String>,
 }
+
+/// Replaced pictures remembered per character (the first one is always kept).
+const MAX_PREVIOUS: usize = 30;
 
 fn is_zero(value: &i64) -> bool {
     *value == 0
 }
 
 impl DialogVisualAsset {
+    /// The picture that identifies the character to an image model.
+    pub fn identity_url(&self) -> &str {
+        if self.base.is_empty() {
+            &self.url
+        } else {
+            &self.base
+        }
+    }
+
+    /// This picture taking the place of `old`: `old` joins the history, and the
+    /// base is kept unless the new picture was drawn from the description alone
+    /// (`fresh`).
+    pub fn replacing(mut self, old: Option<&DialogVisualAsset>, fresh: bool) -> Self {
+        match old {
+            Some(old) => {
+                self.previous = old.previous.clone();
+                if old.url != self.url && !self.previous.contains(&old.url) {
+                    self.previous.push(old.url.clone());
+                }
+                while self.previous.len() > MAX_PREVIOUS {
+                    self.previous.remove(1);
+                }
+                self.base = if fresh {
+                    self.url.clone()
+                } else {
+                    old.identity_url().to_string()
+                };
+            }
+            None => self.base = self.url.clone(),
+        }
+        self
+    }
+
     /// Whether the picture was drawn in `style`. Pictures from before styles were
     /// recorded were drawn in the built-in default.
     pub fn drawn_in(&self, style: &str) -> bool {
@@ -85,6 +130,45 @@ impl DialogVisualAssets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shot(url: &str) -> DialogVisualAsset {
+        DialogVisualAsset {
+            url: url.to_string(),
+            ..DialogVisualAsset::default()
+        }
+    }
+
+    #[test]
+    fn replaced_portraits_are_remembered_and_edits_keep_the_base() {
+        let first = shot("/a.png").replacing(None, true);
+        assert_eq!(first.identity_url(), "/a.png");
+
+        let edit = shot("/b.png").replacing(Some(&first), false);
+        assert_eq!(edit.previous, vec!["/a.png"]);
+        assert_eq!(
+            edit.identity_url(),
+            "/a.png",
+            "an edit does not move the base"
+        );
+
+        let fresh = shot("/c.png").replacing(Some(&edit), true);
+        assert_eq!(fresh.previous, vec!["/a.png", "/b.png"]);
+        assert_eq!(
+            fresh.identity_url(),
+            "/c.png",
+            "a fresh drawing is the new base"
+        );
+
+        let mut latest = fresh;
+        for index in 0..40 {
+            latest = shot(&format!("/n{index}.png")).replacing(Some(&latest), false);
+        }
+        assert_eq!(
+            latest.previous[0], "/a.png",
+            "the first portrait is never forgotten"
+        );
+        assert!(latest.previous.len() <= 30);
+    }
 
     #[test]
     fn empty_assets_stay_out_of_the_payload() {

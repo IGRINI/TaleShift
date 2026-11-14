@@ -365,7 +365,8 @@ function Message({
     case "npc": {
       const npcAccent = nameColor(m.name, roster);
       const npc = npcFromRoster(roster, m.npc_id, m.name);
-      const portraitUrl = npc?.portrait_url || "";
+      // The face the character had when they spoke, else the current one.
+      const portraitUrl = m.portrait_url || npc?.portrait_url || "";
       return (
         <div className={`card npc-message has-tts${portraitUrl ? " has-portrait" : ""}`} style={{ "--c": npcAccent }}>
           {portraitUrl && (

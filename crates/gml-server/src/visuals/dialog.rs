@@ -127,6 +127,38 @@ pub(crate) fn adopt_all_looks(runtime: &mut DialogRuntime) {
     );
 }
 
+/// Put the portrait each speaker had on this turn into the saved events, so the
+/// history keeps showing the face that was current then, not the latest one.
+pub(crate) fn stamp_portraits(runtime: &mut DialogRuntime, turn_no: i64) {
+    let assets = &runtime.visual_assets;
+    for row in &mut runtime.transcript {
+        if row.get("turn").and_then(Value::as_i64) != Some(turn_no) {
+            continue;
+        }
+        let Some(event) = row.get_mut("event").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let speaks = matches!(
+            event.get("kind").and_then(Value::as_str),
+            Some("npc_speech") | Some("npc_start")
+        );
+        if !speaks {
+            continue;
+        }
+        let Some(data) = event.get_mut("data").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let url = data
+            .get("npc_id")
+            .and_then(Value::as_str)
+            .and_then(|id| assets.characters.get(id))
+            .and_then(|asset| super::super::safe_dialog_visual_url(&asset.url));
+        if let Some(url) = url {
+            data.insert("portrait_url".to_string(), Value::String(url));
+        }
+    }
+}
+
 /// Whether the picture no longer shows the character: the look recorded with it
 /// differs from the current one and the picture has had a couple of turns.
 fn needs_redraw(
@@ -223,7 +255,7 @@ fn plan_redraws(
         // An edit keeps the face, but only within one art style: a picture
         // drawn in another style is no reference for this one.
         let redraw = asset.drawn_in(style).then(|| Redraw {
-            reference_url: asset.url.clone(),
+            reference_url: asset.identity_url().to_string(),
             prompt: look.portrait_update_prompt(&world.story_title),
         });
         redraws.push(character_candidate(
@@ -279,6 +311,7 @@ pub(super) fn merge_redraw(
         Some(current) if current.url == candidate.replaces => {
             asset.look = candidate.look.clone();
             asset.turn = turn;
+            let asset = asset.replacing(Some(current), candidate.redraw.is_none());
             assets.characters.insert(candidate.key.clone(), asset);
             true
         }
@@ -391,6 +424,8 @@ pub(crate) async fn generate_missing_dialog_visuals(
             Kind::Character => {
                 asset.look = candidate.look;
                 asset.turn = turn_no;
+                let asset =
+                    asset.replacing(runtime.visual_assets.characters.get(&candidate.key), true);
                 runtime
                     .visual_assets
                     .characters
