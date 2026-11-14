@@ -8,9 +8,6 @@ pub(crate) const LOCATION_HEIGHT: u32 = 576;
 pub(crate) const PORTRAIT_WIDTH: u32 = 768;
 pub(crate) const PORTRAIT_HEIGHT: u32 = 1152;
 
-const NO_CLUTTER: &str =
-    "No text, captions, interface, frame, collage, extra characters, or watermark.";
-
 /// What a picture of one character has to show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CharacterLook {
@@ -71,81 +68,99 @@ impl CharacterLook {
         .join(" | ")
     }
 
-    fn identity(&self) -> String {
-        join_fields(&[
-            ("Name", &self.name),
-            ("Role", &self.role),
-            ("Age", &self.age),
-            ("Physical appearance", &self.physical_type),
-            ("Distinctive features", &self.distinctive_features),
-        ])
+    fn age_tag(&self) -> String {
+        if self.age.trim().is_empty() {
+            String::new()
+        } else {
+            format!("age {}", self.age.trim())
+        }
     }
 
-    /// A portrait drawn from the description alone.
-    pub(crate) fn portrait_prompt(&self, context: &str) -> String {
-        super::super::character_visual_prompt(
-            &self.name,
+    /// A portrait drawn from the description alone: a short list of what is
+    /// visible, nothing about the story.
+    pub(crate) fn portrait_prompt(&self, _context: &str) -> String {
+        portrait_tags(
             &self.role,
             &self.age,
             &self.physical_type,
             &self.distinctive_features,
             &self.current_appearance,
             &self.condition,
-            context,
         )
     }
 
     /// A picture of the character as the player sees them while looking them
-    /// over: the view asked for, the recorded look and the details the game
-    /// master saw. `view` and `details` are visible facts only.
-    pub(crate) fn illustration_prompt(&self, view: &str, details: &str, context: &str) -> String {
+    /// over. The image model knows nothing of the game, so the action and the
+    /// surroundings come first and in full, then the look in a few tags.
+    pub(crate) fn illustration_prompt(&self, view: &str, details: &str, _context: &str) -> String {
         let view = if view.trim().is_empty() {
             "full body, head to toe"
         } else {
             view.trim()
         };
-        bounded(format!(
-            "Illustration of one fictional character as the player sees them. View: {}. Natural \
-             pose, expressive face, coherent costume and lighting, a simple background that fits \
-             the setting. {} {} {} {} {NO_CLUTTER}",
-            view.trim_end_matches('.'),
-            self.identity(),
-            join_fields(&[
-                ("Current appearance", &self.current_appearance),
-                ("Visible condition", &self.condition),
-            ]),
-            join_fields(&[("Visible right now", details)]),
-            join_fields(&[("Context", context)]),
-        ))
+        bounded(tags(&[
+            view,
+            details,
+            &self.age_tag(),
+            &self.physical_type,
+            &self.distinctive_features,
+            &self.current_appearance,
+            &self.condition,
+        ]))
     }
 
     /// The portrait drawn again as an edit of an earlier picture of the same
-    /// character: the face stays, the current look changes. The text carries the
-    /// whole description too, so a model that cannot take a reference still draws
-    /// the right person.
-    pub(crate) fn portrait_update_prompt(&self, context: &str) -> String {
+    /// character: the face stays, the look changes. The tags carry the whole look
+    /// too, so a model that cannot take a reference still draws the right person.
+    pub(crate) fn portrait_update_prompt(&self, _context: &str) -> String {
         bounded(format!(
-            "Edit <image1>: draw this same character again with their current look. Keep the face, \
-             hair, skin tone, body type and art style of <image1> identical, with the same vertical \
-             2:3 portrait framing and a simple unobtrusive background; change only what the \
-             description below says, and make those changes clearly visible. {} {} {} {NO_CLUTTER}",
-            self.identity(),
-            join_fields(&[
-                ("Current appearance", &self.current_appearance),
-                ("Visible condition", &self.condition),
-            ]),
-            join_fields(&[("Context", context)]),
+            "Edit <image1>: same face, hair and art style, new look, the change clearly visible. {}",
+            tags(&[
+                &self.current_appearance,
+                &self.condition,
+                &self.distinctive_features,
+                &self.physical_type,
+                &self.age_tag(),
+            ])
         ))
     }
 }
 
-fn join_fields(fields: &[(&str, &str)]) -> String {
-    fields
+/// Non-empty parts joined as a tag list.
+fn tags(parts: &[&str]) -> String {
+    parts
         .iter()
-        .filter(|(_, value)| !value.trim().is_empty())
-        .map(|(label, value)| format!("{label}: {}.", value.trim().trim_end_matches('.')))
+        .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|part| part.trim().trim_end_matches(['.', ',', ';']).to_string())
+        .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(", ")
+}
+
+/// The portrait tags of one character, from card fields.
+pub(crate) fn portrait_tags(
+    role: &str,
+    age: &str,
+    physical_type: &str,
+    distinctive_features: &str,
+    current_appearance: &str,
+    condition: &str,
+) -> String {
+    let age = if age.trim().is_empty() {
+        String::new()
+    } else {
+        format!("age {}", age.trim())
+    };
+    bounded(tags(&[
+        "portrait of one character, waist-up",
+        role,
+        &age,
+        physical_type,
+        distinctive_features,
+        current_appearance,
+        condition,
+        "plain simple background",
+    ]))
 }
 
 fn bounded(prompt: String) -> String {
@@ -157,8 +172,7 @@ fn bounded(prompt: String) -> String {
 /// use the prompt as it is.
 pub(crate) fn as_edit_of_portrait(prompt: &str) -> String {
     bounded(format!(
-        "Edit <image1>: draw this same character in the view described below. Keep the face, \
-         hair, skin tone, body type and art style of <image1> identical. {prompt}"
+        "Edit <image1>: same face, hair and art style. {prompt}"
     ))
 }
 
@@ -225,24 +239,16 @@ impl TimePhase {
     }
 }
 
-fn scene_prompt(
-    title: &str,
-    description: &str,
-    mood: &str,
-    story: &str,
-    items: &str,
-    phase: TimePhase,
-) -> String {
-    bounded(format!(
-        "Location background, cinematic horizontal 16:9 composition, wide establishing view of \
-         the empty place, strong atmosphere, coherent architecture and lighting, environmental \
-         storytelling. {} {} {} {} No people, no characters, no text, captions, interface, \
-         frame, collage, or watermark.",
-        join_fields(&[("Location", title), ("Description", description)]),
-        join_fields(&[("Time of day", phase.lighting())]),
-        join_fields(&[("Mood", mood), ("Story", story)]),
-        join_fields(&[("Objects in view", items)]),
-    ))
+fn scene_prompt(title: &str, description: &str, items: &str, phase: TimePhase) -> String {
+    let description: String = description.chars().take(300).collect();
+    bounded(tags(&[
+        "wide establishing shot",
+        title,
+        &description,
+        phase.lighting(),
+        items,
+        "empty scene, no people",
+    ]))
 }
 
 /// Everything visual that is known about the place without asking a model.
@@ -260,21 +266,14 @@ pub(crate) fn location_prompt(world: &World, phase: TimePhase) -> String {
         })
         .take(6)
         .collect::<Vec<_>>()
-        .join("; ");
-    scene_prompt(
-        &scene.title,
-        &scene.description,
-        &scene.tension,
-        &world.story_title,
-        &items,
-        phase,
-    )
+        .join(", ");
+    scene_prompt(&scene.title, &scene.description, &items, phase)
 }
 
 /// A prompt for a place the player is not standing in, from its name and
 /// description alone.
 pub(crate) fn place_prompt(name: &str, description: &str, phase: TimePhase) -> String {
-    scene_prompt(name, description, "", "", "", phase)
+    scene_prompt(name, description, "", phase)
 }
 
 #[cfg(test)]
@@ -322,41 +321,54 @@ mod tests {
     }
 
     #[test]
-    fn an_updated_portrait_is_an_edit_that_still_describes_the_whole_character() {
+    fn a_portrait_is_a_short_tag_list_without_story_or_names() {
+        let mut look = mira();
+        look.condition = "shivering".into();
+        let prompt = look.portrait_prompt("Frontier tale");
+        assert_eq!(
+            prompt,
+            "portrait of one character, waist-up, ranger, age 29, lean, tanned, \
+             scar over the left brow, green hooded cloak, shivering, plain simple background"
+        );
+        assert!(!prompt.contains("Mira") && !prompt.contains("Frontier"));
+        assert!(prompt.chars().count() <= 1_000);
+    }
+
+    #[test]
+    fn an_updated_portrait_is_an_edit_that_leads_with_the_change() {
         let mut look = mira();
         look.current_appearance = "soaked through, hair plastered to the face".into();
         look.condition = "shivering".into();
         let prompt = look.portrait_update_prompt("Frontier tale");
-        assert!(prompt.starts_with("Edit <image1>:"));
-        assert!(prompt.contains("Name: Mira."));
-        assert!(prompt.contains("Current appearance: soaked through, hair plastered to the face."));
-        assert!(prompt.contains("Visible condition: shivering."));
-        assert!(prompt.contains("Distinctive features: scar over the left brow."));
-        assert!(prompt.chars().count() <= 1_000);
+        assert_eq!(
+            prompt,
+            "Edit <image1>: same face, hair and art style, new look, the change clearly \
+             visible. soaked through, hair plastered to the face, shivering, \
+             scar over the left brow, lean, tanned, age 29"
+        );
 
         look.physical_type = "tall ".repeat(400);
         assert!(look.portrait_update_prompt("x").chars().count() <= 1_000);
     }
 
     #[test]
-    fn an_illustration_shows_the_view_asked_for_and_only_visible_facts() {
+    fn an_illustration_puts_the_action_first_and_in_full() {
         let mut look = mira();
         look.condition = "shivering".into();
         let prompt = look.illustration_prompt(
             "face close-up.",
-            "a smudge of soot on the cheek",
+            "she squints against low sun, one hand shading her eyes, a smudge of soot on the cheek",
             "Frontier tale",
         );
-        assert!(prompt.starts_with("Illustration of one fictional character"));
-        assert!(prompt.contains("View: face close-up."));
-        assert!(prompt.contains("Current appearance: green hooded cloak."));
-        assert!(prompt.contains("Visible condition: shivering."));
-        assert!(prompt.contains("Visible right now: a smudge of soot on the cheek."));
-        assert!(prompt.ends_with("watermark."));
+        assert!(prompt.starts_with(
+            "face close-up, she squints against low sun, one hand shading her eyes, \
+             a smudge of soot on the cheek, age 29"
+        ));
+        assert!(prompt.ends_with("green hooded cloak, shivering"));
+        assert!(!prompt.contains("Frontier"));
 
         let default_view = look.illustration_prompt("  ", "", "");
-        assert!(default_view.contains("View: full body, head to toe."));
-        assert!(!default_view.contains("Visible right now"));
+        assert!(default_view.starts_with("full body, head to toe, age 29"));
         assert!(
             look.illustration_prompt(&"tall ".repeat(300), &"x ".repeat(400), "")
                 .chars()
@@ -369,8 +381,7 @@ mod tests {
     fn an_edit_of_the_portrait_keeps_the_prompt_and_the_budget() {
         let plain = mira().illustration_prompt("full body", "", "");
         let edit = as_edit_of_portrait(&plain);
-        assert!(edit.starts_with("Edit <image1>:"));
-        assert!(edit.contains("Illustration of one fictional character"));
+        assert!(edit.starts_with("Edit <image1>: same face, hair and art style. full body"));
         assert!(as_edit_of_portrait(&"long ".repeat(400)).chars().count() <= 1_000);
     }
 
@@ -393,16 +404,19 @@ mod tests {
     }
 
     #[test]
-    fn a_place_prompt_keeps_the_empty_composition_and_the_light() {
+    fn a_place_prompt_is_a_short_tag_list_with_the_light_and_nobody_in_it() {
         let prompt = place_prompt(
             "Old Mill",
             "A wheel groans over black water.",
             TimePhase::Night,
         );
-        assert!(prompt.contains("Location: Old Mill."));
-        assert!(prompt.contains("night, dim moonlight"));
-        assert!(prompt.contains("No people, no characters"));
-        assert!(!prompt.contains("Mood:"), "unknown fields are left out");
+        assert!(prompt.starts_with(
+            "wide establishing shot, Old Mill, A wheel groans over black water, night, dim moonlight"
+        ));
+        assert!(prompt.ends_with("empty scene, no people"));
+        assert!(!prompt.contains("Mood") && !prompt.contains("Story"));
+        let long = place_prompt("Hall", &"word ".repeat(200), TimePhase::Day);
+        assert!(long.chars().count() < 500);
     }
 
     #[test]

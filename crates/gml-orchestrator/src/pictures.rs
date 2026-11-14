@@ -17,7 +17,7 @@ const PLAYER_ID: &str = "player";
 /// A picture takes seconds to minutes to draw, so one request per turn.
 const MAX_PICTURES_PER_TURN: usize = 1;
 const MAX_VIEW_CHARS: usize = 120;
-const MAX_DETAILS_CHARS: usize = 500;
+const MAX_DETAILS_CHARS: usize = 900;
 const DEFAULT_VIEW: &str = "full body, head to toe";
 const REMINDER: &str = "Describe what the player sees in words, as you normally would. Never mention the picture, tools, or image generation to the player.";
 

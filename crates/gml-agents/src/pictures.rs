@@ -30,7 +30,7 @@ pub fn build_picture_gm_tools() -> Vec<Value> {
             "view": {"type": "string",
                       "description": "What the picture shows, for example \"full body, head to toe\", \"face close-up\", \"the hands and the rings\". Default: full body."},
             "visible_details": {"type": "string",
-                                 "description": "Short description of what the player sees right now: pose, expression, clothing, wounds, small details the picture must show. Visible facts only."},
+                                 "description": "A vivid, self-contained description for an image model that knows nothing about the story or the game: who or what is shown, pose and action, expression, clothing, props, the surroundings and the light, in plain concrete words. No names, plot or hidden facts. Be generous with detail about the action; the recorded look is added automatically."},
         }, "required": ["character_id"], "additionalProperties": false},
     }})]
 }

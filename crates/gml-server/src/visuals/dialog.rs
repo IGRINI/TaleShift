@@ -458,7 +458,9 @@ mod tests {
         let signature = look_of(&world, PLAYER_VISUAL_ID).unwrap().signature();
         assert_eq!(candidates[0].look, signature);
         assert!(candidates[0].redraw.is_none());
-        assert!(candidates[0].prompt.starts_with("Character portrait"));
+        assert!(candidates[0]
+            .prompt
+            .starts_with("portrait of one character"));
     }
 
     #[test]

@@ -80,7 +80,13 @@ pub(crate) async fn generate_picture(
             "the picture prompt could not be put into English",
         )
     })?;
-    let request = json!({"prompt": prompt, "width": width, "height": height, "batch": 1});
+    let request = json!({
+        "prompt": prompt,
+        "negative_prompt": "text, caption, watermark, frame, collage, extra people",
+        "width": width,
+        "height": height,
+        "batch": 1,
+    });
     generate_image_with_references(
         state,
         request.as_object().expect("picture request is an object"),

@@ -7618,24 +7618,23 @@ fn bounded_visual_prompt(prompt: String) -> String {
 }
 
 fn character_visual_prompt(
-    name: &str,
+    _name: &str,
     role: &str,
     age: &str,
     physical_type: &str,
     distinctive_features: &str,
     current_appearance: &str,
     condition: &str,
-    context: &str,
+    _context: &str,
 ) -> String {
-    bounded_visual_prompt(format!(
-        "Character portrait, vertical 2:3 composition, one fictional character, \
-         three-quarter or waist-up view, expressive face, coherent costume and lighting, \
-         simple unobtrusive background. Preserve the described identity. \
-         Name: {name}. Role: {role}. Age: {age}. Physical appearance: {physical_type}. \
-         Distinctive features: {distinctive_features}. Current appearance: {current_appearance}. \
-         Condition: {condition}. Context: {context}. No text, captions, interface, frame, collage, \
-         extra characters, or watermark."
-    ))
+    visuals::prompts::portrait_tags(
+        role,
+        age,
+        physical_type,
+        distinctive_features,
+        current_appearance,
+        condition,
+    )
 }
 
 fn dialog_visual_asset(value: &Value) -> Result<DialogVisualAsset, String> {
@@ -11779,7 +11778,7 @@ mod dialog_visual_tests {
     use serde_json::{json, Value};
 
     #[test]
-    fn character_prompt_requests_a_vertical_portrait_and_is_bounded() {
+    fn character_prompt_is_a_bounded_tag_list() {
         let prompt = character_visual_prompt(
             "Ада",
             "следователь",
@@ -11790,9 +11789,9 @@ mod dialog_visual_tests {
             "устала",
             "Туманный город",
         );
-        assert!(prompt.contains("vertical 2:3"));
-        assert!(prompt.starts_with("Character portrait"));
-        assert!(prompt.contains("No text, captions"));
+        assert!(prompt.starts_with("portrait of one character, waist-up, следователь, age 30"));
+        assert!(prompt.ends_with("plain simple background"));
+        assert!(!prompt.contains("Ада") && !prompt.contains("Туманный"));
         assert!(prompt.chars().count() <= 1_000);
         assert_eq!(PLAYER_VISUAL_ID, "player");
     }
