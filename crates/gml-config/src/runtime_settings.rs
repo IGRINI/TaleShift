@@ -54,6 +54,13 @@ const IMAGE_CONTENT_RATING: &str = "image_content_rating";
 const CREATIVE_MODE: &str = "creative_mode";
 const IMAGE_STYLE: &str = "image_style";
 const IMAGE_DEBUG: &str = "image_debug";
+const IMAGE_STEPS: &str = "image_steps";
+const IMAGE_RESOLUTION: &str = "image_resolution";
+/// Sampler steps of local image generation unless set otherwise.
+pub const DEFAULT_IMAGE_STEPS: i64 = 20;
+/// Long-side sizes the settings offer for local images; 0 keeps the size each
+/// picture asks for.
+pub const IMAGE_RESOLUTIONS: [i64; 4] = [0, 512, 1024, 2048];
 const IMAGE_REDRAW_MIN_TURNS: &str = "image_redraw_min_turns";
 /// Turns a portrait is left alone after it was drawn, unless set otherwise.
 pub const DEFAULT_IMAGE_REDRAW_MIN_TURNS: i64 = 2;
@@ -451,6 +458,37 @@ impl RuntimeSettings {
         self.bool_setting(settings, IMAGE_DEBUG, false)
     }
 
+    /// Sampler steps of local image generation.
+    pub fn image_steps(&self, settings: Option<&SettingsMap>) -> i64 {
+        let owned;
+        let values = match settings {
+            Some(values) => values,
+            None => {
+                owned = self.get();
+                &owned
+            }
+        };
+        int_of(values.get(IMAGE_STEPS))
+            .unwrap_or(DEFAULT_IMAGE_STEPS)
+            .clamp(1, 100)
+    }
+
+    /// Long side, in pixels, local images are scaled to; 0 keeps each picture's
+    /// own size.
+    pub fn image_resolution(&self, settings: Option<&SettingsMap>) -> i64 {
+        let owned;
+        let values = match settings {
+            Some(values) => values,
+            None => {
+                owned = self.get();
+                &owned
+            }
+        };
+        int_of(values.get(IMAGE_RESOLUTION))
+            .filter(|size| IMAGE_RESOLUTIONS.contains(size))
+            .unwrap_or(0)
+    }
+
     /// Fewest turns between two redraws of one portrait.
     pub fn image_redraw_min_turns(&self, settings: Option<&SettingsMap>) -> i64 {
         let owned;
@@ -696,6 +734,18 @@ impl RuntimeSettings {
             }
         }
 
+        if data.contains_key(IMAGE_STEPS) {
+            if let Some(steps) = clean_int(data.get(IMAGE_STEPS)) {
+                out.insert(IMAGE_STEPS.into(), Value::from(steps.clamp(1, 100)));
+            }
+        }
+        if data.contains_key(IMAGE_RESOLUTION) {
+            if let Some(size) = clean_int(data.get(IMAGE_RESOLUTION)) {
+                if IMAGE_RESOLUTIONS.contains(&size) {
+                    out.insert(IMAGE_RESOLUTION.into(), Value::from(size));
+                }
+            }
+        }
         if data.contains_key(IMAGE_REDRAW_MIN_TURNS) {
             if let Some(turns) = clean_int(data.get(IMAGE_REDRAW_MIN_TURNS)) {
                 out.insert(
@@ -1068,6 +1118,8 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     defaults.insert("image_enabled".into(), Value::from(cfg.image_enabled));
     defaults.insert(IMAGE_STYLE.into(), Value::from(DEFAULT_IMAGE_STYLE));
     defaults.insert(IMAGE_DEBUG.into(), Value::from(false));
+    defaults.insert(IMAGE_STEPS.into(), Value::from(DEFAULT_IMAGE_STEPS));
+    defaults.insert(IMAGE_RESOLUTION.into(), Value::from(0i64));
     defaults.insert(
         IMAGE_REDRAW_MIN_TURNS.into(),
         Value::from(DEFAULT_IMAGE_REDRAW_MIN_TURNS),

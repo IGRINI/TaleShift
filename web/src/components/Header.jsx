@@ -781,6 +781,33 @@ function SettingsModal({
           disabled={draft.image_enabled === false}
         />
 
+        {draft.image_provider === "local" && draft.image_enabled !== false && (
+          <>
+            <label className="field" title={t("settings:general.imageStepsHint")}>
+              <span>{t("settings:general.imageSteps")}</span>
+              <input
+                type="number"
+                min="1"
+                max="100"
+                value={draft.image_steps ?? 20}
+                onChange={(e) => set({ image_steps: Math.max(1, Math.min(100, Number.parseInt(e.target.value, 10) || 1)) })}
+              />
+            </label>
+            <label className="field" title={t("settings:general.imageResolutionHint")}>
+              <span>{t("settings:general.imageResolution")}</span>
+              <select
+                value={String(draft.image_resolution ?? 0)}
+                onChange={(e) => set({ image_resolution: Number(e.target.value) })}
+              >
+                <option value="0">{t("settings:general.imageResolutionAuto")}</option>
+                {[512, 1024, 2048].map((size) => (
+                  <option key={size} value={size}>{size}</option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
+
         <label className="field" title={t("settings:general.imageRedrawMinTurnsHint")}>
           <span>{t("settings:general.imageRedrawMinTurns")}</span>
           <input

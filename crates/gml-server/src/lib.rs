@@ -8630,6 +8630,11 @@ async fn generate_image_once(
                 data.insert("model".into(), Value::from(model));
             }
         }
+        apply_local_image_settings(
+            &mut data,
+            state.settings.image_steps(Some(&settings)),
+            state.settings.image_resolution(Some(&settings)),
+        );
         let debug_id = state
             .settings
             .image_debug_enabled(Some(&settings))
@@ -8655,6 +8660,32 @@ async fn generate_image_once(
         object.insert("style".to_string(), Value::String(style));
     }
     Ok(generated)
+}
+
+/// Local generation takes its sampler steps and long side from the settings
+/// unless the request names them. The sides keep their ratio and stay multiples
+/// of 16.
+fn apply_local_image_settings(data: &mut Map<String, Value>, steps: i64, resolution: i64) {
+    if !data.contains_key("steps") {
+        data.insert("steps".into(), Value::from(steps));
+    }
+    if resolution <= 0 {
+        return;
+    }
+    let side = |key: &str| data.get(key).and_then(Value::as_i64).filter(|v| *v > 0);
+    let (width, height) = (side("width"), side("height"));
+    let (new_width, new_height) = match (width, height) {
+        (Some(w), Some(h)) => {
+            let longest = w.max(h) as f64;
+            let scale = |v: i64| {
+                ((v as f64 * resolution as f64 / longest / 16.0).round() as i64 * 16).max(64)
+            };
+            (scale(w), scale(h))
+        }
+        _ => (resolution, resolution),
+    };
+    data.insert("width".into(), Value::from(new_width));
+    data.insert("height".into(), Value::from(new_height));
 }
 
 fn debug_outcome(result: &Result<Value, ImageServiceError>) -> Result<usize, (u16, &str)> {
@@ -11730,9 +11761,10 @@ mod dialog_visual_tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::{
-        character_visual_prompt, decorate_player_state_visuals, decorate_scene_event_with_visual,
-        dialog_visual_asset, is_transient_turn_event, normalize_character_portrait_ref,
-        rewrite_character_asset_url, safe_dialog_visual_url, scene_visual_key, PLAYER_VISUAL_ID,
+        apply_local_image_settings, character_visual_prompt, decorate_player_state_visuals,
+        decorate_scene_event_with_visual, dialog_visual_asset, is_transient_turn_event,
+        normalize_character_portrait_ref, rewrite_character_asset_url, safe_dialog_visual_url,
+        scene_visual_key, PLAYER_VISUAL_ID,
     };
     use gml_persistence::{DialogVisualAsset, DialogVisualAssets};
     use gml_types::{event_kind, Event};
@@ -11756,6 +11788,31 @@ mod dialog_visual_tests {
         assert!(prompt.contains("No text, captions"));
         assert!(prompt.chars().count() <= 1_000);
         assert_eq!(PLAYER_VISUAL_ID, "player");
+    }
+
+    #[test]
+    fn local_images_take_steps_and_long_side_from_the_settings() {
+        let mut data = json!({"prompt": "p", "width": 768, "height": 1152})
+            .as_object()
+            .cloned()
+            .unwrap();
+        apply_local_image_settings(&mut data, 20, 1024);
+        assert_eq!(data["steps"], 20);
+        assert_eq!(
+            (data["width"].as_i64(), data["height"].as_i64()),
+            (Some(688), Some(1024))
+        );
+
+        let mut asked = json!({"steps": 8, "width": 1024, "height": 576})
+            .as_object()
+            .cloned()
+            .unwrap();
+        apply_local_image_settings(&mut asked, 20, 0);
+        assert_eq!(
+            asked["steps"], 8,
+            "a request that names its steps keeps them"
+        );
+        assert_eq!(asked["width"], 1024, "auto keeps the size");
     }
 
     #[test]
