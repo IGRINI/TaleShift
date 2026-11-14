@@ -35,7 +35,8 @@
 .regen-btn--inline { width: 20px; height: 20px; margin-left: auto; }
 
 /* Rows that carry a quiet control keep it from stealing the name's space. */
-.scene-npc .regen-btn--inline { opacity: 0.4; }
+.scene-npc .regen-btn--inline { opacity: 0.4; order: -1; margin-left: 0; }
+.scene-npc > .scene-npc-portrait, .scene-npc > .dot { order: -2; }
 .scene-npc:hover .regen-btn--inline, .scene-npc:focus-within .regen-btn--inline { opacity: 0.8; }
 .wd-npc .regen-btn--inline { opacity: 0.4; }
 .wd-npc:hover .regen-btn--inline, .wd-npc:focus-within .regen-btn--inline { opacity: 0.8; }
