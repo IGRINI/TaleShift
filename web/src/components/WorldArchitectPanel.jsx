@@ -990,6 +990,18 @@ export default function WorldArchitectPanel({
                               {t("world.visual.seed", { seed: job.seed })}
                             </span>
                           )}
+                          {prompt && !job.loading && !job.queued && (
+                            <RegenerateButton
+                              className="regen-btn--inline"
+                              label={t("world.visual.regenerate", { name: outputLabel })}
+                              disabled={locked || architectBusy}
+                              onRegenerate={
+                                typeof onGenerateImage === "function"
+                                  ? () => regenerateVisual(field, outputField)
+                                  : undefined
+                              }
+                            />
+                          )}
                         </div>
                         {job.error && <div className="world-visual-error">{job.error}</div>}
                         {imageUrl && (
