@@ -1834,11 +1834,17 @@ async fn get_state(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The active chat's player-visible state.
+/// The active chat's player-visible state, with whether a portrait is being
+/// drawn again in the background so the interface knows to keep refreshing it.
 async fn state_value(state: &AppState) -> Result<Value, Response> {
     let cfg = state.config.clone();
     let settings = state.settings.clone();
-    with_active(state, move |rt| payload::state(rt, &cfg, &settings)).await
+    let (mut value, chat_id) = with_active(state, move |rt| {
+        (payload::state(rt, &cfg, &settings), rt.chat_id.clone())
+    })
+    .await?;
+    value["visuals"] = json!({"pending": visuals::redraw::is_busy(&chat_id)});
+    Ok(value)
 }
 
 async fn get_debug(State(state): State<AppState>) -> Response {
@@ -7920,6 +7926,7 @@ async fn execute_turn(
     visuals::dialog::generate_missing_dialog_visuals(&state, &mut rt, turn_no).await;
     visuals::illustrations::draw_requested(&state, &mut rt, &control, pictures, turn_no).await;
     decorate_turn_scene_visuals(&mut rt, turn_no);
+    let redraw_portraits = visuals::redraw::needed(&state, &rt);
     if control.cancellation_requested() {
         return TurnDone::cancelled(request_id);
     }
@@ -7941,13 +7948,20 @@ async fn execute_turn(
     .await
     {
         Ok(Err(TurnCommitCancelled)) => TurnDone::cancelled(request_id),
-        Ok(Ok(Ok(()))) => TurnDone::completed(
-            request_id,
-            destination_chat_id,
-            false,
-            turn_no,
-            !legacy_resume,
-        ),
+        Ok(Ok(Ok(()))) => {
+            // A portrait whose character looks different now is drawn again in
+            // the background: the turn does not wait for it.
+            if redraw_portraits {
+                visuals::redraw::schedule(&state, &destination_chat_id);
+            }
+            TurnDone::completed(
+                request_id,
+                destination_chat_id,
+                false,
+                turn_no,
+                !legacy_resume,
+            )
+        }
         Ok(Ok(Err(error))) => {
             send_turn_error(&control, format!("Failed to save the turn: {error}"));
             TurnDone::failed(request_id, true)

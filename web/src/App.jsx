@@ -136,6 +136,7 @@ const EMPTY_SRV = {
   entities: { byKey: {} },
   statusLabels: {},
   locationGraph: null,
+  visuals: null,
 };
 
 // Settings values and option enums are owned by the backend and delivered through
@@ -473,6 +474,7 @@ export default function App() {
       entities: normalizeEntities(s.entities, s.npcs),
       statusLabels: s.status_labels || {},
       locationGraph: s.location_graph || null,
+      visuals: s.visuals || null,
     };
     publishServerState(nextSrv, { animateLocationChange });
     if (s.settings) setSettings((prev) => ({ ...prev, ...s.settings }));
@@ -2433,6 +2435,29 @@ export default function App() {
       return false;
     }
   }, [store, setStateFromServer, notify, notifyApiError]);
+
+  // A portrait whose character looks different now is drawn again after the turn
+  // is saved; keep refreshing the state until the server says the work is done.
+  const visualsPending = srv.visuals?.pending === true;
+  useEffect(() => {
+    if (!visualsPending || mainView !== "chat") return undefined;
+    let cancelled = false;
+    const timer = window.setInterval(async () => {
+      if (turnInFlightRef.current) return;
+      try {
+        const next = await api.state();
+        if (!cancelled && next?.scene !== undefined && !turnInFlightRef.current) {
+          setStateFromServer(next);
+        }
+      } catch {
+        // The next tick tries again.
+      }
+    }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [visualsPending, mainView, setStateFromServer]);
 
   const onExportJson = useCallback(() => api.export(), []);
   const openLocationMap = useCallback(() => {

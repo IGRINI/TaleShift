@@ -1083,6 +1083,16 @@ async fn get_state_has_reference_keys() {
 }
 
 #[tokio::test]
+async fn state_says_whether_a_portrait_is_being_drawn_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let (status, body) = get(&state, "/state").await;
+    assert_eq!(status, StatusCode::OK);
+    let got: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(got["visuals"], json!({"pending": false}));
+}
+
+#[tokio::test]
 async fn visual_regeneration_validates_what_it_is_asked_to_redraw() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);

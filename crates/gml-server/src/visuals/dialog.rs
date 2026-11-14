@@ -1,6 +1,8 @@
-//! The pictures a saved dialog gets after each turn: the current location, the
-//! hero and the characters on the scene, and a portrait drawn again for a
-//! character whose look has changed since the last one was drawn.
+//! The pictures a saved dialog gets after each turn: the current location and
+//! the portraits of the hero and the characters on the scene, drawn before the
+//! turn is saved. Choosing which portraits have gone out of date because the
+//! character's look changed lives here too; drawing those again is the
+//! background job in [`super::redraw`].
 //!
 //! Failures are deliberately non-fatal: the completed story turn stays
 //! saveable and a later turn retries whatever is still missing.
@@ -26,39 +28,42 @@ use super::prompts::{
 use super::references::generate_picture;
 use super::scene::{art_input, needs_art};
 
-/// Portraits redrawn for a changed look in one turn; the rest wait for the next.
+/// Portraits redrawn for a changed look in one pass; the rest wait for the next.
 const MAX_REDRAWS_PER_TURN: usize = 2;
 /// Turns a picture is left alone after it was drawn, so a fight in which the
 /// condition changes every round does not redraw the portrait every round.
 const MIN_TURNS_BETWEEN_REDRAWS: i64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Character,
     Location,
 }
 
 /// A changed look is drawn as an edit of the picture it replaces.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Redraw {
-    reference_url: String,
-    prompt: String,
+pub(super) struct Redraw {
+    pub reference_url: String,
+    pub prompt: String,
 }
 
 #[derive(Clone, Debug)]
-struct Candidate {
-    kind: Kind,
-    key: String,
-    prompt: String,
-    width: u32,
-    height: u32,
+pub(super) struct Candidate {
+    pub kind: Kind,
+    pub key: String,
+    pub prompt: String,
+    pub width: u32,
+    pub height: u32,
     /// Time-of-day phase a location was painted for.
-    variant: String,
+    pub variant: String,
     /// What the scene artist is told for a location; `None` keeps `prompt`.
-    art_input: Option<SceneArtInput>,
+    pub art_input: Option<SceneArtInput>,
     /// What a character picture shows, kept beside it to spot a later change.
-    look: String,
-    redraw: Option<Redraw>,
+    pub look: String,
+    pub redraw: Option<Redraw>,
+    /// The picture a redraw replaces, so a result is merged only if that one is
+    /// still the character's current picture; empty for a new picture.
+    pub replaces: String,
 }
 
 pub(crate) fn look_of(world: &World, key: &str) -> Option<CharacterLook> {
@@ -120,7 +125,12 @@ fn needs_redraw(asset: &DialogVisualAsset, look: &CharacterLook, turn: i64) -> b
         && turn - asset.turn >= MIN_TURNS_BETWEEN_REDRAWS
 }
 
-fn character_candidate(look: &CharacterLook, story: &str, redraw: Option<Redraw>) -> Candidate {
+fn character_candidate(
+    look: &CharacterLook,
+    story: &str,
+    redraw: Option<Redraw>,
+    replaces: &str,
+) -> Candidate {
     Candidate {
         kind: Kind::Character,
         key: look.id.clone(),
@@ -131,14 +141,16 @@ fn character_candidate(look: &CharacterLook, story: &str, redraw: Option<Redraw>
         art_input: None,
         look: look.signature(),
         redraw,
+        replaces: replaces.to_string(),
     }
 }
 
-fn plan(
+/// What the dialog is missing: art for a new place (or the same place at another
+/// time of day) and a portrait for every tracked character that has none.
+fn plan_missing(
     world: &World,
     assets: &DialogVisualAssets,
     ids: &[String],
-    turn: i64,
     image_model: &str,
     style: &str,
 ) -> Vec<Candidate> {
@@ -157,40 +169,104 @@ fn plan(
                 art_input: Some(art_input(world, phase, image_model, style)),
                 look: String::new(),
                 redraw: None,
+                replaces: String::new(),
             });
         }
     }
 
+    for id in ids {
+        let Some(look) = look_of(world, id) else {
+            continue;
+        };
+        if !assets.characters.contains_key(id) {
+            candidates.push(character_candidate(&look, &world.story_title, None, ""));
+        }
+    }
+    candidates
+}
+
+/// The portraits that no longer show their character, at most
+/// [`MAX_REDRAWS_PER_TURN`], each as an edit of the old picture when that was
+/// drawn in the current art style and from the description otherwise.
+fn plan_redraws(
+    world: &World,
+    assets: &DialogVisualAssets,
+    ids: &[String],
+    turn: i64,
+    style: &str,
+) -> Vec<Candidate> {
     let mut redraws = Vec::new();
     for id in ids {
         let Some(look) = look_of(world, id) else {
             continue;
         };
-        match assets.characters.get(id) {
-            None => candidates.push(character_candidate(&look, &world.story_title, None)),
-            Some(asset) if needs_redraw(asset, &look, turn) => {
-                // An edit keeps the face, but only within one art style: a picture
-                // drawn in another style is no reference for this one.
-                let redraw = asset.drawn_in(style).then(|| Redraw {
-                    reference_url: asset.url.clone(),
-                    prompt: look.portrait_update_prompt(&world.story_title),
-                });
-                redraws.push(character_candidate(&look, &world.story_title, redraw));
-            }
-            Some(_) => {}
+        let Some(asset) = assets.characters.get(id) else {
+            continue;
+        };
+        if !needs_redraw(asset, &look, turn) {
+            continue;
         }
+        // An edit keeps the face, but only within one art style: a picture
+        // drawn in another style is no reference for this one.
+        let redraw = asset.drawn_in(style).then(|| Redraw {
+            reference_url: asset.url.clone(),
+            prompt: look.portrait_update_prompt(&world.story_title),
+        });
+        redraws.push(character_candidate(
+            &look,
+            &world.story_title,
+            redraw,
+            &asset.url,
+        ));
     }
     redraws.truncate(MAX_REDRAWS_PER_TURN);
-    candidates.extend(redraws);
-    candidates
+    redraws
 }
 
-async fn draw(
+/// The portraits of this chat that should be drawn again now, judged on the
+/// saved state.
+pub(super) fn redraw_candidates(runtime: &DialogRuntime, style: &str) -> Vec<Candidate> {
+    let turn = runtime.turn_count;
+    let ids = tracked_characters(
+        &runtime.session.world,
+        speakers_of_turn(&runtime.transcript, turn),
+    );
+    plan_redraws(
+        &runtime.session.world,
+        &runtime.visual_assets,
+        &ids,
+        turn,
+        style,
+    )
+}
+
+/// Put a redrawn portrait into the assets, unless the character's picture is no
+/// longer the one the redraw was made from (it was drawn again by hand, or a
+/// newer redraw got there first). Returns whether it was merged.
+pub(super) fn merge_redraw(
+    assets: &mut DialogVisualAssets,
+    candidate: &Candidate,
+    mut asset: DialogVisualAsset,
+    turn: i64,
+) -> bool {
+    match assets.characters.get(&candidate.key) {
+        Some(current) if current.url == candidate.replaces => {
+            asset.look = candidate.look.clone();
+            asset.turn = turn;
+            assets.characters.insert(candidate.key.clone(), asset);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Draw one candidate. The scene artist is only needed for a location.
+pub(super) async fn draw(
     state: &AppState,
-    artist: &dyn gml_llm::Backend,
+    artist: Option<&dyn gml_llm::Backend>,
     mut candidate: Candidate,
 ) -> (Candidate, Result<Value, ImageServiceError>) {
-    if let Some(input) = candidate.art_input.take() {
+    if let (Some(input), Some(artist)) = (candidate.art_input.take(), artist) {
         if let Some(art) = compose_scene_art(artist, &input).await {
             candidate.prompt = art.prompt;
         }
@@ -210,8 +286,8 @@ async fn draw(
 }
 
 /// Draw what the dialog is missing after a completed turn: art for a new place
-/// (or the same place at another time of day), portraits of characters that have
-/// none, and a new portrait for a character whose look has changed.
+/// (or the same place at another time of day) and portraits of characters that
+/// have none. Portraits that went out of date are left to the background job.
 pub(crate) async fn generate_missing_dialog_visuals(
     state: &AppState,
     runtime: &mut DialogRuntime,
@@ -243,11 +319,10 @@ pub(crate) async fn generate_missing_dialog_visuals(
         &ids,
         turn_no,
     );
-    let candidates = plan(
+    let candidates = plan_missing(
         &runtime.session.world,
         &runtime.visual_assets,
         &ids,
-        turn_no,
         &image_model,
         &style,
     );
@@ -264,7 +339,7 @@ pub(crate) async fn generate_missing_dialog_visuals(
 
     let results = join_all(candidates.into_iter().map(|candidate| {
         let artist = artist.clone();
-        async move { draw(state, artist.as_ref(), candidate).await }
+        async move { draw(state, Some(artist.as_ref()), candidate).await }
     }))
     .await;
 
@@ -331,6 +406,8 @@ mod tests {
         }
     }
 
+    /// What the hero needs drawn: a first portrait before the turn is saved, a
+    /// changed look in the background.
     fn hero_plan(
         world: &World,
         assets: &DialogVisualAssets,
@@ -338,10 +415,12 @@ mod tests {
         style: &str,
     ) -> Vec<Candidate> {
         let ids = tracked_characters(world, BTreeSet::new());
-        plan(world, assets, &ids, turn, "", style)
+        let mut candidates: Vec<Candidate> = plan_missing(world, assets, &ids, "", style)
             .into_iter()
             .filter(|candidate| candidate.kind == Kind::Character)
-            .collect()
+            .collect();
+        candidates.extend(plan_redraws(world, assets, &ids, turn, style));
+        candidates
     }
 
     #[test]
@@ -383,6 +462,92 @@ mod tests {
             candidates[0].look,
             look_of(&world, PLAYER_VISUAL_ID).unwrap().signature()
         );
+    }
+
+    #[test]
+    fn a_changed_look_is_left_to_the_background_job_not_the_turn() {
+        let mut world = world_with_hero();
+        let mut assets = DialogVisualAssets::default();
+        let old_look = look_of(&world, PLAYER_VISUAL_ID).unwrap().signature();
+        assets
+            .characters
+            .insert(PLAYER_VISUAL_ID.to_string(), portrait(&old_look, 1));
+        world.player_character.current_appearance = "soaked through".to_string();
+
+        let ids = tracked_characters(&world, BTreeSet::new());
+        let before_the_turn_is_saved: Vec<_> = plan_missing(&world, &assets, &ids, "", "")
+            .into_iter()
+            .filter(|candidate| candidate.kind == Kind::Character)
+            .collect();
+        assert!(
+            before_the_turn_is_saved.is_empty(),
+            "the turn does not wait for a redraw"
+        );
+
+        let later = plan_redraws(&world, &assets, &ids, 5, "");
+        assert_eq!(later.len(), 1);
+        assert_eq!(later[0].key, PLAYER_VISUAL_ID);
+        assert_eq!(
+            later[0].replaces, "/image-files/run/ada.png",
+            "the redraw remembers which picture it replaces"
+        );
+    }
+
+    #[test]
+    fn a_finished_redraw_is_merged_only_into_the_picture_it_was_made_from() {
+        let mut world = world_with_hero();
+        let mut assets = DialogVisualAssets::default();
+        let old_look = look_of(&world, PLAYER_VISUAL_ID).unwrap().signature();
+        assets
+            .characters
+            .insert(PLAYER_VISUAL_ID.to_string(), portrait(&old_look, 1));
+        world.player_character.condition = "bleeding from the cheek".to_string();
+        let ids = tracked_characters(&world, BTreeSet::new());
+        let candidate = plan_redraws(&world, &assets, &ids, 5, "").remove(0);
+        let fresh = |url: &str| DialogVisualAsset {
+            url: url.to_string(),
+            ..DialogVisualAsset::default()
+        };
+
+        let mut by_hand = assets.clone();
+        by_hand.characters.insert(
+            PLAYER_VISUAL_ID.to_string(),
+            portrait("drawn by the regenerate button", 4),
+        );
+        by_hand.characters.get_mut(PLAYER_VISUAL_ID).unwrap().url =
+            "/image-files/run/by-hand.png".to_string();
+        assert!(
+            !merge_redraw(
+                &mut by_hand,
+                &candidate,
+                fresh("/image-files/run/new.png"),
+                6
+            ),
+            "someone drew a newer portrait meanwhile"
+        );
+        assert_eq!(
+            by_hand.characters[PLAYER_VISUAL_ID].url,
+            "/image-files/run/by-hand.png"
+        );
+
+        assert!(merge_redraw(
+            &mut assets,
+            &candidate,
+            fresh("/image-files/run/new.png"),
+            6
+        ));
+        let merged = &assets.characters[PLAYER_VISUAL_ID];
+        assert_eq!(merged.url, "/image-files/run/new.png");
+        assert_eq!(merged.look, candidate.look, "it now shows the new look");
+        assert_eq!(merged.turn, 6);
+
+        let mut gone = DialogVisualAssets::default();
+        assert!(!merge_redraw(
+            &mut gone,
+            &candidate,
+            fresh("/image-files/run/new.png"),
+            6
+        ));
     }
 
     #[test]

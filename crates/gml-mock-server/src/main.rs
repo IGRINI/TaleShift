@@ -77,6 +77,9 @@ struct MockState {
     chats: Vec<Value>,
     active_chat_id: String,
     completed_turn_requests: HashMap<(String, String), String>,
+    /// `/state` answers `visuals.pending` until then: a finished turn leaves a
+    /// portrait being drawn again in the background.
+    visuals_pending_until: Option<std::time::Instant>,
 }
 
 type Shared = Arc<Mutex<MockState>>;
@@ -89,6 +92,7 @@ impl MockState {
             chats: initial_chats(),
             active_chat_id: "chat_ice".to_string(),
             completed_turn_requests: HashMap::new(),
+            visuals_pending_until: None,
         }
     }
 }
@@ -484,7 +488,12 @@ async fn get_index() -> Response {
 
 async fn get_state(State(s): State<Shared>) -> Response {
     let st = s.lock().unwrap();
-    json_response(state_payload(&st.settings), StatusCode::OK)
+    let mut payload = state_payload(&st.settings);
+    let pending = st
+        .visuals_pending_until
+        .is_some_and(|until| std::time::Instant::now() < until);
+    payload["visuals"] = json!({"pending": pending});
+    json_response(payload, StatusCode::OK)
 }
 
 async fn get_models(State(s): State<Shared>) -> Response {
@@ -965,6 +974,8 @@ async fn post_turn(State(state): State<Shared>, body: Bytes) -> Response {
             Some(saved) => Some(saved.clone()),
             None => {
                 state.completed_turn_requests.insert(key, text.clone());
+                state.visuals_pending_until =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(8));
                 None
             }
         }
