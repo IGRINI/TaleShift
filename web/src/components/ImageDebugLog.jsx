@@ -49,6 +49,7 @@ export default function ImageDebugLog() {
             {new Date(entry.at).toLocaleTimeString()}
             {entry.elapsed_ms != null ? ` · ${(entry.elapsed_ms / 1000).toFixed(1)} s` : ""}
             {entry.http_status ? ` · HTTP ${entry.http_status}` : ""}
+            {entry.status === "check" && entry.score != null ? ` · ${Number(entry.score).toFixed(1)}/10` : ""}
             {entry.references ? ` · ${t("imageDebug.references", { count: entry.references })}` : ""}
           </summary>
           <div className="image-debug-meta">
@@ -57,6 +58,11 @@ export default function ImageDebugLog() {
               .join(" · ")}
           </div>
           {entry.error && <div className="image-debug-error">{entry.error}</div>}
+          {Array.isArray(entry.problems) && entry.problems.length > 0 && (
+            <ul className="image-debug-problems">
+              {entry.problems.map((problem) => <li key={problem}>{problem}</li>)}
+            </ul>
+          )}
           {Array.isArray(entry.image_urls) && entry.image_urls.length > 0 && (
             <div className="image-debug-images">
               {entry.image_urls.map((url) => (

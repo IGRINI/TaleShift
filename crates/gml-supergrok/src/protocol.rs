@@ -82,8 +82,16 @@ fn split_messages(
                     instructions.push(content.to_string());
                 }
             }
-            "user" if !content.trim().is_empty() => {
-                input.push(message_item("user", "input_text", &content));
+            "user"
+                if !content.trim().is_empty()
+                    || !gml_llm::vision::image_urls(message.get("content")).is_empty() =>
+            {
+                let images = gml_llm::vision::image_urls(message.get("content"));
+                if images.is_empty() {
+                    input.push(message_item("user", "input_text", &content));
+                } else {
+                    input.push(gml_llm::vision::user_item_with_images(&content, &images));
+                }
             }
             "assistant" => {
                 if reasoning_reset_boundary.is_none_or(|boundary| message_index >= boundary) {

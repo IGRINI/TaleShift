@@ -15,6 +15,7 @@ pub mod identity;
 pub mod json_helpers;
 pub mod parsing;
 pub mod response_language;
+pub mod vision;
 
 pub use backend::{
     channel, Backend, BackendError, ChatOutput, ChatStreamOutput, DeltaSink, JsonStreamOutput,

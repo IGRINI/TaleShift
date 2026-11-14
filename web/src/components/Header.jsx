@@ -793,6 +793,16 @@ function SettingsModal({
                 onChange={(e) => set({ image_steps: Math.max(1, Math.min(100, Number.parseInt(e.target.value, 10) || 1)) })}
               />
             </label>
+            <label className="field" title={t("settings:general.imageSelfChecksHint")}>
+              <span>{t("settings:general.imageSelfChecks")}</span>
+              <input
+                type="number"
+                min="0"
+                max="5"
+                value={draft.image_self_checks ?? 1}
+                onChange={(e) => set({ image_self_checks: Math.max(0, Math.min(5, Number.parseInt(e.target.value, 10) || 0)) })}
+              />
+            </label>
             <label className="field" title={t("settings:general.imageResolutionHint")}>
               <span>{t("settings:general.imageResolution")}</span>
               <select

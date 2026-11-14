@@ -97,6 +97,8 @@ pub enum PromptId {
     VisualSceneArtistSystem,
     VisualSceneArtistUser,
     OrchestratorAppearanceCheck,
+    VisualImageCriticSystem,
+    VisualImageCriticUser,
 }
 
 impl PromptId {
@@ -176,6 +178,8 @@ impl PromptId {
         Self::VisualSceneArtistSystem,
         Self::VisualSceneArtistUser,
         Self::OrchestratorAppearanceCheck,
+        Self::VisualImageCriticSystem,
+        Self::VisualImageCriticUser,
     ];
 
     pub(crate) const fn path(self) -> &'static str {
@@ -289,6 +293,8 @@ impl PromptId {
             Self::VisualSceneArtistSystem => "visual/scene_artist_system.prompt.md",
             Self::VisualSceneArtistUser => "visual/scene_artist_user.prompt.md",
             Self::OrchestratorAppearanceCheck => "orchestrator/appearance_check.prompt.md",
+            Self::VisualImageCriticSystem => "visual/image_critic_system.prompt.md",
+            Self::VisualImageCriticUser => "visual/image_critic_user.prompt.md",
         }
     }
 }

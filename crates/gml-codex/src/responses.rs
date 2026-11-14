@@ -137,8 +137,13 @@ pub fn split_messages_for_responses(messages: &Value) -> (String, Vec<Value>) {
             }
             continue;
         }
-        if role == "user" && !python_strip(&content).is_empty() {
-            input_items.push(message_item("user", "input_text", &content));
+        if role == "user" {
+            let images = gml_llm::vision::image_urls(message.get("content"));
+            if !images.is_empty() {
+                input_items.push(gml_llm::vision::user_item_with_images(&content, &images));
+            } else if !python_strip(&content).is_empty() {
+                input_items.push(message_item("user", "input_text", &content));
+            }
         }
     }
     (instructions.join("\n\n"), input_items)

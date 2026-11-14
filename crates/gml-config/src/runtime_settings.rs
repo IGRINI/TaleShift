@@ -55,6 +55,11 @@ const CREATIVE_MODE: &str = "creative_mode";
 const IMAGE_STYLE: &str = "image_style";
 const IMAGE_DEBUG: &str = "image_debug";
 const IMAGE_STEPS: &str = "image_steps";
+const IMAGE_SELF_CHECKS: &str = "image_self_checks";
+/// How many times a local picture may be redrawn after the checker found it
+/// wanting, unless set otherwise.
+pub const DEFAULT_IMAGE_SELF_CHECKS: i64 = 1;
+const MAX_IMAGE_SELF_CHECKS: i64 = 5;
 const IMAGE_RESOLUTION: &str = "image_resolution";
 /// Sampler steps of local image generation unless set otherwise.
 pub const DEFAULT_IMAGE_STEPS: i64 = 20;
@@ -458,6 +463,22 @@ impl RuntimeSettings {
         self.bool_setting(settings, IMAGE_DEBUG, false)
     }
 
+    /// Redraws a local picture may get when the checker rates it low; 0 turns the
+    /// checking off.
+    pub fn image_self_checks(&self, settings: Option<&SettingsMap>) -> i64 {
+        let owned;
+        let values = match settings {
+            Some(values) => values,
+            None => {
+                owned = self.get();
+                &owned
+            }
+        };
+        int_of(values.get(IMAGE_SELF_CHECKS))
+            .unwrap_or(DEFAULT_IMAGE_SELF_CHECKS)
+            .clamp(0, MAX_IMAGE_SELF_CHECKS)
+    }
+
     /// Sampler steps of local image generation.
     pub fn image_steps(&self, settings: Option<&SettingsMap>) -> i64 {
         let owned;
@@ -734,6 +755,14 @@ impl RuntimeSettings {
             }
         }
 
+        if data.contains_key(IMAGE_SELF_CHECKS) {
+            if let Some(checks) = clean_int(data.get(IMAGE_SELF_CHECKS)) {
+                out.insert(
+                    IMAGE_SELF_CHECKS.into(),
+                    Value::from(checks.clamp(0, MAX_IMAGE_SELF_CHECKS)),
+                );
+            }
+        }
         if data.contains_key(IMAGE_STEPS) {
             if let Some(steps) = clean_int(data.get(IMAGE_STEPS)) {
                 out.insert(IMAGE_STEPS.into(), Value::from(steps.clamp(1, 100)));
@@ -1119,6 +1148,10 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     defaults.insert(IMAGE_STYLE.into(), Value::from(DEFAULT_IMAGE_STYLE));
     defaults.insert(IMAGE_DEBUG.into(), Value::from(false));
     defaults.insert(IMAGE_STEPS.into(), Value::from(DEFAULT_IMAGE_STEPS));
+    defaults.insert(
+        IMAGE_SELF_CHECKS.into(),
+        Value::from(DEFAULT_IMAGE_SELF_CHECKS),
+    );
     defaults.insert(IMAGE_RESOLUTION.into(), Value::from(0i64));
     defaults.insert(
         IMAGE_REDRAW_MIN_TURNS.into(),

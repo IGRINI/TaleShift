@@ -97,6 +97,25 @@ pub(crate) fn finish(id: usize, outcome: Result<Vec<String>, (u16, &str)>) {
     }
 }
 
+/// A rating the self-check gave to a picture, shown in the log beside the
+/// request that made it.
+pub(crate) fn record_check(score: f64, problems: &[String], prompt: &str, negative: &str) {
+    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    let mut log = LOG.lock().unwrap_or_else(PoisonError::into_inner);
+    log.push_back(json!({
+        "id": id,
+        "at": now_ms(),
+        "status": "check",
+        "score": score,
+        "problems": problems,
+        "prompt": prompt,
+        "negative_prompt": negative,
+    }));
+    while log.len() > KEPT_ENTRIES {
+        log.pop_front();
+    }
+}
+
 /// Newest first.
 pub(crate) fn entries() -> Vec<Value> {
     LOG.lock()

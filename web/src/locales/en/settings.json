@@ -134,6 +134,8 @@
     "imageStepsHint": "Sampler steps of every local image. The sidecar log and the image debug log show what was actually sent.",
     "imageResolution": "Resolution (local generation)",
     "imageResolutionHint": "Long side of every local picture in pixels; the other side keeps the picture's ratio.",
+    "imageSelfChecks": "Self-checks (local generation)",
+    "imageSelfChecksHint": "How many times a vision model may rate a local picture and redraw it with corrected prompts when the rating is low. The best picture is kept. 0 turns the check off.",
     "imageResolutionAuto": "Auto (each picture's own size)"
   },
   "contentRating": {
@@ -199,7 +201,8 @@
     "status": {
       "running": "running",
       "ok": "result received",
-      "error": "failed"
+      "error": "failed",
+      "check": "self-check"
     }
   }
 }
