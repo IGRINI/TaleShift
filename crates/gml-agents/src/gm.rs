@@ -193,6 +193,9 @@ pub fn gm_request_messages(world: &World, gm_messages: &[Value], summary: &str) 
 pub struct GmRequestPolicy {
     pub content_rating: ContentRating,
     pub creative_mode: bool,
+    /// Image generation is on: the GM may show a picture of a character on
+    /// request. Only the tool list follows it, not the request messages.
+    pub pictures: bool,
 }
 
 /// [`gm_request_messages`] with the policy blocks spliced in at index 1:

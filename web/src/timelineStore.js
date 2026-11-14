@@ -339,6 +339,20 @@ export function createTimeline() {
           claims: d.claims || [],
         });
       }
+    } else if (k === "illustration") {
+      // A picture of a character the player asked to see; drawn after the
+      // narration, so it closes the turn.
+      const imageUrl = typeof d?.image_url === "string" ? d.image_url.trim() : "";
+      if (imageUrl) {
+        push({
+          type: "illustration",
+          illustrationId: String(d.id || ""),
+          characterId: String(d.character_id || ""),
+          name: String(d.name || ""),
+          view: String(d.view || ""),
+          imageUrl,
+        });
+      }
     } else if (k === "gm_reject") {
       push({ type: "reject", name: a, reason: d });
     } else if (k === "gm_narration") {
@@ -444,6 +458,16 @@ export function createTimeline() {
       nextId = 1;
       turnCheckpoint = null;
       notify();
+    },
+    // A picture of a character was drawn again: show the new file in its row.
+    updateIllustration(illustrationId, imageUrl) {
+      const index = arr.findIndex(
+        (message) => message.type === "illustration" && message.illustrationId === illustrationId
+      );
+      if (index < 0 || !imageUrl) return false;
+      update(index, { imageUrl });
+      notify();
+      return true;
     },
     // append a synthetic local message (e.g. "Новая партия")
     pushLocal(msg) {

@@ -25,6 +25,7 @@ mod content_locale;
 pub mod helpers;
 pub mod memory_crystals;
 pub mod model_text;
+mod pictures;
 pub mod query_dedup;
 pub mod rag;
 pub mod session;
@@ -33,6 +34,7 @@ pub mod travel_geography;
 pub mod turn;
 pub mod worldstate;
 
+pub use pictures::PictureRequest;
 pub use session::{ClientFactory, CompactionThresholds, NpcClientState, PendingDraft, Session};
 pub use turn::{resume_turn_into, run_tool_collect, run_turn, run_turn_into, TurnOutcome};
 

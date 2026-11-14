@@ -7916,7 +7916,9 @@ async fn execute_turn(
     // characters who are present or spoke this turn. Failures are deliberately
     // non-fatal: the completed story turn remains saveable and a later turn can
     // retry an asset that is still absent.
+    let pictures = rt.session.take_pending_pictures();
     visuals::dialog::generate_missing_dialog_visuals(&state, &mut rt, turn_no).await;
+    visuals::illustrations::draw_requested(&state, &mut rt, &control, pictures, turn_no).await;
     decorate_turn_scene_visuals(&mut rt, turn_no);
     if control.cancellation_requested() {
         return TurnDone::cancelled(request_id);

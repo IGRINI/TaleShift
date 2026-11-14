@@ -44,6 +44,7 @@ fn creative_mode_follows_the_rating_and_leaves_the_rest_of_the_request_alone() {
     let policy = GmRequestPolicy {
         content_rating: ContentRating::Adult,
         creative_mode: true,
+        ..GmRequestPolicy::default()
     };
     let messages = gm_policy_request_messages(&world, &[], summary, policy);
     let messages = messages.as_array().expect("message array");
@@ -70,6 +71,7 @@ fn creative_mode_is_independent_of_the_content_rating() {
     let policy = GmRequestPolicy {
         content_rating: ContentRating::Safe,
         creative_mode: true,
+        ..GmRequestPolicy::default()
     };
     let messages = gm_policy_request_messages(&world, &[], "", policy);
     let messages = messages.as_array().expect("message array");

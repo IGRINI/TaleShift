@@ -415,12 +415,34 @@ fn showcase_block() -> Vec<Value> {
 }
 
 /// `seed_transcript()` — two full turns + the showcase turn.
+/// A standing figure as a `data:` SVG, so the dev UI can show pictures of
+/// characters without any generated files.
+fn mock_picture(coat: &str) -> String {
+    let svg = format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 300'><rect width='200' height='300' fill='rgb(52,58,72)'/><ellipse cx='100' cy='62' rx='26' ry='30' fill='rgb(228,192,162)'/><path d='M52 104 Q100 86 148 104 L162 232 L38 232 Z' fill='{coat}'/><rect x='58' y='230' width='34' height='60' rx='10' fill='rgb(40,40,54)'/><rect x='108' y='230' width='34' height='60' rx='10' fill='rgb(40,40,54)'/></svg>"
+    );
+    format!(
+        "data:image/svg+xml;utf8,{}",
+        svg.replace('%', "%25")
+            .replace('#', "%23")
+            .replace('<', "%3C")
+            .replace('>', "%3E")
+    )
+}
+
 fn seed_transcript() -> Value {
     let mut events = Vec::new();
     for i in 1..3 {
         events.extend(seed_block(i));
     }
     events.extend(showcase_block());
+    events.push(json!({
+        "kind": "illustration", "agent": "GM",
+        "data": {
+            "id": "pic-3-1", "character_id": "n_borin", "name": "Борин",
+            "view": "в полный рост", "image_url": mock_picture("rgb(150,60,60)"),
+        },
+    }));
     json!({"events": events})
 }
 
@@ -588,6 +610,21 @@ async fn post_settings(State(s): State<Shared>, body: Option<Json<Value>>) -> Re
                "state": state_payload(&st.settings)}),
         StatusCode::OK,
     )
+}
+
+/// `POST /visuals/regenerate` — the fresh state, and for an illustration a
+/// different picture so the dev UI can show the swap.
+async fn post_visuals_regenerate(State(s): State<Shared>, body: Option<Json<Value>>) -> Response {
+    let st = s.lock().unwrap();
+    let request = body.map(|Json(v)| v).unwrap_or(Value::Null);
+    let mut answer = json!({"ok": true, "state": state_payload(&st.settings)});
+    if request.get("kind").and_then(Value::as_str) == Some("illustration") {
+        answer["illustration"] = json!({
+            "id": request.get("key").cloned().unwrap_or(Value::Null),
+            "image_url": mock_picture("rgb(70,110,150)"),
+        });
+    }
+    json_response(answer, StatusCode::OK)
 }
 
 async fn post_ok_state(State(s): State<Shared>) -> Response {
@@ -1047,7 +1084,7 @@ fn build_router(state: Shared) -> Router {
         .route("/chats/{chat_id}/activate", post(post_chat_activate))
         .route("/chats/{chat_id}/delete", post(post_chat_delete))
         .route("/cmd", post(post_ok_state))
-        .route("/visuals/regenerate", post(post_ok_state))
+        .route("/visuals/regenerate", post(post_visuals_regenerate))
         .route("/model", post(post_ok_state))
         .route("/codex/login", post(post_ok_state))
         .route("/codex/logout", post(post_ok_state))

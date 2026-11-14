@@ -66,3 +66,10 @@
 .style-chip.is-active { background: var(--active-pill); color: var(--active-ink); border-color: var(--brand-line); font-weight: 600; }
 .style-chip:disabled { cursor: default; opacity: 0.5; }
 .image-style-hint { color: var(--text-3); font-size: 11.5px; line-height: 1.4; }
+
+/* A picture of a character the player asked to see, shown in the chat. */
+.illustration-card { margin: 10px 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.illustration-host { width: min(320px, 100%); border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--border-1); }
+.illustration-art { display: block; width: 100%; padding: 0; border: 0; background: var(--surface-0); cursor: zoom-in; }
+.illustration-art img { display: block; width: 100%; height: auto; }
+.illustration-caption { color: var(--text-3); font-size: 12px; line-height: 1.35; }

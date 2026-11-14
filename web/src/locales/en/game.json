@@ -397,6 +397,10 @@
       "inScene": "is now in the scene",
       "outsideScene": "is now outside the scene"
     },
+    "illustration": {
+      "alt": "Picture of a character",
+      "regenerate": "Draw this picture again"
+    },
     "whereabouts": {
       "title": "Whereabouts:",
       "whereToFind": "Where to find"

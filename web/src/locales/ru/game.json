@@ -397,6 +397,10 @@
       "inScene": "теперь в сцене",
       "outsideScene": "теперь вне сцены"
     },
+    "illustration": {
+      "alt": "Картинка персонажа",
+      "regenerate": "Нарисовать эту картинку заново"
+    },
     "whereabouts": {
       "title": "Местонахождение:",
       "whereToFind": "Где искать"

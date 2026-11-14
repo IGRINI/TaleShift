@@ -95,6 +95,30 @@ impl CharacterLook {
         )
     }
 
+    /// A picture of the character as the player sees them while looking them
+    /// over: the view asked for, the recorded look and the details the game
+    /// master saw. `view` and `details` are visible facts only.
+    pub(crate) fn illustration_prompt(&self, view: &str, details: &str, context: &str) -> String {
+        let view = if view.trim().is_empty() {
+            "full body, head to toe"
+        } else {
+            view.trim()
+        };
+        bounded(format!(
+            "Illustration of one fictional character as the player sees them. View: {}. Natural \
+             pose, expressive face, coherent costume and lighting, a simple background that fits \
+             the setting. {} {} {} {} {NO_CLUTTER}",
+            view.trim_end_matches('.'),
+            self.identity(),
+            join_fields(&[
+                ("Current appearance", &self.current_appearance),
+                ("Visible condition", &self.condition),
+            ]),
+            join_fields(&[("Visible right now", details)]),
+            join_fields(&[("Context", context)]),
+        ))
+    }
+
     /// The portrait drawn again as an edit of an earlier picture of the same
     /// character: the face stays, the current look changes. The text carries the
     /// whole description too, so a model that cannot take a reference still draws
@@ -126,6 +150,16 @@ fn join_fields(fields: &[(&str, &str)]) -> String {
 
 fn bounded(prompt: String) -> String {
     super::super::bounded_visual_prompt(prompt)
+}
+
+/// A picture prompt turned into an edit of an earlier picture of the character
+/// (their portrait), which keeps the face. Pictures drawn without that reference
+/// use the prompt as it is.
+pub(crate) fn as_edit_of_portrait(prompt: &str) -> String {
+    bounded(format!(
+        "Edit <image1>: draw this same character in the view described below. Keep the face, \
+         hair, skin tone, body type and art style of <image1> identical. {prompt}"
+    ))
 }
 
 /// The art style the player chose, put in front of a prompt. Models that read
@@ -302,6 +336,42 @@ mod tests {
 
         look.physical_type = "tall ".repeat(400);
         assert!(look.portrait_update_prompt("x").chars().count() <= 1_000);
+    }
+
+    #[test]
+    fn an_illustration_shows_the_view_asked_for_and_only_visible_facts() {
+        let mut look = mira();
+        look.condition = "shivering".into();
+        let prompt = look.illustration_prompt(
+            "face close-up.",
+            "a smudge of soot on the cheek",
+            "Frontier tale",
+        );
+        assert!(prompt.starts_with("Illustration of one fictional character"));
+        assert!(prompt.contains("View: face close-up."));
+        assert!(prompt.contains("Current appearance: green hooded cloak."));
+        assert!(prompt.contains("Visible condition: shivering."));
+        assert!(prompt.contains("Visible right now: a smudge of soot on the cheek."));
+        assert!(prompt.ends_with("watermark."));
+
+        let default_view = look.illustration_prompt("  ", "", "");
+        assert!(default_view.contains("View: full body, head to toe."));
+        assert!(!default_view.contains("Visible right now"));
+        assert!(
+            look.illustration_prompt(&"tall ".repeat(300), &"x ".repeat(400), "")
+                .chars()
+                .count()
+                <= 1_000
+        );
+    }
+
+    #[test]
+    fn an_edit_of_the_portrait_keeps_the_prompt_and_the_budget() {
+        let plain = mira().illustration_prompt("full body", "", "");
+        let edit = as_edit_of_portrait(&plain);
+        assert!(edit.starts_with("Edit <image1>:"));
+        assert!(edit.contains("Illustration of one fictional character"));
+        assert!(as_edit_of_portrait(&"long ".repeat(400)).chars().count() <= 1_000);
     }
 
     #[test]

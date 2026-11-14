@@ -301,6 +301,7 @@ async fn drive(
     let gm_policy = gml_agents::GmRequestPolicy {
         content_rating: gm_content_rating,
         creative_mode: settings.creative_mode_enabled(None),
+        pictures: settings.image_enabled(None),
     };
     let mut turn_visible_output_seen = false;
     let client = session.client.clone();
@@ -1127,6 +1128,7 @@ async fn run_executable_tool(
         "generate_npc" => run_generate_npc(session, args, sink).await,
         "read_state" => run_read_state(session, args, sink),
         "ask_npc" => run_ask_npc_tool(session, args, metas, sink).await,
+        "show_character_picture" => crate::pictures::run(session, args),
         other => tool_error(
             if other.is_empty() { "unknown" } else { other },
             &format!("unknown tool: {other} — tool not loaded; find it via tool_search"),

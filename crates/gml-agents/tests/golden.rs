@@ -348,6 +348,7 @@ fn model_facing_tool_schemas_are_english_only() {
 
     let tool_sets = [
         Value::Array(agents::gm_tool_catalog().into_values().collect()),
+        Value::Array(agents::pictures::build_picture_gm_tools()),
         Value::Array(agents::build_npc_tools()),
         Value::Array(agents::character_architect_tools()),
         Value::Array(agents::story_architect_tools()),

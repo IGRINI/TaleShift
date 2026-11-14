@@ -8,6 +8,7 @@ import Tooltip, { TipContent } from "./Tooltip.jsx";
 import { ChatScrollContext } from "../chatScrollContext.js";
 import { EntityRegistryContext } from "../entityContext.js";
 import { NpcRosterContext } from "../npcContext.js";
+import { VisualActionsContext } from "../visualActionsContext.js";
 import { StatusLabelsContext } from "../statusContext.js";
 import { useTranslation } from "react-i18next";
 
@@ -38,6 +39,7 @@ export default function Chat({
   onEditFrom,
   onBranchFrom,
   historyBusy = false,
+  onRegenerateVisual,
 }) {
   const { t } = useTranslation("game");
   const virtuoso = useRef(null);
@@ -128,10 +130,15 @@ export default function Chat({
   }, []);
 
   const context = useMemo(() => ({ storyBrief, scene, npcs }), [storyBrief, scene, npcs]);
+  const visualActions = useMemo(
+    () => ({ regenerate: typeof onRegenerateVisual === "function" ? onRegenerateVisual : null }),
+    [onRegenerateVisual]
+  );
   return (
     <ChatScrollContext.Provider value={scrollCtx}>
       <EntityRegistryContext.Provider value={entities}>
       <NpcRosterContext.Provider value={npcs}>
+      <VisualActionsContext.Provider value={visualActions}>
       <StatusLabelsContext.Provider value={statusLabels || {}}>
       <div className="chat">
         <Virtuoso
@@ -199,6 +206,7 @@ export default function Chat({
         )}
       </div>
       </StatusLabelsContext.Provider>
+      </VisualActionsContext.Provider>
       </NpcRosterContext.Provider>
       </EntityRegistryContext.Provider>
     </ChatScrollContext.Provider>

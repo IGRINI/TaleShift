@@ -32,6 +32,7 @@ pub mod coerce;
 pub mod gm;
 pub mod location;
 pub mod npc;
+pub mod pictures;
 pub mod seed;
 pub mod story_architect;
 mod tool_guidance;
@@ -97,6 +98,25 @@ pub fn public_gender(value: &str) -> String {
 // These are thin adapters over the Backend trait; they build the request via the
 // assembly functions above and forward to the client, exactly like agents.py.
 
+/// The tools the GM sees in one request: the cache-stable catalog view, then the
+/// settings-driven extras (the picture tool while image generation is on).
+fn gm_request_tools(
+    native_tool_search: bool,
+    loaded_tool_names: Option<&std::collections::BTreeSet<String>>,
+    include_player_options_tool: bool,
+    pictures: bool,
+) -> Vec<Value> {
+    let mut tools = if native_tool_search {
+        build_gm_tools_for_native_tool_search(include_player_options_tool)
+    } else {
+        build_gm_tools_for_model(loaded_tool_names, include_player_options_tool)
+    };
+    if pictures {
+        tools.extend(pictures::build_picture_gm_tools());
+    }
+    tools
+}
+
 /// `gm_turn(client, world, gm_messages, summary, loaded_tool_names, include_player_options_tool)`.
 #[allow(clippy::too_many_arguments)]
 pub async fn gm_turn(
@@ -109,11 +129,12 @@ pub async fn gm_turn(
 ) -> Result<ChatOutput, BackendError> {
     let messages =
         gm::gm_policy_request_messages(world, gm_messages, summary, GmRequestPolicy::default());
-    let tools = Value::Array(if client.supports_native_tool_search() {
-        build_gm_tools_for_native_tool_search(include_player_options_tool)
-    } else {
-        build_gm_tools_for_model(loaded_tool_names, include_player_options_tool)
-    });
+    let tools = Value::Array(gm_request_tools(
+        client.supports_native_tool_search(),
+        loaded_tool_names,
+        include_player_options_tool,
+        false,
+    ));
     client
         .chat(&messages, Some(&tools), Some(true), Role::Gm.as_str())
         .await
@@ -132,11 +153,12 @@ pub async fn gm_turn_stream(
     sink: &mut (dyn DeltaSink + Send),
 ) -> Result<ChatStreamOutput, BackendError> {
     let messages = gm::gm_policy_request_messages(world, gm_messages, summary, policy);
-    let tools = Value::Array(if client.supports_native_tool_search() {
-        build_gm_tools_for_native_tool_search(include_player_options_tool)
-    } else {
-        build_gm_tools_for_model(loaded_tool_names, include_player_options_tool)
-    });
+    let tools = Value::Array(gm_request_tools(
+        client.supports_native_tool_search(),
+        loaded_tool_names,
+        include_player_options_tool,
+        policy.pictures,
+    ));
     client
         .chat_stream(&messages, Some(&tools), Some(true), Role::Gm.as_str(), sink)
         .await
@@ -286,5 +308,37 @@ mod prompt_tests {
             render_gm_prelude_user("scene", "refs", "action", "calls"),
             "CURRENT SCENE STATE:\nscene\n\nENTITY REFERENCE MARKUP:\nrefs\n\nPLAYER ACTION:\naction\n\nPENDING RESOLUTION CONTEXT (do not mention this as mechanics):\ncalls\n\nWrite the pre-tool narration now."
         );
+    }
+}
+
+#[cfg(test)]
+mod request_tool_tests {
+    use super::*;
+
+    fn names(tools: &[Value]) -> Vec<String> {
+        tools
+            .iter()
+            .filter_map(|tool| tool.pointer("/function/name").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn the_picture_tool_is_appended_only_while_pictures_are_on() {
+        for native in [false, true] {
+            let without = gm_request_tools(native, None, false, false);
+            let with = gm_request_tools(native, None, false, true);
+            assert!(!names(&without).contains(&"show_character_picture".to_string()));
+            assert_eq!(with.len(), without.len() + 1);
+            assert_eq!(
+                &with[..without.len()],
+                &without[..],
+                "the cache-stable part does not move"
+            );
+            assert_eq!(
+                with.last().unwrap().pointer("/function/name"),
+                Some(&json!("show_character_picture"))
+            );
+        }
     }
 }

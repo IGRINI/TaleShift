@@ -12,18 +12,18 @@ use axum::http::StatusCode;
 use futures::future::join_all;
 use gml_persistence::{DialogRuntime, DialogVisualAsset, DialogVisualAssets, LocationArtMeta};
 use gml_world::World;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::super::{
-    dialog_visual_asset, generate_image_with_references, image_generation_enabled,
-    scene_visual_key, AppState, ImageServiceError, IMAGE_PROVIDER_LOCAL, PLAYER_VISUAL_ID,
+    dialog_visual_asset, image_generation_enabled, scene_visual_key, AppState, ImageServiceError,
+    IMAGE_PROVIDER_LOCAL, PLAYER_VISUAL_ID,
 };
 use super::director::{compose_scene_art, SceneArtInput};
 use super::prompts::{
     location_prompt, CharacterLook, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH, PORTRAIT_HEIGHT,
     PORTRAIT_WIDTH,
 };
-use super::references::reference_image;
+use super::references::generate_picture;
 use super::scene::{art_input, needs_art};
 
 /// Portraits redrawn for a changed look in one turn; the rest wait for the next.
@@ -195,26 +195,15 @@ async fn draw(
             candidate.prompt = art.prompt;
         }
     }
-    let mut prompt = candidate.prompt.clone();
-    let mut references = Vec::new();
-    if let Some(redraw) = &candidate.redraw {
-        if let Some(reference) = reference_image(state, &redraw.reference_url).await {
-            references.push(reference);
-            prompt = redraw.prompt.clone();
-        }
-    }
-    let request = json!({
-        "prompt": prompt,
-        "width": candidate.width,
-        "height": candidate.height,
-        "batch": 1,
-    });
-    let generated = generate_image_with_references(
+    let generated = generate_picture(
         state,
-        request
-            .as_object()
-            .expect("dialog visual request is an object"),
-        &references,
+        &candidate.prompt,
+        candidate
+            .redraw
+            .as_ref()
+            .map(|redraw| (redraw.reference_url.as_str(), redraw.prompt.as_str())),
+        candidate.width,
+        candidate.height,
     )
     .await;
     (candidate, generated)

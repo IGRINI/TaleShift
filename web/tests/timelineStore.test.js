@@ -372,3 +372,41 @@ test("a loaded player tool is shown as its real action and keeps exact result id
   assert.equal(message.invokedVia, "invoke_loaded_tool");
   assert.equal(message.result.name, "Верёвка");
 });
+
+test("a picture of a character becomes a timeline row and can be swapped after a redraw", () => {
+  const store = createTimeline();
+  store.dispatchMany([
+    { kind: "gm_narration", sid: "n1", data: "Вы разглядываете Мару с ног до головы." },
+    {
+      kind: "illustration",
+      agent: "GM",
+      data: {
+        id: "pic-3-1",
+        character_id: "mara",
+        name: "Мара",
+        view: "в полный рост",
+        prompt: "ignored by the timeline",
+        image_url: "/image-files/run/mara.png",
+      },
+    },
+    { kind: "illustration", agent: "GM", data: { id: "pic-3-2", name: "Без файла" } },
+  ]);
+
+  const rows = store.getSnapshot();
+  assert.deepEqual(
+    rows.map((row) => row.type),
+    ["narration", "illustration"],
+    "an event without a picture adds nothing"
+  );
+  assert.equal(rows[1].illustrationId, "pic-3-1");
+  assert.equal(rows[1].characterId, "mara");
+  assert.equal(rows[1].name, "Мара");
+  assert.equal(rows[1].view, "в полный рост");
+  assert.equal(rows[1].imageUrl, "/image-files/run/mara.png");
+
+  assert.equal(store.updateIllustration("pic-3-1", "/image-files/run/mara-2.png"), true);
+  assert.equal(store.getSnapshot()[1].imageUrl, "/image-files/run/mara-2.png");
+  assert.equal(store.getSnapshot()[1].id, rows[1].id, "the row keeps its identity");
+  assert.equal(store.updateIllustration("pic-9-9", "/x.png"), false);
+  assert.equal(store.updateIllustration("pic-3-1", ""), false);
+});

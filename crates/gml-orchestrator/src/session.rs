@@ -15,6 +15,7 @@ use gml_types::{ContentLocale, NpcBeat};
 use gml_world::{MemoryTier, MemoryTruthStatus, MemoryUnit, World, WorldEvent, WorldSpec};
 
 use crate::compact::{empty_usage, usage_from_payload};
+use crate::pictures::PictureRequest;
 
 /// A synchronous factory for per-NPC clients — the Rust stand-in for Python's
 /// module-level `make_client()`. `ensure_npc_client` calls this to spin up a
@@ -865,6 +866,9 @@ pub struct Session {
     /// When each character's look (`player` or an NPC id) was last written and
     /// when the game master is asked to look at it again. Persisted.
     pub appearance_marks: BTreeMap<String, AppearanceMark>,
+    /// Pictures the game master asked to show this turn, waiting for the host to
+    /// draw them after the turn. Never persisted.
+    pub pending_pictures: Vec<PictureRequest>,
     /// Last player-options state recorded into the GM WORLD SNAPSHOT / toggle
     /// notice stream. `None` until the first snapshot is injected. A mid-session
     /// change vs. this value appends a one-line toggle notice (persisted).
@@ -989,11 +993,18 @@ impl Session {
             commitments: BTreeMap::new(),
             npc_last_contact_minutes: BTreeMap::new(),
             appearance_marks: BTreeMap::new(),
+            pending_pictures: Vec::new(),
             snapshot_options_state: None,
             npc_injected_card_revision: BTreeMap::new(),
             turn_player_event: None,
             compaction: CompactionThresholds::default(),
         }
+    }
+
+    /// The pictures the game master asked for during the turn, for the host to
+    /// draw. The queue is emptied.
+    pub fn take_pending_pictures(&mut self) -> Vec<PictureRequest> {
+        std::mem::take(&mut self.pending_pictures)
     }
 
     /// Initialize `loaded_gm_tools` (Python: `agents.initial_gm_tool_names()`).

@@ -2423,12 +2423,16 @@ export default function App() {
         return false;
       }
       if (data.state) setStateFromServer(data.state);
+      // A picture the player asked to see lives in the timeline, not in the state.
+      if (data.illustration?.id) {
+        store.updateIllustration(String(data.illustration.id), data.illustration.image_url);
+      }
       return true;
     } catch (e) {
       notify(userErrorText(e, appText("errors.visualRegenerate")));
       return false;
     }
-  }, [setStateFromServer, notify, notifyApiError]);
+  }, [store, setStateFromServer, notify, notifyApiError]);
 
   const onExportJson = useCallback(() => api.export(), []);
   const openLocationMap = useCallback(() => {
@@ -2696,6 +2700,7 @@ export default function App() {
                 onEditFrom={editFromTurn}
                 onBranchFrom={branchFromTurn}
                 historyBusy={interactionBusy}
+                onRegenerateVisual={onRegenerateVisual}
               />
               <Composer
                 onSend={send}

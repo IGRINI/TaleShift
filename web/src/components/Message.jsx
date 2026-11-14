@@ -9,6 +9,7 @@ import DiceRoll from "./DiceRoll.jsx";
 import { ZoomableImage } from "./ImagePreview.jsx";
 import NpcTooltip from "./NpcTooltip.jsx";
 import { NpcRosterContext } from "../npcContext.js";
+import { VisualActionsContext } from "../visualActionsContext.js";
 import { StatusLabelsContext } from "../statusContext.js";
 import { VisibilityContext, toolMode } from "../devSettings.js";
 import { nameColor } from "../nameColor.js";
@@ -331,6 +332,7 @@ function Message({
   const roster = useContext(NpcRosterContext);
   const statusLabels = useContext(StatusLabelsContext);
   const vis = useContext(VisibilityContext);
+  const visualActions = useContext(VisualActionsContext);
   const presentNames = namesFromIds(m.present_npcs, roster);
   switch (m.type) {
     case "player":
@@ -454,6 +456,29 @@ function Message({
 
     case "dice":
       return <div className="step dice">🎲 <MarkdownInline>{m.text}</MarkdownInline></div>;
+
+    case "illustration": {
+      const caption = [m.name, m.view].filter(Boolean).join(" · ");
+      const redraw =
+        visualActions.regenerate && m.illustrationId
+          ? () => visualActions.regenerate({ kind: "illustration", key: m.illustrationId })
+          : undefined;
+      return (
+        <figure className="illustration-card">
+          <ZoomableImage
+            className="illustration-art"
+            src={m.imageUrl}
+            alt={caption || t("message.illustration.alt")}
+            title={caption || undefined}
+            loading="lazy"
+            onRegenerate={redraw}
+            regenerateLabel={t("message.illustration.regenerate")}
+            hostClassName="illustration-host"
+          />
+          {caption && <figcaption className="illustration-caption">{caption}</figcaption>}
+        </figure>
+      );
+    }
 
     case "scene_update": {
       if (m.title || m.scene_id) {

@@ -3,6 +3,7 @@
 
 pub(crate) mod dialog;
 pub(crate) mod director;
+pub(crate) mod illustrations;
 pub(crate) mod prompts;
 pub(crate) mod references;
 pub(crate) mod regen;

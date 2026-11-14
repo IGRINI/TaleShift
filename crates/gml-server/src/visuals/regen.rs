@@ -20,6 +20,7 @@ use super::super::{
 };
 use super::dialog::look_of;
 use super::director::{compose_scene_art, SceneArtInput};
+use super::illustrations;
 use super::prompts::{
     location_prompt, place_prompt, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH, PORTRAIT_HEIGHT,
     PORTRAIT_WIDTH,
@@ -196,8 +197,40 @@ async fn portrait(state: &AppState, chat_id: &str, key: &str) -> Result<(), Imag
     .await
 }
 
+/// A picture the player asked to see is drawn again from the prompt it was made
+/// with, so the same moment is shown again; the portrait is its likeness
+/// reference. Answers with the updated event data.
+async fn illustration(
+    state: &AppState,
+    chat_id: &str,
+    id: &str,
+) -> Result<Value, ImageServiceError> {
+    let id = id.trim().to_string();
+    let lookup = id.clone();
+    let (prompt, portrait) = read(state, chat_id, move |runtime| {
+        let (_, data) = illustrations::find(runtime, &lookup)?;
+        let prompt = data.get("prompt").and_then(Value::as_str)?.to_string();
+        let character = data
+            .get("character_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        Some((
+            prompt,
+            runtime.visual_assets.characters.get(character).cloned(),
+        ))
+    })
+    .await?
+    .ok_or_else(|| not_found("no such picture"))?;
+    let asset = illustrations::draw(state, &prompt, portrait.as_ref()).await?;
+    save(state, chat_id, move |runtime| {
+        illustrations::replace_picture(runtime, &id, &asset)
+    })
+    .await?
+    .ok_or_else(|| not_found("no such picture"))
+}
+
 /// `POST /visuals/regenerate` — `{kind, key?}` for the active chat; answers with
-/// the fresh game state.
+/// the fresh game state, and for `illustration` the updated picture too.
 pub(crate) async fn post_regenerate(State(state): State<AppState>, body: Bytes) -> Response {
     let data = parse_body(&body);
     let (kind, key) = (body_str(&data, "kind"), body_str(&data, "key"));
@@ -206,16 +239,23 @@ pub(crate) async fn post_regenerate(State(state): State<AppState>, body: Bytes) 
         Err(response) => return response,
     };
     let done = match kind.as_str() {
-        "location" => location(&state, &chat_id, &key).await,
-        "portrait" => portrait(&state, &chat_id, &key).await,
+        "location" => location(&state, &chat_id, &key).await.map(|()| None),
+        "portrait" => portrait(&state, &chat_id, &key).await.map(|()| None),
+        "illustration" => illustration(&state, &chat_id, &key).await.map(Some),
         _ => Err(ImageServiceError::new(
             StatusCode::BAD_REQUEST,
-            "kind must be location or portrait",
+            "kind must be location, portrait or illustration",
         )),
     };
     match done {
-        Ok(()) => match state_value(&state).await {
-            Ok(value) => ok_json(&json!({"ok": true, "state": value})),
+        Ok(picture) => match state_value(&state).await {
+            Ok(value) => {
+                let mut answer = json!({"ok": true, "state": value});
+                if let Some(picture) = picture {
+                    answer["illustration"] = picture;
+                }
+                ok_json(&answer)
+            }
             Err(response) => response,
         },
         Err(error) => json_response(error.status, &json!({"ok": false, "error": error.message})),
