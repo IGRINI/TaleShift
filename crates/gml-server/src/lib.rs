@@ -8688,12 +8688,19 @@ fn apply_local_image_settings(data: &mut Map<String, Value>, steps: i64, resolut
     data.insert("height".into(), Value::from(new_height));
 }
 
-fn debug_outcome(result: &Result<Value, ImageServiceError>) -> Result<usize, (u16, &str)> {
+fn debug_outcome(result: &Result<Value, ImageServiceError>) -> Result<Vec<String>, (u16, &str)> {
     match result {
         Ok(value) => Ok(value
             .get("images")
             .and_then(Value::as_array)
-            .map_or(0, Vec::len)),
+            .map(|images| {
+                images
+                    .iter()
+                    .filter_map(|image| image.get("url").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()),
         Err(error) => Err((error.status.as_u16(), error.message.as_str())),
     }
 }

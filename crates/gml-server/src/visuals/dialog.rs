@@ -289,16 +289,17 @@ pub(super) fn merge_redraw(
 /// Draw one candidate. The scene artist is only needed for a location.
 pub(super) async fn draw(
     state: &AppState,
-    artist: Option<&dyn gml_llm::Backend>,
+    artist: &dyn gml_llm::Backend,
     mut candidate: Candidate,
 ) -> (Candidate, Result<Value, ImageServiceError>) {
-    if let (Some(input), Some(artist)) = (candidate.art_input.take(), artist) {
+    if let Some(input) = candidate.art_input.take() {
         if let Some(art) = compose_scene_art(artist, &input).await {
             candidate.prompt = art.prompt;
         }
     }
     let generated = generate_picture(
         state,
+        artist,
         &candidate.prompt,
         candidate
             .redraw
@@ -365,7 +366,7 @@ pub(crate) async fn generate_missing_dialog_visuals(
 
     let results = join_all(candidates.into_iter().map(|candidate| {
         let artist = artist.clone();
-        async move { draw(state, Some(artist.as_ref()), candidate).await }
+        async move { draw(state, artist.as_ref(), candidate).await }
     }))
     .await;
 

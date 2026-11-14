@@ -1,6 +1,11 @@
 //! The application's own pictures, read back to serve as reference images.
 
+use std::sync::Arc;
+
+use gml_persistence::DialogRuntime;
 use serde_json::{json, Value};
+
+use super::english::in_english;
 
 use super::super::{
     character_asset_segments, fetch_generated_image_bytes, generate_image_with_references,
@@ -43,11 +48,19 @@ pub(crate) async fn reference_image(
     Some(gml_llm::ImageReference { bytes, media_type })
 }
 
+/// The chat's own model, for the steps of a picture that need one.
+pub(crate) fn chat_client(runtime: &DialogRuntime) -> Arc<dyn gml_llm::Backend> {
+    let client = (runtime.session.npc_client_factory)();
+    client.set_model(runtime.session.model_binding().model_id());
+    client
+}
+
 /// Draw one picture. With a reference (the URL of an earlier picture of the same
 /// character and the edit prompt that goes with it) the picture is an edit of it;
 /// without one, or when it cannot be read, `prompt` draws it from the description.
 pub(crate) async fn generate_picture(
     state: &AppState,
+    client: &dyn gml_llm::Backend,
     prompt: &str,
     reference: Option<(&str, &str)>,
     width: u32,
@@ -61,6 +74,12 @@ pub(crate) async fn generate_picture(
             prompt = edit_prompt.to_string();
         }
     }
+    let prompt = in_english(client, &prompt).await.ok_or_else(|| {
+        ImageServiceError::new(
+            axum::http::StatusCode::BAD_GATEWAY,
+            "the picture prompt could not be put into English",
+        )
+    })?;
     let request = json!({"prompt": prompt, "width": width, "height": height, "batch": 1});
     generate_image_with_references(
         state,

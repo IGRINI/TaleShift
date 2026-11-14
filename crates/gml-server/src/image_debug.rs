@@ -73,7 +73,7 @@ pub(crate) fn begin(
 }
 
 /// Record how the request ended: `Ok(images)` or `Err((http status, message))`.
-pub(crate) fn finish(id: usize, outcome: Result<usize, (u16, &str)>) {
+pub(crate) fn finish(id: usize, outcome: Result<Vec<String>, (u16, &str)>) {
     let mut log = LOG.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(entry) = log
         .iter_mut()
@@ -84,9 +84,10 @@ pub(crate) fn finish(id: usize, outcome: Result<usize, (u16, &str)>) {
     let started = entry.get("at").and_then(Value::as_u64).unwrap_or(0);
     entry["elapsed_ms"] = json!(now_ms().saturating_sub(started));
     match outcome {
-        Ok(images) => {
+        Ok(urls) => {
             entry["status"] = json!("ok");
-            entry["images"] = json!(images);
+            entry["images"] = json!(urls.len());
+            entry["image_urls"] = json!(urls);
         }
         Err((status, message)) => {
             entry["status"] = json!("error");
@@ -136,13 +137,14 @@ mod tests {
         assert_eq!(failed["error"], "sidecar down");
 
         let id = begin("local", request.as_object().unwrap(), 0);
-        finish(id, Ok(1));
+        finish(id, Ok(vec!["/image-files/run/a.png".to_string()]));
         let done = entries()
             .into_iter()
             .find(|e| e["id"] == json!(id))
             .unwrap();
         assert_eq!(done["status"], "ok");
         assert_eq!(done["images"], 1);
+        assert_eq!(done["image_urls"][0], "/image-files/run/a.png");
     }
 
     #[test]

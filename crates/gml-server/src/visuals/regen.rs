@@ -14,9 +14,9 @@ use gml_persistence::{DialogRuntime, DialogVisualAsset, LocationArtMeta};
 use serde_json::{json, Value};
 
 use super::super::{
-    active_chat, body_str, decorate_turn_scene_visuals, dialog_visual_asset, generate_image_value,
-    json_response, ok_json, parse_body, scene_visual_key, state_value, with_chat, with_chat_saved,
-    AppState, ImageServiceError,
+    active_chat, body_str, decorate_turn_scene_visuals, dialog_visual_asset, json_response,
+    ok_json, parse_body, scene_visual_key, state_value, with_chat, with_chat_saved, AppState,
+    ImageServiceError,
 };
 use super::dialog::look_of;
 use super::director::{compose_scene_art, SceneArtInput};
@@ -25,6 +25,7 @@ use super::prompts::{
     location_prompt, place_prompt, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH, PORTRAIT_HEIGHT,
     PORTRAIT_WIDTH,
 };
+use super::references::{chat_client, generate_picture};
 use super::scene::art_input;
 
 fn chat_missing<E>(_: E) -> ImageServiceError {
@@ -57,18 +58,12 @@ where
 
 async fn draw(
     state: &AppState,
+    client: &dyn gml_llm::Backend,
     prompt: &str,
     width: u32,
     height: u32,
 ) -> Result<DialogVisualAsset, ImageServiceError> {
-    let request = json!({"prompt": prompt, "width": width, "height": height, "batch": 1});
-    let generated = generate_image_value(
-        state,
-        request
-            .as_object()
-            .expect("regeneration request is an object"),
-    )
-    .await?;
+    let generated = generate_picture(state, client, prompt, None, width, height).await?;
     dialog_visual_asset(&generated)
         .map_err(|message| ImageServiceError::new(StatusCode::BAD_GATEWAY, message))
 }
@@ -88,7 +83,7 @@ struct LocationPlan {
     variant: String,
     prompt: String,
     input: Option<SceneArtInput>,
-    artist: Option<Arc<dyn gml_llm::Backend>>,
+    artist: Arc<dyn gml_llm::Backend>,
 }
 
 /// The current location is painted anew from everything the world knows; any
@@ -100,6 +95,7 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
     let style = state.settings.image_style(None);
     let wanted = wanted.trim().to_string();
     let plan = read(state, chat_id, move |runtime| {
+        let artist = chat_client(runtime);
         let world = &runtime.session.world;
         let current = scene_visual_key(&world.scene);
         let key = if wanted.is_empty() {
@@ -109,13 +105,11 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
         };
         if current.as_deref() == Some(key.as_str()) {
             let phase = TimePhase::of(world);
-            let artist = (runtime.session.npc_client_factory)();
-            artist.set_model(runtime.session.model_binding().model_id());
             Some(LocationPlan {
                 variant: phase.as_str().to_string(),
                 prompt: location_prompt(world, phase),
                 input: Some(art_input(world, phase, &model, &style)),
-                artist: Some(artist),
+                artist,
                 key,
             })
         } else {
@@ -135,14 +129,14 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
                     variant: meta.variant.clone(),
                     prompt: meta.prompt.clone(),
                     input: None,
-                    artist: None,
+                    artist: artist.clone(),
                     key,
                 }),
                 None => world.world_canon.place(&key).map(|place| LocationPlan {
                     variant: phase.as_str().to_string(),
                     prompt: place_prompt(&place.name, &place.default_description, phase),
                     input: None,
-                    artist: None,
+                    artist: artist.clone(),
                     key,
                 }),
             }
@@ -157,12 +151,19 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
     })?;
 
     let mut prompt = plan.prompt;
-    if let (Some(input), Some(artist)) = (&plan.input, &plan.artist) {
-        if let Some(art) = compose_scene_art(artist.as_ref(), input).await {
+    if let Some(input) = &plan.input {
+        if let Some(art) = compose_scene_art(plan.artist.as_ref(), input).await {
             prompt = art.prompt;
         }
     }
-    let asset = draw(state, &prompt, LOCATION_WIDTH, LOCATION_HEIGHT).await?;
+    let asset = draw(
+        state,
+        plan.artist.as_ref(),
+        &prompt,
+        LOCATION_WIDTH,
+        LOCATION_HEIGHT,
+    )
+    .await?;
     let (key, variant) = (plan.key, plan.variant);
     save(state, chat_id, move |runtime| {
         runtime
@@ -180,14 +181,25 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
 async fn portrait(state: &AppState, chat_id: &str, key: &str) -> Result<(), ImageServiceError> {
     let key = key.trim().to_string();
     let lookup = key.clone();
-    let (prompt, signature) = read(state, chat_id, move |runtime| {
+    let (prompt, signature, client) = read(state, chat_id, move |runtime| {
         let world = &runtime.session.world;
         let look = look_of(world, &lookup)?;
-        Some((look.portrait_prompt(&world.story_title), look.signature()))
+        Some((
+            look.portrait_prompt(&world.story_title),
+            look.signature(),
+            chat_client(runtime),
+        ))
     })
     .await?
     .ok_or_else(|| not_found("no such character"))?;
-    let asset = draw(state, &prompt, PORTRAIT_WIDTH, PORTRAIT_HEIGHT).await?;
+    let asset = draw(
+        state,
+        client.as_ref(),
+        &prompt,
+        PORTRAIT_WIDTH,
+        PORTRAIT_HEIGHT,
+    )
+    .await?;
     save(state, chat_id, move |runtime| {
         let mut asset = asset;
         asset.look = signature;
@@ -207,7 +219,7 @@ async fn illustration(
 ) -> Result<Value, ImageServiceError> {
     let id = id.trim().to_string();
     let lookup = id.clone();
-    let (prompt, portrait) = read(state, chat_id, move |runtime| {
+    let (prompt, portrait, client) = read(state, chat_id, move |runtime| {
         let (_, data) = illustrations::find(runtime, &lookup)?;
         let prompt = data.get("prompt").and_then(Value::as_str)?.to_string();
         let character = data
@@ -217,11 +229,12 @@ async fn illustration(
         Some((
             prompt,
             runtime.visual_assets.characters.get(character).cloned(),
+            chat_client(runtime),
         ))
     })
     .await?
     .ok_or_else(|| not_found("no such picture"))?;
-    let asset = illustrations::draw(state, &prompt, portrait.as_ref()).await?;
+    let asset = illustrations::draw(state, client.as_ref(), &prompt, portrait.as_ref()).await?;
     save(state, chat_id, move |runtime| {
         illustrations::replace_picture(runtime, &id, &asset)
     })

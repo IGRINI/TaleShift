@@ -17,7 +17,7 @@ use super::super::{
 };
 use super::dialog::look_of;
 use super::prompts::{as_edit_of_portrait, PORTRAIT_HEIGHT, PORTRAIT_WIDTH};
-use super::references::generate_picture;
+use super::references::{chat_client, generate_picture};
 
 pub(crate) const ILLUSTRATION_EVENT: &str = "illustration";
 
@@ -25,6 +25,7 @@ pub(crate) const ILLUSTRATION_EVENT: &str = "illustration";
 /// one and the style has not changed since it was drawn.
 pub(crate) async fn draw(
     state: &AppState,
+    client: &dyn gml_llm::Backend,
     prompt: &str,
     portrait: Option<&DialogVisualAsset>,
 ) -> Result<DialogVisualAsset, ImageServiceError> {
@@ -33,8 +34,15 @@ pub(crate) async fn draw(
     let reference = portrait
         .filter(|asset| asset.drawn_in(&style))
         .map(|asset| (asset.url.as_str(), edit_prompt.as_str()));
-    let generated =
-        generate_picture(state, prompt, reference, PORTRAIT_WIDTH, PORTRAIT_HEIGHT).await?;
+    let generated = generate_picture(
+        state,
+        client,
+        prompt,
+        reference,
+        PORTRAIT_WIDTH,
+        PORTRAIT_HEIGHT,
+    )
+    .await?;
     dialog_visual_asset(&generated)
         .map_err(|message| ImageServiceError::new(StatusCode::BAD_GATEWAY, message))
 }
@@ -72,6 +80,7 @@ pub(crate) async fn draw_requested(
     if state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL && state.sidecar.is_none() {
         return;
     }
+    let client = chat_client(runtime);
     for request in requests {
         let world = &runtime.session.world;
         let Some(look) = look_of(world, &request.character_id) else {
@@ -83,7 +92,7 @@ pub(crate) async fn draw_requested(
             .characters
             .get(&request.character_id)
             .cloned();
-        match draw(state, &prompt, portrait.as_ref()).await {
+        match draw(state, client.as_ref(), &prompt, portrait.as_ref()).await {
             Ok(asset) => {
                 let event = Event::new(
                     ILLUSTRATION_EVENT,

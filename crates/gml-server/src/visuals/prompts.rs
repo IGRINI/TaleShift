@@ -128,7 +128,7 @@ impl CharacterLook {
             "Edit <image1>: draw this same character again with their current look. Keep the face, \
              hair, skin tone, body type and art style of <image1> identical, with the same vertical \
              2:3 portrait framing and a simple unobtrusive background; change only what the \
-             description below says. {} {} {} {NO_CLUTTER}",
+             description below says, and make those changes clearly visible. {} {} {} {NO_CLUTTER}",
             self.identity(),
             join_fields(&[
                 ("Current appearance", &self.current_appearance),

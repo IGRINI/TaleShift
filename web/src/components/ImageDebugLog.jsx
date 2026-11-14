@@ -57,6 +57,15 @@ export default function ImageDebugLog() {
               .join(" · ")}
           </div>
           {entry.error && <div className="image-debug-error">{entry.error}</div>}
+          {Array.isArray(entry.image_urls) && entry.image_urls.length > 0 && (
+            <div className="image-debug-images">
+              {entry.image_urls.map((url) => (
+                <a key={url} href={url} target="_blank" rel="noreferrer">
+                  <img src={url} alt="" loading="lazy" />
+                </a>
+              ))}
+            </div>
+          )}
           <pre>{entry.prompt}</pre>
           {entry.negative_prompt && <pre>{t("imageDebug.negative")}: {entry.negative_prompt}</pre>}
         </details>

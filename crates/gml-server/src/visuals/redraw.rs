@@ -19,6 +19,7 @@ use super::super::{
     ImageServiceError, IMAGE_PROVIDER_LOCAL,
 };
 use super::dialog::{draw, merge_redraw, redraw_candidates, Candidate};
+use super::references::chat_client;
 
 /// A character whose portrait could not be drawn is left alone for this long, so
 /// a broken image service is not hit again after every turn.
@@ -162,12 +163,15 @@ pub(crate) fn schedule(state: &AppState, chat_id: &str) {
 async fn process(state: &AppState, chat_id: &str) {
     let style = state.settings.image_style(None);
     let min_turns = state.settings.image_redraw_min_turns(None);
-    let planned = match with_chat(state, chat_id.to_string(), move |runtime| {
-        redraw_candidates(runtime, &style, min_turns)
+    let (planned, client) = match with_chat(state, chat_id.to_string(), move |runtime| {
+        (
+            redraw_candidates(runtime, &style, min_turns),
+            chat_client(runtime),
+        )
     })
     .await
     {
-        Ok(planned) => runnable(chat_id, planned),
+        Ok((planned, client)) => (runnable(chat_id, planned), client),
         Err(_) => return,
     };
     if planned.is_empty() {
@@ -177,7 +181,7 @@ async fn process(state: &AppState, chat_id: &str) {
     let drawn = join_all(
         planned
             .into_iter()
-            .map(|candidate| draw(state, None, candidate)),
+            .map(|candidate| draw(state, client.as_ref(), candidate)),
     )
     .await;
     let mut finished = Vec::new();
