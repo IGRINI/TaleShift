@@ -9,6 +9,7 @@ import {
   resolveUiLanguage,
   setUiLanguage,
 } from "../i18n/index.js";
+import ImageDebugLog from "./ImageDebugLog.jsx";
 import ImageStyleField from "./ImageStyleField.jsx";
 import TokenCounter from "./TokenCounter.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
@@ -183,11 +184,19 @@ function sidecarUiStatus(status, t) {
   const hasRag = !!(c.embedder?.enabled || c.reranker?.enabled);
   const hasTts = !!c.tts?.enabled;
   const hasImage = !!c.image?.enabled;
+  const drawing = Number(status.image_generating) > 0;
   const parts = [];
   if (hasRag) parts.push("RAG");
   if (hasTts) parts.push("TTS");
   if (hasImage) parts.push(t("settings:sidecar.image"));
   const name = parts.join("/") || t("settings:sidecar.inference");
+  if (drawing && status.state !== "failed") {
+    return {
+      level: "warn",
+      label: `${name} · ${t("settings:sidecar.drawing")}`,
+      title: t("settings:sidecar.drawingTitle"),
+    };
+  }
   if (status.ready) {
     return { level: "ok", label: name, title: t("settings:sidecar.readyTitle") };
   }
@@ -771,6 +780,29 @@ function SettingsModal({
           onChange={(style) => set({ image_style: style })}
           disabled={draft.image_enabled === false}
         />
+
+        <label className="field" title={t("settings:general.imageRedrawMinTurnsHint")}>
+          <span>{t("settings:general.imageRedrawMinTurns")}</span>
+          <input
+            type="number"
+            min="0"
+            max="50"
+            value={draft.image_redraw_min_turns ?? 2}
+            onChange={(e) => set({ image_redraw_min_turns: Math.max(0, Math.min(50, Number.parseInt(e.target.value, 10) || 0)) })}
+            disabled={draft.image_enabled === false}
+          />
+        </label>
+
+        <label className="field check-field" title={t("settings:general.imageDebugHint")}>
+          <span>{t("settings:general.imageDebug")}</span>
+          <input
+            type="checkbox"
+            checked={!!draft.image_debug}
+            onChange={(e) => set({ image_debug: e.target.checked })}
+            disabled={draft.image_enabled === false}
+          />
+        </label>
+        {settings.image_debug && draft.image_debug && <ImageDebugLog />}
 
         <label className="field" title={t("settings:general.imageProviderHint")}>
           <span>{t("settings:general.imageProvider")}</span>

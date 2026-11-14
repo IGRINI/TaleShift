@@ -30,9 +30,6 @@ use super::scene::{art_input, needs_art};
 
 /// Portraits redrawn for a changed look in one pass; the rest wait for the next.
 const MAX_REDRAWS_PER_TURN: usize = 2;
-/// Turns a picture is left alone after it was drawn, so a fight in which the
-/// condition changes every round does not redraw the portrait every round.
-const MIN_TURNS_BETWEEN_REDRAWS: i64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -117,12 +114,28 @@ fn adopt_current_looks(world: &World, assets: &mut DialogVisualAssets, ids: &[St
     }
 }
 
+/// Before a turn: pictures drawn before looks were recorded take the look the
+/// character has now, so a change made during the turn is seen as a change.
+pub(crate) fn adopt_all_looks(runtime: &mut DialogRuntime) {
+    let ids: Vec<String> = runtime.visual_assets.characters.keys().cloned().collect();
+    let turn = runtime.turn_count;
+    adopt_current_looks(
+        &runtime.session.world,
+        &mut runtime.visual_assets,
+        &ids,
+        turn,
+    );
+}
+
 /// Whether the picture no longer shows the character: the look recorded with it
 /// differs from the current one and the picture has had a couple of turns.
-fn needs_redraw(asset: &DialogVisualAsset, look: &CharacterLook, turn: i64) -> bool {
-    !asset.look.is_empty()
-        && asset.look != look.signature()
-        && turn - asset.turn >= MIN_TURNS_BETWEEN_REDRAWS
+fn needs_redraw(
+    asset: &DialogVisualAsset,
+    look: &CharacterLook,
+    turn: i64,
+    min_turns: i64,
+) -> bool {
+    !asset.look.is_empty() && asset.look != look.signature() && turn - asset.turn >= min_turns
 }
 
 fn character_candidate(
@@ -193,6 +206,7 @@ fn plan_redraws(
     assets: &DialogVisualAssets,
     ids: &[String],
     turn: i64,
+    min_turns: i64,
     style: &str,
 ) -> Vec<Candidate> {
     let mut redraws = Vec::new();
@@ -203,7 +217,7 @@ fn plan_redraws(
         let Some(asset) = assets.characters.get(id) else {
             continue;
         };
-        if !needs_redraw(asset, &look, turn) {
+        if !needs_redraw(asset, &look, turn, min_turns) {
             continue;
         }
         // An edit keeps the face, but only within one art style: a picture
@@ -225,17 +239,29 @@ fn plan_redraws(
 
 /// The portraits of this chat that should be drawn again now, judged on the
 /// saved state.
-pub(super) fn redraw_candidates(runtime: &DialogRuntime, style: &str) -> Vec<Candidate> {
+pub(super) fn redraw_candidates(
+    runtime: &DialogRuntime,
+    style: &str,
+    min_turns: i64,
+) -> Vec<Candidate> {
     let turn = runtime.turn_count;
-    let ids = tracked_characters(
+    // Everyone with a portrait counts, not only who is on the scene now: a card
+    // can change while its owner is elsewhere.
+    let mut ids = tracked_characters(
         &runtime.session.world,
         speakers_of_turn(&runtime.transcript, turn),
     );
+    for key in runtime.visual_assets.characters.keys() {
+        if !ids.contains(key) {
+            ids.push(key.clone());
+        }
+    }
     plan_redraws(
         &runtime.session.world,
         &runtime.visual_assets,
         &ids,
         turn,
+        min_turns,
         style,
     )
 }
@@ -419,7 +445,7 @@ mod tests {
             .into_iter()
             .filter(|candidate| candidate.kind == Kind::Character)
             .collect();
-        candidates.extend(plan_redraws(world, assets, &ids, turn, style));
+        candidates.extend(plan_redraws(world, assets, &ids, turn, 2, style));
         candidates
     }
 
@@ -484,7 +510,7 @@ mod tests {
             "the turn does not wait for a redraw"
         );
 
-        let later = plan_redraws(&world, &assets, &ids, 5, "");
+        let later = plan_redraws(&world, &assets, &ids, 5, 2, "");
         assert_eq!(later.len(), 1);
         assert_eq!(later[0].key, PLAYER_VISUAL_ID);
         assert_eq!(
@@ -503,7 +529,7 @@ mod tests {
             .insert(PLAYER_VISUAL_ID.to_string(), portrait(&old_look, 1));
         world.player_character.condition = "bleeding from the cheek".to_string();
         let ids = tracked_characters(&world, BTreeSet::new());
-        let candidate = plan_redraws(&world, &assets, &ids, 5, "").remove(0);
+        let candidate = plan_redraws(&world, &assets, &ids, 5, 2, "").remove(0);
         let fresh = |url: &str| DialogVisualAsset {
             url: url.to_string(),
             ..DialogVisualAsset::default()

@@ -564,7 +564,7 @@ export default function App() {
         if (stopped) return;
         setSidecarStatus(data || EMPTY_SIDECAR_STATUS);
         const loading = data?.enabled && !data?.ready && data?.state !== "failed";
-        delay = loading ? 1000 : 5000;
+        delay = loading ? 1000 : Number(data?.image_generating) > 0 ? 1500 : 5000;
       } catch (e) {
         if (stopped) return;
         setSidecarStatus({

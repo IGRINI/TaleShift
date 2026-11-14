@@ -124,7 +124,11 @@ pub(crate) fn needed(state: &AppState, runtime: &DialogRuntime) -> bool {
     capable(state)
         && !runnable(
             &runtime.chat_id,
-            redraw_candidates(runtime, &state.settings.image_style(None)),
+            redraw_candidates(
+                runtime,
+                &state.settings.image_style(None),
+                state.settings.image_redraw_min_turns(None),
+            ),
         )
         .is_empty()
 }
@@ -157,8 +161,9 @@ pub(crate) fn schedule(state: &AppState, chat_id: &str) {
 /// its lock, then merge what came out.
 async fn process(state: &AppState, chat_id: &str) {
     let style = state.settings.image_style(None);
+    let min_turns = state.settings.image_redraw_min_turns(None);
     let planned = match with_chat(state, chat_id.to_string(), move |runtime| {
-        redraw_candidates(runtime, &style)
+        redraw_candidates(runtime, &style, min_turns)
     })
     .await
     {

@@ -53,6 +53,11 @@ const GM_CONTENT_RATING: &str = "gm_content_rating";
 const IMAGE_CONTENT_RATING: &str = "image_content_rating";
 const CREATIVE_MODE: &str = "creative_mode";
 const IMAGE_STYLE: &str = "image_style";
+const IMAGE_DEBUG: &str = "image_debug";
+const IMAGE_REDRAW_MIN_TURNS: &str = "image_redraw_min_turns";
+/// Turns a portrait is left alone after it was drawn, unless set otherwise.
+pub const DEFAULT_IMAGE_REDRAW_MIN_TURNS: i64 = 2;
+const MAX_IMAGE_REDRAW_MIN_TURNS: i64 = 50;
 
 /// Art style of every generated picture until the player types another one.
 pub const DEFAULT_IMAGE_STYLE: &str = "visual novel art, detailed polished digital illustration";
@@ -440,6 +445,27 @@ impl RuntimeSettings {
         }
     }
 
+    /// Whether the prompts sent to image generation and their outcome are logged
+    /// for the settings screen (default off).
+    pub fn image_debug_enabled(&self, settings: Option<&SettingsMap>) -> bool {
+        self.bool_setting(settings, IMAGE_DEBUG, false)
+    }
+
+    /// Fewest turns between two redraws of one portrait.
+    pub fn image_redraw_min_turns(&self, settings: Option<&SettingsMap>) -> i64 {
+        let owned;
+        let values = match settings {
+            Some(values) => values,
+            None => {
+                owned = self.get();
+                &owned
+            }
+        };
+        int_of(values.get(IMAGE_REDRAW_MIN_TURNS))
+            .unwrap_or(DEFAULT_IMAGE_REDRAW_MIN_TURNS)
+            .clamp(0, MAX_IMAGE_REDRAW_MIN_TURNS)
+    }
+
     /// Selected image-generation provider. Invalid persisted values safely
     /// fall back to the local sidecar.
     pub fn image_provider(&self, settings: Option<&SettingsMap>) -> String {
@@ -670,6 +696,14 @@ impl RuntimeSettings {
             }
         }
 
+        if data.contains_key(IMAGE_REDRAW_MIN_TURNS) {
+            if let Some(turns) = clean_int(data.get(IMAGE_REDRAW_MIN_TURNS)) {
+                out.insert(
+                    IMAGE_REDRAW_MIN_TURNS.into(),
+                    Value::from(turns.clamp(0, MAX_IMAGE_REDRAW_MIN_TURNS)),
+                );
+            }
+        }
         if let Some(style) = data.get(IMAGE_STYLE).and_then(Value::as_str) {
             out.insert(IMAGE_STYLE.into(), Value::from(clean_image_style(style)));
         }
@@ -691,6 +725,7 @@ impl RuntimeSettings {
             "tts_enabled",
             "tts_autoplay",
             "image_enabled",
+            IMAGE_DEBUG,
             CREATIVE_MODE,
         ] {
             if data.contains_key(key) {
@@ -1032,6 +1067,11 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     );
     defaults.insert("image_enabled".into(), Value::from(cfg.image_enabled));
     defaults.insert(IMAGE_STYLE.into(), Value::from(DEFAULT_IMAGE_STYLE));
+    defaults.insert(IMAGE_DEBUG.into(), Value::from(false));
+    defaults.insert(
+        IMAGE_REDRAW_MIN_TURNS.into(),
+        Value::from(DEFAULT_IMAGE_REDRAW_MIN_TURNS),
+    );
     defaults.insert(CREATIVE_MODE.into(), Value::from(false));
     for key in [GM_CONTENT_RATING, IMAGE_CONTENT_RATING] {
         defaults.insert(key.into(), Value::from(ContentRating::default().as_str()));

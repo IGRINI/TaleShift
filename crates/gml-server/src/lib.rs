@@ -12,6 +12,7 @@
 //! `tokio::sync::Mutex` held across a streamed `/turn`.
 
 mod image_content;
+mod image_debug;
 pub mod openai_key;
 pub mod payload;
 pub mod search;
@@ -734,6 +735,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/codex/status", get(get_codex_status))
         .route("/sidecar/status", get(get_sidecar_status))
         .route("/images/generate", post(post_generate_image))
+        .route("/images/debug", get(get_image_debug))
+        .route("/images/debug/clear", post(post_image_debug_clear))
         .route("/visuals/regenerate", post(visuals::regen::post_regenerate))
         .route("/image-files/{run_id}/{filename}", get(get_generated_image))
         .route("/images/{run_id}/{filename}", get(get_generated_image))
@@ -5063,6 +5066,7 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
             "state": if ready { "ready" } else if enabled { "unavailable" } else { "disabled" },
             "ready": ready,
             "pid": Value::Null,
+            "image_generating": image_debug::generating(),
             "base_url": state.config.infer_base_url.clone(),
             "components": sidecar_components(
                 None,
@@ -5133,6 +5137,7 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
         "manager_ready": snapshot.ready,
         "ready": ready,
         "pid": snapshot.pid,
+        "image_generating": image_debug::generating(),
         "base_url": snapshot.base_url,
         "elapsed_ms": snapshot.started_elapsed.map(|d| d.as_millis()),
         "ready_timeout_ms": snapshot.ready_timeout.as_millis(),
@@ -7818,6 +7823,7 @@ async fn execute_turn(
     };
 
     ensure_client_owned(&mut rt, &state);
+    visuals::dialog::adopt_all_looks(&mut rt);
     let (turn_no, player_event_index) = match resume_checkpoint.as_ref() {
         Some(checkpoint) => (checkpoint.turn_no, Some(checkpoint.player_event_index)),
         None => {
@@ -8609,7 +8615,8 @@ async fn generate_image_once(
         );
     let styled = styled_request(data, &style, tag_model);
     let mut data = image_content::prepare_request(&styled, rating)?;
-    let mut generated = if provider == IMAGE_PROVIDER_LOCAL {
+    let _counting = (provider == IMAGE_PROVIDER_LOCAL).then(image_debug::Generating::start);
+    let result = if provider == IMAGE_PROVIDER_LOCAL {
         if !data
             .get("model")
             .and_then(Value::as_str)
@@ -8623,14 +8630,54 @@ async fn generate_image_once(
                 data.insert("model".into(), Value::from(model));
             }
         }
-        generate_local_image_value(state, &data, references).await?
+        let debug_id = state
+            .settings
+            .image_debug_enabled(Some(&settings))
+            .then(|| image_debug::begin(&provider, &data, references.len()));
+        let result = generate_local_image_value(state, &data, references).await;
+        if let Some(id) = debug_id {
+            image_debug::finish(id, debug_outcome(&result));
+        }
+        result
     } else {
-        generate_remote_image_value(state, &data, &provider, references).await?
+        let debug_id = state
+            .settings
+            .image_debug_enabled(Some(&settings))
+            .then(|| image_debug::begin(&provider, &data, references.len()));
+        let result = generate_remote_image_value(state, &data, &provider, references).await;
+        if let Some(id) = debug_id {
+            image_debug::finish(id, debug_outcome(&result));
+        }
+        result
     };
+    let mut generated = result?;
     if let (Some(object), false) = (generated.as_object_mut(), style.is_empty()) {
         object.insert("style".to_string(), Value::String(style));
     }
     Ok(generated)
+}
+
+fn debug_outcome(result: &Result<Value, ImageServiceError>) -> Result<usize, (u16, &str)> {
+    match result {
+        Ok(value) => Ok(value
+            .get("images")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)),
+        Err(error) => Err((error.status.as_u16(), error.message.as_str())),
+    }
+}
+
+async fn get_image_debug(State(state): State<AppState>) -> Response {
+    ok_json(&json!({
+        "ok": true,
+        "enabled": state.settings.image_debug_enabled(None),
+        "entries": image_debug::entries(),
+    }))
+}
+
+async fn post_image_debug_clear() -> Response {
+    image_debug::clear();
+    ok_json(&json!({"ok": true}))
 }
 
 /// The request with the player's art style put in front of its prompt, before

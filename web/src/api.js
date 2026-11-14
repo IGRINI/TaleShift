@@ -209,6 +209,8 @@ export const api = {
   deleteWorld: (worldId) => _post(`/worlds/${encodeURIComponent(worldId)}/delete`),
 
   generateImage: (body) => _post("/images/generate", body),
+  imageDebug: () => getJSON("/images/debug"),
+  imageDebugClear: () => _post("/images/debug/clear"),
 
   // POST /visuals/regenerate {kind: "location"|"portrait"|"illustration", key?} —
   // draw one picture of the ACTIVE game again. Resolves to {ok, state} (the fresh
