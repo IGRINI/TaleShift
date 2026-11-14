@@ -305,3 +305,56 @@ fn a_lasting_mark_can_be_taken_away_for_the_player_and_for_npcs() {
     assert_eq!(full["updated"], json!([]));
     assert_eq!(s.world.npcs[&npc_id].distinctive_features, after);
 }
+
+#[test]
+fn a_hit_point_change_asks_whether_a_wound_shows() {
+    let mut s = session();
+    let (_events, hurt) = call(
+        &mut s,
+        "update_character",
+        json!({
+            "target": "player",
+            "fields": {"hp": {"current": 4, "max": 9}},
+            "reason": "a blade caught the arm",
+        }),
+    );
+    assert!(
+        hurt.model
+            .contains("A change in hit points usually shows on the body"),
+        "{}",
+        hurt.model
+    );
+    assert!(hurt.model.contains("current_appearance"));
+    assert!(
+        !hurt.full.contains("hit points usually"),
+        "the machine payload stays untouched"
+    );
+
+    let (_events, recorded) = call(
+        &mut s,
+        "update_character",
+        json!({
+            "target": "player",
+            "fields": {
+                "hp": {"current": 3, "max": 9},
+                "current_appearance": "left sleeve cut open, blood running down the forearm",
+            },
+            "reason": "the wound bled on",
+            "appearance_review_hours": 12,
+        }),
+    );
+    assert!(
+        !recorded
+            .model
+            .contains("A change in hit points usually shows on the body"),
+        "the look was recorded together with the damage: {}",
+        recorded.model
+    );
+
+    let (_events, other) = call(
+        &mut s,
+        "update_character",
+        json!({"target": "player", "fields": {"speed": "25 ft."}, "reason": "limping"}),
+    );
+    assert!(!other.model.contains("hit points usually"));
+}

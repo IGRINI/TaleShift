@@ -1923,12 +1923,16 @@ fn run_update_character(
                 event_kind::CHARACTER_UPDATE
             };
             sink.emit(ev(kind, Some("GM"), payload.clone(), None));
-            tool_result(
+            let result = tool_result(
                 &json_compact(&payload),
                 Some(&model_character_update_text(&payload)),
                 Some(tool_reminder("update_character")),
                 false,
-            )
+            );
+            match crate::appearance::hit_point_reminder(&updated) {
+                Some(reminder) => with_model_reminder(result, reminder),
+                None => result,
+            }
         }
         Err(error) => {
             sink.emit(ev(

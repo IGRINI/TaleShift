@@ -19,6 +19,15 @@ const DEFAULT_REVIEW_HOURS: i64 = 24;
 const MAX_REVIEW_HOURS: i64 = 720;
 const PLAYER_KEY: &str = "player";
 
+const HIT_POINT_REMINDER: &str = "A change in hit points usually shows on the body: if it left or closed a visible wound (blood, a bandage, torn or burned clothes, a limp), also record it now in current_appearance with appearance_review_hours; if nothing shows, leave the look as it is. Never mention this check to the player.";
+
+/// The nudge for an update that moved hit points without touching how the
+/// character looks, which is where a wound most often goes unrecorded.
+pub(crate) fn hit_point_reminder(updated: &[String]) -> Option<&'static str> {
+    let changed = |name: &str| updated.iter().any(|field| field == name);
+    (changed("hp") && !changed("current_appearance")).then_some(HIT_POINT_REMINDER)
+}
+
 fn review_hours(args: &Value) -> i64 {
     let given = args.get("appearance_review_hours");
     let hours = given
@@ -170,6 +179,16 @@ mod tests {
             review_hours(&json!({"appearance_review_hours": "soon"})),
             DEFAULT_REVIEW_HOURS
         );
+    }
+
+    #[test]
+    fn hit_point_changes_without_a_look_change_ask_about_wounds() {
+        let updated = |fields: &[&str]| fields.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+        assert!(hit_point_reminder(&updated(&["hp"])).is_some());
+        assert!(hit_point_reminder(&updated(&["hp", "condition"])).is_some());
+        assert!(hit_point_reminder(&updated(&["hp", "current_appearance"])).is_none());
+        assert!(hit_point_reminder(&updated(&["speed"])).is_none());
+        assert!(hit_point_reminder(&[]).is_none());
     }
 
     #[test]
