@@ -210,9 +210,10 @@ export const api = {
 
   generateImage: (body) => _post("/images/generate", body),
 
-  // POST /visuals/regenerate {kind: "location"|"portrait"|"sprite"|"stage", key?,
-  // sprite_id?} — draw one picture of the ACTIVE game again. Resolves to
-  // {ok, state} (the fresh game state) or {ok:false, error}.
+  // POST /visuals/regenerate {kind: "location"|"portrait"|"illustration", key?} —
+  // draw one picture of the ACTIVE game again. Resolves to {ok, state} (the fresh
+  // game state; for an illustration also {illustration: {id, image_url}}) or
+  // {ok:false, error}.
   regenerateVisual: (body) => _post("/visuals/regenerate", body),
 
   // POST /characters/{id}/portrait/regenerate -> {ok, character} — draw the saved
