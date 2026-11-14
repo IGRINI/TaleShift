@@ -93,6 +93,8 @@ With image generation enabled, TaleShift paints each location when you arrive. T
 
 When you look a character over (for example, "I examine her from head to toe"), the game master can show a picture of them. It is drawn from the character's recorded appearance and visible details, with the portrait as a reference so the face stays the same, and appears in the chat after the narration. Reference images go to providers that accept them (Qwen-Image 2.1 workflows, FLUX.2 Klein, Grok) and are left out otherwise. Every picture has a small refresh button that draws it again, including the cover and map prompts on the world editing screen.
 
+Local pictures are drawn from short English tag lists (prompts in other languages are translated first), and the settings let you set the sampler steps and the resolution. With the image debug log on, every request, its result and every self-check rating is listed under the settings. The self-check setting (default 1, 0 turns it off) lets the chat's model look at each local picture, rate it out of ten (floating parts and broken anatomy cost the most) and, when the rating is low, correct both prompts and draw again; the best picture is kept. Pictures start drawing as soon as the turn settles, while the game still consolidates its memory, and the first portrait of a character is always kept so edits start from it.
+
 The art style is yours to set: in **Settings → Model → Picture style** type any style, such as `photorealistic, natural light`, `dark fantasy oil painting` or `anime, cel shading`, or pick one of the example chips under the field. The style is added to every picture prompt, so it applies to new and redrawn pictures alike.
 
 ### Hugging Face token
