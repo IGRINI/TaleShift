@@ -59,11 +59,12 @@ where
 async fn draw(
     state: &AppState,
     client: &dyn gml_llm::Backend,
+    purpose: &str,
     prompt: &str,
     width: u32,
     height: u32,
 ) -> Result<DialogVisualAsset, ImageServiceError> {
-    let generated = generate_picture(state, client, prompt, None, width, height).await?;
+    let generated = generate_picture(state, client, purpose, prompt, None, width, height).await?;
     dialog_visual_asset(&generated)
         .map_err(|message| ImageServiceError::new(StatusCode::BAD_GATEWAY, message))
 }
@@ -159,6 +160,7 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
     let asset = draw(
         state,
         plan.artist.as_ref(),
+        "an empty location background without people",
         &prompt,
         LOCATION_WIDTH,
         LOCATION_HEIGHT,
@@ -195,6 +197,7 @@ async fn portrait(state: &AppState, chat_id: &str, key: &str) -> Result<(), Imag
     let asset = draw(
         state,
         client.as_ref(),
+        "a portrait of a game character",
         &prompt,
         PORTRAIT_WIDTH,
         PORTRAIT_HEIGHT,

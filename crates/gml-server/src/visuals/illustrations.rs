@@ -37,6 +37,7 @@ pub(crate) async fn draw(
     let generated = generate_picture(
         state,
         client,
+        "an illustration of a character the player is looking at",
         prompt,
         reference,
         PORTRAIT_WIDTH,
@@ -93,18 +94,7 @@ pub(crate) async fn draw_requested(
             .get(&request.character_id)
             .cloned();
         match draw(state, client.as_ref(), &prompt, portrait.as_ref()).await {
-            Ok(asset) => {
-                let event = Event::new(
-                    ILLUSTRATION_EVENT,
-                    Some("GM".to_string()),
-                    event_data(&request, &prompt, &asset),
-                    None,
-                );
-                runtime
-                    .transcript
-                    .push(json!({"turn": turn_no, "event": &event}));
-                control.publish(event);
-            }
+            Ok(asset) => publish(runtime, control, &request, &prompt, &asset, turn_no),
             Err(error) => tracing::warn!(
                 picture = request.id,
                 status = %error.status,
@@ -113,6 +103,27 @@ pub(crate) async fn draw_requested(
             ),
         }
     }
+}
+
+/// Add a finished picture to the chat and tell the live stream.
+pub(crate) fn publish(
+    runtime: &mut DialogRuntime,
+    control: &TurnControl,
+    request: &PictureRequest,
+    prompt: &str,
+    asset: &DialogVisualAsset,
+    turn_no: i64,
+) {
+    let event = Event::new(
+        ILLUSTRATION_EVENT,
+        Some("GM".to_string()),
+        event_data(request, prompt, asset),
+        None,
+    );
+    runtime
+        .transcript
+        .push(json!({"turn": turn_no, "event": &event}));
+    control.publish(event);
 }
 
 /// The stored illustration event with this id, as `(row index, data)`.

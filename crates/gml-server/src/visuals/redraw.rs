@@ -178,19 +178,19 @@ async fn process(state: &AppState, chat_id: &str) {
         return;
     }
 
-    let drawn = join_all(
-        planned
-            .into_iter()
-            .map(|candidate| draw(state, client.as_ref(), candidate)),
-    )
-    .await;
-    let mut finished = Vec::new();
-    for (candidate, result) in drawn {
+    join_all(planned.into_iter().map(|candidate| async {
+        let (candidate, result) = draw(state, client.as_ref(), candidate).await;
         match result.and_then(|value| {
             dialog_visual_asset(&value)
                 .map_err(|message| ImageServiceError::new(StatusCode::BAD_GATEWAY, message))
         }) {
-            Ok(asset) => finished.push((candidate, asset)),
+            Ok(asset) => {
+                let _ = with_chat_saved(state, chat_id.to_string(), move |runtime| {
+                    let turn = runtime.turn_count;
+                    merge_redraw(&mut runtime.visual_assets, &candidate, asset, turn);
+                })
+                .await;
+            }
             Err(error) => {
                 tracing::warn!(
                     character = candidate.key,
@@ -201,16 +201,7 @@ async fn process(state: &AppState, chat_id: &str) {
                 JOBS.note_failure(&failure_key(chat_id, &candidate.key));
             }
         }
-    }
-    if finished.is_empty() {
-        return;
-    }
-    let _ = with_chat_saved(state, chat_id.to_string(), move |runtime| {
-        let turn = runtime.turn_count;
-        for (candidate, asset) in finished {
-            merge_redraw(&mut runtime.visual_assets, &candidate, asset, turn);
-        }
-    })
+    }))
     .await;
 }
 

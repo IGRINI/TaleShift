@@ -7841,6 +7841,12 @@ async fn execute_turn(
     let placeholder_locale = rt.session.world.world_canon.content_locale;
     let placeholder = placeholder_session(&fallback_factory, &fallback_binding, placeholder_locale);
     let mut session = std::mem::replace(&mut rt.session, placeholder);
+    // Pictures start drawing the moment the turn has settled, while it still does
+    // its memory upkeep; the placeholder session carries the same client factory.
+    let (settled_tx, mut settled_rx) = tokio::sync::mpsc::unbounded_channel();
+    session.settle_hook = visuals::dialog::settle_hook(&state, &rt.visual_assets, settled_tx);
+    let mut turn_visuals = visuals::dialog::TurnVisuals::default();
+    let visuals_client = visuals::references::chat_client(&rt);
     let turn_handle = tokio::spawn(async move {
         let outcome = match player_event_index {
             Some(player_event_index) => {
@@ -7863,7 +7869,17 @@ async fn execute_turn(
     let turn_abort = AbortTaskOnDrop::new(&turn_handle);
 
     let mut unexpected_player_event = false;
-    while let Some(mut event) = ev_rx.recv().await {
+    loop {
+        let mut event = tokio::select! {
+            Some(settled) = settled_rx.recv() => {
+                turn_visuals.start(&state, visuals_client.clone(), settled);
+                continue;
+            }
+            next = ev_rx.recv() => match next {
+                Some(event) => event,
+                None => break,
+            },
+        };
         if legacy_resume && event.kind == "player" {
             // A resumed turn must never duplicate the already persisted echo.
             // Drain the task but suppress this invalid event and discard all
@@ -7888,6 +7904,10 @@ async fn execute_turn(
         };
         rt.transcript.push(transcript_row);
         control.publish(event);
+    }
+
+    while let Ok(settled) = settled_rx.try_recv() {
+        turn_visuals.start(&state, visuals_client.clone(), settled);
     }
 
     let (session, outcome) = match turn_handle.await {
@@ -7927,9 +7947,13 @@ async fn execute_turn(
     // characters who are present or spoke this turn. Failures are deliberately
     // non-fatal: the completed story turn remains saveable and a later turn can
     // retry an asset that is still absent.
-    let pictures = rt.session.take_pending_pictures();
-    visuals::dialog::generate_missing_dialog_visuals(&state, &mut rt, turn_no).await;
-    visuals::illustrations::draw_requested(&state, &mut rt, &control, pictures, turn_no).await;
+    if turn_visuals.started() {
+        turn_visuals.finish(&mut rt, &control, turn_no).await;
+    } else {
+        let pictures = rt.session.take_pending_pictures();
+        visuals::dialog::generate_missing_dialog_visuals(&state, &mut rt, turn_no).await;
+        visuals::illustrations::draw_requested(&state, &mut rt, &control, pictures, turn_no).await;
+    }
     visuals::dialog::stamp_portraits(&mut rt, turn_no);
     decorate_turn_scene_visuals(&mut rt, turn_no);
     let redraw_portraits = visuals::redraw::needed(&state, &rt);

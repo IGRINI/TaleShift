@@ -1,6 +1,7 @@
 //! Generated visuals of a running game: location art, character portraits and
 //! the pictures a character is shown in on request.
 
+pub(crate) mod critic;
 pub(crate) mod dialog;
 pub(crate) mod director;
 pub(crate) mod english;

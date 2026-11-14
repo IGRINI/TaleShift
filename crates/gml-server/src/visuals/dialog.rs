@@ -12,15 +12,18 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use futures::future::join_all;
+use gml_orchestrator::{PictureRequest, Session};
 use gml_persistence::{DialogRuntime, DialogVisualAsset, DialogVisualAssets, LocationArtMeta};
 use gml_world::World;
 use serde_json::Value;
 
+use super::super::TurnControl;
 use super::super::{
     dialog_visual_asset, image_generation_enabled, scene_visual_key, AppState, ImageServiceError,
     IMAGE_PROVIDER_LOCAL, PLAYER_VISUAL_ID,
 };
 use super::director::{compose_scene_art, SceneArtInput};
+use super::illustrations;
 use super::prompts::{
     location_prompt, CharacterLook, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH, PORTRAIT_HEIGHT,
     PORTRAIT_WIDTH,
@@ -333,6 +336,10 @@ pub(super) async fn draw(
     let generated = generate_picture(
         state,
         artist,
+        match candidate.kind {
+            Kind::Character => "a portrait of a game character",
+            Kind::Location => "an empty location background without people",
+        },
         &candidate.prompt,
         candidate
             .redraw
@@ -404,42 +411,200 @@ pub(crate) async fn generate_missing_dialog_visuals(
     .await;
 
     for (candidate, result) in results {
-        let mut asset = match result.and_then(|value| {
-            dialog_visual_asset(&value)
-                .map_err(|message| ImageServiceError::new(StatusCode::BAD_GATEWAY, message))
-        }) {
-            Ok(asset) => asset,
-            Err(error) => {
-                tracing::warn!(
-                    visual_kind = ?candidate.kind,
-                    visual_key = candidate.key,
-                    status = %error.status,
-                    error = %error.message,
-                    "dialog visual generation failed"
-                );
-                continue;
-            }
-        };
-        match candidate.kind {
-            Kind::Character => {
-                asset.look = candidate.look;
-                asset.turn = turn_no;
-                let asset =
-                    asset.replacing(runtime.visual_assets.characters.get(&candidate.key), true);
-                runtime
-                    .visual_assets
-                    .characters
-                    .insert(candidate.key, asset);
-            }
-            Kind::Location => {
-                runtime.visual_assets.location_meta.insert(
-                    candidate.key.clone(),
-                    LocationArtMeta {
-                        variant: candidate.variant,
-                        prompt: candidate.prompt,
-                    },
-                );
-                runtime.visual_assets.locations.insert(candidate.key, asset);
+        apply_candidate(runtime, candidate, result, turn_no);
+    }
+}
+
+/// Put a finished picture into the dialog, or log why there is none.
+fn apply_candidate(
+    runtime: &mut DialogRuntime,
+    candidate: Candidate,
+    result: Result<Value, ImageServiceError>,
+    turn_no: i64,
+) {
+    let mut asset = match result.and_then(|value| {
+        dialog_visual_asset(&value)
+            .map_err(|message| ImageServiceError::new(StatusCode::BAD_GATEWAY, message))
+    }) {
+        Ok(asset) => asset,
+        Err(error) => {
+            tracing::warn!(
+                visual_kind = ?candidate.kind,
+                visual_key = candidate.key,
+                status = %error.status,
+                error = %error.message,
+                "dialog visual generation failed"
+            );
+            return;
+        }
+    };
+    match candidate.kind {
+        Kind::Character => {
+            asset.look = candidate.look;
+            asset.turn = turn_no;
+            let asset = asset.replacing(runtime.visual_assets.characters.get(&candidate.key), true);
+            runtime
+                .visual_assets
+                .characters
+                .insert(candidate.key, asset);
+        }
+        Kind::Location => {
+            runtime.visual_assets.location_meta.insert(
+                candidate.key.clone(),
+                LocationArtMeta {
+                    variant: candidate.variant,
+                    prompt: candidate.prompt,
+                },
+            );
+            runtime.visual_assets.locations.insert(candidate.key, asset);
+        }
+    }
+}
+
+/// What a turn's pictures need, worked out the moment the turn has settled.
+pub(crate) struct Settled {
+    candidates: Vec<Candidate>,
+    pictures: Vec<PictureJob>,
+}
+
+struct PictureJob {
+    request: PictureRequest,
+    prompt: String,
+    portrait: Option<DialogVisualAsset>,
+}
+
+enum Finished {
+    Candidate(Candidate, Result<Value, ImageServiceError>),
+    Picture(PictureJob, Result<DialogVisualAsset, ImageServiceError>),
+}
+
+/// Whether pictures can be drawn here right now.
+fn capable(state: &AppState) -> bool {
+    image_generation_enabled(state)
+        && !(state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL && state.sidecar.is_none())
+}
+
+/// The hook that tells the host what to draw as soon as a turn has settled, so
+/// drawing overlaps the memory upkeep the turn still does. `None` when no
+/// pictures can be drawn.
+pub(crate) fn settle_hook(
+    state: &AppState,
+    assets: &DialogVisualAssets,
+    sender: tokio::sync::mpsc::UnboundedSender<Settled>,
+) -> Option<Box<dyn FnOnce(&mut Session) + Send>> {
+    if !capable(state) {
+        return None;
+    }
+    let assets = assets.clone();
+    let image_model = state
+        .settings
+        .get()
+        .get("image_model")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let style = state.settings.image_style(None);
+    Some(Box::new(move |session: &mut Session| {
+        let world = &session.world;
+        let ids = tracked_characters(world, BTreeSet::new());
+        let candidates = plan_missing(world, &assets, &ids, &image_model, &style);
+        let requests = session.take_pending_pictures();
+        let world = &session.world;
+        let pictures = requests
+            .into_iter()
+            .filter_map(|request| {
+                let look = look_of(world, &request.character_id)?;
+                let prompt =
+                    look.illustration_prompt(&request.view, &request.details, &world.story_title);
+                let portrait = assets.characters.get(&request.character_id).cloned();
+                Some(PictureJob {
+                    request,
+                    prompt,
+                    portrait,
+                })
+            })
+            .collect();
+        let _ = sender.send(Settled {
+            candidates,
+            pictures,
+        });
+    }))
+}
+
+/// The pictures of one turn, drawing while the rest of the turn finishes.
+#[derive(Default)]
+pub(crate) struct TurnVisuals {
+    set: tokio::task::JoinSet<Finished>,
+    started: bool,
+}
+
+impl TurnVisuals {
+    pub(crate) fn started(&self) -> bool {
+        self.started
+    }
+
+    pub(crate) fn start(
+        &mut self,
+        state: &AppState,
+        client: Arc<dyn gml_llm::Backend>,
+        settled: Settled,
+    ) {
+        self.started = true;
+        for candidate in settled.candidates {
+            let (state, client) = (state.clone(), client.clone());
+            self.set.spawn(async move {
+                let (candidate, result) = draw(&state, client.as_ref(), candidate).await;
+                Finished::Candidate(candidate, result)
+            });
+        }
+        for job in settled.pictures {
+            let (state, client) = (state.clone(), client.clone());
+            self.set.spawn(async move {
+                let result = illustrations::draw(
+                    &state,
+                    client.as_ref(),
+                    &job.prompt,
+                    job.portrait.as_ref(),
+                )
+                .await;
+                Finished::Picture(job, result)
+            });
+        }
+    }
+
+    /// Wait for what is still drawing and put each result into the dialog; the
+    /// chat's pictures of a picture that could not be drawn are simply absent.
+    pub(crate) async fn finish(
+        mut self,
+        runtime: &mut DialogRuntime,
+        control: &TurnControl,
+        turn_no: i64,
+    ) {
+        if let Some(key) = scene_visual_key(&runtime.session.world.scene) {
+            runtime.visual_assets.last_location = key;
+        }
+        while let Some(joined) = self.set.join_next().await {
+            match joined {
+                Ok(Finished::Candidate(candidate, result)) => {
+                    apply_candidate(runtime, candidate, result, turn_no)
+                }
+                Ok(Finished::Picture(job, result)) => match result {
+                    Ok(asset) => illustrations::publish(
+                        runtime,
+                        control,
+                        &job.request,
+                        &job.prompt,
+                        &asset,
+                        turn_no,
+                    ),
+                    Err(error) => tracing::warn!(
+                        picture = job.request.id,
+                        status = %error.status,
+                        error = %error.message,
+                        "character picture generation failed"
+                    ),
+                },
+                Err(error) => tracing::warn!(%error, "a picture task failed"),
             }
         }
     }
