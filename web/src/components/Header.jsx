@@ -611,6 +611,17 @@ function SettingsModal({
               ))}
             </section>
             <section className="settings-section">
+              <h3>{t("settings:debug.imagesSection")}</h3>
+            <label className="field check-field" title={t("settings:general.imageDebugHint")}>
+              <span>{t("settings:general.imageDebug")}</span>
+              <input
+                type="checkbox"
+                checked={!!draft.image_debug}
+                onChange={(e) => set({ image_debug: e.target.checked })}
+              />
+            </label>
+            </section>
+            <section className="settings-section">
               <h3>{t("settings:debug.toolsSection")}</h3>
               <p>{t("settings:debug.toolsDescription")}</p>
               <button type="button" className="btn" onClick={() => onOpenTokenCounter?.()}>
@@ -702,16 +713,6 @@ function SettingsModal({
             max="50"
             value={draft.image_redraw_min_turns ?? 2}
             onChange={(e) => set({ image_redraw_min_turns: Math.max(0, Math.min(50, Number.parseInt(e.target.value, 10) || 0)) })}
-            disabled={draft.image_enabled === false}
-          />
-        </label>
-
-        <label className="field check-field" title={t("settings:general.imageDebugHint")}>
-          <span>{t("settings:general.imageDebug")}</span>
-          <input
-            type="checkbox"
-            checked={!!draft.image_debug}
-            onChange={(e) => set({ image_debug: e.target.checked })}
             disabled={draft.image_enabled === false}
           />
         </label>
@@ -935,9 +936,9 @@ function SettingsModal({
 
         <div className="modal-actions">
           <button type="button" className="btn" onClick={onClose}>
-            {tab === "model" || tab === "images" ? t("common:actions.cancel") : t("common:actions.close")}
+            {tab === "model" || tab === "images" || tab === "debug" ? t("common:actions.cancel") : t("common:actions.close")}
           </button>
-          {(tab === "model" || tab === "images") && (
+          {(tab === "model" || tab === "images" || tab === "debug") && (
             <button type="submit" className="btn primary">{t("common:actions.save")}</button>
           )}
         </div>
