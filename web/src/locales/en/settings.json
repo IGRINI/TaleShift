@@ -36,7 +36,7 @@
     "visibilitySection": "Visible details",
     "visibilityDescription": "Fine-grained interface visibility. Changes apply in real time.",
     "imagesSection": "Image generation",
-    "Tools",
+    "toolsSection": "Tools",
     "toolsDescription": "Count text tokens through the OpenAI API (requires a saved API key).",
     "tokenCounter": "🔢 Token counter",
     "flags": {

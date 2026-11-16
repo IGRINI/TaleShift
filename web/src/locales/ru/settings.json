@@ -36,7 +36,7 @@
     "visibilitySection": "Что показывать",
     "visibilityDescription": "Тонкая настройка видимости интерфейса. Изменения применяются в реальном времени.",
     "imagesSection": "Генерация картинок",
-    "Инструменты",
+    "toolsSection": "Инструменты",
     "toolsDescription": "Подсчёт токенов текста через OpenAI API (нужен сохранённый API-ключ).",
     "tokenCounter": "🔢 Подсчёт токенов",
     "flags": {
