@@ -374,7 +374,7 @@
     },
     "tabs": {
       "overview": "Overview", "story": "Story", "scene": "Scene", "player": "Player", "npcs": "Characters",
-      "facts": "Facts", "memory": "Memory", "runtime": "Runtime", "rolls": "Rolls", "rumors": "Rumors"
+      "facts": "Facts", "memory": "Memory", "runtime": "Runtime", "images": "Images", "rolls": "Rolls", "rumors": "Rumors"
     },
     "panel": {
       "hide": "Hide debug", "open": "Open debug", "tip": "View and edit the story's internal state.",

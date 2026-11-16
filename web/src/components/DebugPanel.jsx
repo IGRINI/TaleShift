@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
+import ImageDebugLog from "./ImageDebugLog.jsx";
 import MarkdownText from "./MarkdownText.jsx";
 import Modal from "./Modal.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
@@ -1187,7 +1188,7 @@ function RuntimeView({ meta, runtime }) {
   );
 }
 
-const TABS = ["overview", "story", "scene", "player", "npcs", "facts", "memory", "runtime"];
+const TABS = ["overview", "story", "scene", "player", "npcs", "facts", "memory", "runtime", "images"];
 
 export default function DebugPanel({ refreshKey = "", open = false, onOpenChange }) {
   const { t } = useTranslation("developer");
@@ -1431,6 +1432,12 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
             {tab === "runtime" && (
               <div className="dbg-tabpanel">
                 <RuntimeView meta={data.meta} runtime={data.runtime} />
+              </div>
+            )}
+
+            {tab === "images" && (
+              <div className="dbg-tabpanel">
+                <ImageDebugLog />
               </div>
             )}
           </div>

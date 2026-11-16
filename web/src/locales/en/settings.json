@@ -3,6 +3,7 @@
   "sectionsAria": "Settings sections",
   "tabs": {
     "model": "Model",
+    "images": "Images",
     "interface": "Interface",
     "debug": "Debug view"
   },
@@ -129,7 +130,7 @@
     "imageRedrawMinTurns": "Turns between portrait redraws",
     "imageRedrawMinTurnsHint": "A portrait is not redrawn again until this many turns after it was drawn, even if the look changes. 0 redraws as soon as the look changes.",
     "imageDebug": "Image debug log",
-    "imageDebugHint": "Keeps the prompt of every image request and whether the result came back, and shows them below.",
+    "imageDebugHint": "Keeps the prompt of every image request, whether the result came back and the self-check ratings. They are listed in the debug panel next to the chat (developer mode, Debug view).",
     "imageSteps": "Steps (local generation)",
     "imageStepsHint": "Sampler steps of every local image. The sidecar log and the image debug log show what was actually sent.",
     "imageResolution": "Resolution (local generation)",

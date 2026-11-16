@@ -9,7 +9,6 @@ import {
   resolveUiLanguage,
   setUiLanguage,
 } from "../i18n/index.js";
-import ImageDebugLog from "./ImageDebugLog.jsx";
 import ImageStyleField from "./ImageStyleField.jsx";
 import TokenCounter from "./TokenCounter.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
@@ -504,6 +503,7 @@ function SettingsModal({
 
   const tabs = [
     { id: "model", label: t("settings:tabs.model") },
+    { id: "images", label: t("settings:tabs.images") },
     { id: "view", label: t("settings:tabs.interface") },
     ...((connectors || []).length > 0
       ? [{ id: "connection", label: t("connectors:settings.tab") }]
@@ -640,6 +640,130 @@ function SettingsModal({
           </section>
         )}
 
+        {tab === "images" && (
+          <section className="settings-section">
+        <label className="field check-field">
+          <span>{t("settings:general.images")}</span>
+          <input
+            type="checkbox"
+            checked={draft.image_enabled !== false}
+            onChange={(e) => set({ image_enabled: e.target.checked })}
+          />
+        </label>
+
+        <ImageStyleField
+          value={draft.image_style}
+          onChange={(style) => set({ image_style: style })}
+          disabled={draft.image_enabled === false}
+        />
+
+        {draft.image_provider === "local" && draft.image_enabled !== false && (
+          <>
+            <label className="field" title={t("settings:general.imageStepsHint")}>
+              <span>{t("settings:general.imageSteps")}</span>
+              <input
+                type="number"
+                min="1"
+                max="100"
+                value={draft.image_steps ?? 20}
+                onChange={(e) => set({ image_steps: Math.max(1, Math.min(100, Number.parseInt(e.target.value, 10) || 1)) })}
+              />
+            </label>
+            <label className="field" title={t("settings:general.imageSelfChecksHint")}>
+              <span>{t("settings:general.imageSelfChecks")}</span>
+              <input
+                type="number"
+                min="0"
+                max="5"
+                value={draft.image_self_checks ?? 1}
+                onChange={(e) => set({ image_self_checks: Math.max(0, Math.min(5, Number.parseInt(e.target.value, 10) || 0)) })}
+              />
+            </label>
+            <label className="field" title={t("settings:general.imageResolutionHint")}>
+              <span>{t("settings:general.imageResolution")}</span>
+              <select
+                value={String(draft.image_resolution ?? 0)}
+                onChange={(e) => set({ image_resolution: Number(e.target.value) })}
+              >
+                <option value="0">{t("settings:general.imageResolutionAuto")}</option>
+                {[512, 1024, 2048].map((size) => (
+                  <option key={size} value={size}>{size}</option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
+
+        <label className="field" title={t("settings:general.imageRedrawMinTurnsHint")}>
+          <span>{t("settings:general.imageRedrawMinTurns")}</span>
+          <input
+            type="number"
+            min="0"
+            max="50"
+            value={draft.image_redraw_min_turns ?? 2}
+            onChange={(e) => set({ image_redraw_min_turns: Math.max(0, Math.min(50, Number.parseInt(e.target.value, 10) || 0)) })}
+            disabled={draft.image_enabled === false}
+          />
+        </label>
+
+        <label className="field check-field" title={t("settings:general.imageDebugHint")}>
+          <span>{t("settings:general.imageDebug")}</span>
+          <input
+            type="checkbox"
+            checked={!!draft.image_debug}
+            onChange={(e) => set({ image_debug: e.target.checked })}
+            disabled={draft.image_enabled === false}
+          />
+        </label>
+
+        <label className="field" title={t("settings:general.imageProviderHint")}>
+          <span>{t("settings:general.imageProvider")}</span>
+          <select
+            value={draft.image_provider || "local"}
+            onChange={(e) => set({ image_provider: e.target.value })}
+            disabled={draft.image_enabled === false}
+          >
+            {(settingsOptions.image_providers || ["local", "grok", "grok_quality"]).map((value) => (
+              <option key={value} value={value}>
+                {t(`settings:general.imageProviders.${value}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {draft.image_provider === "local" && draft.image_enabled !== false && (
+          <label className="field">
+            <span className="toggle-label">
+              {t("settings:general.localImageModel")}
+              {image?.comfy_url && <small>{image.comfy_url}</small>}
+            </span>
+            <select value={imageModel} onChange={(event) => set({ image_model: event.target.value })}>
+              <option value="">{t("settings:general.automaticImageModel")}</option>
+              {imageModel && !imageModels.includes(imageModel) && <option value={imageModel}>{imageModel}</option>}
+              {imageModels.map((model) => <option key={model} value={model}>{model}</option>)}
+            </select>
+          </label>
+        )}
+
+        <label className="field">
+          <span className="toggle-label">
+            {t("settings:contentRating.images")}
+            <small>{t("settings:contentRating.imagesHint")}</small>
+          </span>
+          <select
+            value={draft.image_content_rating || "safe"}
+            onChange={(event) => set({ image_content_rating: event.target.value })}
+            disabled={draft.image_enabled === false}
+          >
+            {(settingsOptions.content_ratings || ["safe", "adult"]).map((value) => (
+              <option key={value} value={value}>{t(`settings:contentRating.${value}`)}</option>
+            ))}
+          </select>
+        </label>
+
+          </section>
+        )}
+
         {tab === "model" && (
         <>
         {ROLE_CONFIG.map((role) => (
@@ -766,126 +890,6 @@ function SettingsModal({
           />
         </label>
 
-        <label className="field check-field">
-          <span>{t("settings:general.images")}</span>
-          <input
-            type="checkbox"
-            checked={draft.image_enabled !== false}
-            onChange={(e) => set({ image_enabled: e.target.checked })}
-          />
-        </label>
-
-        <ImageStyleField
-          value={draft.image_style}
-          onChange={(style) => set({ image_style: style })}
-          disabled={draft.image_enabled === false}
-        />
-
-        {draft.image_provider === "local" && draft.image_enabled !== false && (
-          <>
-            <label className="field" title={t("settings:general.imageStepsHint")}>
-              <span>{t("settings:general.imageSteps")}</span>
-              <input
-                type="number"
-                min="1"
-                max="100"
-                value={draft.image_steps ?? 20}
-                onChange={(e) => set({ image_steps: Math.max(1, Math.min(100, Number.parseInt(e.target.value, 10) || 1)) })}
-              />
-            </label>
-            <label className="field" title={t("settings:general.imageSelfChecksHint")}>
-              <span>{t("settings:general.imageSelfChecks")}</span>
-              <input
-                type="number"
-                min="0"
-                max="5"
-                value={draft.image_self_checks ?? 1}
-                onChange={(e) => set({ image_self_checks: Math.max(0, Math.min(5, Number.parseInt(e.target.value, 10) || 0)) })}
-              />
-            </label>
-            <label className="field" title={t("settings:general.imageResolutionHint")}>
-              <span>{t("settings:general.imageResolution")}</span>
-              <select
-                value={String(draft.image_resolution ?? 0)}
-                onChange={(e) => set({ image_resolution: Number(e.target.value) })}
-              >
-                <option value="0">{t("settings:general.imageResolutionAuto")}</option>
-                {[512, 1024, 2048].map((size) => (
-                  <option key={size} value={size}>{size}</option>
-                ))}
-              </select>
-            </label>
-          </>
-        )}
-
-        <label className="field" title={t("settings:general.imageRedrawMinTurnsHint")}>
-          <span>{t("settings:general.imageRedrawMinTurns")}</span>
-          <input
-            type="number"
-            min="0"
-            max="50"
-            value={draft.image_redraw_min_turns ?? 2}
-            onChange={(e) => set({ image_redraw_min_turns: Math.max(0, Math.min(50, Number.parseInt(e.target.value, 10) || 0)) })}
-            disabled={draft.image_enabled === false}
-          />
-        </label>
-
-        <label className="field check-field" title={t("settings:general.imageDebugHint")}>
-          <span>{t("settings:general.imageDebug")}</span>
-          <input
-            type="checkbox"
-            checked={!!draft.image_debug}
-            onChange={(e) => set({ image_debug: e.target.checked })}
-            disabled={draft.image_enabled === false}
-          />
-        </label>
-        {settings.image_debug && draft.image_debug && <ImageDebugLog />}
-
-        <label className="field" title={t("settings:general.imageProviderHint")}>
-          <span>{t("settings:general.imageProvider")}</span>
-          <select
-            value={draft.image_provider || "local"}
-            onChange={(e) => set({ image_provider: e.target.value })}
-            disabled={draft.image_enabled === false}
-          >
-            {(settingsOptions.image_providers || ["local", "grok", "grok_quality"]).map((value) => (
-              <option key={value} value={value}>
-                {t(`settings:general.imageProviders.${value}`)}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        {draft.image_provider === "local" && draft.image_enabled !== false && (
-          <label className="field">
-            <span className="toggle-label">
-              {t("settings:general.localImageModel")}
-              {image?.comfy_url && <small>{image.comfy_url}</small>}
-            </span>
-            <select value={imageModel} onChange={(event) => set({ image_model: event.target.value })}>
-              <option value="">{t("settings:general.automaticImageModel")}</option>
-              {imageModel && !imageModels.includes(imageModel) && <option value={imageModel}>{imageModel}</option>}
-              {imageModels.map((model) => <option key={model} value={model}>{model}</option>)}
-            </select>
-          </label>
-        )}
-
-        <label className="field">
-          <span className="toggle-label">
-            {t("settings:contentRating.images")}
-            <small>{t("settings:contentRating.imagesHint")}</small>
-          </span>
-          <select
-            value={draft.image_content_rating || "safe"}
-            onChange={(event) => set({ image_content_rating: event.target.value })}
-            disabled={draft.image_enabled === false}
-          >
-            {(settingsOptions.content_ratings || ["safe", "adult"]).map((value) => (
-              <option key={value} value={value}>{t(`settings:contentRating.${value}`)}</option>
-            ))}
-          </select>
-        </label>
-
         <label className="field">
           <span>{t("settings:general.toolHopLimit")}</span>
           <Tooltip
@@ -931,9 +935,9 @@ function SettingsModal({
 
         <div className="modal-actions">
           <button type="button" className="btn" onClick={onClose}>
-            {tab === "model" ? t("common:actions.cancel") : t("common:actions.close")}
+            {tab === "model" || tab === "images" ? t("common:actions.cancel") : t("common:actions.close")}
           </button>
-          {tab === "model" && (
+          {(tab === "model" || tab === "images") && (
             <button type="submit" className="btn primary">{t("common:actions.save")}</button>
           )}
         </div>
