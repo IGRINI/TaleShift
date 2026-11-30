@@ -125,6 +125,7 @@ function deriveInitial(preselect, worlds, stories, characters) {
 }
 
 export default function NewGameWizard({
+  rulesetPicker,
   worlds = [],
   stories = [],
   characters = [],
@@ -439,6 +440,7 @@ export default function NewGameWizard({
       footer={footer}
     >
       <div className="wiz">
+        {rulesetPicker}
         <ConnectorModelPicker
           connectors={connectors}
           models={models}

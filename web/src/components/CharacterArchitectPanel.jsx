@@ -73,6 +73,7 @@ import {
 // titles): a dangling base still IS a base — its material is just unavailable,
 // and the greeting says so instead of pretending the hero is standalone.
 function defaultArchitectMessages(t, {
+  rulesetId,
   worldId = "",
   storyId = "",
   worldTitle = "",
@@ -88,11 +89,11 @@ function defaultArchitectMessages(t, {
         ? t("character.architect.closing.world", { world: worldTitle, lng: language })
         : worldId || storyId
           ? t("character.architect.closing.missing", { lng: language })
-          : t("character.architect.closing.standalone", { lng: language });
+          : t(rulesetId === "fate_condensed_v1" ? "fateStudio.standalone" : "character.architect.closing.standalone", { lng: language });
   return [
     {
       role: "assistant",
-      content: t("character.architect.intro", { closing, lng: language }),
+      content: t(rulesetId === "fate_condensed_v1" ? "fateStudio.characterIntro" : "character.architect.intro", { closing, lng: language }),
       uiFallback: true,
     },
   ];
@@ -195,7 +196,10 @@ function characterReady(sheet) {
   return !!textValue(sheet.name);
 }
 
+import FateSheetEditor from "./FateSheetEditor.jsx";
+
 export default function CharacterArchitectPanel({
+  rulesetId,
   character,
   // The OPTIONAL base the hero is built on. For a fresh draft these come from
   // the BasePickerModal or the wizard's «Создать персонажа» ctx (App state) and
@@ -238,13 +242,14 @@ export default function CharacterArchitectPanel({
   // side (the dialogs SQLite) — the panel holds only the visible chat.
   const greeting = useMemo(
     () => defaultArchitectMessages(t, {
+      rulesetId,
       worldId,
       storyId,
       worldTitle,
       storyTitle,
       language: architectLanguage,
     }),
-    [architectLanguage, storyId, storyTitle, t, worldId, worldTitle]
+    [architectLanguage, rulesetId, storyId, storyTitle, t, worldId, worldTitle]
   );
   const [sheet, setSheet] = useState(() => characterSheetFromSaved(character));
   const [messages, setMessages] = useState(() => characterMessagesFromChat(null, greeting));
@@ -358,7 +363,7 @@ export default function CharacterArchitectPanel({
   const [saveBusy, setSaveBusy] = useState(false);
   const [saveError, setSaveError] = useState("");
 
-  const ready = characterReady(sheet);
+  const ready = characterReady(sheet) && (rulesetId !== "fate_condensed_v1" || sheet.aspects?.length > 0);
   const architectLocked =
     locked || architectBusy || bindingContextPending || bindingLoading || bindingLoadFailed
     || !bindingReady(modelBinding, connectors, models);
@@ -580,7 +585,7 @@ export default function CharacterArchitectPanel({
             // draft_player_character args merge live; the targeted
             // edit_player_character patch is folded from the authoritative sheet
             // in the done payload (its ops are non-trivial to replay client-side).
-            if (name === "draft_player_character") {
+            if (name === "draft_player_character" || name === "edit_fate_draft") {
               setSheet((current) => mergeCharacterSheet(current, args));
             }
           } else if (ev.kind === "architect_error") {
@@ -712,6 +717,7 @@ export default function CharacterArchitectPanel({
       } else {
         const title = textValue(payload.name) || t("character.defaultTitle");
         const data = await api.createCharacter({
+          ruleset_id: rulesetId,
           title,
           payload: { player_character: payload },
           // The picked base rides with the create so the package pins its
@@ -805,7 +811,7 @@ export default function CharacterArchitectPanel({
           usageTitle={t("character.architect.usageTitle")}
           helpTitle={t("character.architect.helpTitle")}
           helpSubtitle={t("architect.helpSubtitle")}
-          helpNote={t("character.architect.helpNote")}
+          helpNote={t(rulesetId === "fate_condensed_v1" ? "fateStudio.characterHelp" : "character.architect.helpNote")}
           thinkLabel={t("architect.thinking")}
           placeholder={t("character.architect.placeholder")}
           messages={messages}
@@ -860,6 +866,7 @@ export default function CharacterArchitectPanel({
                 regenerateLabel={t("character.regeneratePortrait")}
               />
             )}
+            {rulesetId === "fate_condensed_v1" ? <FateSheetEditor key={currentCharacterId || "new"} sheet={sheet} update={updateField} disabled={editDisabled} /> : <>
             <div className="world-field-grid">
               <label className="world-field">
                 <span>{t("character.fields.name.label")}</span>
@@ -1140,6 +1147,7 @@ export default function CharacterArchitectPanel({
                 </label>
               </div>
             </div>
+            </>}
           </div>
 
           <div className="world-inspector-foot">

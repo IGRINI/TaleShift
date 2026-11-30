@@ -181,6 +181,7 @@ export function normalizeLocationGraph(value, labels = {}) {
       kind: firstText(rawEdge.kind, rawEdge.type),
       risk: firstText(rawEdge.risk),
       passable: rawEdge.passable !== false && rawEdge.locked !== true && !blockedBy,
+      ...(rawEdge.requires_flight === true ? { requiresFlight: true } : {}),
       description: firstText(rawEdge.description, rawEdge.summary, rawEdge.hint),
       timeCost: asFiniteNumber(
         rawEdge.time_cost_minutes,

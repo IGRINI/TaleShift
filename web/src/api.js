@@ -110,7 +110,7 @@ export const api = {
 
   transcript: () => getJSON("/transcript"),
 
-  stories: () => getJSON("/stories"),
+  stories: (ruleset) => getJSON(withQuery("/stories", { ruleset_id: ruleset })),
 
   // GET /stories/{id}/draft — the GM-scoped plot draft `{story}` plus the
   // architect conversation `{architect: {messages}}` (the chat lives in the
@@ -134,7 +134,7 @@ export const api = {
   // GET /characters -> {ok, characters:[{id,version,title,preview,created_at,
   // updated_at,payload, world_ref?, story_ref?}]} — the refs are the OPTIONAL
   // base packages the hero was authored for ({id, version}, may dangle).
-  characters: () => getJSON("/characters"),
+  characters: (ruleset) => getJSON(withQuery("/characters", { ruleset_id: ruleset })),
   // POST /characters {title, payload, world_id?, story_id?} -> {ok, character:{...}}
   // The optional ids pin base world_ref/story_ref provenance (400 on a dangling
   // id and on a procedural story — it has no authored plot to base a hero on).
@@ -172,7 +172,7 @@ export const api = {
   search: (params = {}, { signal } = {}) =>
     getJSON(withQuery("/search", params), { signal }),
 
-  worlds: () => getJSON("/worlds"),
+  worlds: (ruleset) => getJSON(withQuery("/worlds", { ruleset_id: ruleset })),
 
   createChat: (body) => _post("/chats", body),
 
@@ -237,8 +237,8 @@ export const api = {
   // {ok:false,error} (collision 409, malformed/unknown 400). Throws on network error.
   // On an id collision the thrown Error carries `.status = 409` and
   // `.collision = true` so the caller can offer an overwrite confirm.
-  async importPackage(file, overwrite) {
-    const url = `/library/import${overwrite ? "?overwrite=1" : ""}`;
+  async importPackage(file, overwrite, ruleset) {
+    const url = withQuery("/library/import", { overwrite: overwrite ? "1" : undefined, ruleset_id: ruleset });
     const r = await uiFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/zip" },

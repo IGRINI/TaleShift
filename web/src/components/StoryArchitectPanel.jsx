@@ -22,6 +22,7 @@ import {
   debugFromDone,
 } from "./architectShared.jsx";
 import { PronounsSelect } from "./sheetEditors.jsx";
+import FateSheetEditor from "./FateSheetEditor.jsx";
 
 // The story architect panel (docs/CHARACTERS_AND_STORY_TZ.md §С1.3). It is the
 // story-level sibling of WorldArchitectPanel and shares its chat/SSE machinery
@@ -248,6 +249,7 @@ function sceneEntryFromLine(field, line, priorByName) {
 }
 
 export default function StoryArchitectPanel({
+  rulesetId,
   story,
   worldId,
   worldTitle,
@@ -271,7 +273,7 @@ export default function StoryArchitectPanel({
 }) {
   const { t } = useTranslation("studio");
   const architectLanguage = String(responseLanguage || "").trim() || DEFAULT_LANGUAGE;
-  const architectIntro = t("story.architect.intro", { lng: architectLanguage });
+  const architectIntro = t(rulesetId === "fate_condensed_v1" ? "fateStudio.storyIntro" : "story.architect.intro", { lng: architectLanguage });
   // Seed the form from the catalog row's scalars only (title/description); the
   // GM-only seed comes from the draft fetch below (the `story` prop is the
   // minimal catalog row, §С1.3). The model history and prompt-cache ids are
@@ -490,7 +492,7 @@ export default function StoryArchitectPanel({
             // targeted edit_story_plot patch is folded from the authoritative
             // `draft` in the done payload (its set/add/remove ops are non-trivial
             // to replay client-side, so we adopt the server's result instead).
-            if (name === "draft_story_plot") {
+            if (name === "draft_story_plot" || name === "edit_fate_draft") {
               setStoryDraft((current) => mergeStoryDraft(current, args));
             }
           } else if (ev.kind === "architect_error") {
@@ -736,8 +738,10 @@ export default function StoryArchitectPanel({
 
             <div className="world-bible">
               <div className="world-bible-fields">
-                <p className="world-bible-hint">{t("story.protagonist.hint")}</p>
-                <div className="world-field-grid">
+                <p className="world-bible-hint">{t(rulesetId === "fate_condensed_v1" ? "fateStudio.protagonistHint" : "story.protagonist.hint")}</p>
+                {rulesetId === "fate_condensed_v1" ? (
+                  <FateSheetEditor key={story?.id || "new"} sheet={pc} update={updatePc} disabled={locked} />
+                ) : <><div className="world-field-grid">
                   <label className="world-field">
                     <span>{t("story.protagonist.name.label")}</span>
                     <input
@@ -775,7 +779,7 @@ export default function StoryArchitectPanel({
                       disabled={locked}
                     />
                   </label>
-                </div>
+                </div></>}
               </div>
             </div>
 

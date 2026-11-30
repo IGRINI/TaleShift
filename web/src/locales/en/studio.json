@@ -1,4 +1,11 @@
 {
+  "fateStudio": {
+    "characterIntro": "Who would you like to play in Fate Condensed? Tell me what your hero is known for, what gets them into trouble, and what they do best. We can turn that into aspects, skills, and stunts.\n\n{{closing}}",
+    "characterHelp": "Build a Fate Condensed character sheet with aspects, skills, and stunts. You can play this hero in other Fate stories.",
+    "standalone": "Your character will be available in Fate Condensed stories.",
+    "storyIntro": "Describe the opening situation, what the hero knows, and what only the GM knows. If the story has a protagonist, give them Fate aspects, skills, and stunts.",
+    "protagonistHint": "The protagonist for this story. Give them a high concept and trouble, then choose skills and stunts."
+  },
   "common": {
     "untitled": "Untitled"
   },

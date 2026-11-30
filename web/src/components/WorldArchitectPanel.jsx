@@ -635,7 +635,7 @@ export default function WorldArchitectPanel({
             const args = call.arguments && typeof call.arguments === "object" ? call.arguments : {};
             const sid = textValue(call.sid) || "arch";
             pushLiveTool(sid, name, args);
-            if (name === "draft_world_bible") {
+            if (name === "draft_world_bible" || name === "edit_fate_draft") {
               setWorldDraft((current) => mergeArchitectDraft(current, args));
             }
           } else if (ev.kind === "architect_error") {

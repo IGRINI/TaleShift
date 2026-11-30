@@ -381,6 +381,12 @@ function EdgeTooltip({ edge, nodesById, exitsById, t, id, position }) {
                   <dd>{t(`locationMap.risk_${direction.risk}`, { defaultValue: direction.risk })}</dd>
                 </div>
               ) : null}
+              {direction.requiresFlight ? (
+                <div>
+                  <dt>{t("locationMap.travelMethod")}</dt>
+                  <dd>{t("locationMap.flight")}</dd>
+                </div>
+              ) : null}
               {direction.blockedBy ? (
                 <div>
                   <dt>{t("locationMap.edgeBlockedBy")}</dt>

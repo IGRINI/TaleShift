@@ -166,9 +166,11 @@ function LibraryCard({ kind, title, badge, meta, preview, playLabel, studioLabel
         <button type="button" className="btn primary lib-card-play" disabled={locked} onClick={onPlay}>
           <Icon name="play" size={13} /> {playLabel}
         </button>
-        <button type="button" className="btn lib-card-studio" disabled={locked} onClick={onOpenStudio}>
-          <Icon name="pen" size={13} /> {studioLabel}
-        </button>
+        {onOpenStudio && (
+          <button type="button" className="btn lib-card-studio" disabled={locked} onClick={onOpenStudio}>
+            <Icon name="pen" size={13} /> {studioLabel}
+          </button>
+        )}
         <DropMenu
           label={<Icon name="dots" size={15} />}
           ariaLabel={t("cards.more", { title })}
@@ -199,6 +201,8 @@ function EmptyState({ icon, title, text, ctaLabel, onCta, locked }) {
 }
 
 export default function LibraryScreen({
+  rulesetPicker,
+  rulesetId,
   worlds = [],
   stories = [],
   characters = [],
@@ -243,6 +247,7 @@ export default function LibraryScreen({
     {
       q: searchQuery,
       scope: "library",
+      ruleset_id: rulesetId,
       types: FILTER_TYPES[filter] || FILTER_TYPES.all,
       limit: 50,
       _refresh: searchRefresh,
@@ -447,7 +452,7 @@ export default function LibraryScreen({
           studioLabel={t("actions.studio")}
           locked={locked}
           onPlay={() => onPlay?.(entity, "story")}
-          onOpenStudio={() => onOpenStudio?.(entity, "story")}
+          onOpenStudio={entity.world_ref && entity.kind === "authored" ? () => onOpenStudio?.(entity, "story") : undefined}
           menuItems={[
             { key: "export", label: t("actions.export"), onClick: () => onExport?.(entity, "story") },
             { key: "export-world", label: t("actions.exportWithWorld"), onClick: () => onExport?.(entity, "story", { bake: true }) },
@@ -587,6 +592,7 @@ export default function LibraryScreen({
 
   return (
     <div className="library-screen">
+      {rulesetPicker}
       <div className="library-screen-head">
         <div className="lib-filters" role="tablist" aria-label={t("title")}>
           {FILTERS.map((tab) => (

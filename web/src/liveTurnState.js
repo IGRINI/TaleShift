@@ -117,6 +117,10 @@ export function applyStateSyncEvent(current, event) {
 
   let changed = false;
   const next = { ...current };
+  if (hasOwn(state, "fate")) {
+    next.fate = state.fate;
+    changed = true;
+  }
 
   if (hasOwn(state, "time")) {
     next.time = state.time;

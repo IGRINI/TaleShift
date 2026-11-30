@@ -1386,7 +1386,9 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
 
             {tab === "player" && (
               <div className="dbg-tabpanel">
-                <PlayerCard player={data.player_character} onEdit={() => openModal({ type: "playerEdit" })} />
+                {data.fate
+                  ? <pre>{JSON.stringify(data.fate.player_character, null, 2)}</pre>
+                  : <PlayerCard player={data.player_character} onEdit={() => openModal({ type: "playerEdit" })} />}
               </div>
             )}
 

@@ -1,0 +1,10 @@
+.ruleset-picker { display: grid; gap: .35rem; padding: .8rem 1rem; }
+.fate-panel { padding: .6rem 1rem; border-top: 1px solid var(--border); max-height: 36vh; overflow: auto; }
+.fate-panel summary { cursor: pointer; }
+.fate-panel fieldset { border: 0; padding: .45rem 0 0; min-width: 0; }
+.fate-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-block: .4rem; }
+.fate-panel input, .fate-panel select, .fate-panel button { font: inherit; max-width: 100%; }
+.fate-controls input[type="number"] { width: 4rem; }
+.fate-sheet-editor { display: grid; gap: .85rem; }
+.fate-editor-row, .fate-skill-grid { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-block: .4rem; }
+.fate-skill-grid input { width: 3.5rem; }

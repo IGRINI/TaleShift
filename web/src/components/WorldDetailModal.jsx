@@ -1,3 +1,4 @@
+import FateActorSheet from "./FateActorSheet.jsx";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ImageViewer, ZoomableImage } from "./ImagePreview.jsx";
@@ -417,7 +418,7 @@ function LocationDetail({ scene, npcs, statusLabels, onRegenerate }) {
   );
 }
 
-function CharacterDetail({ pc, onRegenerate }) {
+function CharacterDetail({ pc, fateSheet, onRegenerate }) {
   const { t } = useTranslation("studio");
   const regen = typeof onRegenerate === "function" ? (body) => () => onRegenerate(body) : () => undefined;
   const pronounCode = String(pc?.pronouns || "").toUpperCase();
@@ -451,6 +452,9 @@ function CharacterDetail({ pc, onRegenerate }) {
         />
       )}
       <CharacterReference character={pc} />
+      {fateSheet && <Section title={t("game:fate.points", { n: fateSheet.points })}>
+        <FateActorSheet actor={fateSheet} />
+      </Section>}
       {hasVitals && (
         <div className="wd-vitals">
           <Vital label={t("worldDetail.character.armorClass")} value={ac} tone="blue" />
@@ -532,6 +536,7 @@ function CharacterDetail({ pc, onRegenerate }) {
 export default function WorldDetailModal({
   kind,
   scene,
+  fateSheet,
   playerCharacter,
   npcs,
   statusLabels,
@@ -580,7 +585,7 @@ export default function WorldDetailModal({
         className="wd-modal"
         footer={footer}
       >
-        <CharacterDetail pc={pc} onRegenerate={onRegenerate} />
+        <CharacterDetail pc={pc} fateSheet={fateSheet} onRegenerate={onRegenerate} />
       </Modal>
     );
   }

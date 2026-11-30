@@ -33,6 +33,7 @@ function npcColor(n) {
 export default function ScenePanel({
   time,
   scene,
+  fateSheet,
   playerCharacter,
   npcs = [],
   statusLabels = {},
@@ -306,6 +307,7 @@ export default function ScenePanel({
         <WorldDetailModal
           kind={detail}
           scene={scene}
+          fateSheet={fateSheet}
           playerCharacter={playerCharacter}
           npcs={npcs}
           statusLabels={statusLabels}
