@@ -7,6 +7,8 @@
 //! Dependency-light by design: only `serde`, `serde_json`, `thiserror`.
 
 pub mod error;
+mod ruleset;
+pub use ruleset::Ruleset;
 pub mod event;
 pub mod language;
 pub mod npc;
