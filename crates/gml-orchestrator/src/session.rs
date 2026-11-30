@@ -791,12 +791,19 @@ fn visible_turn_from_parts(action: &str, speech: &str) -> String {
         .join(" ")
 }
 
-/// When a character's look was last written and when to look at it again, in
-/// absolute in-game minutes. A `review_at` of 0 means no review is due.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PortraitReference {
+    #[default]
+    Base,
+    Current,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AppearanceMark {
     pub set_at: i64,
     pub review_at: i64,
+    pub portrait_reference: PortraitReference,
 }
 
 /// `class Session`.

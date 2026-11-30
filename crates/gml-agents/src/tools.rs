@@ -680,6 +680,8 @@ pub fn build_gm_tools() -> Vec<Value> {
                         "description": "Very short reason grounded in the fiction."},
             "appearance_review_hours": {"type": "integer", "minimum": 0, "maximum": 720,
                                         "description": "Use with current_appearance. In-game hours until the temporary part of the new look (wet, muddy, bloody, sooty, a fresh wound or burn) should be looked at again: wet or dirty 3-12, a fresh wound or burn 12-48. The engine reminds you when that time has passed, and you then update current_appearance if the state has faded. 0 marks a lasting look, such as a new outfit, that needs no review; omitted means 24."},
+            "portrait_reference": {"type": "string", "enum": ["base", "current"],
+                                   "description": "Choose for a visible change. Use base to rebuild the scene look from the permanent full-body identity reference (new outfit, removed disguise). Use current to carry forward the latest scene picture (wet clothing, a new bandage). The base always anchors identity."},
         }, "required": ["target", "fields", "reason"], "additionalProperties": false},
     }});
 

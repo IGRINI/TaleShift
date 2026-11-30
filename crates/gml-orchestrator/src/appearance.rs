@@ -11,7 +11,7 @@ use gml_prompts::{render_prompt, PromptId};
 use gml_types::ToolExecutionResult;
 use serde_json::{json, Value};
 
-use crate::session::{AppearanceMark, Session};
+use crate::session::{AppearanceMark, PortraitReference, Session};
 
 /// Hours until a recorded look is reviewed when the game master gave no number.
 const DEFAULT_REVIEW_HOURS: i64 = 24;
@@ -43,11 +43,33 @@ fn review_hours(args: &Value) -> i64 {
 
 /// Remember when a look was written. `updated` lists the card fields the update
 /// really changed; only the look (appearance, visible condition) is tracked.
-pub(crate) fn note_update(session: &mut Session, key: &str, args: &Value, updated: &[String]) {
+pub(crate) fn note_update(
+    session: &mut Session,
+    key: &str,
+    args: &Value,
+    updated: &[String],
+    reference: PortraitReference,
+) {
     if !updated
         .iter()
         .any(|field| field == "current_appearance" || field == "condition")
     {
+        if updated.iter().any(|field| {
+            matches!(
+                field.as_str(),
+                "physical_type"
+                    | "age"
+                    | "distinctive_features"
+                    | "distinctive_features_add"
+                    | "distinctive_features_remove"
+            )
+        }) {
+            session
+                .appearance_marks
+                .entry(key.to_string())
+                .or_default()
+                .portrait_reference = reference;
+        }
         return;
     }
     let now = session.world.time.absolute_minutes;
@@ -57,6 +79,7 @@ pub(crate) fn note_update(session: &mut Session, key: &str, args: &Value, update
         AppearanceMark {
             set_at: now,
             review_at: if hours == 0 { 0 } else { now + hours * 60 },
+            portrait_reference: reference,
         },
     );
 }

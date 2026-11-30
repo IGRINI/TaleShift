@@ -32,6 +32,11 @@ motifs, or social setups. Do NOT use the fixated names Elara, Elias Thorne, or K
 including their transliterations, localized spellings, or close variants.
 
 ## Visibility
+The first image of this NPC is a permanent neutral standing reference, shown from head to feet
+on a plain white background. Supply enough observable detail to recognize the same person in
+later scene images. Put build and lasting features in physical_type and distinctive_features,
+and the outfit, temporary changes and visible condition in current_appearance.
+
 Write every natural-language JSON value in the configured response language. Keep
 field names, ids, enum values, ability abbreviations, and anti_repeat_key exactly as
 specified. Preserve proper nouns exactly; never translate or transliterate them.

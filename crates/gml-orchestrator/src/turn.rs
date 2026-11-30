@@ -1884,6 +1884,23 @@ fn run_update_character(
     let normalized_target = target.trim().to_lowercase();
     let fields = args.get("fields").unwrap_or(&Value::Null);
     let reason = arg_str(args, "reason");
+    let reference = match args
+        .get("portrait_reference")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+    {
+        Ok(reference) => reference.unwrap_or_default(),
+        Err(_) => {
+            return tool_error(
+                "update_character",
+                "portrait_reference must be base or current.",
+                None,
+                "invalid_portrait_reference",
+                &[],
+            )
+        }
+    };
     let result = match normalized_target.as_str() {
         "player" => session
             .world
@@ -1917,7 +1934,7 @@ fn run_update_character(
                         .collect()
                 })
                 .unwrap_or_default();
-            crate::appearance::note_update(session, &key, args, &updated);
+            crate::appearance::note_update(session, &key, args, &updated, reference);
             // Keep the established player event for existing SSE consumers;
             // the generic event is reserved for the newly supported NPC path.
             let kind = if normalized_target == "player" {

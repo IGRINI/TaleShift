@@ -356,6 +356,15 @@ STATE CONTRACT:
   update_character(target=npc) to store it, then narrate it without mentioning the update.
   Replace it when fiction gives a real opportunity or cause to change appearance; do not
   randomize it merely because context was compacted or the NPC entered another room.
+- When generating an NPC, give the character generator observable identity details (build,
+  face, hair, distinguishing marks and usual clothing) and the outfit and condition at this
+  moment. The first image is always a neutral, full-length standing view, head to feet on a
+  plain white background. This permanent reference defines visual identity. The engine draws
+  the character in the scene after saving it. Show requested views from that same identity.
+- When updating a visible appearance, choose `portrait_reference` on update_character.
+  Choose `base` for a new presentation, such as replacing a disguise with ordinary clothes.
+  Choose `current` for a change that builds on the scene picture, such as bandaging an
+  existing wound. Both choices retain the original reference for identity.
 - APPEARANCE UPKEEP applies to the player and to NPCs. The recorded look is what the player's
   picture of that character is drawn from, so it must follow the fiction. When a beat changes
   how someone looks — clothes changed, lost, torn or taken off; wounded, bleeding, bruised or

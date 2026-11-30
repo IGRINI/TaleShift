@@ -695,7 +695,7 @@ mod tests {
 
     // Hashes and lengths intentionally pin the cacheable English prompt prefix.
     // The selected response language is injected separately at request time.
-    const GM_SYSTEM_SHA: &str = "17eb07f07c0d3311441bf9cc96df2eef0ae6715bff9b43ace4f5e7f47c5b7f83";
+    const GM_SYSTEM_SHA: &str = "56bfa0040dea2810855bf83e24d0d1b1578fd7cc0b1fc124475d7974406dd01e";
     const NPC_SYSTEM_STATIC_SHA: &str =
         "a21531b5ddd4c2dbc2fc111c0eb275198933352c87e11677135db2be28b291a3";
     const NPC_CARD_TEMPLATE_SHA: &str =
@@ -718,8 +718,8 @@ mod tests {
     fn gm_system_byte_identical() {
         assert_bytes_eq!(gm_system(), "GM_SYSTEM.txt");
         assert_eq!(sha256_hex(GM_SYSTEM), GM_SYSTEM_SHA);
-        assert_eq!(GM_SYSTEM.chars().count(), 60660);
-        assert_eq!(GM_SYSTEM.len(), 60739);
+        assert_eq!(GM_SYSTEM.chars().count(), 61461);
+        assert_eq!(GM_SYSTEM.len(), 61540);
     }
 
     #[test]

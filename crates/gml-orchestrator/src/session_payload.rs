@@ -303,7 +303,7 @@ impl Session {
             for (key, mark) in &self.appearance_marks {
                 marks.insert(
                     key.clone(),
-                    json!({"set_at": mark.set_at, "review_at": mark.review_at}),
+                    json!({"set_at": mark.set_at, "review_at": mark.review_at, "portrait_reference": mark.portrait_reference}),
                 );
             }
             m.insert("appearance_marks".into(), Value::Object(marks));
@@ -509,6 +509,11 @@ impl Session {
                 crate::session::AppearanceMark {
                     set_at: mark.get("set_at").and_then(Value::as_i64).unwrap_or(0),
                     review_at: mark.get("review_at").and_then(Value::as_i64).unwrap_or(0),
+                    portrait_reference: mark
+                        .get("portrait_reference")
+                        .cloned()
+                        .and_then(|value| serde_json::from_value(value).ok())
+                        .unwrap_or_default(),
                 },
             );
         }

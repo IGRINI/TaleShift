@@ -174,6 +174,7 @@ fn an_absent_npc_is_asked_about_when_they_are_back_in_the_scene() {
         AppearanceMark {
             set_at: 1,
             review_at: 2,
+            ..Default::default()
         },
     );
     s.world.scene.present_npcs.remove(&npc_id);
@@ -193,6 +194,40 @@ fn an_absent_npc_is_asked_about_when_they_are_back_in_the_scene() {
         back.model.contains("recorded 7 hours ago"),
         "{}",
         back.model
+    );
+}
+
+#[test]
+fn gm_chooses_the_portrait_source_before_the_card_changes_and_the_choice_survives_reload() {
+    use gml_orchestrator::session::PortraitReference;
+    let mut s = session();
+    let mut args = json!({"target":"player","fields":{"current_appearance":"a blue cloak"},
+                          "portrait_reference":"other","reason":"changed clothes"});
+    let before = s.world.player_character.current_appearance.clone();
+    assert!(call(&mut s, "update_character", args.clone())
+        .1
+        .full
+        .contains("portrait_reference must be base or current"));
+    assert_eq!(s.world.player_character.current_appearance, before);
+    args["portrait_reference"] = json!("current");
+    call(&mut s, "update_character", args);
+    assert_eq!(
+        s.appearance_marks["player"].portrait_reference,
+        PortraitReference::Current
+    );
+    assert_eq!(
+        s.to_payload()["appearance_marks"]["player"]["portrait_reference"],
+        "current"
+    );
+    let restored = Session::from_payload(
+        &s.to_payload(),
+        Arc::new(MockClient::new()),
+        Arc::new(|| Arc::new(MockClient::new()) as Arc<dyn Backend>),
+    )
+    .unwrap();
+    assert_eq!(
+        restored.appearance_marks["player"].portrait_reference,
+        PortraitReference::Current
     );
 }
 

@@ -18,8 +18,8 @@ pub fn build_picture_gm_tools() -> Vec<Value> {
     see someone or looks a character over closely: for example examines them from head to toe, \
     studies their face, outfit, wounds or a small detail. Never for ordinary dialogue, passing \
     glances, or a character the player cannot see. At most one picture per turn. The picture is \
-    drawn from the character's recorded appearance, with their portrait as the likeness \
-    reference, and appears right after your reply; you still narrate what the player sees in \
+    drawn after the neutral full-body reference and scene portrait, using the permanent \
+    reference for identity and the current scene for continuity. It appears right after your reply; you still narrate what the player sees in \
     words as usual and never mention the picture, this tool or image generation. Keep the \
     recorded appearance current (update_character) before asking for a picture of a changed \
     look. Put only what the player can actually see into visible_details, never hidden or \
