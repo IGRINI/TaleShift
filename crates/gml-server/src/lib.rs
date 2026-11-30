@@ -15,6 +15,7 @@ mod background;
 mod image_content;
 mod image_debug;
 pub mod openai_key;
+mod package_rules;
 pub mod payload;
 pub mod search;
 pub mod share;
@@ -50,7 +51,7 @@ use gml_persistence::{
     HistoryTurnKind, HistoryTurnReceiptKind, TurnCheckpoint, WorldStore, CHARACTER_ASSETS_DIR,
 };
 use gml_stories::{StoryStore, StoryStoreError, StoryWorldRef};
-use gml_types::ContentLocale;
+use gml_types::{ContentLocale, Ruleset};
 use gml_world::{PackageRef, World, WorldLore, WorldSpec};
 
 /// Reserved `story_id` that routes campaign creation through the living-world
@@ -696,6 +697,14 @@ impl AppState {
 
 /// `build_router(state)` — every route from `server.py` + the §5 contract.
 pub fn build_router(state: AppState) -> Router {
+    if let Err(error) = state
+        .story_store
+        .lock()
+        .expect("story store lock poisoned")
+        .install_fate_catalog()
+    {
+        tracing::error!("Fate starter story could not be installed: {error}");
+    }
     Router::new()
         // GET
         .route("/", get(get_index))
@@ -1880,7 +1889,14 @@ async fn get_transcript(State(state): State<AppState>) -> Response {
     }
 }
 
-async fn get_stories(State(state): State<AppState>) -> Response {
+async fn get_stories(
+    State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>,
+) -> Response {
+    let mode = match package_rules::query(&query) {
+        Ok(mode) => mode,
+        Err(response) => return response,
+    };
     // Surface the living-world generator as a selectable "story" so the UI can
     // offer a brief-less procedural campaign (locked decision #4).
     let locale = response_content_locale(&state);
@@ -1906,10 +1922,17 @@ async fn get_stories(State(state): State<AppState>) -> Response {
     procedural.insert("description".into(), json!(description));
     procedural.insert("story_brief".into(), json!(story_brief));
     procedural.insert("procedural".into(), json!(true));
+    stories.retain(|row| package_rules::read(row.get("ruleset_id")) == Ok(mode));
+    if query.contains_key("ruleset_id") {
+        procedural.insert("ruleset_id".into(), json!(mode.id()));
+        for row in &mut stories {
+            row.insert("ruleset_id".into(), json!(mode.id()));
+        }
+    }
     stories.push(procedural);
     ok_json(&json!({
         "ok": true,
-        "default_story_id": PROCEDURAL_STORY_ID,
+        "default_story_id": if mode == Ruleset::FateCondensed {package_rules::FATE_START} else {PROCEDURAL_STORY_ID},
         "stories": stories,
     }))
 }
@@ -1981,6 +2004,10 @@ async fn get_story_draft(State(state): State<AppState>, AxPath(id): AxPath<Strin
 /// story_brief}}`.
 async fn post_create_story(State(state): State<AppState>, body: Bytes) -> Response {
     let data = parse_body(&body);
+    let mode = match package_rules::request(&state, &data) {
+        Ok(mode) => mode,
+        Err(response) => return response,
+    };
     let title = body_str(&data, "title");
     let kind = {
         let k = body_str(&data, "kind");
@@ -2025,7 +2052,7 @@ async fn post_create_story(State(state): State<AppState>, body: Bytes) -> Respon
     };
 
     // The authored plot overlay (object, optional for procedural).
-    let plot = match data.get("plot") {
+    let mut plot = match data.get("plot") {
         Some(Value::Object(m)) => Value::Object(m.clone()),
         Some(Value::Null) | None => Value::Object(Map::new()),
         Some(_) => {
@@ -2036,6 +2063,10 @@ async fn post_create_story(State(state): State<AppState>, body: Bytes) -> Respon
         }
     };
 
+    if let Err(error) = package_rules::validate_content(&plot, mode) {
+        return package_rules::bad(error);
+    }
+    package_rules::stamp(&mut plot, mode);
     let world_ref = StoryWorldRef {
         id: world_id.clone(),
         version: world_version,
@@ -2100,6 +2131,18 @@ async fn post_update_story(
         Ok(v @ Value::Object(_)) => v,
         _ => Value::Object(Map::new()),
     };
+    let mode = match package_rules::immutable(
+        package_rules::story(&state, &id),
+        patch.as_object().unwrap(),
+    ) {
+        Ok(m) => m,
+        Err(resp) => return resp,
+    };
+    if let Some(seed) = patch.get("seed") {
+        if let Err(error) = package_rules::validate_content(seed, mode) {
+            return package_rules::bad(error);
+        }
+    }
     let result = {
         let mut store = state.story_store.lock().expect("story store lock poisoned");
         store.update_story(&id, patch)
@@ -2128,7 +2171,14 @@ async fn post_update_story(
 /// (`{id, version, title, preview, created_at, updated_at, world_ref?,
 /// story_ref?, payload}` — the optional refs are the base packages the hero
 /// was authored for), newest first. Returns `{ok, characters:[...]}`.
-async fn get_characters(State(state): State<AppState>) -> Response {
+async fn get_characters(
+    State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>,
+) -> Response {
+    let mode = match package_rules::query(&query) {
+        Ok(mode) => mode,
+        Err(response) => return response,
+    };
     let mut characters = {
         let store = state
             .character_store
@@ -2136,6 +2186,7 @@ async fn get_characters(State(state): State<AppState>) -> Response {
             .expect("character store lock poisoned");
         store.list_characters()
     };
+    package_rules::list(&mut characters, mode);
     rewrite_character_asset_urls(&mut characters);
     ok_json(&json!({"ok": true, "characters": characters}))
 }
@@ -2150,6 +2201,10 @@ async fn get_characters(State(state): State<AppState>) -> Response {
 /// hero on — is a 400 and nothing is written. Returns `{ok, character:{...}}`.
 async fn post_create_character(State(state): State<AppState>, body: Bytes) -> Response {
     let data = parse_body(&body);
+    let mode = match package_rules::request(&state, &data) {
+        Ok(mode) => mode,
+        Err(response) => return response,
+    };
     let title = body_str(&data, "title");
     if title.is_empty() {
         return json_response(
@@ -2160,7 +2215,7 @@ async fn post_create_character(State(state): State<AppState>, body: Bytes) -> Re
     // payload is required: no default hero is ever synthesized. Absent/null is a
     // 400 "payload is required"; a non-object explicit payload is a 400 (the
     // store also validates, but we reject early with a clear message).
-    let payload = match data.get("payload") {
+    let mut payload = match data.get("payload") {
         Some(Value::Object(m)) => Value::Object(m.clone()),
         None | Some(Value::Null) => {
             return json_response(
@@ -2175,6 +2230,10 @@ async fn post_create_character(State(state): State<AppState>, body: Bytes) -> Re
             )
         }
     };
+    if let Err(error) = package_rules::validate_content(&payload, mode) {
+        return package_rules::bad(error);
+    }
+    package_rules::stamp(&mut payload, mode);
     // Resolve the optional base refs BEFORE writing anything (dangling = 400).
     let world_id = body_str(&data, "world_id");
     let story_id = body_str(&data, "story_id");
@@ -2232,6 +2291,12 @@ async fn post_update_character(
         Ok(v @ Value::Object(_)) => v,
         _ => Value::Object(Map::new()),
     };
+    if let Err(resp) = package_rules::immutable(
+        package_rules::character(&state, &id),
+        patch.as_object().unwrap(),
+    ) {
+        return resp;
+    }
     let result = {
         let mut store = state
             .character_store
@@ -2339,6 +2404,7 @@ async fn get_character_export(
 /// the stale DB row. The snapshot's `card_revision` travels into the package
 /// verbatim (the canonical serializer preserves it).
 struct LiveCharacterSnapshot {
+    mode: Ruleset,
     player_character: Value,
     reference_url: Option<String>,
     world_ref: Option<gml_persistence::CharacterBaseRef>,
@@ -2368,9 +2434,23 @@ async fn post_save_character(
     let read = tokio::task::spawn_blocking(
         move || -> Result<Option<LiveCharacterSnapshot>, gml_persistence::StoreError> {
             store.with_runtime(&scope2, &chat_id2, |rt| {
-                let pc = gml_orchestrator::session_payload::player_character_payload(
-                    &rt.session.world.player_character,
-                );
+                let (mode, pc) = match &rt.session.world.fate {
+                    Some(fate) => {
+                        let mut saved = rt.session.world.fate_character_baseline();
+                        if let (Some(sheet), Some(fields)) =
+                            (saved.as_object_mut(), fate.character_package().as_object())
+                        {
+                            sheet.extend(fields.clone());
+                        }
+                        (Ruleset::FateCondensed, saved)
+                    }
+                    None => (
+                        Ruleset::DndLegacy,
+                        gml_orchestrator::session_payload::player_character_payload(
+                            &rt.session.world.player_character,
+                        ),
+                    ),
+                };
                 // The session's launch provenance becomes the saved character's base
                 // refs: the world/story this hero was actually played in.
                 let to_base = |r: &Option<gml_world::PackageRef>| {
@@ -2380,6 +2460,7 @@ async fn post_save_character(
                     })
                 };
                 LiveCharacterSnapshot {
+                    mode,
                     player_character: pc,
                     reference_url: rt
                         .visual_assets
@@ -2395,6 +2476,7 @@ async fn post_save_character(
     )
     .await;
     let LiveCharacterSnapshot {
+        mode,
         player_character: mut pc,
         mut reference_url,
         world_ref,
@@ -2420,6 +2502,9 @@ async fn post_save_character(
             )
         }
     };
+    if let Err(error) = package_rules::check_refs(&state, mode, &data) {
+        return package_rules::bad(error);
+    }
     // A live World does not own presentation assets, so its canonical player
     // payload intentionally has no `portrait_url`. Preserve the package-local
     // reference when saving back over an existing character; otherwise a normal
@@ -2495,9 +2580,11 @@ async fn post_save_character(
             } else {
                 name
             };
+            let title = title.to_string();
+            package_rules::stamp(&mut pc, mode);
             visuals::library::create_snapshot(
                 &mut cstore,
-                title.to_string(),
+                title,
                 pc,
                 world_ref,
                 story_ref,
@@ -2721,6 +2808,10 @@ async fn get_architect_stream(
 /// history/cache ids are ignored.
 async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -> Response {
     let data = parse_body(&body);
+    let mode = match package_rules::request(&state, &data) {
+        Ok(mode) => mode,
+        Err(response) => return response,
+    };
     let message = body_str(&data, "message");
     if message.is_empty() {
         return json_response(
@@ -2755,7 +2846,9 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
         // no client draft and an existing world, the content is NOT rewritten.
         let creating = world_id.is_none();
         let content_result = if creating || client_draft.is_some() {
-            let payload = architect_world_payload(client_draft.as_ref().unwrap_or(&Value::Null));
+            let mut payload =
+                architect_world_payload(client_draft.as_ref().unwrap_or(&Value::Null));
+            package_rules::stamp(&mut payload, mode);
             persist_world_payload(&app, world_id.clone(), payload).await
         } else {
             fetch_world_and_list(&app, world_id.as_deref().unwrap_or_default()).await
@@ -2866,21 +2959,35 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
             image_content_rating: app.settings.image_content_rating(Some(&settings)),
             creative_mode: app.settings.creative_mode_enabled(Some(&settings)),
         };
-        match gml_agents::world_architect_turn_with_options(
-            client.as_ref(),
-            &history,
-            &draft,
-            &message,
-            architect_options,
-            &mut sink,
-        )
-        .await
-        {
+        let result = if mode == Ruleset::FateCondensed {
+            gml_agents::fate_architect::fate_architect_turn(
+                gml_agents::fate_architect::FateAuthor::World,
+                client.as_ref(),
+                &history,
+                &[],
+                &draft,
+                &message,
+                &mut sink,
+            )
+            .await
+        } else {
+            gml_agents::world_architect_turn_with_options(
+                client.as_ref(),
+                &history,
+                &draft,
+                &message,
+                architect_options,
+                &mut sink,
+            )
+            .await
+        };
+        match result {
             Ok(output) => {
                 // Content: persist only when the model actually changed the draft
                 // (a reply-only turn bumps nothing).
                 if let Some(new_draft) = output.draft.as_ref() {
-                    let final_payload = architect_world_payload(new_draft);
+                    let mut final_payload = architect_world_payload(new_draft);
+                    package_rules::stamp(&mut final_payload, mode);
                     match persist_world_payload(
                         &app,
                         Some(persisted_world_id.clone()),
@@ -3082,6 +3189,10 @@ fn visible_with_user_message(mut visible: Vec<Value>, message: &str) -> Vec<Valu
 /// Client-sent history/cache ids are ignored.
 async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -> Response {
     let data = parse_body(&body);
+    let mode = match package_rules::request(&state, &data) {
+        Ok(mode) => mode,
+        Err(response) => return response,
+    };
     let message = body_str(&data, "message");
     if message.is_empty() {
         return json_response(
@@ -3239,17 +3350,30 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
         let architect_options = gml_agents::StoryArchitectOptions {
             creative_mode: app.settings.creative_mode_enabled(None),
         };
-        match gml_agents::story_architect_turn_with_options(
-            client.as_ref(),
-            &history,
-            &resolved.lore_block,
-            &draft,
-            &message,
-            architect_options,
-            &mut sink,
-        )
-        .await
-        {
+        let result = if mode == Ruleset::FateCondensed {
+            gml_agents::fate_architect::fate_architect_turn(
+                gml_agents::fate_architect::FateAuthor::Story,
+                client.as_ref(),
+                &history,
+                std::slice::from_ref(&resolved.lore_block),
+                &draft,
+                &message,
+                &mut sink,
+            )
+            .await
+        } else {
+            gml_agents::story_architect_turn_with_options(
+                client.as_ref(),
+                &history,
+                &resolved.lore_block,
+                &draft,
+                &message,
+                architect_options,
+                &mut sink,
+            )
+            .await
+        };
+        match result {
             Ok(output) => {
                 // Content: persist only when the model actually changed the plot.
                 if output.draft.is_some() {
@@ -3503,7 +3627,19 @@ async fn persist_story_payload(
     content_locale: ContentLocale,
 ) -> Result<(String, Value, Vec<Value>), Response> {
     let store = state.story_store.clone();
-    let plot_seed = draft.map(story_plot_seed);
+    let mode = package_rules::world(state, &resolved.world_id)
+        .as_ref()
+        .map(package_rules::row)
+        .transpose()
+        .map_err(package_rules::bad)?
+        .unwrap_or_default();
+    let mut plot_seed = draft.map(story_plot_seed);
+    if let Some(plot) = plot_seed.as_mut() {
+        package_rules::validate_content(plot, mode).map_err(package_rules::bad)?;
+        package_rules::stamp(plot, mode);
+    }
+    let mut empty = json!({});
+    package_rules::stamp(&mut empty, mode);
     // A create needs a title now (fallback: message → localized default); an update
     // only carries `title` when the draft actually supplies a non-blank one, so a
     // fallback never clobbers a title the model already authored on a prior turn.
@@ -3529,13 +3665,8 @@ async fn persist_story_payload(
         let (id, freshly_created) = match story_id {
             Some(id) => (id, false),
             None => {
-                let created = store.create_bound_story(
-                    &create_title,
-                    "",
-                    "authored",
-                    world_ref,
-                    Value::Object(Map::new()),
-                )?;
+                let created =
+                    store.create_bound_story(&create_title, "", "authored", world_ref, empty)?;
                 let id = created
                     .get("id")
                     .and_then(Value::as_str)
@@ -3577,7 +3708,10 @@ async fn persist_story_payload(
     .await;
 
     match result {
-        Ok(Ok((id, story, stories))) => Ok((id, story, stories)),
+        Ok(Ok((id, story, mut stories))) => {
+            stories.retain(|row| package_rules::row(row) == Ok(mode));
+            Ok((id, story, stories))
+        }
         Ok(Err(e)) => Err(json_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             &json!({"ok": false, "error": e.to_string()}),
@@ -3905,6 +4039,10 @@ async fn save_story_architect_state(
 /// (`payload.player_character`), never the client draft (sent == stored).
 async fn post_character_architect_chat(State(state): State<AppState>, body: Bytes) -> Response {
     let data = parse_body(&body);
+    let mode = match package_rules::request(&state, &data) {
+        Ok(mode) => mode,
+        Err(response) => return response,
+    };
     let message = body_str(&data, "message");
     if message.is_empty() {
         return json_response(
@@ -3968,6 +4106,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
         let (persisted_id, mut character, mut characters) = match persist_character_payload(
             &app,
             character_id.clone(),
+            mode,
             &message,
             client_draft.as_ref(),
             base.world_ref.clone(),
@@ -4072,23 +4211,37 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
         let architect_options = gml_agents::CharacterArchitectOptions {
             creative_mode: app.settings.creative_mode_enabled(None),
         };
-        match gml_agents::character_architect_turn_with_options(
-            client.as_ref(),
-            &history,
-            &base.context_blocks,
-            &draft,
-            &message,
-            architect_options,
-            &mut sink,
-        )
-        .await
-        {
+        let result = if mode == Ruleset::FateCondensed {
+            gml_agents::fate_architect::fate_architect_turn(
+                gml_agents::fate_architect::FateAuthor::Character,
+                client.as_ref(),
+                &history,
+                &base.context_blocks,
+                &draft,
+                &message,
+                &mut sink,
+            )
+            .await
+        } else {
+            gml_agents::character_architect_turn_with_options(
+                client.as_ref(),
+                &history,
+                &base.context_blocks,
+                &draft,
+                &message,
+                architect_options,
+                &mut sink,
+            )
+            .await
+        };
+        match result {
             Ok(output) => {
                 // Content: persist only when the model actually changed the sheet.
                 if output.draft.is_some() {
                     match persist_character_payload(
                         &app,
                         Some(persisted_id.clone()),
+                        mode,
                         &message,
                         output.draft.as_ref(),
                         None,
@@ -4121,7 +4274,9 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
                         .character_store
                         .lock()
                         .expect("character store lock poisoned");
-                    store.list_characters()
+                    let mut rows = store.list_characters();
+                    package_rules::list(&mut rows, mode);
+                    rows
                 };
                 rewrite_character_asset_urls(&mut characters);
                 // Chat: visible segments for the panel; model history stores the
@@ -4526,6 +4681,13 @@ async fn post_character_draft(
             )
         }
     };
+    let mode = match package_rules::immutable(package_rules::character(&state, &id), &data) {
+        Ok(m) => m,
+        Err(resp) => return resp,
+    };
+    if let Err(error) = package_rules::validate_sheet(&pc, mode) {
+        return package_rules::bad(error);
+    }
     if let Err(error) = normalize_character_portrait_ref(&id, &mut pc) {
         return json_response(
             StatusCode::BAD_REQUEST,
@@ -4573,6 +4735,7 @@ async fn post_character_draft(
 async fn persist_character_payload(
     state: &AppState,
     character_id: Option<String>,
+    mode: Ruleset,
     message: &str,
     draft: Option<&Value>,
     world_ref: Option<gml_persistence::CharacterBaseRef>,
@@ -4584,6 +4747,9 @@ async fn persist_character_payload(
     let mut pc_draft = draft
         .and_then(Value::as_object)
         .map(|m| Value::Object(m.clone()));
+    if let Some(pc) = &pc_draft {
+        package_rules::validate_sheet(pc, mode).map_err(package_rules::bad)?;
+    }
     if let (Some(id), Some(player)) = (character_id.as_deref(), pc_draft.as_mut()) {
         if let Err(error) = normalize_character_portrait_ref(id, player) {
             return Err(json_response(
@@ -4618,9 +4784,10 @@ async fn persist_character_payload(
                     // Create-on-first-turn: the draft sheet (or an empty object)
                     // becomes the package's player_character; the resolved base
                     // refs are pinned in (None, None for a standalone hero).
-                    let payload = json!({
+                    let mut payload = json!({
                         "player_character": pc_draft.clone().unwrap_or(Value::Object(Map::new()))
                     });
+                    package_rules::stamp(&mut payload, mode);
                     let created =
                         store.create_character(&create_title, payload, world_ref, story_ref)?;
                     let id = created
@@ -4631,7 +4798,8 @@ async fn persist_character_payload(
                     (id, created)
                 }
             };
-            let characters = store.list_characters();
+            let mut characters = store.list_characters();
+            package_rules::list(&mut characters, mode);
             Ok((id, character, characters))
         },
     )
@@ -4715,6 +4883,14 @@ async fn post_save_protagonist(
     let id = urlencoding::decode(&id)
         .map(|c| c.into_owned())
         .unwrap_or(id);
+    let mode = match package_rules::story(&state, &id)
+        .as_ref()
+        .map(package_rules::row)
+        .transpose()
+    {
+        Ok(mode) => mode.unwrap_or_default(),
+        Err(error) => return package_rules::bad(error),
+    };
     // Read the story draft (draft_row enforces world-bound-authored) and pull the
     // suggested protagonist out of its seed, plus the provenance to pin: the
     // story itself (live version) and the story's own bound world.
@@ -4770,7 +4946,13 @@ async fn post_save_protagonist(
         Some(&seed_pc),
         content_locale,
     );
-    let pc_payload = gml_orchestrator::session_payload::player_character_payload(&pc);
+    let pc_payload = if mode == Ruleset::FateCondensed {
+        seed_pc
+    } else {
+        gml_orchestrator::session_payload::player_character_payload(&pc)
+    };
+    let mut package = json!({"player_character":pc_payload});
+    package_rules::stamp(&mut package, mode);
     let name = pc_payload
         .get("name")
         .and_then(Value::as_str)
@@ -4787,12 +4969,7 @@ async fn post_save_protagonist(
             .character_store
             .lock()
             .expect("character store lock poisoned");
-        cstore.create_character(
-            title,
-            json!({ "player_character": pc_payload }),
-            world_ref,
-            story_ref,
-        )
+        cstore.create_character(title, package, world_ref, story_ref)
     };
     match result {
         Ok(character) => ok_json(&json!({"ok": true, "character": character})),
@@ -4819,6 +4996,10 @@ async fn fetch_world_and_list(
     .await;
     match res {
         Ok(Ok((mut world, mut worlds))) => {
+            package_rules::list(
+                &mut worlds,
+                package_rules::row(&world).map_err(package_rules::bad)?,
+            );
             rewrite_world_asset_urls(world_id, &mut world);
             rewrite_world_list_asset_urls(&mut worlds);
             Ok((world, worlds))
@@ -4883,6 +5064,14 @@ async fn persist_world_payload(
     world_id: Option<String>,
     mut payload: Value,
 ) -> Result<(Value, Vec<Value>), Response> {
+    let mode = package_rules::immutable(
+        world_id
+            .as_ref()
+            .and_then(|id| package_rules::world(state, id)),
+        payload
+            .as_object()
+            .ok_or_else(|| package_rules::bad("world payload must be an object"))?,
+    )?;
     let store = state.world_store.clone();
 
     // Resolve the target world id (allocating a fresh package for a create) so
@@ -4897,7 +5086,9 @@ async fn persist_world_payload(
             let fallback_title =
                 content_fallback(response_content_locale(state), "Новый мир", "New World");
             match tokio::task::spawn_blocking(move || {
-                store.create_world(json!({"title": fallback_title}))
+                let mut initial = json!({"title":fallback_title});
+                package_rules::stamp(&mut initial, mode);
+                store.create_world(initial)
             })
             .await
             {
@@ -4966,6 +5157,7 @@ async fn persist_world_payload(
     .await;
     match res {
         Ok(Ok((mut world, mut worlds))) => {
+            package_rules::list(&mut worlds, mode);
             rewrite_world_asset_urls(&target_id, &mut world);
             rewrite_world_list_asset_urls(&mut worlds);
             Ok((world, worlds))
@@ -5601,7 +5793,14 @@ async fn get_chats(State(state): State<AppState>) -> Response {
     }
 }
 
-async fn get_worlds(State(state): State<AppState>) -> Response {
+async fn get_worlds(
+    State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>,
+) -> Response {
+    let mode = match package_rules::query(&query) {
+        Ok(mode) => mode,
+        Err(response) => return response,
+    };
     let store = state.world_store.clone();
     let res = tokio::task::spawn_blocking(move || {
         let worlds = store.list_worlds()?;
@@ -5610,6 +5809,7 @@ async fn get_worlds(State(state): State<AppState>) -> Response {
     .await;
     match res {
         Ok(Ok(mut worlds)) => {
+            package_rules::list(&mut worlds, mode);
             rewrite_world_list_asset_urls(&mut worlds);
             ok_json(&json!({"ok": true, "worlds": worlds}))
         }
@@ -5626,7 +5826,11 @@ async fn get_worlds(State(state): State<AppState>) -> Response {
 
 async fn post_create_world(State(state): State<AppState>, body: Bytes) -> Response {
     let data = parse_body(&body);
-    let payload = match reusable_world_payload_from_body(&data) {
+    let mode = match package_rules::request(&state, &data) {
+        Ok(mode) => mode,
+        Err(response) => return response,
+    };
+    let mut payload = match reusable_world_payload_from_body(&data) {
         Ok(payload) => payload,
         Err(error) => {
             return json_response(
@@ -5635,6 +5839,7 @@ async fn post_create_world(State(state): State<AppState>, body: Bytes) -> Respon
             )
         }
     };
+    package_rules::stamp(&mut payload, mode);
     match persist_world_payload(&state, None, payload).await {
         Ok((world, worlds)) => ok_json(&json!({"ok": true, "world": world, "worlds": worlds})),
         Err(resp) => resp,
@@ -5651,6 +5856,9 @@ async fn post_update_world(
         .unwrap_or(id);
     let _architect_guard = state.architect_lock("world", &world_id).lock_owned().await;
     let data = parse_body(&body);
+    if let Err(resp) = package_rules::immutable(package_rules::world(&state, &world_id), &data) {
+        return resp;
+    }
     let payload = match reusable_world_payload_from_body(&data) {
         Ok(payload) => payload,
         Err(error) => {
@@ -6116,6 +6324,10 @@ fn protagonist_required_response(procedural: bool) -> Response {
 
 async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Response {
     let data = parse_body(&body);
+    let mode = match package_rules::request(&state, &data) {
+        Ok(mode) => mode,
+        Err(response) => return response,
+    };
     let content_locale = response_content_locale(&state);
     let brief = body_str(&data, "brief");
     let story_id = body_str(&data, "story_id");
@@ -6250,6 +6462,7 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
     // `build_session`; the other two use `story_session`). `story_carries_pc` is
     // true only when the launching STORY's plot/seed carries its own
     // `player_character` key — the trigger for the override warning.
+    let mut fate_seed = Value::Null;
     let is_brief = !brief.is_empty();
     let (mut world, client, story_carries_pc) = if is_brief {
         // Protagonist gate (design §8): a brief-seeded world never carries an
@@ -6258,13 +6471,13 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
             return protagonist_required_response(true);
         }
         let client = bound_client.clone();
-        match gml_agents::build_world_seed(client.as_ref(), &brief).await {
+        match package_rules::build_seed(client.as_ref(), &brief, mode).await {
             // A brief-seeded world never carries an authored PC of its own.
-            Ok(seed) => (
-                World::from_seed_for_locale(&seed, content_locale),
-                client,
-                false,
-            ),
+            Ok(seed) => {
+                let world = World::from_seed_for_locale(&seed, content_locale);
+                fate_seed = seed;
+                (world, client, false)
+            }
             Err(e) => {
                 return json_response(
                     StatusCode::BAD_REQUEST,
@@ -6361,6 +6574,9 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
         // player_character (an authored protagonist) — read from the plot BEFORE
         // it is consumed by `build_story_world`.
         let story_carries_pc = story_plot_has_pc(&launch.plot);
+        if mode == Ruleset::FateCondensed {
+            fate_seed = launch.plot.clone();
+        }
         // Protagonist gate (design §8): a story with no authored PC needs a
         // selected character package. A procedural-KIND story routes the player
         // to the library; an authored story to the story architect. No default
@@ -6488,6 +6704,16 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
                     }));
                 }
             }
+        }
+    }
+
+    if mode == Ruleset::FateCondensed {
+        if let Err(error) = package_rules::activate(
+            &mut world,
+            &fate_seed,
+            selected_character.as_ref().map(|pc| &pc.player_character),
+        ) {
+            return package_rules::bad(error);
         }
     }
 
@@ -6766,6 +6992,12 @@ async fn post_delete_world(State(state): State<AppState>, AxPath(id): AxPath<Str
     let config = state.config.clone();
     let db = state.store.clone();
     let res = tokio::task::spawn_blocking(move || {
+        let mode = store
+            .get_world(&world_id)
+            .ok()
+            .as_ref()
+            .and_then(|row| package_rules::row(row).ok())
+            .unwrap_or_default();
         let result = store.delete_world(&world_id)?;
         if result.get("deleted").and_then(Value::as_bool) != Some(true) {
             let reason = result
@@ -6780,7 +7012,8 @@ async fn post_delete_world(State(state): State<AppState>, AxPath(id): AxPath<Str
         // Never fatal — matches the purge-hook culture.
         gml_rag::delete_world_cache(&config, &world_id);
         let _ = db.delete_architect_chat("world", &world_id);
-        let worlds = store.list_worlds()?;
+        let mut worlds = store.list_worlds()?;
+        package_rules::list(&mut worlds, mode);
         Ok::<Value, gml_persistence::StoreError>(json!({
             "ok": true,
             "deleted": true,
@@ -6941,6 +7174,10 @@ async fn post_cmd(State(state): State<AppState>, body: Bytes) -> Response {
     let cfg = state.config.clone();
     let settings = state.settings.clone();
 
+    let mode = match package_rules::request(&state, &data) {
+        Ok(mode) => mode,
+        Err(response) => return response,
+    };
     if cmd == "new" && !arg.is_empty() {
         // Create a new seeded chat (mirrors /chats with brief).
         let scope = chat_scope_id();
@@ -6955,9 +7192,14 @@ async fn post_cmd(State(state): State<AppState>, body: Bytes) -> Response {
                 )
             }
         };
-        let session = match gml_agents::build_world_seed(client.as_ref(), &arg).await {
+        let session = match package_rules::build_seed(client.as_ref(), &arg, mode).await {
             Ok(seed) => {
-                let world = World::from_seed_for_locale(&seed, content_locale);
+                let mut world = World::from_seed_for_locale(&seed, content_locale);
+                if mode == Ruleset::FateCondensed {
+                    if let Err(error) = package_rules::activate(&mut world, &seed, None) {
+                        return package_rules::bad(error);
+                    }
+                }
                 build_session(client, world, &client_factory, &cfg, binding.clone())
             }
             Err(e) => {
@@ -7027,7 +7269,31 @@ async fn post_cmd(State(state): State<AppState>, body: Bytes) -> Response {
                         .seed_for_locale(&story_id, locale)
                         .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
                     drop(store);
-                    let world = World::from_seed_for_locale(&seed, locale);
+                    let mut world = World::from_seed_for_locale(&seed, locale);
+                    if session.world.fate.is_some() {
+                        let source = session
+                            .world
+                            .char_ref
+                            .as_ref()
+                            .map(|r| {
+                                package_rules::character(&app, &r.id).ok_or((
+                                    StatusCode::BAD_REQUEST,
+                                    "original Fate hero is unavailable".to_string(),
+                                ))
+                            })
+                            .transpose()?;
+                        package_rules::activate(
+                            &mut world,
+                            &seed,
+                            source
+                                .as_ref()
+                                .and_then(|r| r.pointer("/payload/player_character")),
+                        )
+                        .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+                        world.char_ref = session.world.char_ref.clone();
+                        world.story_ref = session.world.story_ref.clone();
+                        world.world_ref = session.world.world_ref.clone();
+                    }
                     let factory = session.npc_client_factory.clone();
                     let client = factory();
                     client.set_model(binding.model_id());
@@ -7318,6 +7584,11 @@ fn resolve_legacy_resume(data: &Map<String, Value>) -> Result<bool, &'static str
     }
 }
 
+fn turn_input_hash(input: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(input.as_bytes()))
+}
+
 fn saved_turn_request(
     transcript: &[Value],
     request_id: &str,
@@ -7336,7 +7607,11 @@ fn saved_turn_request(
         if event.get("kind").and_then(Value::as_str) != Some("player") {
             continue;
         }
-        return if event.get("data").and_then(Value::as_str) == Some(current_text) {
+        let same_text = match row.get("request_hash").and_then(Value::as_str) {
+            Some(hash) => turn_input_hash(current_text) == hash,
+            None => event.get("data").and_then(Value::as_str) == Some(current_text),
+        };
+        return if same_text {
             SavedTurnRequest::SameText(row.get("turn").and_then(Value::as_i64).unwrap_or(0))
         } else {
             SavedTurnRequest::DifferentText
@@ -7932,7 +8207,11 @@ async fn execute_turn(
         let transcript_row = if event.kind == "player" {
             // One durable receipt per logical turn is enough for idempotency;
             // do not repeat the UUID on every token delta in the transcript.
-            json!({"turn": turn_no, "request_id": &request_id, "event": &event})
+            let mut row = json!({"turn": turn_no, "request_id": &request_id, "event": &event});
+            if event.data.as_str() != Some(text.as_str()) {
+                row["request_hash"] = json!(turn_input_hash(&text));
+            }
+            row
         } else {
             json!({"turn": turn_no, "event": &event})
         };
@@ -10063,12 +10342,22 @@ async fn post_library_import(
         store.character_dir("")
     };
 
+    let selected = match params.get("ruleset_id") {
+        Some(id) => match Ruleset::parse(id) {
+            Ok(mode) => Some(mode),
+            Err(error) => return package_rules::bad(error),
+        },
+        None => None,
+    };
+    let import_state = state.clone();
     let bytes = body.to_vec();
     let config = state.config.clone();
     let imported = tokio::task::spawn_blocking(
         move || -> Result<(share::PackageKind, String), share::ShareError> {
             let archive = share::Archive::from_zip_bytes(&bytes)?;
             let kind = archive.detect_kind()?;
+            package_rules::import_check(&import_state, &archive, kind, selected)
+                .map_err(share::ShareError::Unrecognized)?;
             match kind {
                 share::PackageKind::World => {
                     let id = import_world_into(&archive, &worlds_dir, overwrite, &config)?;
@@ -10752,6 +11041,9 @@ async fn post_debug_player(State(state): State<AppState>, body: Bytes) -> Respon
             .get("reason")
             .and_then(Value::as_str)
             .unwrap_or("debug edit");
+        if !rt.session.world.allows_character_fields(&fields) {
+            return json!({"ok":false,"error":"These fields belong to another ruleset."});
+        }
         rt.session.world.update_player_character(&fields, reason);
         payload::debug_data(rt, cfg, settings)
     })

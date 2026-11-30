@@ -1,0 +1,88 @@
+[
+  {
+    "id": "fate-ash-harbor",
+    "title": "The Bell of Ash Harbor",
+    "description": "A courier, a false ebb signal and a boat on a flooded pier.",
+    "seed": {
+      "id": "fate-ash-harbor",
+      "title": "The Bell of Ash Harbor",
+      "ruleset_id": "fate_condensed_v1",
+      "public_intro": "The ebb bell rings in Ash Harbor as the water rises. A boat carrying children is stranded on the flooded pier. The ferrymaster has a rope and a request: find out who rang the bell.",
+      "story_brief": "The ebb bell rings in Ash Harbor as the water rises. A boat carrying children is stranded on the flooded pier. The ferrymaster has a rope and a request: find out who rang the bell.",
+      "hidden_truth": "The signal keeper is locked inside the belfry. A second, improvised bell is ringing aboard the barge.",
+      "player_character": {
+        "name": "Lea Raven",
+        "aspects": [
+          "Lighthouse courier",
+          "I leave no one stranded",
+          "I know every landing",
+          "My mother’s word is stronger than a seal",
+          "I always carry dry fire"
+        ],
+        "skills": {
+          "athletics": 4,
+          "notice": 3,
+          "rapport": 3,
+          "will": 2,
+          "lore": 2,
+          "physique": 2,
+          "stealth": 1,
+          "fight": 1,
+          "crafts": 1,
+          "empathy": 1
+        },
+        "refresh": 3,
+        "stunts": [
+          {
+            "name": "I Know Where to Jump",
+            "action": "overcome",
+            "skill": "Athletics",
+            "bonus": 2,
+            "condition": "Cross a gap between familiar piers during a dangerous tide."
+          }
+        ]
+      },
+      "npcs": [
+        {
+          "id": "mira",
+          "name": "Mira",
+          "public_label": "Ferrymaster",
+          "role": "Ferrymaster",
+          "persona": "Mira stays calm in every storm.",
+          "goals": "Save the passengers."
+        }
+      ],
+      "scene": {
+        "id": "lower_pier",
+        "location_id": "lower_pier",
+        "title": "Lower Pier",
+        "description": "The ebb bell rings in Ash Harbor as the water rises. A boat carrying children is stranded on the flooded pier. The ferrymaster has a rope and a request: find out who rang the bell.",
+        "present_npcs": [
+          "mira"
+        ],
+        "npc_presence": {
+          "mira": {
+            "location": "Lower Pier",
+            "activity": "Holds a rope."
+          }
+        },
+        "items": [],
+        "exits": []
+      },
+      "fate": {
+        "npcs": {
+          "mira": {
+            "name": "Mira",
+            "aspects": [
+              "Veteran ferrymaster"
+            ],
+            "skills": {
+              "athletics": 2,
+              "notice": 2
+            }
+          }
+        }
+      }
+    }
+  }
+]

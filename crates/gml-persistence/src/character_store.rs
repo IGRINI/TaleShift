@@ -283,6 +283,15 @@ impl CharacterStore {
             ));
         }
         validate_character_payload(&payload)?;
+        let mut payload = payload;
+        if let Some(mode) = payload.pointer("/player_character/ruleset_id").cloned() {
+            if payload.get("ruleset_id").is_some_and(|id| id != &mode) {
+                return Err(StoreError::Payload(
+                    "conflicting character ruleset markers".into(),
+                ));
+            }
+            payload["ruleset_id"] = mode;
+        }
 
         let _guard = self
             .write_lock
@@ -622,10 +631,16 @@ impl CharacterEnvelope {
             .to_string();
         let world_ref = CharacterBaseRef::from_value(obj.and_then(|m| m.get("world_ref")));
         let story_ref = CharacterBaseRef::from_value(obj.and_then(|m| m.get("story_ref")));
-        let payload = obj
+        let mut payload = obj
             .and_then(|m| m.get("payload"))
             .cloned()
             .unwrap_or(Value::Object(Map::new()));
+        if let (Some(data), Some(mode)) = (
+            payload.as_object_mut(),
+            obj.and_then(|m| m.get("ruleset_id")),
+        ) {
+            data.insert("ruleset_id".into(), mode.clone());
+        }
         let preview_override = obj
             .and_then(|m| m.get("preview"))
             .and_then(Value::as_str)
@@ -689,6 +704,9 @@ impl CharacterEnvelope {
         map.insert("created_at".to_string(), json!(self.created_at));
         map.insert("updated_at".to_string(), json!(self.updated_at));
         self.insert_base_refs(&mut map);
+        if let Some(mode) = self.payload.get("ruleset_id") {
+            map.insert("ruleset_id".into(), mode.clone());
+        }
         map.insert("payload".to_string(), self.payload.clone());
         Value::Object(map)
     }
@@ -696,6 +714,9 @@ impl CharacterEnvelope {
     /// The flattened response object the `/characters` API returns.
     fn to_response(&self) -> Value {
         let mut map = Map::new();
+        if let Some(mode) = self.payload.get("ruleset_id") {
+            map.insert("ruleset_id".into(), mode.clone());
+        }
         map.insert("id".to_string(), json!(self.id));
         map.insert("version".to_string(), json!(self.version));
         map.insert("title".to_string(), json!(self.title));

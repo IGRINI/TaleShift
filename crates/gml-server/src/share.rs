@@ -184,6 +184,15 @@ impl Archive {
 
     /// The `id` declared in the top-level manifest, if any (used as a fallback
     /// hint; the destination folder name is the authoritative id).
+    pub fn manifest(&self, kind: PackageKind) -> Option<Value> {
+        let path = match kind {
+            PackageKind::World => "world.json",
+            PackageKind::Story => "story.json",
+            PackageKind::Character => "character.json",
+        };
+        serde_json::from_slice(self.top_level(path)?).ok()
+    }
+
     pub fn manifest_id(&self, kind: PackageKind) -> Option<String> {
         let name = match kind {
             PackageKind::World => "world.json",

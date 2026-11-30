@@ -29,6 +29,7 @@ const MAX_QUERY_CHARS: usize = 160;
 pub struct SearchParams {
     #[serde(default)]
     pub q: String,
+    pub ruleset_id: Option<String>,
     pub scope: Option<String>,
     pub types: Option<String>,
     pub fields: Option<String>,
@@ -50,6 +51,8 @@ pub struct SearchItem {
     pub id: String,
     #[serde(rename = "type")]
     pub item_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ruleset_id: Option<String>,
     pub title: String,
     pub subtitle: String,
     pub snippet: String,
@@ -118,6 +121,7 @@ enum SearchOrder {
 }
 
 struct ParsedSearch {
+    ruleset: Option<gml_types::Ruleset>,
     query: String,
     query_normalized: String,
     scope: RequestScope,
@@ -184,6 +188,11 @@ impl ParsedSearch {
         let offset = params.offset.unwrap_or(0).min(MAX_OFFSET);
 
         Ok(ParsedSearch {
+            ruleset: params
+                .ruleset_id
+                .as_deref()
+                .map(gml_types::Ruleset::parse)
+                .transpose()?,
             query_normalized: normalize_search_text(&query),
             query,
             scope,
@@ -297,6 +306,9 @@ fn execute_search(state: &AppState, request: &ParsedSearch) -> Result<SearchResp
     }
 
     let mut items = library_items(state, request)?;
+    if let Some(mode) = request.ruleset {
+        items.retain(|row| row.ruleset_id.as_deref() == Some(mode.id()));
+    }
     let library_total = items.len();
     let mut chat_total = 0usize;
 
@@ -458,6 +470,7 @@ fn world_item(world: &Value, request: &ParsedSearch, locale: ContentLocale) -> O
     Some(SearchItem {
         id: id.clone(),
         item_type: "world".to_string(),
+        ruleset_id: Some(super::package_rules::row(world).ok()?.id().into()),
         title: title.clone(),
         subtitle: subtitle.clone(),
         snippet: matched.snippet.unwrap_or_else(|| subtitle.clone()),
@@ -544,6 +557,12 @@ fn story_item(
     Some(SearchItem {
         id: id.clone(),
         item_type: "story".to_string(),
+        ruleset_id: Some(
+            super::package_rules::read(story.get("ruleset_id"))
+                .ok()?
+                .id()
+                .into(),
+        ),
         title: title.clone(),
         subtitle: subtitle.clone(),
         snippet: matched.snippet.unwrap_or_else(|| subtitle.clone()),
@@ -655,6 +674,7 @@ fn character_item(
     Some(SearchItem {
         id: id.clone(),
         item_type: "character".to_string(),
+        ruleset_id: Some(super::package_rules::row(character).ok()?.id().into()),
         title: title.clone(),
         subtitle: preview.clone(),
         snippet: matched.snippet.unwrap_or_else(|| preview.clone()),
@@ -715,6 +735,7 @@ fn chat_item(hit: gml_persistence::ChatSearchHit, query_normalized: &str) -> Sea
     SearchItem {
         id: hit.id,
         item_type: "chat".to_string(),
+        ruleset_id: None,
         title: hit.title,
         subtitle,
         snippet: hit.snippet,

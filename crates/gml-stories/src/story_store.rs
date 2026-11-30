@@ -155,6 +155,27 @@ impl StoryStore {
         Ok(store)
     }
 
+    pub fn install_fate_catalog(&mut self) -> Result<(), StoryStoreError> {
+        if self
+            .builtin_catalogs
+            .russian
+            .iter()
+            .any(|entry| entry.id == "fate-ash-harbor")
+        {
+            return Ok(());
+        }
+        self.builtin_catalogs.russian.extend(parse_embedded_catalog(
+            include_str!("fate-ru.json"),
+            "fate-ru.json",
+        )?);
+        self.builtin_catalogs.english.extend(parse_embedded_catalog(
+            include_str!("fate-en.json"),
+            "fate-en.json",
+        )?);
+        self.ensure_defaults()?;
+        self.reload()
+    }
+
     /// Default packages root: `GM_PACKAGES_DIR` override, else the app-data
     /// `library` directory (identical resolution to the world store).
     pub fn default_root() -> PathBuf {
@@ -855,7 +876,7 @@ impl StoryEnvelope {
         // self-contained story (no world_ref). A story bound to a world may
         // legitimately carry a minimal/empty plot, so its `seed` defaults to an
         // empty object when absent.
-        let seed = match obj.get("seed").cloned() {
+        let mut seed = match obj.get("seed").cloned() {
             Some(seed) => {
                 if !seed.is_object() {
                     return Err(StoryStoreError::Io(format!(
@@ -871,6 +892,9 @@ impl StoryEnvelope {
                 )))
             }
         };
+        if let Some(mode) = obj.get("ruleset_id") {
+            seed["ruleset_id"] = mode.clone();
+        }
         let version = obj.get("version").and_then(Value::as_u64).unwrap_or(1);
         let kind = obj
             .get("kind")
@@ -944,6 +968,9 @@ impl StoryEnvelope {
     /// [`Self::draft_row`] via `GET /stories/{id}/draft` instead.
     fn metadata(&self) -> Map<String, Value> {
         let mut meta = Map::new();
+        if let Some(id) = self.seed.get("ruleset_id") {
+            meta.insert("ruleset_id".into(), id.clone());
+        }
         meta.insert("id".to_string(), Value::String(self.id.clone()));
         meta.insert("title".to_string(), Value::String(self.title.clone()));
         meta.insert(
@@ -982,6 +1009,9 @@ impl StoryEnvelope {
     /// shape as [`Self::seed`] / `plot()`).
     fn draft_row(&self) -> Map<String, Value> {
         let mut row = Map::new();
+        if let Some(id) = self.seed.get("ruleset_id") {
+            row.insert("ruleset_id".into(), id.clone());
+        }
         row.insert("id".to_string(), Value::String(self.id.clone()));
         row.insert("version".to_string(), Value::Number(self.version.into()));
         row.insert("title".to_string(), Value::String(self.title.clone()));
@@ -1022,6 +1052,9 @@ impl StoryEnvelope {
     fn to_file_value(&self) -> Value {
         let mut m = Map::new();
         m.insert("format".into(), json!(STORY_FORMAT));
+        if let Some(id) = self.seed.get("ruleset_id") {
+            m.insert("ruleset_id".into(), id.clone());
+        }
         m.insert("id".into(), json!(self.id));
         m.insert("version".into(), json!(self.version));
         m.insert("kind".into(), json!(self.kind));

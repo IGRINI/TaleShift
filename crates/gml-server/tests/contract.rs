@@ -11,8 +11,13 @@
 //!     event sequence and ends with a structured `done` frame
 //!   - unknown route -> 404 {error:"not found"}
 
+#[path = "contract/fate_decisions.rs"]
+mod fate_decisions;
 #[path = "contract/deferred_visuals.rs"]
 mod deferred_visuals;
+
+#[path = "contract/fate_packages.rs"]
+mod fate_packages;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};

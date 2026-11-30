@@ -526,10 +526,16 @@ impl WorldEnvelope {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let payload = obj
+        let mut payload = obj
             .and_then(|m| m.get("payload"))
             .cloned()
             .unwrap_or(Value::Object(Map::new()));
+        if let (Some(data), Some(mode)) = (
+            payload.as_object_mut(),
+            obj.and_then(|m| m.get("ruleset_id")),
+        ) {
+            data.insert("ruleset_id".into(), mode.clone());
+        }
         WorldEnvelope {
             id: id.to_string(),
             version,
@@ -543,7 +549,7 @@ impl WorldEnvelope {
     fn to_file_value(&self) -> Value {
         let title = world_title_from_payload(&self.payload);
         let preview = world_preview_from_payload(&self.payload, &title);
-        json!({
+        let mut envelope = json!({
             "format": WORLD_FORMAT,
             "id": self.id,
             "version": self.version,
@@ -552,7 +558,11 @@ impl WorldEnvelope {
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "payload": self.payload,
-        })
+        });
+        if let Some(id) = self.payload.get("ruleset_id") {
+            envelope["ruleset_id"] = id.clone();
+        }
+        envelope
     }
 
     /// The flattened world object the `/worlds` API returns. The architect chat

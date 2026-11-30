@@ -13,6 +13,16 @@ impl FateState {
             .any(|f| f.subject == id && f.key == ROUTE && f.until.is_none())
     }
 
+    fn observed_air_route(&self, id: &str, at: u64) -> bool {
+        self.facts.values().any(|f| {
+            f.key == ROUTE
+                && f.subject == id
+                && f.since <= at
+                && f.until.is_none_or(|end| end > at)
+                && (f.readers.contains(PLAYER) || f.readers.contains("public"))
+        })
+    }
+
     fn actor_flight_facts(&self) -> impl Iterator<Item = (&str, &Fact)> {
         self.facts
             .iter()
@@ -22,7 +32,11 @@ impl FateState {
 
     fn flight_source(&self, method: &str) -> Option<&str> {
         let block = format!("restriction.flight.{method}");
-        if self.actor_flight_facts().any(|(_, f)| f.key == block) {
+        let block_prefix = format!("{block}.");
+        if self
+            .actor_flight_facts()
+            .any(|(_, f)| f.key == block || f.key.starts_with(&block_prefix))
+        {
             return None;
         }
         let key = format!("ability.flight.{method}");
@@ -144,8 +158,9 @@ impl World {
                 .into_iter()
                 .filter(|edge| edge.visible || !visible_only),
         ) {
-            if row["exit_id"].as_str() == Some(edge.source_exit_id.as_str())
-                || row["exit_id"].as_str() == Some(edge.transition_id.as_str())
+            if edge.visible
+                && (row["exit_id"].as_str() == Some(edge.source_exit_id.as_str())
+                    || row["exit_id"].as_str() == Some(edge.transition_id.as_str()))
             {
                 self.show_fate_air_edge(row, &edge.transition_id);
             }
@@ -153,7 +168,18 @@ impl World {
     }
 
     fn show_fate_air_edge(&self, row: &mut Value, id: &str) {
-        if !self.fate_air_route(id) {
+        let Some(fate) = &self.fate else { return };
+        let Some(edge) = self.world_canon.transition(id) else {
+            return;
+        };
+        let at = if edge.from_place == self.world_canon.player_place_id {
+            fate.revision
+        } else if let Some(seen) = fate.seen_places.get(&edge.from_place) {
+            *seen
+        } else {
+            return;
+        };
+        if !fate.observed_air_route(id, at) {
             return;
         }
         row["requires_flight"] = json!(true);
@@ -165,9 +191,18 @@ impl World {
         {
             return;
         }
-        if let Err(reason) = self.fate_flight_access(id, None) {
+        if !METHODS
+            .into_iter()
+            .any(|method| fate.flight_source(method).is_some())
+        {
             row["passable"] = json!(false);
-            row["blocked_by"] = json!(reason);
+            row["blocked_by"] = json!(
+                if self.world_canon.content_locale == ContentLocale::Russian {
+                    "Для этого перехода требуется полёт."
+                } else {
+                    "Flight is required for this passage."
+                }
+            );
         }
     }
 }

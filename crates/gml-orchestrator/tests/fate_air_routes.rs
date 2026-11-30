@@ -74,8 +74,21 @@ async fn flight_belongs_to_a_local_path_and_live_sources_survive_loading() {
         )
         .is_err());
     fact(&mut s, "crossing", "air", "route.flight");
+    let before = s.world.player_state_export();
+    let air = before["scene"]["exits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["transition_id"] == "air")
+        .unwrap();
+    assert_eq!(air["passable"], false);
+    assert!(!air["blocked_by"].as_str().unwrap().is_empty());
     let (_, blocked) = run_tool_collect(&mut s, "move_player", &move_args("air")).await;
-    assert!(blocked.model.contains("flight_required"), "{}", blocked.model);
+    assert!(
+        blocked.model.contains("flight_required"),
+        "{}",
+        blocked.model
+    );
     let (_, relocation) = run_tool_collect(
         &mut s,
         "relocate_player",
@@ -100,6 +113,17 @@ async fn flight_belongs_to_a_local_path_and_live_sources_survive_loading() {
     );
     assert_eq!(s.world.world_canon.player_place_id, origin);
     assert!(s.world.world_canon.transition("stairs").unwrap().passable);
+    let mut rescued = Session::from_payload(&s.to_payload(), client(), factory.clone()).unwrap();
+    fact(&mut rescued, "crane", "roof", "relocation.player");
+    let (_,lift)=run_tool_collect(&mut rescued,"relocate_player",&json!({
+        "destination_place_id":"roof","elapsed_minutes":1,"reason":"The crane lifts the hero","cause_fact_id":"crane"
+    })).await;
+    assert_eq!(
+        rescued.world.world_canon.player_place_id, "roof",
+        "{}",
+        lift.model
+    );
+    assert!(!rescued.world.fate_relocation_basis("roof", "crane"));
     fact(&mut s, "ritual", "player", "ability.flight.wings.ritual");
     assert_eq!(
         s.world.fate_flight_access("air", None).unwrap(),

@@ -90,6 +90,10 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
     let npcs = live_state.remove("npcs").unwrap_or_else(|| json!([]));
 
     let mut data = Map::new();
+    if let Some(fate) = live_state.remove("fate") {
+        data.insert("fate".to_owned(), fate);
+        data.insert("ruleset_id".to_owned(), json!(w.ruleset_id()));
+    }
     data.insert("model".to_string(), Value::String(model));
     data.insert(
         "backend".to_string(),
@@ -672,7 +676,7 @@ pub fn debug_data(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeS
         }));
     }
 
-    json!({
+    let mut result = json!({
         "ok": true,
         "meta": {
             "model": model,
@@ -720,7 +724,12 @@ pub fn debug_data(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeS
             "pending": pending,
             "delivered": delivered,
         },
-    })
+    });
+    if let Some(fate) = &session.world.fate {
+        result["ruleset_id"] = json!(session.world.ruleset_id());
+        result["fate"] = fate.gm_view();
+    }
+    result
 }
 
 #[cfg(test)]
