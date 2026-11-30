@@ -18,6 +18,8 @@ mod deferred_visuals;
 
 #[path = "contract/fate_packages.rs"]
 mod fate_packages;
+#[path = "contract/fate_character_edits.rs"]
+mod fate_character_edits;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -41,6 +43,7 @@ use gml_server::{build_router, AppState, TurnRegistry};
 
 #[derive(Default)]
 struct IdentitySpyState {
+    scripted_calls: std::collections::VecDeque<gml_types::ParsedCall>,
     session_id: String,
     thread_id: String,
     messages: Vec<Value>,
@@ -148,7 +151,7 @@ impl Backend for IdentitySpyBackend {
         Ok(ChatStreamOutput {
             thinking: String::new(),
             content: "Ответ архитектора".to_string(),
-            calls: Vec::new(),
+            calls: state.scripted_calls.pop_front().into_iter().collect(),
             assistant_msg: json!({"role": "assistant", "content": "Ответ архитектора"}),
             stats: Map::new(),
         })

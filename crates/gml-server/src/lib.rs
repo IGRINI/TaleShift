@@ -12,6 +12,7 @@
 //! `tokio::sync::Mutex` held across a streamed `/turn`.
 
 mod background;
+mod fate_character_draft;
 mod image_content;
 mod image_debug;
 pub mod openai_key;
@@ -4109,6 +4110,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
             mode,
             &message,
             client_draft.as_ref(),
+            None,
             base.world_ref.clone(),
             base.story_ref.clone(),
         )
@@ -4211,13 +4213,15 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
         let architect_options = gml_agents::CharacterArchitectOptions {
             creative_mode: app.settings.creative_mode_enabled(None),
         };
-        let result = if mode == Ruleset::FateCondensed {
+        let public_fate_sheet = (mode == Ruleset::FateCondensed)
+            .then(|| fate_character_draft::for_agent(&draft));
+        let result = if let Some(shown) = &public_fate_sheet {
             gml_agents::fate_architect::fate_architect_turn(
-                gml_agents::fate_architect::FateAuthor::Character,
+                gml_agents::fate_architect::FateAuthor::Character(architect_options),
                 client.as_ref(),
                 &history,
                 &base.context_blocks,
-                &draft,
+                shown,
                 &message,
                 &mut sink,
             )
@@ -4237,13 +4241,14 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
         match result {
             Ok(output) => {
                 // Content: persist only when the model actually changed the sheet.
-                if output.draft.is_some() {
+                if let Some(changed) = &output.draft {
                     match persist_character_payload(
                         &app,
                         Some(persisted_id.clone()),
                         mode,
                         &message,
-                        output.draft.as_ref(),
+                        Some(changed),
+                        public_fate_sheet.as_ref(),
                         None,
                         None,
                     )
@@ -4438,7 +4443,20 @@ fn snapshot_and_retitle(
     store: &mut CharacterStore,
     id: &str,
     pc: Value,
+    mode: Ruleset,
+    model_base: Option<&Value>,
 ) -> Result<Value, gml_persistence::StoreError> {
+    let pc = if mode == Ruleset::FateCondensed {
+        let current = store.get_character(id)?;
+        let sheet = &current["payload"]["player_character"];
+        match model_base {
+            Some(shown) => fate_character_draft::apply_agent(sheet, shown, &pc)
+                .map_err(gml_persistence::StoreError::Payload)?,
+            None => fate_character_draft::apply_manual(sheet, &pc),
+        }
+    } else {
+        pc
+    };
     let hero_name = pc
         .get("name")
         .and_then(Value::as_str)
@@ -4582,7 +4600,10 @@ fn resolve_character_architect_base(
     // or story-implied ref whose package is missing just skips its block.
     let mut context_blocks = Vec::new();
     if let Some(world_ref) = &world_ref {
-        if let Ok(world) = state.world_store.get_world(&world_ref.id) {
+        if let Ok(mut world) = state.world_store.get_world(&world_ref.id) {
+            if package_rules::row(&world).map_err(package_rules::bad)? == Ruleset::FateCondensed {
+                gml_world::fate::authoring::normalize_world_draft(&mut world).map_err(package_rules::bad)?;
+            }
             let lore = world.get("world_lore").cloned().unwrap_or(Value::Null);
             context_blocks.push(gml_agents::character_architect_world_block(&lore));
         }
@@ -4699,7 +4720,7 @@ async fn post_character_draft(
     let result =
         tokio::task::spawn_blocking(move || -> Result<Value, gml_persistence::StoreError> {
             let mut store = store.lock().expect("character store lock poisoned");
-            snapshot_and_retitle(&mut store, &id, pc)
+            snapshot_and_retitle(&mut store, &id, pc, mode, None)
         })
         .await;
 
@@ -4738,10 +4759,12 @@ async fn persist_character_payload(
     mode: Ruleset,
     message: &str,
     draft: Option<&Value>,
+    model_base: Option<&Value>,
     world_ref: Option<gml_persistence::CharacterBaseRef>,
     story_ref: Option<gml_persistence::CharacterBaseRef>,
 ) -> Result<(String, Value, Vec<Value>), Response> {
     let store = state.character_store.clone();
+    let model_base = model_base.cloned();
     // The sheet object to store (the draft IS the player_character). Only a real
     // object is folded — a null/absent draft is a no-op on an existing package.
     let mut pc_draft = draft
@@ -4775,7 +4798,9 @@ async fn persist_character_payload(
                     // draft): a create-on-first-turn starts with the raw brief
                     // as a transient title until the model names the hero.
                     let character = match &pc_draft {
-                        Some(pc) => snapshot_and_retitle(&mut store, &id, pc.clone())?,
+                        Some(pc) => snapshot_and_retitle(
+                            &mut store, &id, pc.clone(), mode, model_base.as_ref(),
+                        )?,
                         None => store.get_character(&id)?,
                     };
                     (id, character)
