@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 
-use futures::future::join_all;
 use gml_orchestrator::session::PortraitReference;
 use gml_persistence::{DialogRuntime, DialogVisualAsset, LocationArtMeta};
 use serde::{Deserialize, Serialize};
@@ -9,7 +8,7 @@ use serde_json::{json, Value};
 use super::dialog::{self, Candidate, Kind};
 use super::illustrations;
 use super::references::chat_client;
-use crate::{scene_visual_key, with_chat, with_chat_saved, AppState, ImageServiceError};
+use crate::{scene_visual_key, AppState, ImageServiceError};
 
 #[derive(Clone, Deserialize, Serialize)]
 enum Task {
@@ -289,47 +288,45 @@ fn complete(
     }
 }
 
+struct VisualJob {
+    key: String,
+    saved: Value,
+    work: Work,
+    client: std::sync::Arc<dyn gml_llm::Backend>,
+}
+
+type Rendered = (VisualJob, Result<DialogVisualAsset, ImageServiceError>);
+
+fn prepare_jobs(runtime: &DialogRuntime) -> Vec<VisualJob> {
+    ready(runtime)
+        .into_iter()
+        .map(|(key, saved, work)| VisualJob {
+            key,
+            saved,
+            work,
+            client: chat_client(runtime),
+        })
+        .collect()
+}
+
+async fn render_job(state: AppState, mut job: VisualJob) -> Rendered {
+    let result = render(&state, job.client.as_ref(), &mut job.work).await;
+    (job, result)
+}
+
+fn publish_job(runtime: &mut DialogRuntime, (job, result): Rendered) {
+    complete(runtime, &job.key, &job.saved, job.work, result);
+}
+
 pub(crate) fn schedule(state: &AppState, chat_id: &str) {
-    let lock = state.resource_lock(format!("deferred-visuals/{chat_id}"));
-    let Ok(mut permit) = lock.try_lock_owned() else {
-        return;
-    };
-    let state = state.clone();
-    let chat_id = chat_id.to_string();
-    tokio::spawn(async move {
-        loop {
-            let batch = with_chat(&state, chat_id.clone(), move |rt| {
-                let jobs = ready(rt);
-                if jobs.is_empty() {
-                    drop(permit);
-                    None
-                } else {
-                    Some((permit, chat_client(rt), jobs))
-                }
-            })
-            .await;
-            let Ok(Some((guard, client, jobs))) = batch else {
-                break;
-            };
-            permit = guard;
-            let completed = join_all(jobs.into_iter().map(|(key, saved, mut work)| {
-                let client = client.clone();
-                let state = state.clone();
-                let chat_id = chat_id.clone();
-                async move {
-                    let result = render(&state, client.as_ref(), &mut work).await;
-                    with_chat_saved(&state, chat_id, move |rt| {
-                        complete(rt, &key, &saved, work, result)
-                    })
-                    .await
-                }
-            }))
-            .await;
-            if completed.iter().any(Result::is_err) {
-                break;
-            }
-        }
-    });
+    crate::background::schedule(
+        state,
+        chat_id,
+        "visuals",
+        prepare_jobs,
+        render_job,
+        publish_job,
+    );
 }
 
 pub(crate) fn picture_statuses(rt: &DialogRuntime) -> Vec<Value> {

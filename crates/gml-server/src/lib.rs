@@ -11,6 +11,7 @@
 //! [`RuntimeSettings`] + [`Config`], the sidecar HTTP client, and a per-chat
 //! `tokio::sync::Mutex` held across a streamed `/turn`.
 
+mod background;
 mod image_content;
 mod image_debug;
 pub mod openai_key;
