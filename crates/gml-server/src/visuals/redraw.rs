@@ -173,6 +173,11 @@ async fn process(state: &AppState, chat_id: &str) {
         match result {
             Ok(asset) => {
                 let _ = with_chat_saved(state, chat_id.to_string(), move |runtime| {
+                    if super::dialog::look_of(&runtime.session.world, &candidate.key)
+                        .is_none_or(|look| look.signature() != candidate.look)
+                    {
+                        return;
+                    }
                     let turn = runtime.turn_count;
                     merge_redraw(&mut runtime.visual_assets, &candidate, asset, turn);
                 })

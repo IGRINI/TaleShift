@@ -56,8 +56,6 @@ pub(crate) fn read_uploads(
         .collect()
 }
 
-/// The bytes of a stored picture, or `None` when it cannot be read, so the
-/// caller draws from the description alone.
 pub(crate) async fn reference_image(
     state: &AppState,
     url: &str,
@@ -110,6 +108,7 @@ pub(crate) async fn generate_picture(
     purpose: &str,
     prompt: &str,
     reference_urls: &[String],
+    edit_picture: bool,
     width: u32,
     height: u32,
 ) -> Result<Value, ImageServiceError> {
@@ -140,6 +139,7 @@ pub(crate) async fn generate_picture(
         let request = json!({
             "prompt": directed,
             "require_references": !references.is_empty(),
+            "edit_picture": edit_picture,
             "width": width,
             "height": height,
             "batch": 1,

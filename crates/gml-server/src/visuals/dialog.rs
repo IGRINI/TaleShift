@@ -230,6 +230,7 @@ fn plan_missing(
     world: &World,
     assets: &DialogVisualAssets,
     ids: &[String],
+    turn: i64,
     image_model: &str,
     style: &str,
 ) -> Vec<Candidate> {
@@ -255,10 +256,17 @@ fn plan_missing(
 
     let mut needed: BTreeSet<_> = ids.iter().collect();
     for event in &world.world_canon.event_log.events {
-        if event.kind == "generate_npc" {
+        if event.kind == "generate_npc" && event.provenance.created_turn == turn {
             needed.extend(event.actors.iter());
         }
     }
+    needed.extend(
+        assets
+            .characters
+            .iter()
+            .filter(|(_, asset)| asset.has_neutral_base() && !asset.has_scene_portrait())
+            .map(|(id, _)| id),
+    );
     for id in needed {
         if !assets
             .characters
@@ -374,6 +382,7 @@ pub(super) async fn draw(
         },
         &candidate.prompt,
         &candidate.references,
+        candidate.kind == Kind::Character,
         candidate.width,
         candidate.height,
     )
@@ -466,7 +475,7 @@ pub(crate) fn settle_hook(
                 .map(|picture| picture.character_id.clone())
                 .collect(),
         );
-        let candidates = plan_missing(world, &assets, &ids, &image_model, &style);
+        let candidates = plan_missing(world, &assets, &ids, session.turn, &image_model, &style);
         let _ = sender.send(Settled {
             candidates,
             pictures,
@@ -528,6 +537,7 @@ impl TurnVisuals {
                 &runtime.session.world,
                 &runtime.visual_assets,
                 &ids,
+                runtime.session.turn,
                 settings
                     .get("image_model")
                     .and_then(Value::as_str)
@@ -606,7 +616,7 @@ mod tests {
         style: &str,
     ) -> Vec<Candidate> {
         let ids = tracked_characters(world, BTreeSet::new());
-        let mut candidates: Vec<Candidate> = plan_missing(world, assets, &ids, "", style)
+        let mut candidates: Vec<Candidate> = plan_missing(world, assets, &ids, turn, "", style)
             .into_iter()
             .filter(|candidate| candidate.kind != Kind::Location)
             .collect();
@@ -647,7 +657,7 @@ mod tests {
             ..Default::default()
         };
         let next = |assets: &DialogVisualAssets| {
-            plan_missing(&world, assets, &[], "", "")
+            plan_missing(&world, assets, &[], 0, "", "")
                 .into_iter()
                 .find(|candidate| candidate.key == "guard")
                 .unwrap()
@@ -739,6 +749,25 @@ mod tests {
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].references, ["/image-files/run/base.png"]);
         assert!(candidates[0].prompt.contains("soaked through"));
+        let marks = BTreeMap::from([(
+            PLAYER_VISUAL_ID.to_string(),
+            AppearanceMark {
+                portrait_reference: PortraitReference::Current,
+                ..Default::default()
+            },
+        )]);
+        let continued = plan_redraws(
+            &world,
+            &assets,
+            &[PLAYER_VISUAL_ID.to_string()],
+            5,
+            2,
+            &marks,
+        );
+        assert_eq!(
+            continued[0].references,
+            ["/image-files/run/ada.png", "/image-files/run/base.png"]
+        );
         assert_eq!(
             candidates[0].look,
             look_of(&world, PLAYER_VISUAL_ID).unwrap().signature()
@@ -756,7 +785,7 @@ mod tests {
         world.player_character.current_appearance = "soaked through".to_string();
 
         let ids = tracked_characters(&world, BTreeSet::new());
-        let before_the_turn_is_saved: Vec<_> = plan_missing(&world, &assets, &ids, "", "")
+        let before_the_turn_is_saved: Vec<_> = plan_missing(&world, &assets, &ids, 5, "", "")
             .into_iter()
             .filter(|candidate| candidate.kind != Kind::Location)
             .collect();

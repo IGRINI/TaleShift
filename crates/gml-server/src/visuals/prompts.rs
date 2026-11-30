@@ -7,7 +7,7 @@ pub(crate) const LOCATION_WIDTH: u32 = 1024;
 pub(crate) const LOCATION_HEIGHT: u32 = 576;
 pub(crate) const PORTRAIT_WIDTH: u32 = 768;
 pub(crate) const PORTRAIT_HEIGHT: u32 = 1152;
-pub(crate) const NEUTRAL_VIEW: &str = "One full-body character reference, front view, entire head and both feet visible with space around them. Neutral standing pose, relaxed expression, usual clothing and hair, even studio lighting, seamless pure white background.";
+pub(crate) const NEUTRAL_VIEW: &str = "One full-body character reference, front view, entire head and both feet visible with space around them. Neutral standing pose and relaxed expression on a seamless pure white background with even studio lighting. Preserve permanent physical features. Use the clothing and hair from the description in their ordinary, clean, dry state.";
 pub(crate) const BASE_IDENTITY: &str = "Use image 1 as the definitive reference for this character's face, body proportions and lasting features. Depict the requested appearance, action and surroundings.";
 pub(crate) const CURRENT_IDENTITY: &str = "Edit the current scene in image 1, carrying forward its visible details. Image 2 is the definitive reference for the character's identity, facial features and body proportions. Apply the requested changes.";
 

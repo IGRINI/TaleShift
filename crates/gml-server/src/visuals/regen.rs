@@ -61,7 +61,8 @@ async fn draw(
     width: u32,
     height: u32,
 ) -> Result<DialogVisualAsset, ImageServiceError> {
-    let generated = generate_picture(state, client, purpose, prompt, &[], width, height).await?;
+    let generated =
+        generate_picture(state, client, purpose, prompt, &[], false, width, height).await?;
     dialog_visual_asset(&generated)
         .map_err(|message| ImageServiceError::new(StatusCode::BAD_GATEWAY, message))
 }

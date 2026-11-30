@@ -14,9 +14,9 @@ function sync(seq, state) {
 test("state_sync applies every supplied public state slice immediately", () => {
   const current = {
     time: { time_of_day: "Утро" },
-    playerCharacter: { name: "Ингвар", portrait_url: "/hero.png", hp: { current: 10, max: 10 } },
+    playerCharacter: { name: "Ингвар", portrait_url: "/hero.png", portrait_reference_url: "/base-hero.png", hp: { current: 10, max: 10 } },
     scene: { scene_id: "market", location_id: "market", title: "Рынок", image_url: "/market.png" },
-    npcs: [{ id: "liza", name: "Лиза", portrait_url: "/liza.png" }],
+    npcs: [{ id: "liza", name: "Лиза", portrait_url: "/liza.png", portrait_reference_url: "/base-liza.png" }],
     entities: { byKey: {} },
     locationGraph: {
       current: "market",
@@ -42,9 +42,11 @@ test("state_sync applies every supplied public state slice immediately", () => {
   assert.equal(next.time.time_of_day, "Полдень");
   assert.equal(next.playerCharacter.hp.current, 7);
   assert.equal(next.playerCharacter.portrait_url, "/hero.png");
+  assert.equal(next.playerCharacter.portrait_reference_url, "/base-hero.png");
   assert.equal(next.scene.title, "Рынок после драки");
   assert.equal(next.scene.image_url, "/market.png");
   assert.equal(next.npcs[0].portrait_url, "/liza.png");
+  assert.equal(next.npcs[0].portrait_reference_url, "/base-liza.png");
   assert.equal(next.entities.byKey["npc:liza"].condition, "испугана");
   assert.equal(next.locationGraph.edges[0].id, "door");
   assert.equal(next.locationGraph.nodes[0].image_url, "/market.png");

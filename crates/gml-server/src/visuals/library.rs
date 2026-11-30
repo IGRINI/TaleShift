@@ -170,7 +170,7 @@ pub(crate) async fn draw_portrait(
     );
     let request = json!({
         "prompt": prompt, "width": super::prompts::PORTRAIT_WIDTH, "height": super::prompts::PORTRAIT_HEIGHT,
-        "batch": 1, "require_references": !references.is_empty(),
+        "batch": 1, "require_references": !references.is_empty(), "edit_picture": false,
     });
     let generated = generate_image_once(state, request.as_object().unwrap(), &references).await?;
     let asset = dialog_visual_asset(&generated).map_err(failed)?;

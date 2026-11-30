@@ -46,6 +46,7 @@ pub(crate) async fn draw(
         identity_instruction(references.len()),
         prompt,
         &references,
+        true,
         PORTRAIT_WIDTH,
         PORTRAIT_HEIGHT,
     )
