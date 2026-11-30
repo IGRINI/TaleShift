@@ -18,13 +18,10 @@ use super::super::{
     ok_json, parse_body, scene_visual_key, state_value, with_chat, with_chat_saved, AppState,
     ImageServiceError,
 };
-use super::dialog::look_of;
+use super::dialog::{self, character_candidate, merge_redraw, source_for, Kind};
 use super::director::{compose_scene_art, SceneArtInput};
 use super::illustrations;
-use super::prompts::{
-    location_prompt, place_prompt, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH, PORTRAIT_HEIGHT,
-    PORTRAIT_WIDTH,
-};
+use super::prompts::{location_prompt, place_prompt, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH};
 use super::references::{chat_client, generate_picture};
 use super::scene::art_input;
 
@@ -64,7 +61,7 @@ async fn draw(
     width: u32,
     height: u32,
 ) -> Result<DialogVisualAsset, ImageServiceError> {
-    let generated = generate_picture(state, client, purpose, prompt, None, width, height).await?;
+    let generated = generate_picture(state, client, purpose, prompt, &[], width, height).await?;
     dialog_visual_asset(&generated)
         .map_err(|message| ImageServiceError::new(StatusCode::BAD_GATEWAY, message))
 }
@@ -179,38 +176,43 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
     .await
 }
 
-/// A portrait is drawn fresh: this is the way to change how a character looks.
 async fn portrait(state: &AppState, chat_id: &str, key: &str) -> Result<(), ImageServiceError> {
-    let key = key.trim().to_string();
-    let lookup = key.clone();
-    let (prompt, signature, client) = read(state, chat_id, move |runtime| {
-        let world = &runtime.session.world;
-        let look = look_of(world, &lookup)?;
-        Some((
-            look.portrait_prompt(&world.story_title),
-            look.signature(),
-            chat_client(runtime),
-        ))
-    })
-    .await?
-    .ok_or_else(|| not_found("no such character"))?;
-    let asset = draw(
-        state,
-        client.as_ref(),
-        "a portrait of a game character",
-        &prompt,
-        PORTRAIT_WIDTH,
-        PORTRAIT_HEIGHT,
-    )
-    .await?;
-    save(state, chat_id, move |runtime| {
-        let mut asset = asset;
-        asset.look = signature;
-        asset.turn = runtime.turn_count;
-        let asset = asset.replacing(runtime.visual_assets.characters.get(&key), true);
-        runtime.visual_assets.characters.insert(key, asset);
-    })
-    .await
+    let key = key.trim();
+    loop {
+        let id = key.to_string();
+        let (candidate, client) = read(state, chat_id, move |runtime| {
+            let plan = character_candidate(
+                &runtime.session.world,
+                &runtime.visual_assets,
+                &id,
+                source_for(&runtime.session, &id),
+            )?;
+            Some((plan, chat_client(runtime)))
+        })
+        .await?
+        .ok_or_else(|| not_found("no such character"))?;
+        let base = candidate.kind == Kind::CharacterBase;
+        let (candidate, result) = dialog::draw(state, client.as_ref(), candidate).await;
+        let image = result?;
+        let saved = save(state, chat_id, move |runtime| {
+            merge_redraw(
+                &mut runtime.visual_assets,
+                &candidate,
+                image,
+                runtime.turn_count,
+            )
+        })
+        .await?;
+        if !saved {
+            return Err(ImageServiceError::new(
+                StatusCode::CONFLICT,
+                "the character portrait changed during generation",
+            ));
+        }
+        if !base {
+            return Ok(());
+        }
+    }
 }
 
 /// A picture the player asked to see is drawn again from the prompt it was made
@@ -223,7 +225,7 @@ async fn illustration(
 ) -> Result<Value, ImageServiceError> {
     let id = id.trim().to_string();
     let lookup = id.clone();
-    let (prompt, portrait, client) = read(state, chat_id, move |runtime| {
+    let (prompt, character, mut current, client) = read(state, chat_id, move |runtime| {
         let (_, data) = illustrations::find(runtime, &lookup)?;
         let prompt = data.get("prompt").and_then(Value::as_str)?.to_string();
         let character = data
@@ -232,13 +234,31 @@ async fn illustration(
             .unwrap_or_default();
         Some((
             prompt,
+            character.to_string(),
             runtime.visual_assets.characters.get(character).cloned(),
             chat_client(runtime),
         ))
     })
     .await?
     .ok_or_else(|| not_found("no such picture"))?;
-    let asset = illustrations::draw(state, client.as_ref(), &prompt, portrait.as_ref()).await?;
+    if !current
+        .as_ref()
+        .is_some_and(DialogVisualAsset::has_scene_portrait)
+    {
+        portrait(state, chat_id, &character).await?;
+        current = read(state, chat_id, move |runtime| {
+            runtime.visual_assets.characters.get(&character).cloned()
+        })
+        .await?;
+    }
+    let asset = illustrations::draw(
+        state,
+        client.as_ref(),
+        &prompt,
+        current.as_ref(),
+        gml_orchestrator::session::PortraitReference::Current,
+    )
+    .await?;
     save(state, chat_id, move |runtime| {
         illustrations::replace_picture(runtime, &id, &asset)
     })

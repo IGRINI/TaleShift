@@ -251,6 +251,11 @@ class ReferenceImageTests(unittest.TestCase):
         self.upload.assert_not_called()
         self.assertNotIn("LoadImage", {node["class_type"] for node in graph.values()})
 
+    def test_character_identity_requires_a_reference_capable_model(self):
+        with self.assertRaisesRegex(image.ImageRequestError, "character reference"):
+            self.run_generate("sdxl", [reference(png_bytes())], {"sdxl": "checkpoint"}, require_references=True)
+        self.upload.assert_not_called()
+
     def test_requests_without_references_keep_the_original_graph(self):
         workflow = self.root / "qwen.api.json"
         workflow.write_text(json.dumps(QWEN_WORKFLOW))

@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use super::english::in_english;
 
 use super::super::{
-    character_asset_segments, fetch_generated_image_bytes, generate_image_with_references,
+    character_asset_segments, fetch_generated_image_bytes, generate_image_once,
     image_extension_from_bytes, sidecar_image_path, AppState, ImageServiceError,
     IMAGE_PROVIDER_LOCAL,
 };
@@ -104,31 +104,25 @@ async fn generated_bytes(state: &AppState, generated: &Value) -> Option<(Vec<u8>
     Some((bytes, media_type))
 }
 
-/// Draw one picture. With a reference (the URL of an earlier picture of the same
-/// character and the edit prompt that goes with it) the picture is an edit of it;
-/// without one, or when it cannot be read, `prompt` draws it from the description.
-///
-/// A local picture is checked as soon as it exists (see [`super::critic`]): when
-/// the rating is low and the settings allow it, the prompt is corrected and the
-/// picture is drawn again, and the best one of the tries is returned.
 pub(crate) async fn generate_picture(
     state: &AppState,
     client: &dyn gml_llm::Backend,
     purpose: &str,
     prompt: &str,
-    reference: Option<(&str, &str)>,
+    reference_urls: &[String],
     width: u32,
     height: u32,
 ) -> Result<Value, ImageServiceError> {
-    let mut prompt = prompt.to_string();
     let mut references = Vec::new();
-    if let Some((url, edit_prompt)) = reference {
-        if let Some(image) = reference_image(state, url).await {
-            references.push(image);
-            prompt = edit_prompt.to_string();
-        }
+    for url in reference_urls {
+        references.push(reference_image(state, url).await.ok_or_else(|| {
+            ImageServiceError::new(
+                StatusCode::BAD_GATEWAY,
+                "the saved character reference could not be read",
+            )
+        })?);
     }
-    let mut prompt = in_english(client, &prompt).await.ok_or_else(|| {
+    let mut prompt = in_english(client, prompt).await.ok_or_else(|| {
         ImageServiceError::new(
             axum::http::StatusCode::BAD_GATEWAY,
             "the picture prompt could not be put into English",
@@ -142,13 +136,15 @@ pub(crate) async fn generate_picture(
     };
     let mut best: Option<(f64, Value)> = None;
     for attempt in 0..=retries {
+        let directed = format!("{purpose}\n{prompt}");
         let request = json!({
-            "prompt": prompt,
+            "prompt": directed,
+            "require_references": !references.is_empty(),
             "width": width,
             "height": height,
             "batch": 1,
         });
-        let generated = match generate_image_with_references(
+        let generated = match generate_image_once(
             state,
             request.as_object().expect("picture request is an object"),
             &references,
@@ -167,7 +163,8 @@ pub(crate) async fn generate_picture(
         let Some((bytes, media_type)) = generated_bytes(state, &generated).await else {
             return Ok(best.map_or(generated, |(_, picked)| picked));
         };
-        let Some(rating) = super::critic::rate(client, &bytes, media_type, purpose, &prompt).await
+        let Some(rating) =
+            super::critic::rate(client, &bytes, media_type, purpose, &directed).await
         else {
             return Ok(best.map_or(generated, |(_, picked)| picked));
         };

@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 const TIMEOUT: Duration = Duration::from_secs(120);
 const SYSTEM: &str = "You translate text-to-image prompts into English. The prompt is a list of \
 labelled fields written for an image model. Translate every value into plain, concrete English \
-and keep the structure, the labels, the order and every `<image1>` token exactly as they are. \
+and keep the structure, the labels, the order and every numbered image reference exactly as written. \
 Write names in Latin letters (transliterate them). Do not add, drop or explain anything. \
 Answer with one JSON object: {\"prompt\": \"...\"}.";
 

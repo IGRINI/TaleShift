@@ -15,9 +15,10 @@ use super::super::{
     dialog_visual_asset, image_generation_enabled, AppState, ImageServiceError, TurnControl,
     IMAGE_PROVIDER_LOCAL,
 };
-use super::dialog::look_of;
-use super::prompts::{as_edit_of_portrait, PORTRAIT_HEIGHT, PORTRAIT_WIDTH};
+use super::dialog::{look_of, portrait_references, source_for};
+use super::prompts::{identity_instruction, PORTRAIT_HEIGHT, PORTRAIT_WIDTH};
 use super::references::{chat_client, generate_picture};
+use gml_orchestrator::session::PortraitReference;
 
 pub(crate) const ILLUSTRATION_EVENT: &str = "illustration";
 
@@ -28,18 +29,23 @@ pub(crate) async fn draw(
     client: &dyn gml_llm::Backend,
     prompt: &str,
     portrait: Option<&DialogVisualAsset>,
+    source: PortraitReference,
 ) -> Result<DialogVisualAsset, ImageServiceError> {
-    let style = state.settings.image_style(None);
-    let edit_prompt = as_edit_of_portrait(prompt);
-    let reference = portrait
-        .filter(|asset| asset.drawn_in(&style))
-        .map(|asset| (asset.identity_url(), edit_prompt.as_str()));
+    let portrait = portrait
+        .filter(|asset| asset.has_scene_portrait())
+        .ok_or_else(|| {
+            ImageServiceError::new(
+                StatusCode::CONFLICT,
+                "the character's scene portrait is not ready",
+            )
+        })?;
+    let references = portrait_references(portrait, source);
     let generated = generate_picture(
         state,
         client,
-        "an illustration of a character the player is looking at",
+        identity_instruction(references.len()),
         prompt,
-        reference,
+        &references,
         PORTRAIT_WIDTH,
         PORTRAIT_HEIGHT,
     )
@@ -87,13 +93,22 @@ pub(crate) async fn draw_requested(
         let Some(look) = look_of(world, &request.character_id) else {
             continue;
         };
-        let prompt = look.illustration_prompt(&request.view, &request.details, &world.story_title);
+        let prompt =
+            look.illustration_prompt(&request.view, &request.details, &look.scene_context(world));
         let portrait = runtime
             .visual_assets
             .characters
             .get(&request.character_id)
             .cloned();
-        match draw(state, client.as_ref(), &prompt, portrait.as_ref()).await {
+        let source = if portrait
+            .as_ref()
+            .is_some_and(|p| p.look == look.signature())
+        {
+            PortraitReference::Current
+        } else {
+            source_for(&runtime.session, &request.character_id)
+        };
+        match draw(state, client.as_ref(), &prompt, portrait.as_ref(), source).await {
             Ok(asset) => publish(runtime, control, &request, &prompt, &asset, turn_no),
             Err(error) => tracing::warn!(
                 picture = request.id,

@@ -483,6 +483,7 @@ class ImageGenerateReq(BaseModel):
     text_encoder: str | None = None
     auto_prompt: bool = False
     edit_picture: bool | None = None
+    require_references: bool = False
     steps: int | None = None
     seed: int | None = None
     width: int | None = None

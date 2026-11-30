@@ -28,11 +28,10 @@ pub struct DialogVisualAsset {
     /// Turn the picture was drawn on, so a character is not redrawn every turn.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub turn: i64,
-    /// The picture that fixes how the character looks: the last one drawn from
-    /// the description alone. Redraws for a changed look are edits of this one,
-    /// so the face does not drift edit after edit. Empty means the picture itself.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub base: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub neutral_base: bool,
     /// Every picture this one replaced, oldest first. The files are never deleted,
     /// so the very first portrait can always be found again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -56,10 +55,15 @@ impl DialogVisualAsset {
         }
     }
 
-    /// This picture taking the place of `old`: `old` joins the history, and the
-    /// base is kept unless the new picture was drawn from the description alone
-    /// (`fresh`).
-    pub fn replacing(mut self, old: Option<&DialogVisualAsset>, fresh: bool) -> Self {
+    pub fn has_neutral_base(&self) -> bool {
+        self.neutral_base && !self.base.is_empty()
+    }
+
+    pub fn has_scene_portrait(&self) -> bool {
+        self.has_neutral_base() && self.url != self.base
+    }
+
+    pub fn replacing(mut self, old: Option<&DialogVisualAsset>) -> Self {
         match old {
             Some(old) => {
                 self.previous = old.previous.clone();
@@ -69,14 +73,15 @@ impl DialogVisualAsset {
                 while self.previous.len() > MAX_PREVIOUS {
                     self.previous.remove(1);
                 }
-                self.base = if fresh {
-                    self.url.clone()
+                self.base = if old.has_neutral_base() {
+                    old.base.clone()
                 } else {
-                    old.identity_url().to_string()
+                    self.url.clone()
                 };
             }
             None => self.base = self.url.clone(),
         }
+        self.neutral_base = true;
         self
     }
 
@@ -140,10 +145,10 @@ mod tests {
 
     #[test]
     fn replaced_portraits_are_remembered_and_edits_keep_the_base() {
-        let first = shot("/a.png").replacing(None, true);
+        let first = shot("/a.png").replacing(None);
         assert_eq!(first.identity_url(), "/a.png");
 
-        let edit = shot("/b.png").replacing(Some(&first), false);
+        let edit = shot("/b.png").replacing(Some(&first));
         assert_eq!(edit.previous, vec!["/a.png"]);
         assert_eq!(
             edit.identity_url(),
@@ -151,17 +156,17 @@ mod tests {
             "an edit does not move the base"
         );
 
-        let fresh = shot("/c.png").replacing(Some(&edit), true);
+        let fresh = shot("/c.png").replacing(Some(&edit));
         assert_eq!(fresh.previous, vec!["/a.png", "/b.png"]);
         assert_eq!(
             fresh.identity_url(),
-            "/c.png",
-            "a fresh drawing is the new base"
+            "/a.png",
+            "a new scene drawing keeps the original neutral reference"
         );
 
         let mut latest = fresh;
         for index in 0..40 {
-            latest = shot(&format!("/n{index}.png")).replacing(Some(&latest), false);
+            latest = shot(&format!("/n{index}.png")).replacing(Some(&latest));
         }
         assert_eq!(
             latest.previous[0], "/a.png",

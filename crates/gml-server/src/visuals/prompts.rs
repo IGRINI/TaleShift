@@ -7,6 +7,17 @@ pub(crate) const LOCATION_WIDTH: u32 = 1024;
 pub(crate) const LOCATION_HEIGHT: u32 = 576;
 pub(crate) const PORTRAIT_WIDTH: u32 = 768;
 pub(crate) const PORTRAIT_HEIGHT: u32 = 1152;
+pub(crate) const NEUTRAL_VIEW: &str = "One full-body character reference, front view, entire head and both feet visible with space around them. Neutral standing pose, relaxed expression, usual clothing and hair, even studio lighting, seamless pure white background.";
+pub(crate) const BASE_IDENTITY: &str = "Use image 1 as the definitive reference for this character's face, body proportions and lasting features. Depict the requested appearance, action and surroundings.";
+pub(crate) const CURRENT_IDENTITY: &str = "Edit the current scene in image 1, carrying forward its visible details. Image 2 is the definitive reference for the character's identity, facial features and body proportions. Apply the requested changes.";
+
+pub(super) fn identity_instruction(count: usize) -> &'static str {
+    if count > 1 {
+        CURRENT_IDENTITY
+    } else {
+        BASE_IDENTITY
+    }
+}
 
 /// What a picture of one character has to show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -56,6 +67,8 @@ impl CharacterLook {
             &self.current_appearance,
             &self.condition,
             &self.distinctive_features,
+            &self.physical_type,
+            &self.age,
         ]
         .iter()
         .map(|part| {
@@ -76,23 +89,45 @@ impl CharacterLook {
         }
     }
 
-    /// A portrait drawn from the description alone: a short list of what is
-    /// visible, nothing about the story.
-    pub(crate) fn portrait_prompt(&self, _context: &str) -> String {
+    pub(crate) fn base_traits(&self) -> String {
         portrait_tags(
             &self.role,
             &self.age,
             &self.physical_type,
             &self.distinctive_features,
             &self.current_appearance,
-            &self.condition,
         )
+    }
+
+    pub(crate) fn scene_prompt(&self, world: &World) -> String {
+        let scene = self.scene_context(world);
+        self.illustration_prompt(
+            "Show the character in the scene, with natural posture and expression",
+            "",
+            &scene,
+        )
+    }
+
+    pub(crate) fn scene_context(&self, world: &World) -> String {
+        let lighting = TimePhase::of(world).lighting();
+        if self.id != "player" && !world.scene.present_npcs.contains(&self.id) {
+            if let Some(place) = world
+                .world_canon
+                .actors
+                .get(&self.id)
+                .and_then(|actor| actor.location.place())
+                .and_then(|id| world.world_canon.place(id))
+            {
+                return tags(&[&place.name, &place.default_description, lighting]);
+            }
+        }
+        tags(&[&world.scene.title, &world.scene.description, lighting])
     }
 
     /// A picture of the character as the player sees them while looking them
     /// over. The image model knows nothing of the game, so the action and the
     /// surroundings come first and in full, then the look in a few tags.
-    pub(crate) fn illustration_prompt(&self, view: &str, details: &str, _context: &str) -> String {
+    pub(crate) fn illustration_prompt(&self, view: &str, details: &str, context: &str) -> String {
         let view = if view.trim().is_empty() {
             "full body, head to toe"
         } else {
@@ -101,28 +136,14 @@ impl CharacterLook {
         bounded(tags(&[
             view,
             details,
+            context,
+            &self.role,
             &self.age_tag(),
             &self.physical_type,
             &self.distinctive_features,
             &self.current_appearance,
             &self.condition,
         ]))
-    }
-
-    /// The portrait drawn again as an edit of an earlier picture of the same
-    /// character: the face stays, the look changes. The tags carry the whole look
-    /// too, so a model that cannot take a reference still draws the right person.
-    pub(crate) fn portrait_update_prompt(&self, _context: &str) -> String {
-        bounded(format!(
-            "Edit <image1>: same face, hair and art style, new look, the change clearly visible. {}",
-            tags(&[
-                &self.current_appearance,
-                &self.condition,
-                &self.distinctive_features,
-                &self.physical_type,
-                &self.age_tag(),
-            ])
-        ))
     }
 }
 
@@ -144,7 +165,6 @@ pub(crate) fn portrait_tags(
     physical_type: &str,
     distinctive_features: &str,
     current_appearance: &str,
-    condition: &str,
 ) -> String {
     let age = if age.trim().is_empty() {
         String::new()
@@ -152,28 +172,16 @@ pub(crate) fn portrait_tags(
         format!("age {}", age.trim())
     };
     bounded(tags(&[
-        "portrait of one character, waist-up",
         role,
         &age,
         physical_type,
         distinctive_features,
         current_appearance,
-        condition,
-        "plain simple background",
     ]))
 }
 
 fn bounded(prompt: String) -> String {
     super::super::bounded_visual_prompt(prompt)
-}
-
-/// A picture prompt turned into an edit of an earlier picture of the character
-/// (their portrait), which keeps the face. Pictures drawn without that reference
-/// use the prompt as it is.
-pub(crate) fn as_edit_of_portrait(prompt: &str) -> String {
-    bounded(format!(
-        "Edit <image1>: same face, hair and art style. {prompt}"
-    ))
 }
 
 /// The art style the player chose, put in front of a prompt. Models that read
@@ -312,7 +320,6 @@ mod tests {
 
         let mut renamed = mira();
         renamed.role = "captain".into();
-        renamed.age = "30".into();
         assert_eq!(
             dry.signature(),
             renamed.signature(),
@@ -321,34 +328,21 @@ mod tests {
     }
 
     #[test]
-    fn a_portrait_is_a_short_tag_list_without_story_or_names() {
+    fn the_neutral_reference_uses_the_card_and_excludes_scene_conditions() {
         let mut look = mira();
         look.condition = "shivering".into();
-        let prompt = look.portrait_prompt("Frontier tale");
         assert_eq!(
-            prompt,
-            "portrait of one character, waist-up, ranger, age 29, lean, tanned, \
-             scar over the left brow, green hooded cloak, shivering, plain simple background"
+            look.base_traits(),
+            "ranger, age 29, lean, tanned, scar over the left brow, green hooded cloak"
         );
-        assert!(!prompt.contains("Mira") && !prompt.contains("Frontier"));
-        assert!(prompt.chars().count() <= 1_000);
-    }
-
-    #[test]
-    fn an_updated_portrait_is_an_edit_that_leads_with_the_change() {
-        let mut look = mira();
-        look.current_appearance = "soaked through, hair plastered to the face".into();
-        look.condition = "shivering".into();
-        let prompt = look.portrait_update_prompt("Frontier tale");
-        assert_eq!(
-            prompt,
-            "Edit <image1>: same face, hair and art style, new look, the change clearly \
-             visible. soaked through, hair plastered to the face, shivering, \
-             scar over the left brow, lean, tanned, age 29"
-        );
-
-        look.physical_type = "tall ".repeat(400);
-        assert!(look.portrait_update_prompt("x").chars().count() <= 1_000);
+        for detail in [
+            "full-body",
+            "both feet",
+            "Neutral standing pose",
+            "pure white background",
+        ] {
+            assert!(NEUTRAL_VIEW.contains(detail));
+        }
     }
 
     #[test]
@@ -358,31 +352,23 @@ mod tests {
         let prompt = look.illustration_prompt(
             "face close-up.",
             "she squints against low sun, one hand shading her eyes, a smudge of soot on the cheek",
-            "Frontier tale",
+            "stone courtyard at dusk",
         );
         assert!(prompt.starts_with(
             "face close-up, she squints against low sun, one hand shading her eyes, \
-             a smudge of soot on the cheek, age 29"
+             a smudge of soot on the cheek, stone courtyard at dusk"
         ));
         assert!(prompt.ends_with("green hooded cloak, shivering"));
-        assert!(!prompt.contains("Frontier"));
+        assert!(prompt.contains("ranger, age 29"));
 
         let default_view = look.illustration_prompt("  ", "", "");
-        assert!(default_view.starts_with("full body, head to toe, age 29"));
+        assert!(default_view.starts_with("full body, head to toe, ranger, age 29"));
         assert!(
             look.illustration_prompt(&"tall ".repeat(300), &"x ".repeat(400), "")
                 .chars()
                 .count()
                 <= 1_000
         );
-    }
-
-    #[test]
-    fn an_edit_of_the_portrait_keeps_the_prompt_and_the_budget() {
-        let plain = mira().illustration_prompt("full body", "", "");
-        let edit = as_edit_of_portrait(&plain);
-        assert!(edit.starts_with("Edit <image1>: same face, hair and art style. full body"));
-        assert!(as_edit_of_portrait(&"long ".repeat(400)).chars().count() <= 1_000);
     }
 
     #[test]

@@ -603,6 +603,8 @@ def generate(req) -> dict:
     seed = int(req.seed) if req.seed is not None else random.randint(0, 2**31 - 1)
 
     run_id = uuid.uuid4().hex
+    if getattr(req, "require_references", False) and (workflow == "checkpoint" or not req.references):
+        raise ImageRequestError(400, "this picture requires an image model that can use the character reference")
     references = _reference_blobs(getattr(req, "references", None)) if workflow in ("workflow", "flux") else []
     edit_picture = getattr(req, "edit_picture", None)
     if edit_picture is None:

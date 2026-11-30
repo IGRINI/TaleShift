@@ -7634,17 +7634,20 @@ fn character_visual_prompt(
     physical_type: &str,
     distinctive_features: &str,
     current_appearance: &str,
-    condition: &str,
+    _condition: &str,
     _context: &str,
 ) -> String {
-    visuals::prompts::portrait_tags(
-        role,
-        age,
-        physical_type,
-        distinctive_features,
-        current_appearance,
-        condition,
-    )
+    bounded_visual_prompt(format!(
+        "{} {}",
+        visuals::prompts::NEUTRAL_VIEW,
+        visuals::prompts::portrait_tags(
+            role,
+            age,
+            physical_type,
+            distinctive_features,
+            current_appearance,
+        )
+    ))
 }
 
 fn dialog_visual_asset(value: &Value) -> Result<DialogVisualAsset, String> {
@@ -7957,13 +7960,9 @@ async fn execute_turn(
     // characters who are present or spoke this turn. Failures are deliberately
     // non-fatal: the completed story turn remains saveable and a later turn can
     // retry an asset that is still absent.
-    if turn_visuals.started() {
-        turn_visuals.finish(&mut rt, &control, turn_no).await;
-    } else {
-        let pictures = rt.session.take_pending_pictures();
-        visuals::dialog::generate_missing_dialog_visuals(&state, &mut rt, turn_no).await;
-        visuals::illustrations::draw_requested(&state, &mut rt, &control, pictures, turn_no).await;
-    }
+    turn_visuals
+        .finish(&state, &mut rt, &control, turn_no)
+        .await;
     visuals::dialog::stamp_portraits(&mut rt, turn_no);
     decorate_turn_scene_visuals(&mut rt, turn_no);
     let redraw_portraits = visuals::redraw::needed(&state, &rt);
@@ -8584,45 +8583,7 @@ async fn generate_image_value(
     state: &AppState,
     data: &Map<String, Value>,
 ) -> Result<Value, ImageServiceError> {
-    generate_image_with_references(state, data, &[]).await
-}
-
-/// Statuses that mean "this provider cannot take reference images" rather
-/// than "the service is down", so the picture is drawn from the prompt alone.
-fn reference_rejection(status: StatusCode) -> bool {
-    matches!(
-        status,
-        StatusCode::BAD_REQUEST
-            | StatusCode::NOT_FOUND
-            | StatusCode::METHOD_NOT_ALLOWED
-            | StatusCode::PAYLOAD_TOO_LARGE
-            | StatusCode::UNSUPPORTED_MEDIA_TYPE
-            | StatusCode::UNPROCESSABLE_ENTITY
-    )
-}
-
-/// Generate an image that keeps the subject of `references` (an existing
-/// picture of the character, addressed as `<image1>` in the prompt).
-async fn generate_image_with_references(
-    state: &AppState,
-    data: &Map<String, Value>,
-    references: &[gml_llm::ImageReference],
-) -> Result<Value, ImageServiceError> {
-    match generate_image_once(state, data, references).await {
-        Err(error)
-            if !references.is_empty()
-                && state.settings.image_provider(None) != IMAGE_PROVIDER_LOCAL
-                && reference_rejection(error.status) =>
-        {
-            tracing::warn!(
-                status = %error.status,
-                error = %error.message,
-                "image provider rejected reference images; generating from the prompt alone"
-            );
-            generate_image_once(state, data, &[]).await
-        }
-        other => other,
-    }
+    generate_image_once(state, data, &[]).await
 }
 
 async fn generate_image_once(
@@ -8703,6 +8664,14 @@ async fn generate_image_once(
         result
     };
     let mut generated = result?;
+    if data.get("require_references") == Some(&Value::Bool(true))
+        && generated.get("references_used").and_then(Value::as_u64) != Some(references.len() as u64)
+    {
+        return Err(ImageServiceError::new(
+            StatusCode::BAD_GATEWAY,
+            "image provider did not use the character reference",
+        ));
+    }
     if let (Some(object), false) = (generated.as_object_mut(), style.is_empty()) {
         object.insert("style".to_string(), Value::String(style));
     }
@@ -11837,8 +11806,8 @@ mod dialog_visual_tests {
             "устала",
             "Туманный город",
         );
-        assert!(prompt.starts_with("portrait of one character, waist-up, следователь, age 30"));
-        assert!(prompt.ends_with("plain simple background"));
+        assert!(prompt.starts_with(crate::visuals::prompts::NEUTRAL_VIEW));
+        assert!(prompt.contains("pure white background"));
         assert!(!prompt.contains("Ада") && !prompt.contains("Туманный"));
         assert!(prompt.chars().count() <= 1_000);
         assert_eq!(PLAYER_VISUAL_ID, "player");

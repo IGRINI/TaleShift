@@ -10,13 +10,11 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use axum::http::StatusCode;
 use futures::future::join_all;
 use gml_persistence::DialogRuntime;
 
 use super::super::{
-    dialog_visual_asset, image_generation_enabled, with_chat, with_chat_saved, AppState,
-    ImageServiceError, IMAGE_PROVIDER_LOCAL,
+    image_generation_enabled, with_chat, with_chat_saved, AppState, IMAGE_PROVIDER_LOCAL,
 };
 use super::dialog::{draw, merge_redraw, redraw_candidates, Candidate};
 use super::references::chat_client;
@@ -125,11 +123,7 @@ pub(crate) fn needed(state: &AppState, runtime: &DialogRuntime) -> bool {
     capable(state)
         && !runnable(
             &runtime.chat_id,
-            redraw_candidates(
-                runtime,
-                &state.settings.image_style(None),
-                state.settings.image_redraw_min_turns(None),
-            ),
+            redraw_candidates(runtime, state.settings.image_redraw_min_turns(None)),
         )
         .is_empty()
 }
@@ -161,13 +155,9 @@ pub(crate) fn schedule(state: &AppState, chat_id: &str) {
 /// One pass: look at the saved chat, draw what is out of date without holding
 /// its lock, then merge what came out.
 async fn process(state: &AppState, chat_id: &str) {
-    let style = state.settings.image_style(None);
     let min_turns = state.settings.image_redraw_min_turns(None);
     let (planned, client) = match with_chat(state, chat_id.to_string(), move |runtime| {
-        (
-            redraw_candidates(runtime, &style, min_turns),
-            chat_client(runtime),
-        )
+        (redraw_candidates(runtime, min_turns), chat_client(runtime))
     })
     .await
     {
@@ -180,10 +170,7 @@ async fn process(state: &AppState, chat_id: &str) {
 
     join_all(planned.into_iter().map(|candidate| async {
         let (candidate, result) = draw(state, client.as_ref(), candidate).await;
-        match result.and_then(|value| {
-            dialog_visual_asset(&value)
-                .map_err(|message| ImageServiceError::new(StatusCode::BAD_GATEWAY, message))
-        }) {
+        match result {
             Ok(asset) => {
                 let _ = with_chat_saved(state, chat_id.to_string(), move |runtime| {
                     let turn = runtime.turn_count;
