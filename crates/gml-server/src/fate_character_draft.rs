@@ -236,7 +236,7 @@ pub(super) fn apply_agent(stored: &Value, shown: &Value, edited: &Value) -> Resu
                 (before.and_then(Value::as_object), value.as_object())
             {
                 let mut merged = original.clone();
-                merged.extend(patch.clone());
+                merge_ratings(&mut merged, patch);
                 Value::Object(merged)
             } else {
                 value.clone()
@@ -245,6 +245,18 @@ pub(super) fn apply_agent(stored: &Value, shown: &Value, edited: &Value) -> Resu
         }
     }
     Ok(Value::Object(sheet))
+}
+
+fn merge_ratings(stored: &mut Map<String, Value>, patch: &Map<String, Value>) {
+    for (skill, value) in patch {
+        let name = stored
+            .keys()
+            .find(|key| key.eq_ignore_ascii_case(skill))
+            .cloned()
+            .unwrap_or_else(|| skill.clone());
+        stored.retain(|key, _| key == &name || !key.eq_ignore_ascii_case(skill));
+        stored.insert(name, value.clone());
+    }
 }
 
 pub(super) fn apply_manual(stored: &Value, patch: &Value) -> Value {
@@ -295,7 +307,7 @@ pub(super) fn apply_manual(stored: &Value, patch: &Value) -> Value {
                     if incoming.is_empty() {
                         existing.clear();
                     } else {
-                        existing.extend(incoming.clone());
+                        merge_ratings(existing, incoming);
                     }
                     continue;
                 }

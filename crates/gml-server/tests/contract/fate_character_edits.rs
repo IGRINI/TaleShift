@@ -11,7 +11,7 @@ async fn fate_character_edits_preserve_native_fields_and_hide_private_context() 
     let mode = "fate_condensed_v1";
     let sheet = json!({
         "name":"Marta","inventory":["Tide-sigil"],"equipment":["Blue cloak"],"gm_notes":"Keep the bellmaker secret",
-        "skills":{"Notice":1,"Fight":1},"aspects":[{"kind":"concept","name":"Quay courier","local_id":"first","gm_notes":"Unknown ancestor"}],
+        "skills":{"Notice":1,"Fight":1,"crafts":1,"Empathy":1},"aspects":[{"kind":"concept","name":"Quay courier","local_id":"first","gm_notes":"Unknown ancestor"}],
         "personal_facts":[{"key":"nature","text":"She has night vision","aspect":"Night eyes","journal_ref":"hidden-event-32"},
             {"key":"source","text":"The ledger is a decoy","readers":["gm","npc:doctor"]}],
         "techniques":[{"id":"spark","name":"Spark","school":"ash","skill":"Shoot","action":"attack","effect":"singe","aliases":["Coal rose"]}],
@@ -26,12 +26,12 @@ async fn fate_character_edits_preserve_native_fields_and_hide_private_context() 
     assert_eq!(status, StatusCode::OK);
     let created: Value = serde_json::from_slice(&response).unwrap();
     let id = created["character"]["id"].as_str().unwrap();
-    let (status,response)=post(&state,&format!("/characters/{id}/draft"),json!({"ruleset_id":mode,"player_character":{"background":"New ferry job","skills":{"Notice":2}}})).await;
+    let (status,response)=post(&state,&format!("/characters/{id}/draft"),json!({"ruleset_id":mode,"player_character":{"background":"New ferry job","skills":{"notice":2}}})).await;
     assert_eq!(status, StatusCode::OK);
     let saved: Value = serde_json::from_slice(&response).unwrap();
     let manual = &saved["character"]["payload"]["player_character"];
     assert_eq!(manual["equipment"], sheet["equipment"]);
-    assert_eq!(manual["skills"], json!({"Notice":2,"Fight":1}));
+    assert_eq!(manual["skills"], json!({"Notice":2,"Fight":1,"crafts":1,"Empathy":1}));
     assert_eq!(manual["personal_facts"], sheet["personal_facts"]);
     {
         let mut capture = spy.lock().unwrap();
@@ -40,7 +40,7 @@ async fn fate_character_edits_preserve_native_fields_and_hide_private_context() 
             Default::default(),
             "r",
         ));
-        let edit = json!({"name":"Marta of the quay","aspects":[{"kind":"concept","name":"Night courier"}],"inventory":[],
+        let edit = json!({"name":"Marta of the quay","aspects":[{"kind":"concept","name":"Night courier"}],"inventory":[],"skills":{"Crafts":2},
             "personal_facts":[{"key":"nature","text":"She can read by starlight","aspect":"Night eyes"}]});
         capture.scripted_calls.push_back(ParsedCall::new(
             "edit_fate_draft",
@@ -55,6 +55,7 @@ async fn fate_character_edits_preserve_native_fields_and_hide_private_context() 
     assert_eq!(after["name"], "Marta of the quay");
     assert_eq!(after["age"], "adult");
     assert_eq!(after["inventory"], json!([]));
+    assert_eq!(after["skills"], json!({"Notice":2,"Fight":1,"crafts":2,"Empathy":1}));
     assert_eq!(after["aspects"][0]["name"], "Night courier");
     assert_eq!(after["aspects"][0]["local_id"], "first");
     assert_eq!(after["aspects"][0]["gm_notes"], "Unknown ancestor");
