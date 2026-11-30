@@ -7,6 +7,57 @@ fn rng() -> MersenneTwister {
 }
 
 #[test]
+fn explicitly_scoped_personal_facts_and_aspects_remain_private_at_launch_and_export() {
+    let seed = json!({
+        "player_character":{"name":"Marta","aspects":["Ferry pilot",
+            {"name":"Missing twin","readers":["gm","npc:doctor"]},{"name":"Unseen oath","readers":[]},
+            {"name":"Harbor badge","readers":["public"]}],
+            "personal_facts":[{"key":"origin","text":"Mirror-born","readers":["gm","npc:doctor"],"aspect":"Mirror soul"},
+                {"key":"night","text":"Night vision"},{"key":"private","text":"Casket key","readers":[]},
+                {"key":"known","text":"City license","readers":["public"]}]},
+        "npcs":{"doctor":{"name":"Doctor"},"porter":{"name":"Porter"}}
+    });
+    let state = FateState::from_seed(&seed).unwrap();
+    let loaded = FateState::from_payload(serde_json::to_value(&state).unwrap()).unwrap();
+    for current in [&state, &loaded] {
+        let player = current.player_view().to_string();
+        let gm = current.gm_view().to_string();
+        let doctor = current.npc_view("doctor").to_string();
+        let porter = current.npc_view("porter").to_string();
+        assert!(player.contains("Ferry pilot") && player.contains("Night vision"));
+        for hidden in [
+            "Missing twin",
+            "Mirror-born",
+            "Mirror soul",
+            "Unseen oath",
+            "Casket key",
+        ] {
+            assert!(gm.contains(hidden));
+            assert!(!player.contains(hidden));
+            assert!(!porter.contains(hidden));
+            assert!(!current.character_package().to_string().contains(hidden));
+        }
+        for known in [
+            "Missing twin",
+            "Mirror-born",
+            "Mirror soul",
+            "Harbor badge",
+            "City license",
+        ] {
+            assert!(doctor.contains(known), "{known}");
+        }
+        assert!(!doctor.contains("Casket key"));
+    }
+    let moved = FateState::from_seed(
+        &json!({"player_character":loaded.character_package(),"npcs":{"porter":{"name":"Porter"}}}),
+    )
+    .unwrap();
+    let porter = moved.npc_view("porter").to_string();
+    assert!(porter.contains("Harbor badge") && porter.contains("City license"));
+    assert!(!porter.contains("Mirror-born") && !porter.contains("Night vision"));
+}
+
+#[test]
 fn all_eighty_one_four_die_results_use_the_condensed_ladder() {
     let template = FateState::default();
     let mut faces = BTreeSet::new();

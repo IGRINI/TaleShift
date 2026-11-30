@@ -66,7 +66,7 @@ struct Aspect {
 impl Aspect {
     fn visible(&self, reader: &str) -> bool {
         reader == "gm"
-            || (self.owner == reader && self.kind != "situational")
+            || (self.owner == reader && self.kind != "situational" && self.readers.is_empty())
             || self.readers.contains("public")
             || self.readers.contains(reader)
     }

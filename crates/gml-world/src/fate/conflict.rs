@@ -494,6 +494,9 @@ impl FateState {
                     return Err("not_character_aspect".into());
                 }
                 let asp = self.aspects.get_mut(id).ok_or("unknown_aspect")?;
+                if !asp.visible(PLAYER) {
+                    return Err("not_character_aspect".into());
+                }
                 if asp.kind == "concept" {
                     return Err("concept_requires_breakthrough".into());
                 }
@@ -508,7 +511,11 @@ impl FateState {
             let aspect = actor
                 .aspects
                 .iter()
-                .find(|id| self.aspects.get(*id).is_some_and(|x| x.kind == "concept"))
+                .find(|id| {
+                    self.aspects
+                        .get(*id)
+                        .is_some_and(|x| x.kind == "concept" && x.visible(PLAYER))
+                })
                 .ok_or("missing_concept")?;
             self.aspects.get_mut(aspect).ok_or("missing_concept")?.label = name.into();
         }

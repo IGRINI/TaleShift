@@ -240,7 +240,7 @@ impl FateState {
                         label: label.into(),
                         owner: id.into(),
                         kind: kind.into(),
-                        readers: audience(val)?,
+                        readers: personal_readers(id, val)?,
                         free: BTreeMap::new(),
                         active: true,
                         boost: false,
@@ -295,8 +295,10 @@ impl FateState {
                 let mut args = fact.clone();
                 args["request_id"] = json!(format!("seed.{id}.personal.{index}"));
                 args["subject"] = json!(id);
-                args["readers"] = json!([id]);
-                args["portable"] = json!(true);
+                args["readers"] = json!(personal_readers(id, fact)?);
+                if args.get("portable").is_none() {
+                    args["portable"] = json!(true);
+                }
                 self.record_fact(&args)?;
             }
         }
@@ -325,8 +327,14 @@ impl FateState {
             .aspects
             .iter()
             .filter_map(|id| self.aspects.get(id))
-            .filter(|v| v.active)
-            .map(|v| json!({"kind":v.kind,"name":v.label}))
+            .filter(|v| v.active && v.visible(PLAYER))
+            .map(|v| {
+                let mut row = json!({"kind":v.kind,"name":v.label});
+                if v.readers.contains("public") {
+                    row["readers"] = json!(["public"]);
+                }
+                row
+            })
             .collect();
         let techniques: Vec<_> = self
             .techniques
@@ -335,7 +343,33 @@ impl FateState {
             .map(|(id, t)| t.export(id))
             .collect();
         let personal:Vec<_>=self.facts.values().filter(|f| f.subject==PLAYER && f.until.is_none() && f.portable && (f.readers.contains(PLAYER)||f.readers.contains("public")))
-            .map(|f|json!({"key":f.key,"text":f.text,"aspect":f.aspect_id.as_ref().and_then(|id|self.aspects.get(id)).map(|a|&a.label)})).collect();
+            .map(|f|{
+                let mut row=json!({"key":f.key,"text":f.text,"aspect":f.aspect_id.as_ref().and_then(|id|self.aspects.get(id)).map(|a|&a.label)});
+                if f.readers.contains("public"){row["readers"]=json!(["public"]);}
+                row
+            }).collect();
         json!({"name":a.name,"skills":a.skills,"aspects":aspects,"stunts":a.stunts,"refresh":a.refresh,"techniques":techniques,"personal_facts":personal})
     }
+}
+
+fn personal_readers(owner: &str, row: &Value) -> FateResult<BTreeSet<String>> {
+    if row.get("readers").is_none() {
+        return Ok(BTreeSet::from([owner.into()]));
+    }
+    let mut readers = BTreeSet::new();
+    for raw in audience(row)? {
+        let name = raw.trim();
+        let id = name
+            .strip_prefix("actor:")
+            .or_else(|| name.strip_prefix("npc:"))
+            .unwrap_or(name);
+        if id.is_empty() {
+            return Err("invalid_reader".into());
+        }
+        readers.insert(if id == "self" { owner } else { id }.into());
+    }
+    if readers.is_empty() {
+        readers.insert("gm".into());
+    }
+    Ok(readers)
 }
