@@ -489,7 +489,7 @@ function CharacterDetail({ pc, fateSheet, onRegenerate }) {
         <StatBlocks data={pc?.abilities} />
       </Section>
 
-      <Section title={t("worldDetail.character.skills")} when={statEntries(pc?.skills).length > 0} tone="teal">
+      <Section title={t("worldDetail.character.skills")} when={!fateSheet && statEntries(pc?.skills).length > 0} tone="teal">
         <BonusChips data={pc?.skills} kind="skill" />
       </Section>
 

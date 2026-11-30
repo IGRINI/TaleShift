@@ -23,6 +23,8 @@ import { DEFAULT_LANGUAGE } from "../i18n/catalog.js";
 import { availableLanguages } from "../i18n/localeCatalog.js";
 import { createServerMessageError, localizeServerMessage } from "../serverMessages.js";
 import { localizedWorldPresetValues, WORLD_PRESETS } from "./worldPresets.js";
+import { FATE } from "./RulesetPicker.jsx";
+import { fateWorldReady } from "../fateStudio.js";
 
 const DEFAULT_WORLD_DRAFT = {
   title: "",
@@ -222,6 +224,7 @@ function visualJobLabel(job, prompt, imageUrl, t) {
 
 export default function WorldArchitectPanel({
   world,
+  rulesetId,
   locked,
   connectors = [],
   models = [],
@@ -243,13 +246,14 @@ export default function WorldArchitectPanel({
   className = "",
 }) {
   const { t } = useTranslation("studio");
+  const isFate = rulesetId === FATE;
   const presetLanguage = String(responseLanguage || "").trim() || DEFAULT_LANGUAGE;
-  const architectIntro = t("world.architect.intro", { lng: presetLanguage });
+  const architectIntro = t(isFate ? "fateStudio.worldIntro" : "world.architect.intro", { lng: presetLanguage });
   const worldDraftDefaults = useMemo(() => ({
     ...DEFAULT_WORLD_DRAFT,
-    genre: t("world.defaults.genre", { lng: presetLanguage }),
-    tone: t("world.defaults.tone", { lng: presetLanguage }),
-  }), [presetLanguage, t]);
+    genre: isFate ? "" : t("world.defaults.genre", { lng: presetLanguage }),
+    tone: isFate ? "" : t("world.defaults.tone", { lng: presetLanguage }),
+  }), [isFate, presetLanguage, t]);
   const defaultWorldTitles = useMemo(() => new Set(
     availableLanguages.map(({ code }) => t("world.defaults.title", { lng: code }))
   ), [t]);
@@ -316,6 +320,8 @@ export default function WorldArchitectPanel({
   } = useConnectorModelBinding(initialModelBinding, connectors, models);
   const bindingContextPending = (world?.id ?? null) !== loadedWorldIdRef.current;
   const worldPayload = useMemo(() => cleanWorldDraft(worldDraft), [worldDraft]);
+  const savedPayload = useMemo(() => cleanWorldDraft(worldDraftFromSaved(world, worldDraftDefaults, defaultWorldTitles)), [world, worldDraftDefaults, defaultWorldTitles]);
+  const unsavedWorld = isFate && JSON.stringify(worldPayload) !== JSON.stringify(savedPayload);
   // "Filled" for the bible label / auto-open = real DETAIL (hidden premise or any
   // list field), not just a public premise mirrored from the top-level field —
   // otherwise the label reads "заполнена" while every detail field is empty.
@@ -327,14 +333,13 @@ export default function WorldArchitectPanel({
   }, [worldPayload.worldLore]);
   // Creatable manually too: the basics plus either a public premise or any lore.
   const loreReady = !!textValue(worldPayload.publicPremise) || loreFilled;
-  const worldCreateLocked =
-    locked ||
+  const worldCreateLocked = locked || architectBusy || (isFate ? !fateWorldReady(worldPayload, loreFilled) : (
     !worldPayload.title ||
     !worldPayload.genre ||
     !worldPayload.tone ||
     !worldPayload.worldSize ||
     !worldPayload.population ||
-    !loreReady;
+    !loreReady));
   const architectLocked =
     locked || architectBusy || bindingContextPending || bindingLoading || bindingLoadFailed
     || !bindingReady(modelBinding, connectors, models);
@@ -554,7 +559,8 @@ export default function WorldArchitectPanel({
     const saved = await onCreateWorld?.({ ...worldPayload, worldLore: finalizeWorldLore(worldPayload) });
     // Adopt the server-rewritten image URLs (/world-assets/<id>/<file>) so the
     // preview points at the package asset instead of the volatile sidecar URL.
-    adoptPersistedImageUrls(saved);
+    if (isFate && saved) setWorldDraft(worldDraftFromSaved(saved, worldDraftDefaults, defaultWorldTitles));
+    else adoptPersistedImageUrls(saved);
   };
 
   // Overlay the persisted world's image fields onto the live draft. The server
@@ -640,6 +646,7 @@ export default function WorldArchitectPanel({
             }
           } else if (ev.kind === "architect_error") {
             failure = ev;
+            if (ev.world_id) loadedWorldIdRef.current = ev.world_id;
             if (ev.model_binding) resetModelBinding(ev.model_binding);
           } else if (ev.kind === "architect_done") {
             adopted = true;
@@ -651,6 +658,7 @@ export default function WorldArchitectPanel({
             if (data.draft && typeof data.draft === "object") {
               setWorldDraft((current) => mergeArchitectDraft(current, data.draft));
             }
+            if (isFate && data.world) setWorldDraft(worldDraftFromSaved(data.world, worldDraftDefaults, defaultWorldTitles));
             // The architect draft carries volatile sidecar image URLs; the
             // persisted world (data.world) carries the package /world-assets
             // URLs the server rewrote to. Adopt those last so the preview is
@@ -800,7 +808,7 @@ export default function WorldArchitectPanel({
             <b>{textValue(worldPayload.worldLore?.name) || worldDraft.title || t("common.untitled")}</b>
           </div>
 
-          <div className="world-inspector-body">
+          <fieldset className="world-inspector-body studio-edit-fields" disabled={locked || architectBusy}>
             <div className="world-inspector-section">
               <span className="world-inspector-label">{t("world.presets.title")}</span>
               <div className="world-manager-presets" aria-label={t("world.presets.ariaLabel")}>
@@ -1029,7 +1037,7 @@ export default function WorldArchitectPanel({
                 </div>
               )}
             </div>
-          </div>
+          </fieldset>
 
           <div className="world-inspector-foot">
             <button type="submit" className="btn primary world-create-btn" disabled={worldCreateLocked}>
@@ -1041,7 +1049,7 @@ export default function WorldArchitectPanel({
                   type="button"
                   className="btn"
                   onClick={() => onPlayWorld?.(world.id)}
-                  disabled={locked}
+                  disabled={locked || architectBusy || unsavedWorld}
                 >
                   {t("world.actions.play")}
                 </button>
@@ -1049,14 +1057,14 @@ export default function WorldArchitectPanel({
                   type="button"
                   className="btn"
                   onClick={() => onCreateStory?.(world.id)}
-                  disabled={locked}
+                  disabled={locked || architectBusy || unsavedWorld}
                 >
                   {t("world.actions.createStory")}
                 </button>
               </div>
             )}
             <p className="world-manager-note">
-              {t("world.saveNote")}
+              {world?.id && unsavedWorld ? t("character.save.dirty") : t(isFate ? "fateStudio.worldSaveNote" : "world.saveNote")}
             </p>
           </div>
         </section>

@@ -32,7 +32,7 @@ import StoryArchitectPanel from "./components/StoryArchitectPanel.jsx";
 import CharacterArchitectPanel from "./components/CharacterArchitectPanel.jsx";
 import LibraryScreen from "./components/LibraryScreen.jsx";
 import NewGameWizard from "./components/NewGameWizard.jsx";
-import RulesetPicker, { LEGACY } from "./components/RulesetPicker.jsx";
+import RulesetPicker, { FATE, LEGACY } from "./components/RulesetPicker.jsx";
 import FatePanel from "./components/FatePanel.jsx";
 import BasePickerModal from "./components/BasePickerModal.jsx";
 import GameContextBar from "./components/GameContextBar.jsx";
@@ -364,6 +364,7 @@ export default function App() {
   const [worlds, setWorlds] = useState([]);
   const [catalogRuleset, setCatalogRuleset] = useState(LEGACY);
   const catalogRulesetRef = useRef(LEGACY);
+  const studioVisitRef = useRef(0);
   const [worldsLoading, setWorldsLoading] = useState(true);
   const [worldsError, setWorldsError] = useState("");
   const [selectedWorldId, setSelectedWorldId] = useState("");
@@ -638,6 +639,7 @@ export default function App() {
 
   const selectRuleset = useCallback((ruleset) => {
     if (catalogRulesetRef.current === ruleset) return;
+    studioVisitRef.current++;
     catalogRulesetRef.current = ruleset;
     setCatalogRuleset(ruleset);
     setWizardPreselect(null);
@@ -1461,6 +1463,7 @@ export default function App() {
   const openWorldStudio = useCallback(
     (worldId = "") => {
       if (busy || chatActionBusy) return;
+      studioVisitRef.current++;
       setSelectedWorldId(worldId || "");
       setStatus("");
       setMainView("world-studio");
@@ -1471,6 +1474,7 @@ export default function App() {
   const openStoryArchitect = useCallback(
     (worldId, storyId = "") => {
       if (busy || chatActionBusy) return;
+      studioVisitRef.current++;
       setStoryArchitectWorldId(worldId || "");
       setSelectedStoryArchitectId(storyId || "");
       setStatus("");
@@ -1482,6 +1486,7 @@ export default function App() {
   const openCharacterStudio = useCallback(
     (characterId = "", base = null) => {
       if (busy || chatActionBusy) return;
+      studioVisitRef.current++;
       setSelectedCharacterArchitectId(characterId || "");
       // The base only matters for a FRESH draft (create-on-first-turn); an
       // existing character carries its own world_ref/story_ref.
@@ -1631,10 +1636,10 @@ export default function App() {
     async (draft) => {
       if (busy || chatActionBusy) return;
       const payload = {
-        title: textValue(draft?.title) || appText("defaults.newWorld"),
+        title: textValue(draft?.title) || textValue(draft?.worldLore?.name) || appText("defaults.newWorld"),
         ruleset_id: catalogRulesetRef.current,
-        genre: textValue(draft?.genre) || "fantasy",
-        tone: textValue(draft?.tone) || "tense",
+        genre: textValue(draft?.genre) || (catalogRulesetRef.current === FATE ? "" : "fantasy"),
+        tone: textValue(draft?.tone) || (catalogRulesetRef.current === FATE ? "" : "tense"),
         world_size: textValue(draft?.worldSize),
         population: textValue(draft?.population),
         public_premise: textValue(draft?.publicPremise),
@@ -1669,21 +1674,34 @@ export default function App() {
     [busy, chatActionBusy, selectedWorldId, refreshWorlds, notify, notifyApiError]
   );
 
+  const studioEvents = useCallback((kind, onEvent) => {
+    const visit = studioVisitRef.current;
+    return (event) => {
+      if (studioVisitRef.current !== visit) return;
+      const data = event.kind === "architect_done" ? event.data : event.kind === "architect_error" ? event : null;
+      if (data && kind === "world") {
+        if (Array.isArray(data.worlds)) setWorlds(data.worlds);
+        const id = data.world?.id || data.world_id;
+        if (id) setSelectedWorldId(id);
+      } else if (data && kind === "story") {
+        if (Array.isArray(data.stories)) setStories(normalizeStories({ stories: data.stories }));
+        if (data.story_id) setSelectedStoryArchitectId(data.story_id);
+      } else if (data && kind === "character") {
+        if (Array.isArray(data.characters)) setCharacters(data.characters);
+        if (data.character_id) setSelectedCharacterArchitectId(data.character_id);
+      }
+      onEvent(event);
+    };
+  }, []);
+
   const onWorldArchitectStream = useCallback(
     async (body, onEvent) => {
       await streamArchitect(
         { ...body, ruleset_id: catalogRulesetRef.current, ...(selectedWorldId ? { world_id: selectedWorldId } : {}) },
-        (ev) => {
-          if (ev.kind === "architect_done") {
-            const data = ev.data || {};
-            if (Array.isArray(data.worlds)) setWorlds(data.worlds);
-            if (data.world?.id) setSelectedWorldId(data.world.id);
-          }
-          onEvent(ev);
-        }
+        studioEvents("world", onEvent)
       );
     },
-    [selectedWorldId]
+    [selectedWorldId, studioEvents]
   );
 
   // Story-architect turn (§С1.3): fold the persisted stories list into state and
@@ -1691,36 +1709,18 @@ export default function App() {
   // MINIMAL catalog rows (kind/world_ref, no seed/architect_*).
   const onStoryArchitectStream = useCallback(
     async (body, onEvent) => {
-      await streamStoryArchitect({ ...body, ruleset_id: catalogRulesetRef.current }, (ev) => {
-        if (ev.kind === "architect_done") {
-          const data = ev.data || {};
-          if (Array.isArray(data.stories)) {
-            setStories(normalizeStories({ stories: data.stories }));
-          }
-          const newId = data.story_id == null ? "" : String(data.story_id).trim();
-          if (newId) setSelectedStoryArchitectId(newId);
-        }
-        onEvent(ev);
-      });
+      await streamStoryArchitect({ ...body, ruleset_id: catalogRulesetRef.current }, studioEvents("story", onEvent));
     },
-    []
+    [studioEvents]
   );
 
   // Character-architect turn (§Студия персонажа): fold the persisted characters
   // list into state and pin the id so a follow-up turn edits the same package.
   const onCharacterArchitectStream = useCallback(
     async (body, onEvent) => {
-      await streamCharacterArchitect({ ...body, ruleset_id: catalogRulesetRef.current }, (ev) => {
-        if (ev.kind === "architect_done") {
-          const data = ev.data || {};
-          if (Array.isArray(data.characters)) setCharacters(data.characters);
-          const newId = data.character_id == null ? "" : String(data.character_id).trim();
-          if (newId) setSelectedCharacterArchitectId(newId);
-        }
-        onEvent(ev);
-      });
+      await streamCharacterArchitect({ ...body, ruleset_id: catalogRulesetRef.current }, studioEvents("character", onEvent));
     },
-    []
+    [studioEvents]
   );
 
   // Re-attach wrappers: architect turns run detached on the server, so a
@@ -1729,45 +1729,20 @@ export default function App() {
   // side effects before handing it to the panel.
   const onWorldArchitectAttach = useCallback(
     (onEvent) =>
-      attachArchitect("world", selectedWorldId, (ev) => {
-        if (ev.kind === "architect_done") {
-          const data = ev.data || {};
-          if (Array.isArray(data.worlds)) setWorlds(data.worlds);
-          if (data.world?.id) setSelectedWorldId(data.world.id);
-        }
-        onEvent(ev);
-      }),
-    [selectedWorldId]
+      attachArchitect("world", selectedWorldId, studioEvents("world", onEvent)),
+    [selectedWorldId, studioEvents]
   );
 
   const onStoryArchitectAttach = useCallback(
     (onEvent) =>
-      attachArchitect("story", selectedStoryArchitectId, (ev) => {
-        if (ev.kind === "architect_done") {
-          const data = ev.data || {};
-          if (Array.isArray(data.stories)) {
-            setStories(normalizeStories({ stories: data.stories }));
-          }
-          const newId = data.story_id == null ? "" : String(data.story_id).trim();
-          if (newId) setSelectedStoryArchitectId(newId);
-        }
-        onEvent(ev);
-      }),
-    [selectedStoryArchitectId]
+      attachArchitect("story", selectedStoryArchitectId, studioEvents("story", onEvent)),
+    [selectedStoryArchitectId, studioEvents]
   );
 
   const onCharacterArchitectAttach = useCallback(
     (onEvent) =>
-      attachArchitect("character", selectedCharacterArchitectId, (ev) => {
-        if (ev.kind === "architect_done") {
-          const data = ev.data || {};
-          if (Array.isArray(data.characters)) setCharacters(data.characters);
-          const newId = data.character_id == null ? "" : String(data.character_id).trim();
-          if (newId) setSelectedCharacterArchitectId(newId);
-        }
-        onEvent(ev);
-      }),
-    [selectedCharacterArchitectId]
+      attachArchitect("character", selectedCharacterArchitectId, studioEvents("character", onEvent)),
+    [selectedCharacterArchitectId, studioEvents]
   );
 
   // Direct manual save from the character studio (POST /characters or
@@ -2632,6 +2607,7 @@ export default function App() {
                 {t("nav.backToLibrary")}
               </button>
               <WorldArchitectPanel
+                rulesetId={catalogRuleset}
                 world={selectedWorld}
                 responseLanguage={settings.response_language}
                 locked={interactionBusy}
@@ -2685,6 +2661,7 @@ export default function App() {
                 onArchitectAttach={onStoryArchitectAttach}
                 onPlayStory={onPlayStory}
                 onSaveProtagonist={onSaveProtagonist}
+                onStoryPersisted={(id) => { setSelectedStoryArchitectId(id); void loadStories(); }}
               />
             </div>
           </main>

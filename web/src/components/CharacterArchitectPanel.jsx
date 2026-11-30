@@ -197,6 +197,8 @@ function characterReady(sheet) {
 }
 
 import FateSheetEditor from "./FateSheetEditor.jsx";
+import { fateHeroReady } from "../fateStudio.js";
+import { FATE } from "./RulesetPicker.jsx";
 
 export default function CharacterArchitectPanel({
   rulesetId,
@@ -363,7 +365,8 @@ export default function CharacterArchitectPanel({
   const [saveBusy, setSaveBusy] = useState(false);
   const [saveError, setSaveError] = useState("");
 
-  const ready = characterReady(sheet) && (rulesetId !== "fate_condensed_v1" || sheet.aspects?.length > 0);
+  const isFate = rulesetId === FATE;
+  const ready = isFate ? fateHeroReady(sheet) : characterReady(sheet);
   const architectLocked =
     locked || architectBusy || bindingContextPending || bindingLoading || bindingLoadFailed
     || !bindingReady(modelBinding, connectors, models);
@@ -1182,14 +1185,14 @@ export default function CharacterArchitectPanel({
                   type="button"
                   className="btn primary"
                   onClick={() => onPlayCharacter?.(currentCharacterId)}
-                  disabled={locked || !ready}
+                  disabled={editDisabled || !ready || (isFate && dirty)}
                 >
                   {t("character.actions.play")}
                 </button>
               )}
             </div>
             <p className="world-manager-note">
-              {t("character.saveNote")}
+              {t(isFate ? "fateStudio.characterSaveNote" : "character.saveNote")}
             </p>
           </div>
         </section>
@@ -1203,6 +1206,7 @@ export default function CharacterArchitectPanel({
         <WorldDetailModal
           kind="character"
           playerCharacter={sheet}
+          fateSheet={isFate ? { ...sheet, refresh: sheet.refresh ?? 3, points: sheet.points ?? sheet.refresh ?? 3 } : null}
           onClose={() => setSheetOpen(false)}
         />
       )}

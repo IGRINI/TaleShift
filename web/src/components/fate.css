@@ -8,3 +8,6 @@
 .fate-sheet-editor { display: grid; gap: .85rem; }
 .fate-editor-row, .fate-skill-grid { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-block: .4rem; }
 .fate-skill-grid input { width: 3.5rem; }
+.studio-edit-fields { border: 0; margin: 0; min-width: 0; }
+.fate-sheet-editor fieldset, fieldset.fate-sheet-editor { min-width: 0; }
+.fate-editor-row input, .fate-editor-row select { max-width: 100%; }
