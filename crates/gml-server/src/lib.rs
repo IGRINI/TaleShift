@@ -13,6 +13,7 @@
 
 mod background;
 mod fate_character_draft;
+mod fate_story;
 mod image_content;
 mod image_debug;
 pub mod openai_key;
@@ -7274,51 +7275,32 @@ async fn post_cmd(State(state): State<AppState>, body: Bytes) -> Response {
                 "reset" => {
                     let session = &mut rt.session;
                     let binding = session.model_binding().clone();
-                    let story_id = session.world.story_id.clone();
-                    // Route reset through the INJECTED story store (the single live
-                    // store) — there is no global store to fall back to.
-                    let store = app.story_store.lock().expect("story store lock poisoned");
-                    if !store.story_ids().contains(&story_id) {
-                        let label = if story_id.is_empty() {
-                            "unknown".to_string()
-                        } else {
-                            story_id
-                        };
-                        return Err((
-                            StatusCode::BAD_REQUEST,
-                            format!("cannot reset non-catalog story: {label}"),
-                        ));
-                    }
-                    let locale = session.world.world_canon.content_locale;
-                    let seed = store
-                        .seed_for_locale(&story_id, locale)
-                        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
-                    drop(store);
-                    let mut world = World::from_seed_for_locale(&seed, locale);
-                    if session.world.fate.is_some() {
-                        let source = session
-                            .world
-                            .char_ref
-                            .as_ref()
-                            .map(|r| {
-                                package_rules::character(&app, &r.id).ok_or((
-                                    StatusCode::BAD_REQUEST,
-                                    "original Fate hero is unavailable".to_string(),
-                                ))
-                            })
-                            .transpose()?;
-                        package_rules::activate(
-                            &mut world,
-                            &seed,
-                            source
-                                .as_ref()
-                                .and_then(|r| r.pointer("/payload/player_character")),
-                        )
-                        .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
-                        world.char_ref = session.world.char_ref.clone();
-                        world.story_ref = session.world.story_ref.clone();
-                        world.world_ref = session.world.world_ref.clone();
-                    }
+                    let world = if session.world.fate.is_some() {
+                        fate_story::restart(&app, &session.world)
+                            .map_err(|error| (StatusCode::BAD_REQUEST, error))?
+                    } else {
+                        let story_id = session.world.story_id.clone();
+                        // Route reset through the INJECTED story store (the single live
+                        // store) — there is no global store to fall back to.
+                        let store = app.story_store.lock().expect("story store lock poisoned");
+                        if !store.story_ids().contains(&story_id) {
+                            let label = if story_id.is_empty() {
+                                "unknown".to_string()
+                            } else {
+                                story_id
+                            };
+                            return Err((
+                                StatusCode::BAD_REQUEST,
+                                format!("cannot reset non-catalog story: {label}"),
+                            ));
+                        }
+                        let locale = session.world.world_canon.content_locale;
+                        let seed = store
+                            .seed_for_locale(&story_id, locale)
+                            .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+                        drop(store);
+                        World::from_seed_for_locale(&seed, locale)
+                    };
                     let factory = session.npc_client_factory.clone();
                     let client = factory();
                     client.set_model(binding.model_id());

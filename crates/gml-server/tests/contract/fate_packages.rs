@@ -20,7 +20,8 @@ async fn fate_studio_drafts_share_the_native_catalog_and_survive_export() {
         "skills":{"Notice":1},"refresh":3});
     let (_,story) = post(&state,"/story-architect/chat",json!({
         "ruleset_id":FATE,"world_id":wid,"message":"A tidal gate",
-        "draft":{"title":"Oriole Rising","story_brief":"Find the keeper","public_intro":"The gate shudders.","player_character":sheet}
+        "draft":{"title":"Oriole Rising","story_brief":"Find the keeper","public_intro":"The gate shudders.","player_character":sheet,
+            "fate":{"facts":[{"subject":"world","key":"tide","text":"The water is rising","readers":["public"]}]}}
     })).await;
     let sid = architect_result(&story)["story_id"]
         .as_str()
@@ -52,10 +53,22 @@ async fn fate_studio_drafts_share_the_native_catalog_and_survive_export() {
     let (ok, launch) = post(
         &state,
         "/chats",
-        json!({"ruleset_id":FATE,"story_id":sid,"character_id":cid}),
+        json!({"ruleset_id":FATE,"story_id":sid,"character_id":cid,"activate":true}),
     )
     .await;
     assert_eq!(ok, StatusCode::OK, "{}", String::from_utf8_lossy(&launch));
+    let (ok, reset) = post(&state, "/cmd", json!({"cmd":"reset"})).await;
+    assert_eq!(ok, StatusCode::OK, "{}", String::from_utf8_lossy(&reset));
+    for response in [&launch, &reset] {
+        let state = &body(response)["state"];
+        assert_eq!(state["story_id"], sid);
+        assert_eq!(state["world_ref"]["id"], wid);
+        assert_eq!(state["char_ref"]["id"], cid);
+        assert_eq!(state["fate"]["player_character"]["name"], "Wren");
+        assert!(state["fate"]["facts"]
+            .to_string()
+            .contains("The water is rising"));
+    }
     let (ok, zip) = get(&state, &format!("/characters/{cid}/export")).await;
     assert_eq!(ok, StatusCode::OK);
     let wrong = post_bytes(

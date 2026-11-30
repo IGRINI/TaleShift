@@ -49,6 +49,9 @@ impl World {
 
     pub fn activate_fate(&mut self, seed: &Value) -> Result<(), String> {
         let fate = FateState::from_seed(seed)?;
+        if let Some(story) = &self.story_ref {
+            self.story_id = story.id.clone();
+        }
         let view = fate.player_view();
         let seed = seed.get("fate").unwrap_or(seed);
         let sheet = seed

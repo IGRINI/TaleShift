@@ -1040,6 +1040,9 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
     world.forced_die_all = int_or_none(data.get("forced_die_all"));
     world.world_ref = package_ref_from_payload(data.get("world_ref"));
     world.story_ref = package_ref_from_payload(data.get("story_ref"));
+    if let Some(story) = world.story_ref.as_ref().filter(|_| world.fate.is_some()) {
+        world.story_id.clone_from(&story.id);
+    }
     world.world_ref_authored_version = data
         .get("world_ref_authored_version")
         .and_then(Value::as_u64);
