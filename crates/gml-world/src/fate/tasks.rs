@@ -13,6 +13,10 @@ pub(super) struct SceneTask {
     target: u32,
     ticks: BTreeSet<String>,
     trigger: String,
+    #[serde(default)]
+    subject: String,
+    #[serde(default)]
+    stop_on: String,
     on_finish: Option<Value>,
     winner: Option<String>,
 }
@@ -91,6 +95,17 @@ impl FateState {
                 target,
                 ticks: BTreeSet::new(),
                 trigger: optional(a, "trigger", "").into(),
+                subject: optional(
+                    a,
+                    "subject",
+                    finish
+                        .as_ref()
+                        .and_then(|v| v.get("subject"))
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                )
+                .into(),
+                stop_on: optional(a, "stop_on", "").into(),
                 on_finish: finish,
                 winner: None,
             },
@@ -212,19 +227,54 @@ impl FateState {
         }
         Ok(())
     }
+    pub(super) fn record_trigger(&mut self, a: &Value) -> FateResult<Value> {
+        let kind = field(a, "kind")?;
+        let subject = field(a, "subject")?;
+        let event = field(a, "request_id")?;
+        self.record(a, kind, subject, field(a, "text")?, audience(a)?)?;
+        let affected: Vec<_> = self
+            .tasks
+            .iter()
+            .filter(|(_, t)| {
+                !t.finished
+                    && t.kind == "countdown"
+                    && (t.subject.is_empty() || t.subject == subject)
+                    && (t.trigger == kind || t.stop_on == kind)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut transitions = Vec::new();
+        for id in affected {
+            if self.tasks[&id].stop_on == kind {
+                self.tasks.get_mut(&id).ok_or("unknown_task")?.finished = true;
+                transitions.push(json!({"task_id":id,"cancelled":true}));
+            } else {
+                transitions.push(self.tick_countdown(&json!({"request_id":format!("{event}.countdown.{id}"),"task_id":id,"source_event":event}))?);
+            }
+        }
+        Ok(json!({"event":event,"transitions":transitions}))
+    }
     pub(super) fn tick_countdown(&mut self, a: &Value) -> FateResult<Value> {
         let id = field(a, "task_id")?;
         let source = field(a, "source_event")?;
         let task = self
             .tasks
             .get_mut(id)
-            .filter(|t| t.kind == "countdown" && !t.finished)
+            .filter(|t| t.kind == "countdown")
             .ok_or("no_open_countdown")?;
-        if !self
-            .events
-            .iter()
-            .any(|e| e.id == source && e.kind == task.trigger)
-        {
+        if task.ticks.contains(source) {
+            return Ok(
+                json!({"task_id":id,"count":task.ticks.len(),"finished":task.finished,"already_applied":true}),
+            );
+        }
+        if task.finished {
+            return Err("no_open_countdown".into());
+        }
+        if !self.events.iter().any(|e| {
+            e.id == source
+                && e.kind == task.trigger
+                && (task.subject.is_empty() || task.subject == e.subject)
+        }) {
             return Err("countdown_trigger_missing".into());
         }
         if !task.ticks.insert(source.to_owned()) {

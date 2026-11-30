@@ -476,11 +476,16 @@ impl FateState {
                     .ok_or("unknown_stunt")? = new;
             }
             "buy_stunt" => {
-                if actor.refresh <= 1 {
+                if actor.stunts.len() >= 3 && actor.refresh <= 1 {
                     return Err("minimum_refresh".into());
                 }
                 let new = Stunt::read(&a["stunt"])?;
-                actor.refresh -= 1;
+                if actor.stunts.iter().any(|s| s.name == new.name) {
+                    return Err("duplicate_stunt".into());
+                }
+                if actor.stunts.len() >= 3 {
+                    actor.refresh -= 1;
+                }
                 actor.stunts.push(new);
             }
             "rewrite_aspect" => {
@@ -550,6 +555,8 @@ impl FateState {
                     .label = c.label.clone();
             }
         }
+        actor.physical = actor.physical.min(actor.capacity("physical")?);
+        actor.mental = actor.mental.min(actor.capacity("mental")?);
         Ok(json!({"applied":award.id}))
     }
     pub(super) fn recover_check(

@@ -1,8 +1,89 @@
 use gml_world::{fate::FateState, MersenneTwister};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 fn rng() -> MersenneTwister {
     MersenneTwister::from_u128_seed(3)
+}
+
+#[test]
+fn all_eighty_one_four_die_results_use_the_condensed_ladder() {
+    let template = FateState::default();
+    let mut faces = BTreeSet::new();
+    let mut frequencies = [0; 9];
+    for seed in 0..8000 {
+        let mut rng = MersenneTwister::from_u128_seed(seed);
+        let mut s = template.clone();
+        let open=s.gm_act("open",&json!({"request_id":"r","action":"overcome","actor":"player","skill":"Athletics","difficulty":4,"intent":"reach the ferry"}),&mut rng).unwrap();
+        let dice: Vec<i64> = serde_json::from_value(open["dice"].clone()).unwrap();
+        if !faces.insert(dice.clone()) {
+            continue;
+        }
+        assert_eq!(dice.len(), 4);
+        assert!(dice.iter().all(|n| (-1..=1).contains(n)));
+        let sum: i64 = dice.iter().sum();
+        frequencies[(sum + 4) as usize] += 1;
+        let result = s
+            .player_act(
+                "conclude",
+                &json!({"request_id":"done","check_id":"r"}),
+                &mut rng,
+            )
+            .unwrap();
+        let expected = match sum {
+            i64::MIN..=-1 => "failure",
+            0 => "tie",
+            1..=2 => "success",
+            _ => "success_with_style",
+        };
+        assert_eq!(result["outcome"], expected);
+        assert_eq!(result["shifts"], sum);
+        if faces.len() == 81 {
+            break;
+        }
+    }
+    assert_eq!(frequencies, [1, 4, 10, 16, 19, 16, 10, 4, 1]);
+}
+
+#[test]
+fn challenge_resolves_each_distinct_step_and_contest_awards_one_side() {
+    let mut s = FateState::default();
+    let mut rng = rng();
+    s.gm_act("start_task",&json!({"request_id":"cross","kind":"challenge","goal":"rescue a scout","steps":["roof","river"],"readers":["player"]}),&mut rng).unwrap();
+    for step in ["roof", "river"] {
+        s.gm_act("open",&json!({"request_id":step,"task_id":"cross","step":step,"action":"overcome","difficulty":-4,"skill":"Athletics","intent":"reach scout"}),&mut rng).unwrap();
+        s.player_act(
+            "conclude",
+            &json!({"request_id":format!("finish-{step}"),"check_id":step}),
+            &mut rng,
+        )
+        .unwrap();
+    }
+    assert_eq!(s.gm_view()["tasks"][0]["finished"], true);
+    s.add_npc("scout", &json!({"name":"Scout"})).unwrap();
+    s.gm_act("start_task",&json!({"request_id":"race","kind":"contest","goal":"catch the boat","sides":["couriers","scouts"],"target":1,"readers":["public"]}),&mut rng).unwrap();
+    s.gm_act("open",&json!({"request_id":"sprint","task_id":"race","step":"couriers","opposing_side":"scouts","opponent":"scout","opposition_skill":"Athletics","skill":"Athletics","intent":"outpace scout","action":"overcome"}),&mut rng).unwrap();
+    s.gm_act(
+        "pass",
+        &json!({"request_id":"gm","check_id":"sprint"}),
+        &mut rng,
+    )
+    .unwrap();
+    s.player_act(
+        "conclude",
+        &json!({"request_id":"race-result","check_id":"sprint"}),
+        &mut rng,
+    )
+    .unwrap();
+    let task = s.gm_view()["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == "race")
+        .unwrap()
+        .clone();
+    assert_eq!(task["finished"], true);
+    assert_eq!(task["winner"], "couriers");
 }
 
 #[test]
@@ -83,13 +164,18 @@ fn a_countdown_requires_distinct_matching_world_events_and_preserves_a_hidden_so
     .unwrap();
     let one = json!({"request_id":"tick1","task_id":"blight","source_event":"dry1"});
     s.gm_act("tick_countdown", &one, &mut rng).unwrap();
-    assert!(s
-        .gm_act(
+    assert_eq!(
+        s.gm_act(
             "tick_countdown",
             &json!({"request_id":"duplicate","task_id":"blight","source_event":"dry1"}),
             &mut rng
         )
-        .is_err());
+        .unwrap()["count"],
+        1
+    );
+    let mut branch = s.clone();
+    branch.gm_act("record_event",&json!({"request_id":"neighbor","subject":"other_village","kind":"drought","text":"Other aquifer"}),&mut rng).unwrap();
+    assert_eq!(branch.gm_view()["tasks"][0]["count"], 1);
     s.gm_act(
         "record_event",
         &json!({"request_id":"dry2","kind":"drought","subject":"village","text":"Second drought"}),
@@ -132,7 +218,15 @@ fn simultaneous_mild_consequences_belong_to_individual_targets() {
     for (i, id) in ["player", "second"].iter().enumerate() {
         let args = json!({"request_id":format!("finish{i}"),"check_id":"wave","choice":"default"});
         let result = if i == 0 {
-            s.player_act("conclude", &args, &mut rng)
+            assert_eq!(
+                s.player_act("conclude", &args, &mut rng).unwrap()["stage"],
+                "gm_response"
+            );
+            s.gm_act(
+                "conclude",
+                &json!({"check_id":"wave","request_id":"choose_attack"}),
+                &mut rng,
+            )
         } else {
             s.gm_act("conclude", &args, &mut rng)
         }
@@ -159,6 +253,67 @@ fn simultaneous_mild_consequences_belong_to_individual_targets() {
         view["player_character"]["consequences"]["mild"]["aspect_id"],
         view["npcs"]["second"]["consequences"]["mild"]["aspect_id"]
     );
+}
+
+#[test]
+fn npc_attack_style_and_responses_remain_with_the_right_party() {
+    let mut s = FateState::default();
+    let mut rng = rng();
+    s.add_npc(
+        "captain",
+        &json!({"name":"Captain","aspects":["On my own tower"],"skills":{"Shoot":8}}),
+    )
+    .unwrap();
+    s.gm_act("begin_conflict",&json!({"request_id":"duel","participants":["captain","player"],"goal":"capture the bridge"}),&mut rng).unwrap();
+    s.gm_act("open",&json!({"request_id":"shot","actor":"captain","action":"attack","opponent":"player","skill":"Shoot","intent":"take out courier"}),&mut rng).unwrap();
+    s.player_act(
+        "roll",
+        &json!({"request_id":"roll","check_id":"shot"}),
+        &mut rng,
+    )
+    .unwrap();
+    assert!(s
+        .player_act(
+            "conclude",
+            &json!({"request_id":"fake","check_id":"shot","choice":"reduce_hit"}),
+            &mut rng
+        )
+        .is_err());
+    s.player_act(
+        "pass",
+        &json!({"request_id":"p1","check_id":"shot"}),
+        &mut rng,
+    )
+    .unwrap();
+    assert!(!s.awaiting_player());
+    s.gm_act("invoke",&json!({"request_id":"counter","check_id":"shot","actor":"captain","aspect_id":"captain.aspect.0"}),&mut rng).unwrap();
+    assert!(s.awaiting_player());
+    assert!(s
+        .gm_act(
+            "conclude",
+            &json!({"request_id":"skip","check_id":"shot","choice":"reduce_hit"}),
+            &mut rng
+        )
+        .is_err());
+    s.player_act(
+        "pass",
+        &json!({"request_id":"p2","check_id":"shot"}),
+        &mut rng,
+    )
+    .unwrap();
+    let result = s
+        .gm_act(
+            "conclude",
+            &json!({"request_id":"gm_choice","check_id":"shot","choice":"reduce_hit"}),
+            &mut rng,
+        )
+        .unwrap();
+    assert_eq!(result["outcome"], "success_with_style");
+    assert_eq!(
+        result["hit"].as_i64().unwrap(),
+        result["shifts"].as_i64().unwrap() - 1
+    );
+    assert!(s.awaiting_player());
 }
 
 #[test]
@@ -345,6 +500,14 @@ fn area_attack_keeps_all_defenders_including_allies_and_reuses_the_attack_roll()
         let current = s.player_view()["pending"].clone();
         assert_eq!(current["opponent"], *target);
         assert_eq!(current["total"], attack);
+        let result = s
+            .gm_act(
+                "pass",
+                &json!({"check_id":"flame","request_id":format!("gm_pass{n}")}),
+                &mut rng,
+            )
+            .unwrap();
+        assert_eq!(result["stage"], "rolled");
         let result = s
             .player_act(
                 "conclude",

@@ -1068,6 +1068,7 @@ impl World {
     }
 
     pub fn fate_action(&mut self, player: bool, op: &str, args: &Value) -> Result<Value, String> {
+        if self.fate.is_some() && !player { self.check_fate_route_facts(op,args)?; }
         let state = self.fate.as_mut().ok_or("This campaign does not use Fate")?;
         let result = if player {
             state.player_act(op, args, &mut self.rng)
@@ -2837,6 +2838,9 @@ impl World {
     pub fn retrieval_documents(&mut self, actor_id: &str) -> Vec<RagDocument> {
         let mut docs: Vec<RagDocument> = Vec::new();
         docs.extend(self.memory_documents(actor_id));
+        if let Some(fate) = &self.fate {
+            docs.extend(fate.retrieval_documents(actor_id));
+        }
 
         for record in &self.fact_records {
             if record.kind == "truth" {
@@ -3152,6 +3156,12 @@ impl World {
                 );
                 if !t.blocked_by.is_empty() {
                     line.push_str(&format!(" (blocked by {})", t.blocked_by));
+                } else if self.fate_air_route(&t.transition_id) {
+                    match self.fate_flight_access(&t.transition_id,None) {
+                        Ok(Some((method,source))) => line.push_str(&format!(" [flight: {method}, active source {source}]")),
+                        Err(reason) => line.push_str(&format!(" [{reason}]")),
+                        Ok(None) => {}
+                    }
                 }
                 exits.push(line);
             }
@@ -4676,6 +4686,7 @@ impl World {
             let place = if self.world_canon.player_place_id.is_empty() { &self.scene.location_id } else { &self.world_canon.player_place_id };
             scene["description"] = json!(self.observed_place_description(place, &self.scene.description));
             scene["fate_environment"] = json!(self.fate_environment(place));
+            self.show_fate_air_exits(&mut scene,place,false);
         }
         scene
     }

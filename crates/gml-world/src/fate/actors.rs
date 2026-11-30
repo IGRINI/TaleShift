@@ -153,8 +153,8 @@ impl FateState {
             return Err("duplicate_or_reserved_actor_id".into());
         }
         let mut staged = self.clone();
+        staged.revision = staged.revision.checked_add(1).ok_or("revision_overflow")?;
         staged.add_actor(id, sheet)?;
-        staged.revision += 1;
         *self = staged;
         Ok(())
     }

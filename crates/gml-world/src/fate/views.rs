@@ -1,6 +1,39 @@
 use super::*;
 
 impl FateState {
+    pub(super) fn player_conclude_choices(&self, c: &Check) -> Vec<&'static str> {
+        let d = c.total - c.opposition;
+        if c.stage != "rolled" {
+            return vec![];
+        }
+        let mut choices = vec!["default"];
+        if c.actor == PLAYER {
+            match c.action.as_str() {
+                "overcome" => {
+                    if d == 0 {
+                        choices.push("boost");
+                    }
+                    if d == 0 && c.minor_cost.is_some() || d < 0 && c.major_cost.is_some() {
+                        choices.push("cost");
+                    }
+                }
+                "attack" if d >= 3 => choices.push("reduce_hit"),
+                "create_advantage" if d < 0 && c.existing.is_none() => choices.push("cost"),
+                _ => {}
+            }
+        } else if c.action == "create_advantage"
+            && d < 0
+            && c.hidden
+            && c.opponent.as_deref() == Some(PLAYER)
+            && c.existing
+                .as_ref()
+                .and_then(|id| self.aspects.get(id))
+                .is_some_and(|s| s.visible(PLAYER))
+        {
+            choices.push("reveal");
+        }
+        choices
+    }
     fn aspect_view(&self, reader: &str) -> Vec<Value> {
         self.aspects.iter().filter(|(_,a)|a.active&&a.visible(reader)).map(|(id,a)|json!({
             "id":id,"name":a.label,"owner":a.owner,"kind":a.kind,"free":if reader=="gm"{json!(a.free)}else{json!(a.free.get(reader).copied().unwrap_or_default())},"boost":a.boost
@@ -63,7 +96,46 @@ impl FateState {
                     || c.opponent.as_deref() == Some(reader)
                     || (reader == PLAYER && c.player_involved())
             })
-            .map(|c| c.snapshot());
+            .map(|c| {
+                let mut out = c.snapshot();
+                if reader == PLAYER {
+                    let roll_key = if c.opponent.as_deref() == Some(PLAYER) {
+                        format!("opposition.{}", c.zone_index)
+                    } else {
+                        "actor".into()
+                    };
+                    let paid: Vec<_> = c
+                        .paid
+                        .iter()
+                        .filter(|(k, id)| {
+                            k == &roll_key
+                                && self
+                                    .aspects
+                                    .get(id)
+                                    .is_some_and(|s| s.active && s.visible(PLAYER))
+                        })
+                        .map(|(_, id)| id)
+                        .collect();
+                    out["paid_aspects"] = json!(paid);
+                    out["conclude_choices"] = json!(self.player_conclude_choices(c));
+                    if c.actor == PLAYER
+                        && c.stage == "rolled"
+                        && (c.zone_targets.is_empty() || c.zone_index + 1 == c.zone_targets.len())
+                    {
+                        if let Some(conflict) = &self.conflict {
+                            let mut after = conflict.clone();
+                            after.acted.extend(c.helpers.iter().cloned());
+                            let allowed: Vec<_> = after
+                                .participants
+                                .iter()
+                                .filter(|id| after.can_follow(&c.actor, id))
+                                .collect();
+                            out["next_actor_options"] = json!(allowed);
+                        }
+                    }
+                }
+                out
+            });
         let compel = self.compel.as_ref().filter(|c| gm || c.actor == reader);
         let conflict = self
             .conflict
@@ -102,6 +174,20 @@ impl FateState {
     }
     pub fn gm_view(&self) -> Value {
         self.view("gm", self.revision)
+    }
+    pub fn gm_scene_context(&self, place: &str) -> Value {
+        let current = |subject: &str| {
+            let mut rows: Vec<_> = self
+                .facts
+                .iter()
+                .filter(|(_, f)| !subject.is_empty() && f.subject == subject && f.until.is_none())
+                .collect();
+            rows.sort_by_key(|(id, f)| (std::cmp::Reverse(f.since), *id));
+            rows.into_iter().take(8).map(|(id,f)|json!({"id":id,"key":f.key,"text":f.text.chars().take(240).collect::<String>()})).collect::<Vec<_>>()
+        };
+        json!({"ruleset":"fate_condensed_v1","scene":self.scene,"session":self.session,"arc":self.arc,"revision":self.revision,
+            "gm_points":self.gm_points,"player":self.actor_view(PLAYER,"gm"),"conflict":self.conflict,"compel":self.compel,
+            "pending":self.pending.as_ref().map(Check::snapshot),"facts_here":current(place),"player_facts":current(PLAYER)})
     }
     pub fn visible_facts(&self, reader: &str, subject: &str, at_revision: u64) -> Value {
         self.inspect(&json!({"reader":reader,"subject":subject,"at_revision":at_revision}))
@@ -155,7 +241,10 @@ impl FateState {
         }
         let actor = optional(a, "actor", PLAYER);
         let protected = match op {
-            "conclude" | "roll" => self.pending.as_ref().is_some_and(|c| c.player_involved()),
+            "conclude" | "roll" => self
+                .pending
+                .as_ref()
+                .is_some_and(|c| c.player_involved() && c.stage != "gm_response"),
             "absorb" => self
                 .pending
                 .as_ref()
@@ -164,7 +253,7 @@ impl FateState {
                 self.compel.as_ref().is_some_and(|c| c.actor == PLAYER)
                     && optional(a, "answer", "") != "withdraw"
             }
-            "invoke" | "concede" => actor == PLAYER,
+            "invoke" | "concede" | "share_invoke" => actor == PLAYER,
             "advance" => true,
             _ => false,
         };
@@ -190,16 +279,17 @@ impl FateState {
         if own.get("actor").is_some_and(|v| v.as_str() != Some(PLAYER)) {
             return Err("not_player_actor".into());
         }
-        if matches!(op, "concede" | "invoke") {
+        if matches!(op, "concede" | "invoke" | "share_invoke") {
             own["actor"] = json!(PLAYER);
         }
         if self.existing_receipt(op, &own, "player")? {
             return self.bound_act(op, &own, rng, "player");
         }
         let permitted = match op {
-            "roll" | "conclude" | "invoke" => {
-                self.pending.as_ref().is_some_and(|c| c.player_involved())
-            }
+            "roll" | "conclude" | "pass" | "invoke" => self
+                .pending
+                .as_ref()
+                .is_some_and(|c| c.player_involved() && c.stage != "gm_response"),
             "absorb" => self
                 .pending
                 .as_ref()
@@ -211,7 +301,7 @@ impl FateState {
                         Some("accept" | "refuse")
                     )
             }
-            "advance" | "concede" => true,
+            "advance" | "concede" | "share_invoke" => true,
             _ => false,
         };
         if !permitted {

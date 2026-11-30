@@ -13,11 +13,11 @@ impl FateState {
             .iter()
             .filter(|o| o.who == PLAYER && o.revision <= at && keys.contains(&o.key.as_str()))
         {
-            if self
-                .facts
-                .get(&observation.fact_id)
-                .is_some_and(|fact| fact.subject == subject)
-            {
+            if self.facts.get(&observation.fact_id).is_some_and(|fact| {
+                let closure_known = fact.until.is_some_and(|end| end <= at)
+                    && (fact.readers.contains(PLAYER) || fact.readers.contains("public"));
+                fact.subject == subject && !closure_known
+            }) {
                 latest.insert(
                     observation.key.clone(),
                     (observation.revision, observation.text.clone()),
@@ -123,6 +123,7 @@ impl World {
     }
 
     pub(crate) fn apply_fate_map(&self, graph: &mut Value) {
+        self.show_fate_air_edges(graph);
         let Some(nodes) = graph.get_mut("nodes").and_then(Value::as_array_mut) else {
             return;
         };

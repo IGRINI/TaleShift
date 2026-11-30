@@ -38,18 +38,27 @@ pub(super) struct Check {
     pub major_cost: Option<String>,
     #[serde(default)]
     pub task: Option<(String, String, Option<String>)>,
+    #[serde(default)]
+    pub helpers: Vec<String>,
+    #[serde(default)]
+    pub reveal_on_failure: bool,
+    #[serde(default)]
+    pub gm_passed: bool,
+    #[serde(default)]
+    pub player_choice: Option<Value>,
 }
 
 impl Check {
     pub(super) fn player_involved(&self) -> bool {
         self.actor == PLAYER
             || self.opponent.as_deref() == Some(PLAYER)
+            || self.helpers.iter().any(|id| id == PLAYER)
             || (self.stage == "before_roll" && self.zone_targets.iter().any(|id| id == PLAYER))
     }
     pub(super) fn snapshot(&self) -> Value {
         json!({"id":self.id,"stage":self.stage,"actor":self.actor,"action":self.action,"opponent":self.opponent,"intent":self.intent,
             "skill":self.skill,"opposition_skill":self.opposition_skill,"dice":self.dice,"opposition_dice":self.opposition_dice,
-            "total":self.total,"opposition":self.opposition,"shifts":self.total-self.opposition,"hit":self.hit,"track":self.track,"targets":self.zone_targets,"target_index":self.zone_index,"minor_cost":self.minor_cost,"major_cost":self.major_cost})
+            "total":self.total,"opposition":self.opposition,"shifts":self.total-self.opposition,"hit":self.hit,"track":self.track,"targets":self.zone_targets,"target_index":self.zone_index,"minor_cost":self.minor_cost,"major_cost":self.major_cost,"helpers":self.helpers})
     }
 }
 
@@ -134,7 +143,33 @@ impl FateState {
         } else {
             number(a, "difficulty", -4, 12)?
         };
-        let active_bonus = self.stunt_bonus(actor, skill, action, a.get("stunt"), a)?;
+        let mut active_bonus = self.stunt_bonus(actor, skill, action, a.get("stunt"), a)?;
+        let mut helpers = Vec::new();
+        if let Some(raw) = a.get("helpers") {
+            let best = self.actor(actor)?.skill(skill)?;
+            for h in raw.as_array().ok_or("invalid_helpers")? {
+                let id = h.as_str().ok_or("invalid_helper")?;
+                let rank = self.actor(id)?.skill(skill)?;
+                if rank < 1
+                    || rank > best
+                    || id == actor
+                    || Some(id) == opponent
+                    || helpers.iter().any(|h| h == id)
+                {
+                    return Err("ineligible_helper".into());
+                }
+                if let Some(conflict) = &self.conflict {
+                    if conflict.sides.get(id) != conflict.sides.get(actor)
+                        || conflict.acted.contains(id)
+                        || conflict.out.contains(id)
+                    {
+                        return Err("helper_unavailable".into());
+                    }
+                }
+                helpers.push(id.to_string());
+            }
+            active_bonus += (helpers.len() as i32).min(best);
+        }
         if action == "attack" {
             let usual = if track == "mental" {
                 skill.eq_ignore_ascii_case("Provoke")
@@ -157,6 +192,11 @@ impl FateState {
             }
         }
         if let Some(id) = a.get("technique_id").and_then(Value::as_str) {
+            let id = self
+                .technique_redirects
+                .get(id)
+                .map(String::as_str)
+                .unwrap_or(id);
             let t = self.techniques.get(id).ok_or("unknown_technique")?;
             if !t.students.contains(actor)
                 || t.action != action
@@ -193,6 +233,10 @@ impl FateState {
         }
         let aspect_owner = optional(a, "aspect_owner", opponent.unwrap_or("scene"));
         let check = Check {
+            gm_passed: false,
+            player_choice: None,
+            reveal_on_failure: a.get("reveal_on_failure").and_then(Value::as_bool) == Some(true),
+            helpers,
             task: self.task_for_check(a, action)?,
             id: field(a, "request_id")?.into(),
             stage: "before_roll".into(),
@@ -230,7 +274,7 @@ impl FateState {
                 .map(|_| field(a, "major_cost").map(str::to_owned))
                 .transpose()?,
         };
-        let wait = area || self.conflict.is_some() && (opponent == Some(PLAYER) || actor == PLAYER);
+        let wait = area || self.conflict.is_some() && check.player_involved();
         self.pending = Some(check);
         if wait {
             Ok(self.pending.as_ref().unwrap().snapshot())
@@ -273,9 +317,12 @@ impl FateState {
     pub(super) fn invoke(&mut self, a: &Value, rng: &mut MersenneTwister) -> FateResult<Value> {
         self.check_id(a)?;
         let mut c = self.pending.take().ok_or("no_pending_check")?;
-        if c.stage != "rolled" {
+        if c.stage != "rolled" && !(c.stage == "gm_response" && a["_source"] == "gm") {
             return Err("not_invoke_window".into());
         }
+        c.stage = "rolled".into();
+        c.gm_passed = false;
+        c.player_choice = None;
         let actor = optional(a, "actor", PLAYER);
         if actor != "gm" {
             self.actor(actor)?;
@@ -358,6 +405,31 @@ impl FateState {
         self.pending = Some(c);
         Ok(result)
     }
+    pub(super) fn share_invoke(&mut self, a: &Value) -> FateResult<Value> {
+        let sender = optional(a, "actor", PLAYER);
+        let to = field(a, "to")?;
+        if sender == to {
+            return Err("same_recipient".into());
+        }
+        self.actor(to)?;
+        if sender != "gm" {
+            self.actor(sender)?;
+        }
+        let aspect = self
+            .aspects
+            .get_mut(field(a, "aspect_id")?)
+            .filter(|s| s.active && s.visible(sender))
+            .ok_or("unknown_aspect")?;
+        let available = aspect
+            .free
+            .get_mut(sender)
+            .filter(|n| **n > 0)
+            .ok_or("no_free_invoke")?;
+        *available -= 1;
+        *aspect.free.entry(to.into()).or_default() += 1;
+        aspect.readers.insert(to.into());
+        Ok(json!({"shared_with":to}))
+    }
     fn create_benefit(&mut self, c: &Check, who: &str, boost: bool, count: u32) -> String {
         let id = format!(
             "{}.{}.{}.{}",
@@ -436,7 +508,23 @@ impl FateState {
             return Err("not_rolled".into());
         }
         let delta = c.total - c.opposition;
-        let choice = optional(a, "choice", "default");
+        let requested = optional(a, "choice", "default");
+        if a.get("_source").and_then(Value::as_str) == Some("player")
+            && !self.player_conclude_choices(&c).contains(&requested)
+        {
+            return Err("unavailable_outcome_choice".into());
+        }
+        let choice = if c.reveal_on_failure
+            && c.opponent.as_deref() != Some(PLAYER)
+            && delta < 0
+            && c.hidden
+            && c.action == "create_advantage"
+            && requested == "default"
+        {
+            "reveal"
+        } else {
+            requested
+        };
         if !matches!(
             choice,
             "default" | "cost" | "boost" | "reveal" | "reduce_hit"

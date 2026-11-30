@@ -63,9 +63,14 @@ impl FateState {
             c.opposition_dice = dice;
             c.opposition = effort;
             c.hit = 0;
+            c.gm_passed = false;
+            c.player_choice = None;
             c.stage = "rolled".into();
             self.pending = Some(c);
             return Ok("rolled");
+        }
+        if let Some(conflict) = &mut self.conflict {
+            conflict.acted.extend(c.helpers.iter().cloned());
         }
         let next = c.next.as_deref().filter(|id| {
             self.conflict

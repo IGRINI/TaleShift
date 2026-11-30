@@ -73,6 +73,7 @@ impl FateState {
             item["request_id"] = json!(format!("{event}.{index}"));
             let result = match field(step, "op")? {
                 "record_fact" => self.record_fact(&item)?,
+                "record_event" => self.record_trigger(&item)?,
                 "close_fact" => self.close_fact(&item)?,
                 "observe" => self.observe(&item)?,
                 "learn_technique" => self.learn_technique(&item)?,
@@ -108,10 +109,14 @@ impl FateState {
                 return Err("fatigue_requires_fictional_basis".into());
             }
             if a["basis"] == "accepted_cost" && subject == PLAYER {
-                let accepted = self.receipts.get(field(a, "cost_event")?).is_some_and(|r| {
-                    r.op == "conclude"
-                        && r.args["_source"] == "player"
+                let id = field(a, "cost_event")?;
+                let accepted = self.receipts.iter().any(|(key, r)| {
+                    matches!(r.op.as_str(), "conclude" | "pass")
                         && r.result["price"].is_string()
+                        && ((key == id
+                            && (r.args["_source"] == "player"
+                                || r.result["player_choice_id"].is_string()))
+                            || r.result["player_choice_id"].as_str() == Some(id))
                 });
                 if !accepted {
                     return Err("missing_accepted_player_cost".into());
@@ -168,7 +173,7 @@ impl FateState {
             portable: !fatigue
                 && a.get("portable")
                     .and_then(Value::as_bool)
-                    .unwrap_or(matches!(
+                    .unwrap_or(key.starts_with("ability.") || matches!(
                         key,
                         "nature" | "origin" | "heritage" | "ability" | "appearance"
                     )),
@@ -254,7 +259,12 @@ impl FateState {
             students: BTreeSet::from([actor.into()]),
         };
         self.actor(actor)?.skill(&t.skill)?;
-        let wanted = optional(a, "id", field(a, "request_id")?);
+        let requested = optional(a, "id", field(a, "request_id")?);
+        let wanted = self
+            .technique_redirects
+            .get(requested)
+            .map(String::as_str)
+            .unwrap_or(requested);
         if self
             .techniques
             .get(wanted)
@@ -274,18 +284,57 @@ impl FateState {
             self.techniques.insert(wanted.into(), t);
             wanted.to_string()
         };
+        if id != requested {
+            self.technique_redirects
+                .insert(requested.into(), id.clone());
+        }
         self.record(a, "technique", actor, name, BTreeSet::from([actor.into()]))?;
         Ok(json!({"technique_id":id}))
     }
     pub(super) fn alias_technique(&mut self, a: &Value) -> FateResult<Value> {
-        let id = field(a, "technique_id")?;
-        let alias = field(a, "alias")?;
-        self.techniques
-            .get_mut(id)
-            .ok_or("unknown_technique")?
-            .aliases
-            .insert(alias.into());
-        Ok(json!({"technique_id":id,"alias":alias}))
+        let requested = field(a, "technique_id")?;
+        let id = self
+            .technique_redirects
+            .get(requested)
+            .map(String::as_str)
+            .unwrap_or(requested)
+            .to_owned();
+        if let Some(other) = a.get("merge_id").and_then(Value::as_str) {
+            field(a, "reason")?;
+            if other == id || self.technique_redirects.contains_key(other) {
+                return Err("already_canonicalized".into());
+            }
+            let old = self.techniques.get(other).ok_or("unknown_technique")?;
+            let keep = self.techniques.get(&id).ok_or("unknown_technique")?;
+            if old.school != keep.school
+                || old.action != keep.action
+                || !old.skill.eq_ignore_ascii_case(&keep.skill)
+                || old.permission != keep.permission
+                || old.conditions != keep.conditions
+                || old.targets != keep.targets
+            {
+                return Err("incompatible_technique_profile".into());
+            }
+            let mut merged = self.techniques.remove(other).ok_or("unknown_technique")?;
+            let keep = self.techniques.get_mut(&id).ok_or("unknown_technique")?;
+            keep.aliases.insert(merged.name);
+            keep.aliases.append(&mut merged.aliases);
+            keep.students.append(&mut merged.students);
+            for dest in self.technique_redirects.values_mut() {
+                if dest == other {
+                    dest.clone_from(&id);
+                }
+            }
+            self.technique_redirects.insert(other.into(), id.clone());
+        } else {
+            let alias = field(a, "alias")?;
+            self.techniques
+                .get_mut(&id)
+                .ok_or("unknown_technique")?
+                .aliases
+                .insert(alias.into());
+        }
+        Ok(json!({"technique_id":id,"alias":a.get("alias"),"merged":a.get("merge_id")}))
     }
     pub(super) fn practice(&mut self, a: &Value) -> FateResult<Value> {
         let actor = optional(a, "actor", PLAYER);

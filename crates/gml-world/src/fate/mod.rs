@@ -2,6 +2,9 @@ mod actors;
 mod conflict;
 mod fiction;
 mod geography;
+mod flight;
+mod responses;
+mod retrieval;
 mod rolls;
 mod tasks;
 mod views;
@@ -39,6 +42,8 @@ pub struct FateState {
     tasks: BTreeMap<String, tasks::SceneTask>,
     observations: Vec<Observation>,
     techniques: BTreeMap<String, Technique>,
+    #[serde(default)]
+    technique_redirects: BTreeMap<String, String>,
     events: Vec<History>,
     receipts: BTreeMap<String, Receipt>,
     pending: Option<Check>,
@@ -128,6 +133,20 @@ pub(super) fn audience(args: &Value) -> FateResult<BTreeSet<String>> {
 }
 
 impl FateState {
+    pub fn has_open_decision(&self) -> bool {
+        self.pending.is_some() || self.compel.is_some()
+    }
+    pub fn awaiting_player(&self) -> bool {
+        self.compel.as_ref().is_some_and(|c| c.actor == PLAYER)
+            || self
+                .pending
+                .as_ref()
+                .is_some_and(|c| match c.stage.as_str() {
+                    "before_roll" | "rolled" => c.player_involved(),
+                    "harm" => c.opponent.as_deref() == Some(PLAYER),
+                    _ => false,
+                })
+    }
     pub fn from_payload(payload: Value) -> FateResult<Self> {
         let state: Self =
             serde_json::from_value(payload).map_err(|e| format!("invalid Fate snapshot: {e}"))?;
@@ -166,7 +185,10 @@ impl FateState {
                 || c.opponent
                     .as_ref()
                     .is_some_and(|id| !state.actors.contains_key(id))
-                || !matches!(c.stage.as_str(), "rolled" | "before_roll" | "harm")
+                || !matches!(
+                    c.stage.as_str(),
+                    "rolled" | "before_roll" | "harm" | "gm_response"
+                )
         }) {
             return Err("invalid_fate_decision_state".into());
         }
@@ -194,6 +216,7 @@ impl FateState {
             tasks: BTreeMap::new(),
             observations: Vec::new(),
             techniques: BTreeMap::new(),
+            technique_redirects: BTreeMap::new(),
             events: Vec::new(),
             receipts: BTreeMap::new(),
             pending: None,
@@ -257,10 +280,19 @@ impl FateState {
                 return Err("stale_revision".into());
             }
         }
+        let revision = self.revision.checked_add(1).ok_or("revision_overflow")?;
+        let receipts = std::mem::take(&mut self.receipts);
         let mut next = self.clone();
+        next.receipts = receipts;
         let mut next_rng = rng.clone();
-        next.revision = next.revision.checked_add(1).ok_or("revision_overflow")?;
-        let mut result = next.dispatch(op, args, &mut next_rng)?;
+        next.revision = revision;
+        let mut result = match next.dispatch(op, args, &mut next_rng) {
+            Ok(result) => result,
+            Err(error) => {
+                self.receipts = next.receipts;
+                return Err(error);
+            }
+        };
         result["revision"] = json!(next.revision);
         result["ok"] = json!(true);
         next.receipts.insert(
@@ -286,7 +318,8 @@ impl FateState {
                 self.roll(rng)
             }
             "invoke" => self.invoke(a, rng),
-            "conclude" => self.conclude(a),
+            "share_invoke" => self.share_invoke(a),
+            "conclude" | "pass" => self.respond(a, op),
             "absorb" => self.absorb(a),
             "begin_conflict" => self.begin_conflict(a),
             "concede" => self.concede(a),
@@ -299,16 +332,7 @@ impl FateState {
             "record_fiction" => self.record_fiction(a),
             "start_task" => self.start_task(a),
             "tick_countdown" => self.tick_countdown(a),
-            "record_event" => {
-                self.record(
-                    a,
-                    field(a, "kind")?,
-                    field(a, "subject")?,
-                    field(a, "text")?,
-                    audience(a)?,
-                )?;
-                Ok(json!({"event":field(a,"request_id")?}))
-            }
+            "record_event" => self.record_trigger(a),
             "close_fact" => self.close_fact(a),
             "observe" => self.observe(a),
             "learn_technique" => self.learn_technique(a),
