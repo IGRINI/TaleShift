@@ -1,10 +1,4 @@
 //! The self-check of a locally drawn picture.
-//!
-//! A model that can see (the chat's own) gets the prompt, the negative prompt and
-//! the picture, rates it out of ten (floating parts and broken anatomy cost the
-//! most, composition less, small deviations of a character's look least) and,
-//! when the rating is low, rewrites both prompts. [`super::references`] draws
-//! again with them and keeps the best picture.
 
 use std::time::Duration;
 
@@ -22,9 +16,7 @@ const TIMEOUT: Duration = Duration::from_secs(180);
 pub(crate) struct Rating {
     pub score: f64,
     pub problems: Vec<String>,
-    /// The better prompts; empty when the checker had nothing to change.
     pub prompt: String,
-    pub negative_prompt: String,
 }
 
 fn has_cyrillic(text: &str) -> bool {
@@ -61,7 +53,6 @@ pub(crate) fn parse(reply: &serde_json::Map<String, Value>) -> Option<Rating> {
         score: score.clamp(0.0, 10.0),
         problems,
         prompt: text("prompt"),
-        negative_prompt: text("negative_prompt"),
     })
 }
 
@@ -73,7 +64,6 @@ pub(crate) async fn rate(
     media_type: &str,
     purpose: &str,
     prompt: &str,
-    negative_prompt: &str,
 ) -> Option<Rating> {
     let threshold = format!("{GOOD_ENOUGH:.0}");
     let system = render_prompt(
@@ -83,7 +73,7 @@ pub(crate) async fn rate(
     .ok()?;
     let user = render_prompt(
         PromptId::VisualImageCriticUser,
-        json!({"purpose": purpose, "prompt": prompt, "negative": if negative_prompt.is_empty() { "(none)" } else { negative_prompt }}),
+        json!({"purpose": purpose, "prompt": prompt}),
     )
     .ok()?;
     let data_url = format!(
@@ -123,7 +113,6 @@ mod tests {
             "score": 5.5,
             "problems": ["a hand floats beside the arm"],
             "prompt": "portrait, two hands",
-            "negative_prompt": "floating hands",
         })))
         .unwrap();
         assert_eq!(rating.score, 5.5);
@@ -144,10 +133,8 @@ mod tests {
         let rating = parse(&object(json!({
             "score": 3,
             "prompt": "портрет рыцаря",
-            "negative_prompt": "extra fingers",
         })))
         .unwrap();
         assert_eq!(rating.prompt, "");
-        assert_eq!(rating.negative_prompt, "extra fingers");
     }
 }

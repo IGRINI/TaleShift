@@ -31,9 +31,10 @@ class ExternalComfyTests(unittest.TestCase):
         self.online = self.enterContext(mock.patch.object(image, "_image_server_up", return_value=True))
         self.spawn = self.enterContext(mock.patch.object(image.subprocess, "Popen"))
 
-    def generate(self, model):
+    def generate(self, model, **options):
         request = SimpleNamespace(prompt="a castle", negative_prompt="fog", steps=None, seed=1,
                                   width=None, height=None, batch=None, batch_size=None, cfg=None, model=model)
+        vars(request).update(options)
         images = [("example.png", "", "output")]
         with mock.patch.object(image, "_submit_image_workflow", return_value=(1.0, "success", images, {})) as submit, \
                 mock.patch.object(image, "_fetch_image_blob", return_value=b"png"), \
@@ -46,16 +47,42 @@ class ExternalComfyTests(unittest.TestCase):
     def test_external_checkpoints_are_discovered_and_selected(self):
         def object_info(path, **_):
             node = path.rsplit("/", 1)[-1]
-            self.assertEqual(node, "CheckpointLoaderSimple")
+            if node != "CheckpointLoaderSimple":
+                return {}
             return {node: {"input": {"required": {"ckpt_name": [["first.safetensors", "second.safetensors"]]}}}}
 
         with mock.patch.object(image, "_comfy_get_json", side_effect=object_info) as query:
             self.assertEqual(image.status()["models"], ["first.safetensors", "second.safetensors"])
             result, graph = self.generate("second.safetensors")
-        query.assert_called_once()
+        self.assertEqual(query.call_count, 4)
         self.assertEqual(result["model"], "second.safetensors")
         self.assertEqual(graph["1"]["inputs"]["ckpt_name"], "second.safetensors")
-        self.assertEqual(graph["3"]["inputs"]["text"], "fog")
+        self.assertEqual(graph["3"]["inputs"]["text"], "")
+
+    def test_bundled_workflow_lists_and_applies_diffusion_and_encoder_choices_independently(self):
+        template = image._load_comfy_workflow()
+        choices = {"UNETLoader": ["another-unet", template.model], "CLIPLoader": ["another-encoder", template.encoder],
+                   "VAELoader": [template.inputs("VAELoader")["vae_name"]], "CheckpointLoaderSimple": ["checkpoint"]}
+        with mock.patch.object(image, "_model_choices", side_effect=lambda node, _: choices[node]), \
+                mock.patch.object(image, "_comfy_get_json", return_value={"AUSBOSS_NODES_Resolution": {}}):
+            status = image.status()
+            self.assertEqual(status["models"], [template.model, "another-unet", "checkpoint"])
+            self.assertEqual(status["diffusion_models"], [template.model, "another-unet"])
+            self.assertEqual(status["text_encoders"], choices["CLIPLoader"])
+            self.assertEqual(status["default_text_encoder"], template.encoder)
+            result, graph = self.generate("another-unet", text_encoder="another-encoder")
+            with self.assertRaisesRegex(image.ImageRequestError, "text encoder is not available"):
+                self.generate(template.model, text_encoder="missing")
+        self.assertEqual(graph["diffusion_model"]["inputs"]["unet_name"], result["model"])
+        self.assertEqual(result["model"], "another-unet")
+        self.assertEqual(graph["text_encoder"]["inputs"]["clip_name"], "another-encoder")
+        self.assertEqual(result["text_encoder"], "another-encoder")
+        self.assertEqual(result["steps"], 8)
+        self.assertEqual(graph["encode"]["inputs"]["negative_prompt"], "")
+        self.assertEqual(graph["turbo_sigmas"], image._load_comfy_workflow().graph["turbo_sigmas"])
+        self.assertFalse(graph["auto_prompt"]["inputs"]["switch"])
+        self.assertFalse(graph["edit_size"]["inputs"]["switch"])
+        self.assertFalse(json.loads(graph["consistency_lora"]["inputs"]["loras"])[0]["enabled"])
 
     def test_existing_workflow_keeps_its_configured_diffusion_model(self):
         workflow = self.root / "workflow.json"
@@ -130,16 +157,49 @@ class ReferenceImageTests(unittest.TestCase):
         self.upload = self.enterContext(mock.patch.object(
             image, "_comfy_upload", side_effect=lambda blob, name, subfolder="gmlab": f"{subfolder}/{name}"))
 
-    def run_generate(self, model, references, models):
-        request = SimpleNamespace(prompt="Edit <image1>: new outfit", negative_prompt="", steps=None, seed=7,
+    def run_generate(self, model, references, models, **options):
+        request = SimpleNamespace(prompt="Edit <image1>: new outfit", steps=None, seed=7,
                                   width=768, height=1344, batch=None, batch_size=None, cfg=None, model=model,
                                   references=references)
+        vars(request).update(options)
+        catalog = image.ImageCatalog(models, [], None)
         images = [("example.png", "", "output")]
-        with mock.patch.object(image, "_external_models", return_value=models), \
+        with mock.patch.object(image, "_external_catalog", return_value=catalog), \
                 mock.patch.object(image, "_submit_image_workflow", return_value=(1.0, "success", images, {})) as submit, \
                 mock.patch.object(image, "_fetch_image_blob", return_value=b"png"):
             result = image.generate(request)
         return result, submit.call_args.args[0]
+
+    def test_ausboss_switches_and_picture_order(self):
+        model = image._load_comfy_workflow().model
+        refs = [reference(png_bytes(colour=(0, 0, index, 255))) for index in range(6)]
+        for count in (0, 1, 6):
+            for auto in (False, True):
+                with self.subTest(count=count, auto=auto):
+                    self.upload.reset_mock()
+                    result, graph = self.run_generate(model, refs[:count], {model: "workflow"},
+                                                      auto_prompt=auto, batch=2, steps=4)
+                    self.assertEqual(result["references_used"], count)
+                    self.assertEqual(graph["auto_prompt"]["inputs"]["switch"], auto)
+                    self.assertEqual(graph["auto_prompt"]["inputs"]["on_false"], ["prompt", 0])
+                    self.assertEqual(graph["auto_prompt"]["inputs"]["on_true"], ["writer", 0])
+                    self.assertEqual(graph["writer_instruction"]["inputs"]["switch"], bool(count))
+                    self.assertEqual(graph["edit_size"]["inputs"]["switch"], bool(count))
+                    self.assertEqual(json.loads(graph["consistency_lora"]["inputs"]["loras"])[0]["enabled"], bool(count))
+                    self.assertEqual(graph["sample"]["inputs"]["noise_seed"], 7)
+                    self.assertEqual(len(graph["turbo_sigmas"]["inputs"]["sigmas"].split(",")), 5)
+                    self.assertEqual(self.upload.call_count, count)
+                    for i, call in enumerate(self.upload.call_args_list, 1):
+                        loader = graph["encode"]["inputs"][f"images.image_{i}"][0]
+                        self.assertEqual(graph[loader]["inputs"]["image"], f"gmlab/{call.args[1]}")
+                        self.assertEqual(call.args[0], image._prepare_reference(base64.b64decode(refs[i - 1])))
+                    if count:
+                        self.assertEqual(graph["writer"]["inputs"]["image"], graph["encode"]["inputs"]["images.image_1"])
+                        self.assertEqual(graph["edit_size"]["inputs"]["on_true"], ["edit_batch", 0])
+                        self.assertEqual(graph["edit_batch"]["inputs"], {"samples": ["encode", 2], "amount": 2})
+                    else:
+                        self.assertNotIn("image", graph["writer"]["inputs"])
+                        self.assertEqual(graph["size"]["inputs"]["batch_size"], 2)
 
     def test_qwen_workflow_receives_references_through_the_text_encoder(self):
         workflow = self.root / "qwen.api.json"
@@ -157,6 +217,20 @@ class ReferenceImageTests(unittest.TestCase):
         self.assertTrue(graph["gmlab_ref_1"]["inputs"]["image"].startswith("gmlab/gmlab_ref_"))
         self.assertEqual(encoder["prompt"], "Edit <image1>: new outfit")
         self.assertEqual(graph["6"]["inputs"]["width"], 768)
+
+    def test_reference_guided_creation_keeps_the_requested_canvas(self):
+        model = image._load_comfy_workflow().model
+        refs = [reference(png_bytes())]
+        result, graph = self.run_generate(model, refs, {model: "workflow"}, edit_picture=False, auto_prompt=True)
+        self.assertEqual(result["references_used"], 1)
+        self.assertFalse(result["edit_picture"])
+        self.assertIn("images.image_1", graph["encode"]["inputs"])
+        self.assertFalse(graph["edit_size"]["inputs"]["switch"])
+        self.assertFalse(graph["writer_instruction"]["inputs"]["switch"])
+        self.assertNotIn("image", graph["writer"]["inputs"])
+        self.assertFalse(json.loads(graph["consistency_lora"]["inputs"]["loras"])[0]["enabled"])
+        with self.assertRaisesRegex(image.ImageRequestError, "source image"):
+            self.run_generate(model, [], {model: "workflow"}, edit_picture=True)
 
     def test_klein_references_chain_reference_latents_on_both_conditionings(self):
         with mock.patch.multiple(image, IMAGE_EXTERNAL=False), \
@@ -205,7 +279,8 @@ class ReferenceImageTests(unittest.TestCase):
             with self.assertRaises(image.ImageRequestError) as raised:
                 image._reference_blobs([reference(b"123456789")])
         self.assertEqual(raised.exception.status_code, 413)
-        self.assertEqual(len(image._reference_blobs([reference(b"a")] * 9)), image.IMAGE_MAX_REFERENCES)
+        with self.assertRaisesRegex(image.ImageRequestError, "at most"):
+            image._reference_blobs([reference(b"a")] * 7)
 
     def test_upload_posts_multipart_and_returns_the_comfy_relative_name(self):
         class Response:

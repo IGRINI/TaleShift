@@ -2679,6 +2679,7 @@ export default function App() {
             <ImageLabPanel
               locked={interactionBusy}
               sidecarStatus={sidecarStatus}
+              model={settings?.image_model}
               onGenerateImage={onGenerateImage}
             />
           </main>

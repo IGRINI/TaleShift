@@ -83,7 +83,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\run.ps1
 .\setup.cmd -Profile Images -ComfyUrl http://127.0.0.1:8188
 ```
 
-После запуска TaleShift откройте **Настройки → Модель**, выберите **Локальный ComfyUI** в поле **Генератор изображений**, затем выберите **Модель ComfyUI**. Для совместимого Qwen-Image API-workflow укажите путь к JSON в `IMAGE_COMFY_WORKFLOW`. Для подключения только ComfyUI используйте `-Profile Minimal -ComfyUrl <URL>`.
+Откройте **Настройки → Картинки** и выберите **Локальный ComfyUI**. Во встроенном workflow QW2.1 AusBoss диффузионная модель и текстовый энкодер выбираются отдельно. **Auto prompt** позволяет Qwen переписать запрос на создание или правку изображения. По умолчанию эта настройка выключена. Для подключения только ComfyUI используйте `-Profile Minimal -ComfyUrl <URL>`.
 
 Для своих RAG-моделей укажите абсолютные пути к каталогам в `GM_RAG_EMBEDDINGS_MODEL` и `GM_RAG_RERANK_MODEL` в `.env`. Установщик также проверяет локальный кэш Hugging Face. Если нужной модели там нет, он предложит ввести путь, пропустить компонент или скачать закреплённую версию.
 

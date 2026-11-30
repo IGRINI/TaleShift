@@ -12,8 +12,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
+from qwen_workflow import BUNDLED_WORKFLOW, MAX_PICTURES, QwenWorkflow
 
 IMAGE_ENABLED = os.environ.get("IMAGE_ENABLED", "1") == "1"
 _IMAGE_RUNTIME_DEFAULT = Path(os.environ.get("GM_INFERENCE_HOME", ".")) / "image"
@@ -37,7 +39,7 @@ IMAGE_MAX_WIDTH = int(os.environ.get("IMAGE_MAX_WIDTH", "2048") or "2048")
 IMAGE_MAX_HEIGHT = int(os.environ.get("IMAGE_MAX_HEIGHT", "2048") or "2048")
 IMAGE_MAX_BATCH = int(os.environ.get("IMAGE_MAX_BATCH", "4") or "4")
 IMAGE_MAX_STEPS = int(os.environ.get("IMAGE_MAX_STEPS", "50") or "50")
-IMAGE_MAX_REFERENCES = int(os.environ.get("IMAGE_MAX_REFERENCES", "3") or "3")
+IMAGE_MAX_REFERENCES = max(0, min(MAX_PICTURES, int(os.environ.get("IMAGE_MAX_REFERENCES") or MAX_PICTURES)))
 IMAGE_REFERENCE_MAX_BYTES = int(os.environ.get("IMAGE_REFERENCE_MAX_BYTES", str(24 * 1024 * 1024)) or "0")
 IMAGE_REFERENCE_MAX_PIXELS = int(os.environ.get("IMAGE_REFERENCE_MAX_PIXELS", "1100000") or "1100000")
 IMAGE_WARMUP_MODEL = os.environ.get("IMAGE_WARMUP_MODEL", "nvfp4").strip().lower() or "nvfp4"
@@ -57,7 +59,16 @@ STATE = {
 }
 _image_lock = threading.Lock()
 _catalog_lock = threading.Lock()
-_catalog_cache: dict[str, str] | None = None
+
+
+@dataclass
+class ImageCatalog:
+    models: dict[str, str]
+    text_encoders: list[str]
+    default_encoder: str | None
+
+
+_catalog_cache: ImageCatalog | None = None
 _catalog_expires = 0.0
 
 
@@ -68,30 +79,12 @@ class ImageRequestError(RuntimeError):
         self.message = message
 
 
-def _load_comfy_workflow() -> tuple[dict, dict, str]:
-    editable = {"UNETLoader", "TextEncodeQwenImage21", "EmptyLatentImage", "KSampler", "SaveImage"}
+def _load_comfy_workflow() -> QwenWorkflow:
+    path = IMAGE_COMFY_WORKFLOW or BUNDLED_WORKFLOW
     try:
-        graph = json.loads(IMAGE_COMFY_WORKFLOW.read_text(encoding="utf-8-sig"))
-        if not isinstance(graph, dict):
-            raise ValueError("expected an API graph keyed by node ID")
-        inputs = {}
-        for node in graph.values():
-            if not isinstance(node, dict) or not isinstance(node.get("inputs"), dict):
-                raise ValueError("expected ComfyUI API format")
-            node_type = node["class_type"]
-            if node_type in editable:
-                if node_type in inputs:
-                    raise ValueError(f"expected one {node_type} node")
-                inputs[node_type] = node["inputs"]
-        if missing := editable - inputs.keys():
-            raise ValueError(f"missing nodes: {', '.join(sorted(missing))}")
-        model_file = inputs["UNETLoader"]["unet_name"]
-        prefix = inputs["SaveImage"]["filename_prefix"]
-        if not isinstance(model_file, str) or not model_file or not isinstance(prefix, str) or not prefix:
-            raise ValueError("UNETLoader and SaveImage must specify a model file and output prefix")
-        return graph, inputs, model_file
+        return QwenWorkflow(path)
     except (OSError, ValueError, KeyError, TypeError) as e:
-        raise ImageRequestError(503, f"invalid ComfyUI workflow {IMAGE_COMFY_WORKFLOW}: {e}") from e
+        raise ImageRequestError(503, f"invalid ComfyUI workflow {path}: {e}") from e
 
 
 def _image_runtime_error() -> str | None:
@@ -124,20 +117,43 @@ def _image_server_up(timeout: float = 2.0) -> bool:
 def _model_choices(node_type: str, input_name: str) -> list[str]:
     info = _comfy_get_json(f"/object_info/{node_type}", timeout=2.0)
     choices = info.get(node_type, {}).get("input", {}).get("required", {}).get(input_name, [])
-    if not isinstance(choices, list) or not choices or not isinstance(choices[0], list):
+    if not choices:
         return []
-    return [name for name in choices[0] if isinstance(name, str) and name]
+    options = choices[0]
+    if options == "COMBO" and len(choices) > 1:
+        options = choices[1].get("options", [])
+    if not isinstance(options, list):
+        return []
+    return [name for name in options if isinstance(name, str) and name]
 
 
-def _external_models() -> dict[str, str]:
+def _external_catalog() -> ImageCatalog:
     global _catalog_cache, _catalog_expires
     with _catalog_lock:
         if _catalog_cache is not None and time.monotonic() < _catalog_expires:
             return _catalog_cache
+        template = _load_comfy_workflow()
+        unets = _model_choices("UNETLoader", "unet_name")
+        encoders = _model_choices("CLIPLoader", "clip_name")
+        vaes = _model_choices("VAELoader", "vae_name")
         models = {}
-        if IMAGE_COMFY_WORKFLOW:
-            _, _, default = _load_comfy_workflow()
-            models[default] = "workflow"
+        default_model = template.model
+        default_encoder = template.encoder
+        qwen_vae = "VAELoader" in template.nodes and template.inputs("VAELoader")["vae_name"] in vaes
+        if not IMAGE_COMFY_WORKFLOW:
+            if default_model not in unets:
+                compatible = [name for name in unets if re.search(r"qwen.?image.?2[._]?1|qw21|noctq", name, re.I)]
+                default_model = next((name for name in compatible if "turbo" in name.lower()), next(iter(compatible), None))
+            if default_encoder not in encoders:
+                default_encoder = next((name for name in encoders if re.search(r"qwen.?3.?vl.*8b", name, re.I)), None)
+        if IMAGE_COMFY_WORKFLOW or (
+            default_model and default_encoder and qwen_vae
+            and _comfy_get_json("/object_info/AUSBOSS_NODES_Resolution", timeout=2.0)
+        ):
+            models[default_model] = "workflow"
+            models.update(dict.fromkeys(unets, "workflow"))
+        else:
+            default_encoder = None
         try:
             for name in _model_choices("CheckpointLoaderSimple", "ckpt_name"):
                 models.setdefault(name, "checkpoint")
@@ -146,22 +162,20 @@ def _external_models() -> dict[str, str]:
                 raise
         if not models:
             unet, clip = IMAGE_PRESETS["nvfp4"]
-            if (unet in _model_choices("UNETLoader", "unet_name") and
-                    clip in _model_choices("CLIPLoader", "clip_name") and
-                    "flux2-vae.safetensors" in _model_choices("VAELoader", "vae_name")):
+            if unet in unets and clip in encoders and "flux2-vae.safetensors" in vaes:
                 models["nvfp4"] = "flux"
-        _catalog_cache = models
+        _catalog_cache = ImageCatalog(models, encoders if default_encoder else [], default_encoder)
         _catalog_expires = time.monotonic() + 30.0
-        return models
+        return _catalog_cache
 
 
-def _build_checkpoint_workflow(model: str, prompt: str, negative_prompt: str, steps: int,
+def _build_checkpoint_workflow(model: str, prompt: str, steps: int,
                                seed: int, width: int, height: int, batch: int, cfg: float,
                                prefix: str) -> dict:
     return {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": model}},
         "2": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["1", 1]}},
-        "3": {"class_type": "CLIPTextEncode", "inputs": {"text": negative_prompt, "clip": ["1", 1]}},
+        "3": {"class_type": "CLIPTextEncode", "inputs": {"text": "", "clip": ["1", 1]}},
         "4": {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": batch}},
         "5": {"class_type": "KSampler", "inputs": {"seed": seed, "steps": steps, "cfg": cfg,
               "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0, "model": ["1", 0],
@@ -174,18 +188,25 @@ def _build_checkpoint_workflow(model: str, prompt: str, negative_prompt: str, st
 def status() -> dict:
     external = IMAGE_EXTERNAL
     models = [] if external else list(IMAGE_PRESETS)
+    diffusion_models = []
+    text_encoders = []
+    default_encoder = None
     runtime_error = None
     if external and IMAGE_ENABLED and IMAGE_COMFY_WORKFLOW:
         try:
-            _, _, model = _load_comfy_workflow()
-            models = [model]
+            template = _load_comfy_workflow()
+            models = [template.model]
         except ImageRequestError as e:
             runtime_error = e.message
     comfy_up = _image_server_up(timeout=0.5) if IMAGE_ENABLED else False
     if IMAGE_ENABLED:
         if external and comfy_up and not runtime_error:
             try:
-                models = list(_external_models())
+                catalog = _external_catalog()
+                models = list(catalog.models)
+                diffusion_models = [name for name, kind in catalog.models.items() if kind == "workflow"]
+                text_encoders = catalog.text_encoders
+                default_encoder = catalog.default_encoder
                 if not models:
                     runtime_error = "No compatible ComfyUI models found. Add a checkpoint or configure IMAGE_COMFY_WORKFLOW."
             except (ImageRequestError, OSError, ValueError) as e:
@@ -208,6 +229,10 @@ def status() -> dict:
         "comfy_url": IMAGE_COMFY_URL,
         "comfy_up": comfy_up,
         "models": models,
+        "diffusion_models": diffusion_models,
+        "text_encoders": text_encoders,
+        "default_text_encoder": default_encoder,
+        "max_references": IMAGE_MAX_REFERENCES,
         "max_width": IMAGE_MAX_WIDTH,
         "max_height": IMAGE_MAX_HEIGHT,
         "max_batch": IMAGE_MAX_BATCH,
@@ -307,30 +332,6 @@ def _build_flux_workflow(prompt: str, steps: int, seed: int, width: int, height:
     return graph
 
 
-def _node_id(graph: dict, class_type: str) -> str | None:
-    return next((key for key, node in graph.items() if node.get("class_type") == class_type), None)
-
-
-def _attach_qwen_references(graph: dict, names: list[str]) -> bool:
-    """Feed reference images to a Qwen-Image 2.1 workflow the way the edit mode of
-    comfy_gen does: LoadImage nodes into TextEncodeQwenImage21 `images.image_N`,
-    with the VAE the encoder needs to read them."""
-    encoder_id = _node_id(graph, "TextEncodeQwenImage21")
-    if encoder_id is None or not names:
-        return False
-    encoder = graph[encoder_id]["inputs"]
-    if "vae" not in encoder:
-        vae_id = _node_id(graph, "VAELoader")
-        if vae_id is None:
-            return False
-        encoder["vae"] = [vae_id, 0]
-    for index, name in enumerate(names, 1):
-        load = f"gmlab_ref_{index}"
-        graph[load] = {"class_type": "LoadImage", "inputs": {"image": name}}
-        encoder[f"images.image_{index}"] = [load, 0]
-    return True
-
-
 def _prepare_reference(blob: bytes) -> bytes:
     """A reference becomes an opaque PNG small enough to encode cheaply."""
     try:
@@ -361,14 +362,16 @@ def _prepare_reference(blob: bytes) -> bytes:
 
 
 def _reference_blobs(raw) -> list[bytes]:
+    if len(raw or []) > IMAGE_MAX_REFERENCES:
+        raise ImageRequestError(400, f"at most {IMAGE_MAX_REFERENCES} reference images are supported")
     blobs = []
-    for item in list(raw or [])[:IMAGE_MAX_REFERENCES]:
+    for item in raw or []:
         try:
-            blob = base64.b64decode(str(item), validate=False)
+            blob = base64.b64decode(item, validate=True)
         except (ValueError, TypeError) as e:
             raise ImageRequestError(400, f"reference image is not valid base64: {e}") from e
         if not blob:
-            continue
+            raise ImageRequestError(400, "empty reference image")
         if len(blob) > IMAGE_REFERENCE_MAX_BYTES:
             raise ImageRequestError(413, "reference image is too large")
         blobs.append(blob)
@@ -558,10 +561,14 @@ def generate(req) -> dict:
         raise ImageRequestError(400, "empty prompt")
 
     external = IMAGE_EXTERNAL
+    template = None
+    text_encoder = None
+    auto_prompt = bool(getattr(req, "auto_prompt", False))
     if external:
         _ensure_image_server()
         try:
-            models = _external_models()
+            catalog = _external_catalog()
+            models = catalog.models
         except (OSError, ValueError) as e:
             raise ImageRequestError(503, f"Could not read models from ComfyUI: {e}") from e
         if not models:
@@ -572,19 +579,24 @@ def generate(req) -> dict:
             raise ImageRequestError(400, f"ComfyUI model is not available: {req.model}")
         model = model or next(iter(models))
         workflow = models[model]
+        if workflow == "workflow":
+            template = _load_comfy_workflow()
+            text_encoder = (getattr(req, "text_encoder", None) or "").strip() or catalog.default_encoder
+            if text_encoder and text_encoder != catalog.default_encoder and text_encoder not in catalog.text_encoders:
+                raise ImageRequestError(400, f"ComfyUI text encoder is not available: {text_encoder}")
     else:
         model = (req.model or "nvfp4").strip().lower()
         if model not in IMAGE_PRESETS:
             raise ImageRequestError(400, f"unknown image model: {model}")
         workflow = "flux"
 
-    steps = _clamp_int(req.steps, min(4 if workflow == "flux" else 30, IMAGE_MAX_STEPS), 1, IMAGE_MAX_STEPS, "steps")
+    default_steps = 8 if template and template.ausboss else (4 if workflow == "flux" else 30)
+    steps = _clamp_int(req.steps, min(default_steps, IMAGE_MAX_STEPS), 1, IMAGE_MAX_STEPS, "steps")
     width = _clamp_int(req.width, 1024, 64, IMAGE_MAX_WIDTH, "width")
     height = _clamp_int(req.height, 1024, 64, IMAGE_MAX_HEIGHT, "height")
     batch_raw = req.batch if req.batch is not None else req.batch_size
     batch = _clamp_int(batch_raw, 1, 1, IMAGE_MAX_BATCH, "batch")
-    negative_prompt = (req.negative_prompt or "").strip()
-    default_cfg = {"checkpoint": 7.0, "workflow": 3.0 if negative_prompt else 1.0, "flux": 1.0}[workflow]
+    default_cfg = 7.0 if workflow == "checkpoint" else 1.0
     cfg = default_cfg if req.cfg is None else float(req.cfg)
     if not 0.0 < cfg <= 20.0:
         raise ImageRequestError(400, "cfg must be > 0 and <= 20")
@@ -592,30 +604,26 @@ def generate(req) -> dict:
 
     run_id = uuid.uuid4().hex
     references = _reference_blobs(getattr(req, "references", None)) if workflow in ("workflow", "flux") else []
-
-    def build_graph(reference_names: list[str]) -> tuple[dict, str, int]:
-        if workflow == "workflow":
-            graph, inputs, resolved = _load_comfy_workflow()
-            inputs["TextEncodeQwenImage21"].update(prompt=prompt, negative_prompt=negative_prompt)
-            inputs["EmptyLatentImage"].update(width=width, height=height, batch_size=batch)
-            inputs["KSampler"].update(
-                seed=seed, steps=steps, cfg=cfg, sampler_name="euler", scheduler="simple", denoise=1.0,
-            )
-            output = inputs["SaveImage"]
-            output["filename_prefix"] = f"{output['filename_prefix']}_{run_id}"
-            attached = _attach_qwen_references(graph, reference_names)
-            return graph, resolved, len(reference_names) if attached else 0
-        if workflow == "checkpoint":
-            graph = _build_checkpoint_workflow(model, prompt, negative_prompt, steps, seed, width, height, batch, cfg, f"gmlab_{run_id}")
-            return graph, model, 0
-        graph = _build_flux_workflow(prompt, steps, seed, width, height, batch, cfg, model, f"gmlab_{run_id}", reference_names)
-        return graph, model, len(reference_names)
+    edit_picture = getattr(req, "edit_picture", None)
+    if edit_picture is None:
+        edit_picture = bool(references)
+    if template and edit_picture and not references:
+        raise ImageRequestError(400, "Edit picture needs a source image")
+    if template and references and "VAELoader" not in template.nodes and "vae" not in template.inputs("TextEncodeQwenImage21"):
+        raise ImageRequestError(400, "the selected workflow needs a VAE for reference images")
 
     with _image_lock:
         if not external:
             _ensure_image_server()
-        reference_names = _upload_references(references) if references else []
-        graph, model, references_used = build_graph(reference_names)
+        reference_names = _upload_references(references)
+        if template:
+            graph = template.build(prompt=prompt, model=model, text_encoder=text_encoder,
+                                   auto_prompt=auto_prompt, edit_picture=edit_picture, references=reference_names, steps=steps,
+                                   seed=seed, width=width, height=height, batch=batch, cfg=cfg, run_id=run_id)
+        elif workflow == "checkpoint":
+            graph = _build_checkpoint_workflow(model, prompt, steps, seed, width, height, batch, cfg, f"gmlab_{run_id}")
+        else:
+            graph = _build_flux_workflow(prompt, steps, seed, width, height, batch, cfg, model, f"gmlab_{run_id}", reference_names)
         elapsed, job_status, images, full = _submit_image_workflow(graph)
         if job_status != "success" or not images:
             detail = full.get("status", {}) if isinstance(full, dict) else full
@@ -626,6 +634,9 @@ def generate(req) -> dict:
         out = []
         for index, (filename, subfolder, typ) in enumerate(images):
             blob = _fetch_image_blob(filename, subfolder, typ)
+            if index == 0 and blob.startswith(b"\x89PNG\r\n\x1a\n") and len(blob) >= 24:
+                width = int.from_bytes(blob[16:20], "big")
+                height = int.from_bytes(blob[20:24], "big")
             out_name = f"image_{index}.png"
             out_path = run_dir / out_name
             out_path.write_bytes(blob)
@@ -649,7 +660,10 @@ def generate(req) -> dict:
         "height": height,
         "batch": batch,
         "cfg": cfg,
-        "references_used": references_used,
+        "text_encoder": text_encoder,
+        "auto_prompt": bool(template and auto_prompt),
+        "edit_picture": bool(template and edit_picture),
+        "references_used": len(reference_names),
         "elapsed_seconds": elapsed,
         "images": out,
     }

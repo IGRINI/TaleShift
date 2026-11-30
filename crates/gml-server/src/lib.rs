@@ -734,7 +734,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/export", get(get_export))
         .route("/codex/status", get(get_codex_status))
         .route("/sidecar/status", get(get_sidecar_status))
-        .route("/images/generate", post(post_generate_image))
+        .route(
+            "/images/generate",
+            post(post_generate_image).layer(axum::extract::DefaultBodyLimit::max(
+                32 * 1024 * 1024 + 128 * 1024,
+            )),
+        )
         .route("/images/debug", get(get_image_debug))
         .route("/images/debug/clear", post(post_image_debug_clear))
         .route("/visuals/regenerate", post(visuals::regen::post_regenerate))
@@ -5350,6 +5355,11 @@ fn sidecar_components(
             "comfy_url": component_field(health, "image", "comfy_url").cloned().unwrap_or(Value::Null),
             "comfy_up": component_field(health, "image", "comfy_up").cloned().unwrap_or(Value::Bool(false)),
             "models": component_field(health, "image", "models").cloned().unwrap_or(Value::Array(vec![])),
+            "diffusion_models": component_field(health, "image", "diffusion_models").cloned().unwrap_or_else(|| json!([])),
+            "text_encoders": component_field(health, "image", "text_encoders").cloned().unwrap_or_else(|| json!([])),
+            "default_text_encoder": component_field(health, "image", "default_text_encoder"),
+            "max_references": component_field(health, "image", "max_references"),
+            "max_steps": component_field(health, "image", "max_steps"),
             "error": error,
         })
     } else {
@@ -8553,8 +8563,12 @@ impl ImageServiceError {
 }
 
 async fn post_generate_image(State(state): State<AppState>, body: Bytes) -> Response {
-    let data = parse_body(&body);
-    match generate_image_value(&state, &data).await {
+    let mut data = parse_body(&body);
+    let result = match visuals::references::read_uploads(data.remove("references")) {
+        Ok(references) => generate_image_once(&state, &data, &references).await,
+        Err(error) => Err(error),
+    };
+    match result {
         Ok(value) => ok_json(&value),
         Err(error) => {
             let mut body = json!({"ok": false, "error": error.message});
@@ -8588,16 +8602,18 @@ fn reference_rejection(status: StatusCode) -> bool {
 }
 
 /// Generate an image that keeps the subject of `references` (an existing
-/// picture of the character, addressed as `<image1>` in the prompt). A provider
-/// that rejects references gets the same request again without them, so a
-/// missing edit capability never costs the player a picture.
+/// picture of the character, addressed as `<image1>` in the prompt).
 async fn generate_image_with_references(
     state: &AppState,
     data: &Map<String, Value>,
     references: &[gml_llm::ImageReference],
 ) -> Result<Value, ImageServiceError> {
     match generate_image_once(state, data, references).await {
-        Err(error) if !references.is_empty() && reference_rejection(error.status) => {
+        Err(error)
+            if !references.is_empty()
+                && state.settings.image_provider(None) != IMAGE_PROVIDER_LOCAL
+                && reference_rejection(error.status) =>
+        {
             tracing::warn!(
                 status = %error.status,
                 error = %error.message,
@@ -8641,19 +8657,26 @@ async fn generate_image_once(
     let mut data = image_content::prepare_request(&styled, rating)?;
     let _counting = (provider == IMAGE_PROVIDER_LOCAL).then(image_debug::Generating::start);
     let result = if provider == IMAGE_PROVIDER_LOCAL {
-        if !data
-            .get("model")
-            .and_then(Value::as_str)
-            .is_some_and(|model| !model.trim().is_empty())
-        {
-            if let Some(model) = settings
-                .get("image_model")
+        for (input, setting) in [
+            ("model", "image_model"),
+            ("text_encoder", "image_text_encoder"),
+        ] {
+            if !data
+                .get(input)
                 .and_then(Value::as_str)
-                .filter(|model| !model.is_empty())
+                .is_some_and(|s| !s.trim().is_empty())
             {
-                data.insert("model".into(), Value::from(model));
+                if let Some(name) = settings
+                    .get(setting)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    data.insert(input.into(), Value::from(name));
+                }
             }
         }
+        data.entry("auto_prompt")
+            .or_insert_with(|| Value::from(state.settings.image_auto_prompt(Some(&settings))));
         apply_local_image_settings(
             &mut data,
             state.settings.image_steps(Some(&settings)),
@@ -8690,7 +8713,7 @@ async fn generate_image_once(
 /// unless the request names them. The sides keep their ratio and stay multiples
 /// of 16.
 fn apply_local_image_settings(data: &mut Map<String, Value>, steps: i64, resolution: i64) {
-    if !data.contains_key("steps") {
+    if steps > 0 && !data.contains_key("steps") {
         data.insert("steps".into(), Value::from(steps));
     }
     if resolution <= 0 {

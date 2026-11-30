@@ -54,6 +54,7 @@ const IMAGE_CONTENT_RATING: &str = "image_content_rating";
 const CREATIVE_MODE: &str = "creative_mode";
 const IMAGE_STYLE: &str = "image_style";
 const IMAGE_DEBUG: &str = "image_debug";
+const IMAGE_AUTO_PROMPT: &str = "image_auto_prompt";
 const IMAGE_STEPS: &str = "image_steps";
 const IMAGE_SELF_CHECKS: &str = "image_self_checks";
 /// How many times a local picture may be redrawn after the checker found it
@@ -62,7 +63,7 @@ pub const DEFAULT_IMAGE_SELF_CHECKS: i64 = 1;
 const MAX_IMAGE_SELF_CHECKS: i64 = 5;
 const IMAGE_RESOLUTION: &str = "image_resolution";
 /// Sampler steps of local image generation unless set otherwise.
-pub const DEFAULT_IMAGE_STEPS: i64 = 20;
+pub const DEFAULT_IMAGE_STEPS: i64 = 0;
 /// Long-side sizes the settings offer for local images; 0 keeps the size each
 /// picture asks for.
 pub const IMAGE_RESOLUTIONS: [i64; 4] = [0, 512, 1024, 2048];
@@ -463,6 +464,10 @@ impl RuntimeSettings {
         self.bool_setting(settings, IMAGE_DEBUG, false)
     }
 
+    pub fn image_auto_prompt(&self, settings: Option<&SettingsMap>) -> bool {
+        self.bool_setting(settings, IMAGE_AUTO_PROMPT, false)
+    }
+
     /// Redraws a local picture may get when the checker rates it low; 0 turns the
     /// checking off.
     pub fn image_self_checks(&self, settings: Option<&SettingsMap>) -> i64 {
@@ -491,7 +496,7 @@ impl RuntimeSettings {
         };
         int_of(values.get(IMAGE_STEPS))
             .unwrap_or(DEFAULT_IMAGE_STEPS)
-            .clamp(1, 100)
+            .clamp(0, 100)
     }
 
     /// Long side, in pixels, local images are scaled to; 0 keeps each picture's
@@ -745,13 +750,11 @@ impl RuntimeSettings {
                 out.insert("image_provider".into(), Value::from(provider));
             }
         }
-        if let Some(model) = data
-            .get("image_model")
-            .and_then(Value::as_str)
-            .map(str::trim)
-        {
-            if model.len() <= 1024 && !model.chars().any(char::is_control) {
-                out.insert("image_model".into(), Value::from(model));
+        for key in ["image_model", "image_text_encoder"] {
+            if let Some(name) = data.get(key).and_then(Value::as_str).map(str::trim) {
+                if name.len() <= 1024 && !name.chars().any(char::is_control) {
+                    out.insert(key.into(), Value::from(name));
+                }
             }
         }
 
@@ -765,7 +768,7 @@ impl RuntimeSettings {
         }
         if data.contains_key(IMAGE_STEPS) {
             if let Some(steps) = clean_int(data.get(IMAGE_STEPS)) {
-                out.insert(IMAGE_STEPS.into(), Value::from(steps.clamp(1, 100)));
+                out.insert(IMAGE_STEPS.into(), Value::from(steps.clamp(0, 100)));
             }
         }
         if data.contains_key(IMAGE_RESOLUTION) {
@@ -805,6 +808,7 @@ impl RuntimeSettings {
             "tts_autoplay",
             "image_enabled",
             IMAGE_DEBUG,
+            IMAGE_AUTO_PROMPT,
             CREATIVE_MODE,
         ] {
             if data.contains_key(key) {
@@ -1147,6 +1151,8 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     defaults.insert("image_enabled".into(), Value::from(cfg.image_enabled));
     defaults.insert(IMAGE_STYLE.into(), Value::from(DEFAULT_IMAGE_STYLE));
     defaults.insert(IMAGE_DEBUG.into(), Value::from(false));
+    defaults.insert(IMAGE_AUTO_PROMPT.into(), Value::from(false));
+    defaults.insert("image_text_encoder".into(), Value::from(""));
     defaults.insert(IMAGE_STEPS.into(), Value::from(DEFAULT_IMAGE_STEPS));
     defaults.insert(
         IMAGE_SELF_CHECKS.into(),
@@ -1406,6 +1412,29 @@ mod tests {
             unchanged.get("image_provider"),
             Some(&Value::from(IMAGE_PROVIDER_GROK_QUALITY))
         );
+    }
+
+    #[test]
+    fn image_workflow_choices_persist_independently() {
+        let (settings, _dir) = temp_settings();
+        assert!(!settings.image_auto_prompt(None));
+        let update = serde_json::json!({
+            "image_model": "diffusion.safetensors", "image_text_encoder": "encoder.safetensors",
+            "image_auto_prompt": true, "image_steps": 12,
+        });
+        settings.update(update.as_object());
+        let saved = settings.load();
+        assert!(settings.image_auto_prompt(Some(&saved)));
+        assert_eq!(saved["image_model"], "diffusion.safetensors");
+        assert_eq!(saved["image_text_encoder"], "encoder.safetensors");
+        assert_eq!(settings.image_steps(Some(&saved)), 12);
+        settings.update(
+            serde_json::json!({"image_text_encoder": "", "image_auto_prompt": false}).as_object(),
+        );
+        let saved = settings.load();
+        assert_eq!(saved["image_model"], "diffusion.safetensors");
+        assert_eq!(saved["image_text_encoder"], "");
+        assert!(!settings.image_auto_prompt(Some(&saved)));
     }
 
     #[test]

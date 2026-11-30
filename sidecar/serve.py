@@ -7,7 +7,7 @@ Endpoints (drop-in for the Rust gml-rag client + gml-audio TTS proxy):
   POST /transcribe      raw browser audio (WebM/WAV/...) -> {text}
   POST /speak           {text, voice:"gm|male|female"} -> audio/wav
   POST /speak_stream    {text, voice} -> raw PCM16 mono stream + X-Sample-Rate header
-  POST /images/generate {prompt,[negative_prompt],[steps],[seed],[width],[height],[batch],[cfg],[model]} -> generated image metadata
+  POST /images/generate {prompt,[steps],[seed],[width],[height],[batch],[cfg],[model],[text_encoder],[auto_prompt],[edit_picture],[references]} -> generated image metadata
   GET  /image-files/{run_id}/{filename} -> generated PNG
   GET  /health          -> {status, per-model up flags, voices, embed dim}
 
@@ -480,7 +480,9 @@ class SpeakReq(BaseModel):
 
 class ImageGenerateReq(BaseModel):
     prompt: str
-    negative_prompt: str | None = None
+    text_encoder: str | None = None
+    auto_prompt: bool = False
+    edit_picture: bool | None = None
     steps: int | None = None
     seed: int | None = None
     width: int | None = None

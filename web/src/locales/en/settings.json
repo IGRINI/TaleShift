@@ -101,6 +101,11 @@
     "images": "Image generation",
     "imageProvider": "Image provider",
     "localImageModel": "ComfyUI model",
+    "diffusionModel": "Diffusion model",
+    "diffusionModelHint": "Use Qwen-Image 2.1 weights and a compatible Qwen3-VL text encoder.",
+    "textEncoder": "Text encoder",
+    "autoPrompt": "Auto prompt",
+    "autoPromptHint": "Let the selected text encoder rewrite the prompt before drawing or editing.",
     "automaticImageModel": "Automatic",
     "imageProviderHint": "The local model is loaded only while selected. Grok uses the saved SuperGrok sign-in.",
     "imageProviders": {
@@ -133,7 +138,7 @@
     "imageDebug": "Image debug log",
     "imageDebugHint": "Keeps the prompt of every image request, whether the result came back and the self-check ratings. They are listed in the debug panel next to the chat (developer mode, Debug view).",
     "imageSteps": "Steps (local generation)",
-    "imageStepsHint": "Sampler steps of every local image. The sidecar log and the image debug log show what was actually sent.",
+    "imageStepsHint": "0 uses the workflow default. QW2.1 AusBoss uses eight steps.",
     "imageResolution": "Resolution (local generation)",
     "imageResolutionHint": "Long side of every local picture in pixels; the other side keeps the picture's ratio.",
     "imageSelfChecks": "Self-checks (local generation)",
@@ -197,7 +202,6 @@
     "title": "Image requests",
     "clear": "Clear",
     "empty": "No requests yet.",
-    "negative": "Negative prompt",
     "references": "{{count}} reference",
     "references_other": "{{count}} references",
     "status": {

@@ -83,7 +83,7 @@ Start your ComfyUI instance and run `.\setup.cmd -Profile Images`. Setup reads `
 .\setup.cmd -Profile Images -ComfyUrl http://127.0.0.1:8188
 ```
 
-In TaleShift, open **Settings → Model**. Choose **Local ComfyUI** as the **Image provider**, then choose the **ComfyUI model**. Set `IMAGE_COMFY_WORKFLOW` to the API JSON file for an existing compatible Qwen-Image workflow. To connect only ComfyUI, use `-Profile Minimal -ComfyUrl <URL>`.
+Open **Settings → Images** and choose **Local ComfyUI**. The bundled QW2.1 AusBoss workflow offers independent diffusion model and text encoder selectors. **Auto prompt** lets Qwen rewrite a creation or edit request and starts off. To connect only ComfyUI, use `-Profile Minimal -ComfyUrl <URL>`.
 
 For existing RAG models, set `GM_RAG_EMBEDDINGS_MODEL` and `GM_RAG_RERANK_MODEL` to their absolute directory paths in `.env`. Setup also looks for complete snapshots in the local Hugging Face cache. If it needs a model, it asks for a folder, offers to skip it, or downloads the pinned version.
 

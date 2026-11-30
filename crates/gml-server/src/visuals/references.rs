@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use axum::http::StatusCode;
+use base64::Engine as _;
 use gml_persistence::DialogRuntime;
 use serde_json::{json, Value};
 
@@ -20,6 +22,38 @@ fn media_type(bytes: &[u8]) -> Option<&'static str> {
         "webp" => "image/webp",
         _ => return None,
     })
+}
+
+pub(crate) fn read_uploads(
+    value: Option<Value>,
+) -> Result<Vec<gml_llm::ImageReference>, ImageServiceError> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let invalid = |message| ImageServiceError::new(StatusCode::BAD_REQUEST, message);
+    let items = value
+        .as_array()
+        .ok_or_else(|| invalid("references must be an array"))?;
+    if items.len() > 6 {
+        return Err(invalid("at most six reference images are supported"));
+    }
+    items
+        .iter()
+        .map(|item| {
+            let encoded = item
+                .as_str()
+                .ok_or_else(|| invalid("expected a base64 reference image"))?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .map_err(|_| invalid("invalid base64 reference image"))?;
+            let media_type = media_type(&bytes)
+                .ok_or_else(|| invalid("expected a PNG, JPEG or WebP reference image"))?;
+            Ok(gml_llm::ImageReference {
+                bytes,
+                media_type: media_type.to_string(),
+            })
+        })
+        .collect()
 }
 
 /// The bytes of a stored picture, or `None` when it cannot be read, so the
@@ -56,8 +90,6 @@ pub(crate) fn chat_client(runtime: &DialogRuntime) -> Arc<dyn gml_llm::Backend> 
     client
 }
 
-const NEGATIVE: &str = "text, caption, watermark, frame, collage, extra people";
-
 /// The saved picture of a generation result: its bytes and media type.
 async fn generated_bytes(state: &AppState, generated: &Value) -> Option<(Vec<u8>, &'static str)> {
     let url = generated
@@ -77,7 +109,7 @@ async fn generated_bytes(state: &AppState, generated: &Value) -> Option<(Vec<u8>
 /// without one, or when it cannot be read, `prompt` draws it from the description.
 ///
 /// A local picture is checked as soon as it exists (see [`super::critic`]): when
-/// the rating is low and the settings allow it, the prompts are corrected and the
+/// the rating is low and the settings allow it, the prompt is corrected and the
 /// picture is drawn again, and the best one of the tries is returned.
 pub(crate) async fn generate_picture(
     state: &AppState,
@@ -102,8 +134,6 @@ pub(crate) async fn generate_picture(
             "the picture prompt could not be put into English",
         )
     })?;
-    let mut negative = NEGATIVE.to_string();
-
     let local = state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL;
     let retries = if local {
         state.settings.image_self_checks(None).max(0) as usize
@@ -114,7 +144,6 @@ pub(crate) async fn generate_picture(
     for attempt in 0..=retries {
         let request = json!({
             "prompt": prompt,
-            "negative_prompt": negative,
             "width": width,
             "height": height,
             "batch": 1,
@@ -138,13 +167,12 @@ pub(crate) async fn generate_picture(
         let Some((bytes, media_type)) = generated_bytes(state, &generated).await else {
             return Ok(best.map_or(generated, |(_, picked)| picked));
         };
-        let Some(rating) =
-            super::critic::rate(client, &bytes, media_type, purpose, &prompt, &negative).await
+        let Some(rating) = super::critic::rate(client, &bytes, media_type, purpose, &prompt).await
         else {
             return Ok(best.map_or(generated, |(_, picked)| picked));
         };
         if state.settings.image_debug_enabled(None) {
-            crate::image_debug::record_check(rating.score, &rating.problems, &prompt, &negative);
+            crate::image_debug::record_check(rating.score, &rating.problems, &prompt);
         }
         let score = rating.score;
         if best.as_ref().is_none_or(|(top, _)| score > *top) {
@@ -156,11 +184,25 @@ pub(crate) async fn generate_picture(
         if !rating.prompt.is_empty() {
             prompt = rating.prompt;
         }
-        if !rating.negative_prompt.is_empty() {
-            negative = rating.negative_prompt;
-        }
     }
     best.map(|(_, picked)| picked).ok_or_else(|| {
         ImageServiceError::new(axum::http::StatusCode::BAD_GATEWAY, "no picture was drawn")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uploaded_pictures_keep_their_order_and_report_invalid_input() {
+        let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\n");
+        let jpeg = base64::engine::general_purpose::STANDARD.encode([0xff, 0xd8, 0xff]);
+        let pictures = read_uploads(Some(json!([jpeg, png]))).unwrap();
+        assert_eq!(pictures[0].media_type, "image/jpeg");
+        assert_eq!(pictures[1].media_type, "image/png");
+        assert!(read_uploads(Some(json!(vec![png; 7]))).is_err());
+        assert!(read_uploads(Some(json!(["broken"]))).is_err());
+        assert!(read_uploads(None).unwrap().is_empty());
+    }
 }

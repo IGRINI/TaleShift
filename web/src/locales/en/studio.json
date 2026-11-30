@@ -528,6 +528,9 @@
     "title": "Image generation",
     "promptLabel": "Prompt",
     "promptPlaceholder": "English prompt...",
+    "editPicture": "Edit the first picture",
+    "editPictures": "Optional reference pictures (up to {{count}}). For an edit, choose the source picture first.",
+    "removePicture": "Remove {{name}}",
     "generate": "Generate",
     "generating": "Generating…",
     "elapsed": "{{seconds}}s",
@@ -543,6 +546,7 @@
       "loading": "Image loading"
     },
     "errors": {
+      "pictureLimit": "Choose up to {{count}} pictures totalling 24 MiB or less.",
       "notGenerated": "the image was not generated",
       "missingUrl": "the sidecar did not return an image URL",
       "failed": "could not generate the image"

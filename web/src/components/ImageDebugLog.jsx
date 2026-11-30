@@ -53,7 +53,8 @@ export default function ImageDebugLog() {
             {entry.references ? ` · ${t("imageDebug.references", { count: entry.references })}` : ""}
           </summary>
           <div className="image-debug-meta">
-            {[entry.provider, entry.model, entry.width && entry.height ? `${entry.width}×${entry.height}` : ""]
+            {[entry.provider, entry.model, entry.text_encoder, entry.auto_prompt && t("general.autoPrompt"),
+              entry.width && entry.height ? `${entry.width}×${entry.height}` : ""]
               .filter(Boolean)
               .join(" · ")}
           </div>
@@ -73,7 +74,6 @@ export default function ImageDebugLog() {
             </div>
           )}
           <pre>{entry.prompt}</pre>
-          {entry.negative_prompt && <pre>{t("imageDebug.negative")}: {entry.negative_prompt}</pre>}
         </details>
       ))}
     </div>

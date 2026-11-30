@@ -22,18 +22,46 @@ function isImageReady(sidecarStatus) {
   return image.enabled !== false && image.up === true;
 }
 
-export default function ImageLabPanel({ locked, sidecarStatus, onGenerateImage }) {
+function fileBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+export default function ImageLabPanel({ locked, sidecarStatus, model, onGenerateImage }) {
   const { t } = useTranslation("studio");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
+  const [editPicture, setEditPicture] = useState(true);
+  const [pictures, setPictures] = useState([]);
 
+  const imageStatus = sidecarStatus?.components?.image;
+  const supportsEdit = imageStatus?.provider === "local"
+    && imageStatus.diffusion_models?.includes(model || imageStatus.models?.[0]);
+  const withPictures = supportsEdit && pictures.length > 0;
+  const maxPictures = imageStatus?.max_references ?? 6;
   const imageReady = isImageReady(sidecarStatus);
   const imageError = error || (!imageReady && sidecarStatus?.components?.image?.error);
   const promptText = textValue(prompt);
-  const canGenerate = !!promptText && !busy && !locked && imageReady && typeof onGenerateImage === "function";
+  const canGenerate = !!promptText && !busy && !locked
+    && imageReady && typeof onGenerateImage === "function";
   const label = useMemo(() => statusLabel(sidecarStatus, t), [sidecarStatus, t]);
+
+  const addPictures = (event) => {
+    const next = [...pictures, ...event.target.files];
+    event.target.value = "";
+    if (next.length > maxPictures || next.reduce((bytes, file) => bytes + file.size, 0) > 24 * 1024 * 1024) {
+      setError(t("imageLab.errors.pictureLimit", { count: maxPictures }));
+      return;
+    }
+    setPictures(next);
+    setError("");
+  };
 
   const submit = async (event) => {
     event.preventDefault();
@@ -46,6 +74,7 @@ export default function ImageLabPanel({ locked, sidecarStatus, onGenerateImage }
         width: 1024,
         height: 1024,
         apply_style: false,
+        ...(withPictures && { edit_picture: editPicture, references: await Promise.all(pictures.map(fileBase64)) }),
       });
       if (!data?.ok) {
         setError(localizeServerMessage(data, t, {
@@ -99,6 +128,36 @@ export default function ImageLabPanel({ locked, sidecarStatus, onGenerateImage }
           />
         </label>
 
+        {supportsEdit && (
+          <>
+            <label className="image-lab-prompt">
+              <span>{t("imageLab.editPictures", { count: maxPictures })}</span>
+              <input type="file" accept="image/png,image/jpeg,image/webp" multiple
+                disabled={locked || busy || pictures.length >= maxPictures} onChange={addPictures} />
+            </label>
+            {pictures.length > 0 && (
+              <>
+                <label className="field check-field">
+                  <span>{t("imageLab.editPicture")}</span>
+                  <input type="checkbox" checked={editPicture} disabled={locked || busy}
+                    onChange={(e) => setEditPicture(e.target.checked)} />
+                </label>
+                <ol>
+                  {pictures.map((file, index) => (
+                    <li key={`${index}-${file.name}`}>
+                      {file.name}{" "}
+                      <button type="button" className="icon-btn" disabled={locked || busy}
+                        aria-label={t("imageLab.removePicture", { name: file.name })}
+                        onClick={() => setPictures(pictures.filter((_, i) => i !== index))}>
+                        <Icon name="x" size={14} />
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </>
+            )}
+          </>
+        )}
         <div className="image-lab-actions">
           <button type="submit" className="btn primary" disabled={!canGenerate}>
             {busy ? t("imageLab.generating") : t("imageLab.generate")}

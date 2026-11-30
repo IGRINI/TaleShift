@@ -10,6 +10,7 @@ import {
   setUiLanguage,
 } from "../i18n/index.js";
 import ImageStyleField from "./ImageStyleField.jsx";
+import ImageModelFields from "./ImageModelFields.jsx";
 import TokenCounter from "./TokenCounter.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import { ConnectorAuthPrompt } from "./ConnectorModelPicker.jsx";
@@ -471,8 +472,7 @@ function SettingsModal({
     ? availableLanguages
     : [...availableLanguages, { code: rawResponseLanguage, name: rawResponseLanguage }];
   const image = sidecarStatus?.components?.image;
-  const imageModels = image?.provider === "local" && Array.isArray(image.models) ? image.models : [];
-  const imageModel = draft.image_model || "";
+  const maxSteps = Math.min(100, image?.max_steps || 100);
 
   useEffect(() => {
     setDraft(settings);
@@ -674,10 +674,10 @@ function SettingsModal({
               <span>{t("settings:general.imageSteps")}</span>
               <input
                 type="number"
-                min="1"
-                max="100"
-                value={draft.image_steps ?? 20}
-                onChange={(e) => set({ image_steps: Math.max(1, Math.min(100, Number.parseInt(e.target.value, 10) || 1)) })}
+                min="0"
+                max={maxSteps}
+                value={draft.image_steps ?? 0}
+                onChange={(e) => set({ image_steps: Math.max(0, Math.min(maxSteps, Number.parseInt(e.target.value, 10) || 0)) })}
               />
             </label>
             <label className="field" title={t("settings:general.imageSelfChecksHint")}>
@@ -733,17 +733,7 @@ function SettingsModal({
         </label>
 
         {draft.image_provider === "local" && draft.image_enabled !== false && (
-          <label className="field">
-            <span className="toggle-label">
-              {t("settings:general.localImageModel")}
-              {image?.comfy_url && <small>{image.comfy_url}</small>}
-            </span>
-            <select value={imageModel} onChange={(event) => set({ image_model: event.target.value })}>
-              <option value="">{t("settings:general.automaticImageModel")}</option>
-              {imageModel && !imageModels.includes(imageModel) && <option value={imageModel}>{imageModel}</option>}
-              {imageModels.map((model) => <option key={model} value={model}>{model}</option>)}
-            </select>
-          </label>
+          <ImageModelFields draft={draft} set={set} image={image} />
         )}
 
         <label className="field">

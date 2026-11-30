@@ -528,6 +528,9 @@
     "title": "Генерация картинки",
     "promptLabel": "Промпт",
     "promptPlaceholder": "English prompt...",
+    "editPicture": "Редактировать первое изображение",
+    "editPictures": "Можно добавить до {{count}} референсов. Для правки выберите исходное изображение первым.",
+    "removePicture": "Убрать {{name}}",
     "generate": "Сгенерировать",
     "generating": "Генерирую…",
     "elapsed": "{{seconds}} с",
@@ -543,6 +546,7 @@
       "loading": "Image загружается"
     },
     "errors": {
+      "pictureLimit": "Выберите до {{count}} изображений общим размером до 24 МиБ.",
       "notGenerated": "картинка не сгенерирована",
       "missingUrl": "sidecar не вернул URL картинки",
       "failed": "не удалось сгенерировать картинку"

@@ -98,7 +98,7 @@ Main environment variables:
 | `GMLAB_ALLOW_RUNTIME_DOWNLOADS` | Opt in to ad-hoc embedder/reranker downloads; disabled by default. STT always loads locally only |
 | `IMAGE_COMFY_PORT` | ComfyUI port, default `8188` |
 | `IMAGE_COMFY_URL` | Base URL of an existing ComfyUI server |
-| `IMAGE_COMFY_WORKFLOW` | Existing compatible Qwen-Image workflow exported in API format |
+| `IMAGE_COMFY_WORKFLOW` | Optional API graph overriding the bundled QW2.1 AusBoss workflow |
 
 For integrity checks without downloading:
 
@@ -108,10 +108,15 @@ For integrity checks without downloading:
 
 ## Reference images
 
-`POST /images/generate` accepts `references`, a list of base64 images (at most three) that the
-model must keep the subject of; the prompt addresses them as `<image1>`, `<image2>`. TaleShift
-sends a character's portrait this way when it draws that character on request, so the face stays
-the one the player knows. A Qwen-Image 2.1 workflow gets them through `TextEncodeQwenImage21`
-(`images.image_N`, the same way the reference-edit mode of the ComfyUI artist tools builds it), the
-managed FLUX.2 Klein through `ReferenceLatent`. SDXL checkpoints ignore them. The response reports
-`references_used`.
+`POST /images/generate` accepts a single `prompt`, optional `model` and `text_encoder` filenames, and
+`auto_prompt` (default `false`). QW2.1 AusBoss uses the requested canvas for a new picture.
+Supply `references` as an ordered list of up to six base64 images to activate Edit picture.
+Image 1 sets the edit canvas and supplies the subject. Images 2–6 provide additional references.
+The edit branch enables the consistency LoRA. With Auto prompt on, the writer also sees image 1.
+Set `edit_picture` to `false` to use the pictures as references for a new composition on the requested canvas.
+The response includes the selected weights, actual output dimensions and `references_used`.
+
+The default turbo schedule has eight Euler steps at CFG 1. An explicit step count resamples
+that schedule. The managed FLUX.2 Klein workflow accepts references through `ReferenceLatent`.
+SDXL checkpoints generate from text. The editable ComfyUI graph and its TaleShift API version
+are in [workflows](workflows/).
