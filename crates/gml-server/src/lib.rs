@@ -6226,6 +6226,7 @@ fn build_story_world(
     state: &AppState,
     launch: StoryLaunch,
     locale: ContentLocale,
+    world_seed: u128,
 ) -> Result<(World, Vec<Value>), String> {
     let story_ref = Some(PackageRef {
         id: launch.story_id.clone(),
@@ -6236,7 +6237,7 @@ fn build_story_world(
     let mut world = match &launch.world_ref {
         // Self-contained story (the built-ins): the seed carries the whole world.
         None => {
-            let world = World::from_seed_for_locale(&launch.plot, locale);
+            let world = World::from_seed_with_dice_seed_for_locale(&launch.plot, world_seed, locale);
             // No world_ref: provenance is the story only, no version to compare.
             return Ok((attach_story_ref(world, story_ref), warnings));
         }
@@ -6244,7 +6245,7 @@ fn build_story_world(
             // Resolve the bound world's lore (no-fallback existence check) and a
             // WorldSpec derived from it so worldgen is reproducible-by-value.
             let spec = WorldSpec {
-                seed: World::new_dice_seed().to_string(),
+                seed: world_seed.to_string(),
                 ..WorldSpec::default()
             };
             let (lore, world_version) = resolve_saved_world_lore(state, &world_ref.id, &spec)?;
@@ -6647,7 +6648,7 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
             return protagonist_required_response(launch.kind == "procedural");
         }
         let client = bound_client.clone();
-        let world = match build_story_world(&state, launch, content_locale) {
+        let world = match build_story_world(&state, launch, content_locale, World::new_dice_seed()) {
             Ok((w, warnings)) => {
                 launch_warnings = warnings;
                 w

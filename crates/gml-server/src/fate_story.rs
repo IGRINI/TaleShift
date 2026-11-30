@@ -12,7 +12,7 @@ pub(crate) fn restart(app: &AppState, previous: &World) -> Result<World, String>
         resolve_story_launch(&store, story_id, locale)?
     };
     let seed = launch.plot.clone();
-    let (mut world, _) = build_story_world(app, launch, locale)?;
+    let (mut world, _) = build_story_world(app, launch, locale, previous.dice_seed)?;
     let selected = previous
         .char_ref
         .as_ref()

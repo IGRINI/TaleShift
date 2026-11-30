@@ -59,6 +59,10 @@ async fn fate_studio_drafts_share_the_native_catalog_and_survive_export() {
     assert_eq!(ok, StatusCode::OK, "{}", String::from_utf8_lossy(&launch));
     let (ok, reset) = post(&state, "/cmd", json!({"cmd":"reset"})).await;
     assert_eq!(ok, StatusCode::OK, "{}", String::from_utf8_lossy(&reset));
+    assert_eq!(
+        body(&launch)["state"]["location_graph"],
+        body(&reset)["state"]["location_graph"]
+    );
     for response in [&launch, &reset] {
         let state = &body(response)["state"];
         assert_eq!(state["story_id"], sid);
