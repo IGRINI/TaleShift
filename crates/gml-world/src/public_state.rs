@@ -267,7 +267,8 @@ impl World {
     pub fn player_state_export(&mut self) -> Value {
         let content_locale = self.world_canon.content_locale;
         let scene = self.scene_export();
-        let location_graph = player_location_graph(&self.world_canon, &scene);
+        let mut location_graph = player_location_graph(&self.world_canon, &scene);
+        if self.fate.is_some() { self.apply_fate_map(&mut location_graph); }
         let entities = self.entity_refs();
         let player_character = self.player_character_export(true);
         let time = self.time_export();
@@ -289,19 +290,24 @@ impl World {
                 "color": npc.color,
                 "physical_type": npc.physical_type,
                 "distinctive_features": npc.distinctive_features,
-                "current_appearance": npc.current_appearance,
+                "current_appearance": self.visual_appearance(&npc.npc_id, &npc.current_appearance),
                 "condition": npc.condition,
                 "life_status": npc.life_status,
             }));
         }
 
-        json!({
+        let mut state = json!({
             "scene": scene,
             "time": time,
             "player_character": player_character,
             "npcs": npcs,
             "entities": entities,
             "location_graph": location_graph,
-        })
+        });
+        if let Some(fate) = &self.fate {
+            state["ruleset_id"] = json!(self.ruleset_id());
+            state["fate"] = fate.player_view();
+        }
+        state
     }
 }

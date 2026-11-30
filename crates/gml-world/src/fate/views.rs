@@ -1,0 +1,249 @@
+use super::*;
+
+impl FateState {
+    fn aspect_view(&self, reader: &str) -> Vec<Value> {
+        self.aspects.iter().filter(|(_,a)|a.active&&a.visible(reader)).map(|(id,a)|json!({
+            "id":id,"name":a.label,"owner":a.owner,"kind":a.kind,"free":if reader=="gm"{json!(a.free)}else{json!(a.free.get(reader).copied().unwrap_or_default())},"boost":a.boost
+        })).collect()
+    }
+    fn actor_view(&self, id: &str, reader: &str) -> Value {
+        if !self.actors.contains_key(id) {
+            return Value::Null;
+        }
+        let aspects: Vec<_> = self
+            .aspect_view(reader)
+            .into_iter()
+            .filter(|v| v.get("owner").and_then(Value::as_str) == Some(id))
+            .collect();
+        if reader != id && reader != "gm" {
+            return json!({"id":id,"aspects":aspects});
+        }
+        let mut v = self.sheet_view(id);
+        v["aspects"] = json!(aspects);
+        v
+    }
+    fn sheet_view(&self, id: &str) -> Value {
+        let a = &self.actors[id];
+        json!({"id":id,"name":a.name,"skills":a.skills,"stunts":a.stunts,"points":if id==PLAYER{a.points}else{self.gm_points},"refresh":a.refresh,
+        "physical":{"used":a.physical,"max":a.capacity("physical").unwrap_or(0)},"mental":{"used":a.mental,"max":a.capacity("mental").unwrap_or(0)},
+        "consequences":a.consequences,"banked_skills":a.banked_skills})
+    }
+    fn view(&self, reader: &str, at: u64) -> Value {
+        let gm = reader == "gm";
+        let readable =
+            |set: &BTreeSet<String>| gm || set.contains(reader) || set.contains("public");
+        let facts:Vec<_>=self.facts.iter().filter(|(_,f)|f.since<=at && f.until.is_none_or(|r|r>at) && readable(&f.readers)).map(|(id,f)|{
+            let mut v=json!({"id":id,"subject":f.subject,"key":f.key,"text":f.text,"since":f.since,"limits":f.limits,"recovery":f.recovery,"aspect_id":f.aspect_id});
+            if gm{v["source"]=json!(f.source);v["readers"]=json!(f.readers);}v
+        }).collect();
+        let observations:Vec<_>=self.observations.iter().filter(|o|o.revision<=at && (gm||o.who==reader)).map(|o|{
+            let f=self.facts.get(&o.fact_id);
+            let mut item=json!({"who":o.who,"subject":f.map(|f| &f.subject),"key":o.key,"text":o.text,"revision":o.revision});
+            if gm{item["fact_id"]=json!(o.fact_id);item["source"]=json!(o.source);}
+            item
+        }).collect();
+        let events:Vec<_>=self.events.iter().filter(|e|e.revision<=at && readable(&e.readers)).map(|e|{
+            json!({"id":e.id,"revision":e.revision,"scene":e.scene,"session":e.session,"kind":e.kind,"subject":e.subject,"text":e.text})
+        }).collect();
+        let techniques: Vec<_> = self
+            .techniques
+            .iter()
+            .filter(|(_, t)| gm || t.students.contains(reader))
+            .map(|(id, t)| t.export(id))
+            .collect();
+        let mut v = json!({"version":self.version,"revision":self.revision,"scene":self.scene,"session":self.session,"arc":self.arc,"facts":facts,"events":events,"observations":observations});
+        if at < self.revision {
+            return v;
+        }
+        let pending = self
+            .pending
+            .as_ref()
+            .filter(|c| {
+                gm || c.actor == reader
+                    || c.opponent.as_deref() == Some(reader)
+                    || (reader == PLAYER && c.player_involved())
+            })
+            .map(|c| c.snapshot());
+        let compel = self.compel.as_ref().filter(|c| gm || c.actor == reader);
+        let conflict = self
+            .conflict
+            .as_ref()
+            .filter(|c| gm || c.participants.iter().any(|id| id == reader));
+        v["aspects"] = json!(self.aspect_view(reader));
+        v["techniques"] = json!(techniques);
+        v["tasks"] = self.task_view(reader);
+        v["pending"] = json!(pending);
+        v["compel"] = json!(compel);
+        v["conflict"] = if gm {
+            json!(conflict)
+        } else {
+            conflict.map(|c|json!({"participants":c.participants,"current":c.current,"goal":c.goal,"exchange":c.exchange,"out":c.out,"zones":c.zones,"sides":c.sides})).unwrap_or(Value::Null)
+        };
+        if gm || reader == PLAYER {
+            v["player_character"] = self.actor_view(PLAYER, reader);
+            v["advancement"] = json!(self.advancement);
+        }
+        if gm {
+            v["gm_points"] = json!(self.gm_points);
+            v["npcs"] = Value::Object(
+                self.actors
+                    .keys()
+                    .filter(|id| id.as_str() != PLAYER)
+                    .map(|id| (id.clone(), self.actor_view(id, "gm")))
+                    .collect(),
+            );
+        } else if reader != PLAYER {
+            v["actor"] = self.actor_view(reader, reader);
+        }
+        v
+    }
+    pub fn player_view(&self) -> Value {
+        self.view(PLAYER, self.revision)
+    }
+    pub fn gm_view(&self) -> Value {
+        self.view("gm", self.revision)
+    }
+    pub fn visible_facts(&self, reader: &str, subject: &str, at_revision: u64) -> Value {
+        self.inspect(&json!({"reader":reader,"subject":subject,"at_revision":at_revision}))
+            .ok()
+            .and_then(|v| v.get("facts").cloned())
+            .unwrap_or_else(|| json!([]))
+    }
+    pub fn npc_view(&self, id: &str) -> Value {
+        if matches!(id, "gm" | "public" | "player") || !self.actors.contains_key(id) {
+            return Value::Null;
+        }
+        self.view(id, self.revision)
+    }
+    pub(super) fn inspect(&self, a: &Value) -> FateResult<Value> {
+        let reader = optional(a, "reader", "gm");
+        if !matches!(reader, "gm" | "public") && !self.actors.contains_key(reader) {
+            return Err("unknown_reader".into());
+        }
+        let at = a
+            .get("at_revision")
+            .map(|v| {
+                v.as_u64()
+                    .filter(|r| *r <= self.revision)
+                    .ok_or("invalid_revision")
+            })
+            .transpose()?
+            .unwrap_or(self.revision);
+        let mut v = self.view(reader, at);
+        let query = optional(a, "query", "").to_lowercase();
+        let subject = optional(a, "subject", "");
+        for (key, subject_key) in [
+            ("facts", "subject"),
+            ("events", "subject"),
+            ("aspects", "owner"),
+            ("observations", "subject"),
+            ("techniques", "school"),
+        ] {
+            if let Some(rows) = v.get_mut(key).and_then(Value::as_array_mut) {
+                rows.retain(|row| {
+                    (subject.is_empty()
+                        || row.get(subject_key).and_then(Value::as_str) == Some(subject))
+                        && (query.is_empty() || row.to_string().to_lowercase().contains(&query))
+                });
+            }
+        }
+        Ok(v)
+    }
+    pub fn gm_act(&mut self, op: &str, a: &Value, rng: &mut MersenneTwister) -> FateResult<Value> {
+        if self.existing_receipt(op, a, "gm")? {
+            return self.bound_act(op, a, rng, "gm");
+        }
+        let actor = optional(a, "actor", PLAYER);
+        let protected = match op {
+            "conclude" | "roll" => self.pending.as_ref().is_some_and(|c| c.player_involved()),
+            "absorb" => self
+                .pending
+                .as_ref()
+                .is_some_and(|c| c.opponent.as_deref() == Some(PLAYER)),
+            "answer_compel" => {
+                self.compel.as_ref().is_some_and(|c| c.actor == PLAYER)
+                    && optional(a, "answer", "") != "withdraw"
+            }
+            "invoke" | "concede" => actor == PLAYER,
+            "advance" => true,
+            _ => false,
+        };
+        if protected {
+            return Err("player_decision_required".into());
+        }
+        self.bound_act(op, a, rng, "gm")
+    }
+    pub fn player_act(
+        &mut self,
+        op: &str,
+        a: &Value,
+        rng: &mut MersenneTwister,
+    ) -> FateResult<Value> {
+        if !a.is_object() {
+            return Err("invalid_args".into());
+        }
+        let mut own = a.clone();
+        if op == "inspect" {
+            own["reader"] = json!(PLAYER);
+            return self.inspect(&own);
+        }
+        if own.get("actor").is_some_and(|v| v.as_str() != Some(PLAYER)) {
+            return Err("not_player_actor".into());
+        }
+        if matches!(op, "concede" | "invoke") {
+            own["actor"] = json!(PLAYER);
+        }
+        if self.existing_receipt(op, &own, "player")? {
+            return self.bound_act(op, &own, rng, "player");
+        }
+        let permitted = match op {
+            "roll" | "conclude" | "invoke" => {
+                self.pending.as_ref().is_some_and(|c| c.player_involved())
+            }
+            "absorb" => self
+                .pending
+                .as_ref()
+                .is_some_and(|c| c.opponent.as_deref() == Some(PLAYER)),
+            "answer_compel" => {
+                self.compel.as_ref().is_some_and(|c| c.actor == PLAYER)
+                    && matches!(
+                        a.get("answer").and_then(Value::as_str),
+                        Some("accept" | "refuse")
+                    )
+            }
+            "advance" | "concede" => true,
+            _ => false,
+        };
+        if !permitted {
+            return Err("unavailable_player_action".into());
+        }
+        self.bound_act(op, &own, rng, "player")
+    }
+    fn existing_receipt(&self, op: &str, a: &Value, role: &str) -> FateResult<bool> {
+        if op == "inspect" {
+            return Ok(false);
+        }
+        let id = field(a, "request_id")?;
+        let Some(prev) = self.receipts.get(id) else {
+            return Ok(false);
+        };
+        if prev.args.get("_source").and_then(Value::as_str) != Some(role) {
+            return Err("request_id_conflict".into());
+        }
+        Ok(true)
+    }
+    fn bound_act(
+        &mut self,
+        op: &str,
+        a: &Value,
+        rng: &mut MersenneTwister,
+        role: &str,
+    ) -> FateResult<Value> {
+        if !a.is_object() {
+            return Err("invalid_args".into());
+        }
+        let mut args = a.clone();
+        args["_source"] = json!(role);
+        self.act(op, &args, rng)
+    }
+}

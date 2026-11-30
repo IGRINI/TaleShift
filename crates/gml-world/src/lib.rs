@@ -14,6 +14,7 @@
 
 pub mod canon;
 pub mod dice;
+pub mod fate;
 pub mod helpers;
 pub mod model;
 mod public_state;
@@ -21,6 +22,7 @@ pub mod rng;
 pub mod seed;
 pub mod state_record;
 mod world;
+mod world_rules;
 
 pub use canon::{
     plan_travel, plan_travel_from, Account, Action, ActiveJourney, Actor, CanonEvent, Containment,

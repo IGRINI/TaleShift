@@ -429,6 +429,7 @@ const DEBUG_NPC_CHARACTER_FIELDS: &[&str] = &[
 /// - [`World::empty_with_rng`] reproduces the `World.__new__` bypass the dice
 ///   fixture uses (no seed loaded, RNG pinned).
 pub struct World {
+    pub fate: Option<crate::fate::FateState>,
     pub dice_seed: u128,
     rng: MersenneTwister,
     pub forced_die_next: Option<i64>,
@@ -571,6 +572,7 @@ impl World {
     /// builds the World this way (`World.__new__` + `random.Random(424242)`).
     pub fn empty_with_rng(rng: MersenneTwister) -> Self {
         World {
+            fate: None,
             dice_seed: 0,
             rng,
             forced_die_next: None,
@@ -1063,6 +1065,19 @@ impl World {
     /// Direct mutable RNG access (orchestrator routes campaign rolls here).
     pub fn rng_mut(&mut self) -> &mut MersenneTwister {
         &mut self.rng
+    }
+
+    pub fn fate_action(&mut self, player: bool, op: &str, args: &Value) -> Result<Value, String> {
+        let state = self.fate.as_mut().ok_or("This campaign does not use Fate")?;
+        let result = if player {
+            state.player_act(op, args, &mut self.rng)
+        } else {
+            state.gm_act(op, args, &mut self.rng)
+        };
+        if result.is_ok() && op != "inspect" && !self.world_canon.player_place_id.is_empty() {
+            state.seen_places.insert(self.world_canon.player_place_id.clone(), state.revision);
+        }
+        result
     }
 
     // =====================================================================
@@ -4644,7 +4659,7 @@ impl World {
         let exits: Vec<Value> = self.scene.exits.iter().map(scene_exit_to_value).collect();
         let present_npcs: Vec<String> = self.scene.present_npcs.iter().cloned().collect();
         let whereabouts = self.npc_whereabouts_export(None);
-        json!({
+        let mut scene = json!({
             "scene_id": self.scene.scene_id,
             "location_id": self.scene.location_id,
             "title": self.scene.title,
@@ -4656,7 +4671,13 @@ impl World {
             "constraints": self.scene.constraints,
             "tension": self.scene.tension,
             "npc_whereabouts": whereabouts,
-        })
+        });
+        if self.fate.is_some() {
+            let place = if self.world_canon.player_place_id.is_empty() { &self.scene.location_id } else { &self.world_canon.player_place_id };
+            scene["description"] = json!(self.observed_place_description(place, &self.scene.description));
+            scene["fate_environment"] = json!(self.fate_environment(place));
+        }
+        scene
     }
 
     /// Project the current player-facing [`SceneState`] out of the canonical
@@ -4702,6 +4723,12 @@ impl World {
         }
         let anchor_id = self.world_canon.player_place_id.clone();
         let old_id = self.scene.location_id.clone();
+        if let Some(fate) = &mut self.fate {
+            if !old_id.is_empty() {
+                fate.seen_places.insert(old_id.clone(), fate.revision);
+            }
+            fate.seen_places.insert(anchor_id.clone(), fate.revision);
+        }
         if !old_id.is_empty() && old_id != anchor_id {
             // Genuine place change: park all scene-local state under the place
             // being left, then restore the entered place's state. The canon
@@ -4778,6 +4805,10 @@ impl World {
                     district.name, district.district_id
                 ));
             }
+        }
+        let local = self.fate_environment_sources(&c.player_place_id);
+        if !local.is_empty() {
+            lines.push(format!("Observed environment by key and owning ID (local overrides broader, keep the same scope when generating a destination): {}", json!(local)));
         }
         let visited_places = c
             .places
@@ -5882,6 +5913,9 @@ impl World {
     }
 
     pub fn player_character_export(&self, public: bool) -> Value {
+        if self.fate.is_some() {
+            return self.fate_character_export();
+        }
         let pc = &self.player_character;
         let mut m = Map::new();
         m.insert("name".to_string(), json!(pc.name));
@@ -5945,6 +5979,9 @@ impl World {
     }
 
     pub fn player_character_context(&self) -> String {
+        if let Some(fate) = &self.fate {
+            return fate.player_view().to_string();
+        }
         let pc = &self.player_character;
         // mechanics dict in fixed insertion order, filtering empties.
         let mechanics_pairs: Vec<(&str, Value)> = vec![
