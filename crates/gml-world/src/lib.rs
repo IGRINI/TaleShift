@@ -14,6 +14,7 @@
 
 pub mod canon;
 pub mod dice;
+pub mod dnd;
 pub mod fate;
 pub mod helpers;
 pub mod model;
