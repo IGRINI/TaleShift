@@ -41,6 +41,14 @@ pub(crate) fn world(state: &AppState, id: &str) -> Option<Value> {
     state.world_store.get_world(id).ok()
 }
 
+pub(crate) fn prepare_world_for_story(world: &mut Value) -> Result<(), String> {
+    if row(world)? == Ruleset::FateCondensed {
+        gml_world::fate::authoring::normalize_world_draft(world)?;
+        gml_world::fate::authoring::validate_world_handoff(world)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn story(state: &AppState, id: &str) -> Option<Value> {
     state
         .story_store
@@ -144,34 +152,7 @@ pub(crate) fn immutable(
 }
 
 pub(crate) fn validate_fate_sheet(sheet: &Value) -> Result<(), String> {
-    let obj = sheet
-        .as_object()
-        .ok_or("Fate character sheet must be an object")?;
-    if [
-        "ac",
-        "abilities",
-        "saving_throws",
-        "spell_slots",
-        "spell_slots_max",
-        "hp",
-        "class_role",
-        "passive_perception",
-        "concentration",
-        "spells",
-        "level",
-        "mana",
-        "max_mana",
-        "casts_per_scene",
-    ]
-    .iter()
-    .any(|key| obj.contains_key(*key))
-    {
-        return Err("DnD character fields are incompatible with Fate Condensed".into());
-    }
-    if obj.get("ruleset_id").is_some() && read(obj.get("ruleset_id"))? != Ruleset::FateCondensed {
-        return Err("incompatible character ruleset".into());
-    }
-    Ok(())
+    gml_world::fate::authoring::validate_sheet_fields(sheet)
 }
 
 pub(crate) fn validate_content(content: &Value, mode: Ruleset) -> Result<(), String> {
@@ -182,7 +163,9 @@ pub(crate) fn validate_content(content: &Value, mode: Ruleset) -> Result<(), Str
         .get("player_character")
         .or_else(|| content.get("player"))
     {
-        validate_sheet(pc, mode)?;
+        if !pc.is_null() || mode != Ruleset::FateCondensed {
+            validate_sheet(pc, mode)?;
+        }
     }
     Ok(())
 }
@@ -206,32 +189,19 @@ pub(crate) fn activate(
     selected: Option<&Value>,
 ) -> Result<(), String> {
     validate_content(seed, Ruleset::FateCondensed)?;
-    let mut launch = seed.get("fate").cloned().unwrap_or_else(|| json!({}));
-    if !launch.is_object() {
-        return Err("invalid Fate seed".into());
-    }
-    if let Some(pc) = selected
-        .or_else(|| seed.get("player_character"))
-        .or_else(|| seed.get("player"))
-    {
+    if let Some(pc) = selected {
         validate_fate_sheet(pc)?;
-        launch["player_character"] = pc.clone();
     }
-    let mut sheets = match launch.get("npcs") {
-        None => Map::new(),
-        Some(value) => value
-            .as_object()
-            .cloned()
-            .ok_or("invalid Fate NPC roster")?,
+    let mut plot = if seed.is_null() {
+        json!({})
+    } else {
+        seed.clone()
     };
-    if let Some(npcs) = seed.get("npcs").and_then(Value::as_array) {
-        for npc in npcs {
-            validate_fate_sheet(npc)?;
-            if let Some(id) = npc.get("id").and_then(Value::as_str) {
-                sheets.entry(id).or_insert_with(|| npc.clone());
-            }
-        }
-    }
+    gml_world::fate::authoring::normalize_story_draft(&mut plot)?;
+    let mut launch = gml_world::fate::authoring::story_fate_seed(&plot, selected)?;
+    let sheets = launch["npcs"]
+        .as_object_mut()
+        .ok_or("invalid Fate NPC roster")?;
     for (id, npc) in &world.npcs {
         sheets.entry(id.clone()).or_insert_with(|| {
             json!({
@@ -239,7 +209,6 @@ pub(crate) fn activate(
             })
         });
     }
-    launch["npcs"] = Value::Object(sheets);
     world.activate_fate(&launch)
 }
 
@@ -255,11 +224,13 @@ pub(crate) async fn build_seed(
         {"role":"system","content":"Create a standalone Fate Condensed opening in the language of the brief. Return a JSON object with title, story_brief, public_intro, hidden_truth, npcs (array with id, name, role, persona, aspects, skills), and scene (id, location_id, title, description, present_npcs). Keep secret information out of public fields. Magic and fatigue are contextual fiction. Use no D&D fields, spell slots, mana or fixed casting limits."},
         {"role":"user","content":brief}
     ]);
-    Ok(Value::Object(
+    let mut seed = Value::Object(
         client
             .chat_json(&messages, Some(false), gml_types::Role::Gm.as_str())
             .await?,
-    ))
+    );
+    gml_world::fate::authoring::normalize_story_draft(&mut seed).map_err(gml_llm::BackendError)?;
+    Ok(seed)
 }
 
 pub(crate) fn import_check(
@@ -318,6 +289,21 @@ fn manifest_rules(manifest: &Value, kind: share::PackageKind) -> Result<Ruleset,
     let mode = read(manifest.get("ruleset_id").or(nested))?;
     if let Some(content) = owner {
         validate_content(content, mode)?;
+        if mode == Ruleset::FateCondensed {
+            let mut draft = content.clone();
+            match kind {
+                share::PackageKind::Story => {
+                    gml_world::fate::authoring::normalize_story_draft(&mut draft)?
+                }
+                share::PackageKind::World => {
+                    gml_world::fate::authoring::normalize_world_draft(&mut draft)?;
+                    if draft["status"] == "ready" {
+                        gml_world::fate::authoring::validate_world_handoff(&draft)?;
+                    }
+                }
+                share::PackageKind::Character => {}
+            }
+        }
     }
     Ok(mode)
 }

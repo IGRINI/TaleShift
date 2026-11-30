@@ -513,7 +513,7 @@ impl StoryStore {
                 "create_bound_story: world_ref.id is required".to_string(),
             ));
         }
-        let plot = match plot {
+        let mut plot = match plot {
             Value::Object(_) => plot,
             Value::Null => Value::Object(Map::new()),
             _ => {
@@ -522,6 +522,10 @@ impl StoryStore {
                 ))
             }
         };
+        if plot["ruleset_id"] == "fate_condensed_v1" {
+            gml_world::fate::authoring::normalize_story_draft(&mut plot)
+                .map_err(StoryStoreError::Invalid)?;
+        }
         let title = title.trim();
         if title.is_empty() {
             return Err(StoryStoreError::Io(
@@ -657,8 +661,33 @@ impl StoryStore {
                         Value::Object(m) => m.clone(),
                         _ => Map::new(),
                     };
+                    let fate = self.stories[idx].seed["ruleset_id"] == "fate_condensed_v1";
+                    let mut fate_block = base
+                        .get("fate")
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .unwrap_or_default();
                     shallow_merge_null_drop(&mut base, seed_patch);
+                    if fate {
+                        if let Some(fields) = seed_patch.get("fate").and_then(Value::as_object) {
+                            shallow_merge_null_drop(&mut fate_block, fields);
+                            base.insert("fate".into(), Value::Object(fate_block));
+                        }
+                        if seed_patch.contains_key("player_character") {
+                            base.remove("player");
+                            if let Some(extra) = base.get_mut("fate").and_then(Value::as_object_mut)
+                            {
+                                extra.remove("player_character");
+                                extra.remove("player");
+                            }
+                        }
+                    }
                     env.seed = Value::Object(base);
+                    if fate {
+                        env.seed["ruleset_id"] = json!("fate_condensed_v1");
+                        gml_world::fate::authoring::normalize_story_draft(&mut env.seed)
+                            .map_err(StoryStoreError::Invalid)?;
+                    }
                 }
                 Value::Null => {}
                 _ => {
@@ -1129,7 +1158,18 @@ fn seed_str(seed: &Value, key: &str) -> String {
 /// disagree on one seed.
 fn seed_pc(seed: &Value) -> Option<&Map<String, Value>> {
     let obj = seed.as_object()?;
-    let pc = obj.get("player_character").or_else(|| obj.get("player"))?;
+    let pc = obj
+        .get("player_character")
+        .or_else(|| obj.get("player"))
+        .or_else(|| {
+            if seed["ruleset_id"] != "fate_condensed_v1" {
+                return None;
+            }
+            let block = obj.get("fate")?;
+            block
+                .get("player_character")
+                .or_else(|| block.get("player"))
+        })?;
     pc.as_object().filter(|m| !m.is_empty())
 }
 

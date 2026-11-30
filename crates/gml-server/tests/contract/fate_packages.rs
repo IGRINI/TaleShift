@@ -212,6 +212,16 @@ async fn fate_packages_check_references_before_writing() {
     )
     .await;
     let wid = body(&world)["world"]["id"].as_str().unwrap().to_owned();
+    let (status, error) = post(
+        &state,
+        "/story-architect/chat",
+        json!({
+            "ruleset_id":FATE,"world_id":wid,"message":"Create a story"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body(&error)["code"], "world_lore_required");
     for path in [
         "/stories",
         "/characters",
@@ -246,4 +256,177 @@ async fn fate_packages_check_references_before_writing() {
         .unwrap()
         .iter()
         .all(|r| r["id"] != wid));
+}
+
+#[tokio::test]
+async fn fate_legacy_story_zip_launches_its_native_roster_and_nested_hero() {
+    use std::io::{Cursor, Write};
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let id = "legacy-gull-house";
+    let manifest = json!({"id":id,"format":"gmlab.story/1","ruleset_id":FATE,"kind":"authored","title":"Gull House",
+        "seed":{"scene":{"location_id":"belfry","title":"Belfry","present_npcs":["Bell Keeper"]},
+            "fate":{"npcs":{"Bell Keeper":{"name":"Vera","skills":{"Lore":2}}},"player_character":{"name":"Ren","aspects":["Timekeeper"]},
+                "facts":[{"subject":"Bell Keeper","key":"home","text":"She lives in the belfry.","readers":["public"]}]}}});
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("story.json", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(&serde_json::to_vec(&manifest).unwrap())
+        .unwrap();
+    let bytes = zip.finish().unwrap().into_inner();
+    let (status, result) = post_bytes(
+        &state,
+        "/library/import?ruleset_id=fate_condensed_v1",
+        "application/zip",
+        bytes,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&result)
+    );
+    let (_, catalog) = get(&state, "/stories?ruleset_id=fate_condensed_v1").await;
+    let catalog = body(&catalog);
+    let row = catalog["stories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap();
+    assert_eq!(row["has_pc"], true);
+    let (status, result) = post(&state, "/chats", json!({"ruleset_id":FATE,"story_id":id})).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&result)
+    );
+    let live = body(&result);
+    assert_eq!(live["state"]["fate"]["player_character"]["name"], "Ren");
+    assert_eq!(live["state"]["fate"]["facts"][0]["subject"], "bell_keeper");
+}
+
+#[tokio::test]
+async fn fate_world_and_story_handoff_validate_only_the_content_being_used() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let (code, _) = post(
+        &state,
+        "/worlds",
+        json!({"ruleset_id":FATE,"title":"Delta","status":"ready"}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    let (code, created) = post(&state,"/worlds",json!({"ruleset_id":FATE,"status":"ready","world_lore":{"name":"Delta","hidden_secrets":["The tide is artificial."],"public_premise":"The river flows backward."}})).await;
+    assert_eq!(
+        code,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&created)
+    );
+    let world = body(&created)["world"].clone();
+    assert_eq!(world["title"], "Delta");
+    assert_eq!(
+        world["public_premise"],
+        world["world_lore"]["public_premise"]
+    );
+    let wid = world["id"].as_str().unwrap();
+    let (code, updated) = post(
+        &state,
+        &format!("/worlds/{wid}"),
+        json!({"title":"Low Delta","status":"ready"}),
+    )
+    .await;
+    assert_eq!(
+        code,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&updated)
+    );
+    let updated = body(&updated);
+    assert_eq!(updated["world"]["world_lore"]["name"], "Low Delta");
+    assert_eq!(
+        updated["world"]["world_lore"]["hidden_secrets"],
+        world["world_lore"]["hidden_secrets"]
+    );
+    let (code,bad)=post(&state,"/stories",json!({"ruleset_id":FATE,"world_id":wid,"title":"Bad hero","plot":{"player_character":{"name":"Only a name"}}})).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert!(body(&bad)["error"]
+        .as_str()
+        .unwrap()
+        .contains("protagonist"));
+    let (code,created)=post(&state,"/stories",json!({"ruleset_id":FATE,"world_id":wid,"title":"Delta, at dusk","plot":{"scene":{"location_id":"dock","title":"Docks","present_npcs":["Dock Watch"]},"fate":{"npcs":{"Dock Watch":{"name":"Rory","skills":{"Notice":2}}},"facts":[{"subject":"Dock Watch","key":"role","text":"Holds the signal lantern.","readers":["public"]}]}}})).await;
+    assert_eq!(
+        code,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&created)
+    );
+    let row = body(&created);
+    let sid = row["story"]["id"].as_str().unwrap();
+    assert_eq!(row["story"]["has_pc"], false);
+    assert_eq!(
+        post(&state, "/chats", json!({"ruleset_id":FATE,"story_id":sid}))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, _) = post(
+        &state,
+        &format!("/stories/{sid}"),
+        json!({"seed":{"player_character":{"name":"Invalid replacement"}}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, draft) = get(&state, &format!("/stories/{sid}/draft")).await;
+    let seed = body(&draft)["story"]["seed"].clone();
+    assert!(seed.get("player_character").is_none());
+    assert_eq!(seed["npcs"][0]["id"], "dock_watch");
+    assert_eq!(seed["scene"]["present_npcs"][0], "dock_watch");
+    let (code,hero)=post(&state,"/characters",json!({"ruleset_id":FATE,"title":"Kit","payload":{"player_character":{"name":"Kit","aspects":["Ferry pilot"],"skills":{"Drive":1}}}})).await;
+    assert_eq!(code, StatusCode::OK);
+    let (code, launch) = post(
+        &state,
+        "/chats",
+        json!({"ruleset_id":FATE,"story_id":sid,"character_id":body(&hero)["character"]["id"]}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{}", String::from_utf8_lossy(&launch));
+    let fate = body(&launch)["state"]["fate"].clone();
+    assert_eq!(fate["player_character"]["name"], "Kit");
+    assert_eq!(fate["facts"][0]["subject"], "dock_watch");
+    let story_pc = json!({"name":"Rin","aspects":["Sounder"],"skills":{"Notice":1}});
+    let url = format!("/stories/{sid}");
+    for (sheet, present) in [
+        (story_pc.clone(), true),
+        (Value::Null, false),
+        (story_pc, true),
+    ] {
+        let (status, response) =
+            post(&state, &url, json!({"seed":{"player_character":sheet}})).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(&response)
+        );
+        let (status, response) =
+            post(&state, "/chats", json!({"ruleset_id":FATE,"story_id":sid})).await;
+        if present {
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "{}",
+                String::from_utf8_lossy(&response)
+            );
+            assert_eq!(
+                body(&response)["state"]["fate"]["player_character"]["name"],
+                "Rin"
+            );
+        } else {
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+    }
 }

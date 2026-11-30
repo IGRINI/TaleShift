@@ -240,7 +240,15 @@ impl WorldStore {
     pub fn create_world(&self, payload: Value) -> Result<Value, StoreError> {
         let _guard = self.write_lock.lock().expect("world write lock poisoned");
         let world_id = self.allocate_world_id()?;
-        let payload = normalize_world_payload(payload);
+        let mut payload = normalize_world_payload(payload);
+        if payload["ruleset_id"] == "fate_condensed_v1" {
+            gml_world::fate::authoring::normalize_world_draft(&mut payload)
+                .map_err(StoreError::Payload)?;
+            if payload["status"] == "ready" {
+                gml_world::fate::authoring::validate_world_handoff(&payload)
+                    .map_err(StoreError::Payload)?;
+            }
+        }
         let now = now_timestamp()?;
         let env = WorldEnvelope {
             id: world_id.clone(),
@@ -267,7 +275,29 @@ impl WorldStore {
         let existing = self
             .read_envelope(world_id)?
             .ok_or_else(|| StoreError::WorldNotFound(world_id.to_string()))?;
-        let merged = normalize_world_payload(merge_world_payload(existing.payload, patch));
+        let mut patch = patch;
+        let fate = existing.payload["ruleset_id"] == "fate_condensed_v1";
+        if fate {
+            gml_world::fate::authoring::normalize_world_draft(&mut patch)
+                .map_err(StoreError::Payload)?;
+            if let Some(lore_patch) = patch.get_mut("world_lore") {
+                let old = existing
+                    .payload
+                    .get("world_lore")
+                    .cloned()
+                    .unwrap_or_default();
+                *lore_patch = merge_world_payload(old, lore_patch.take());
+            }
+        }
+        let mut merged = normalize_world_payload(merge_world_payload(existing.payload, patch));
+        if fate {
+            gml_world::fate::authoring::normalize_world_draft(&mut merged)
+                .map_err(StoreError::Payload)?;
+            if merged["status"] == "ready" {
+                gml_world::fate::authoring::validate_world_handoff(&merged)
+                    .map_err(StoreError::Payload)?;
+            }
+        }
         let env = WorldEnvelope {
             id: existing.id,
             version: existing.version.saturating_add(1),

@@ -1420,7 +1420,7 @@ fn resolve_saved_world_lore(
     if world_id.is_empty() {
         return Err("world_id is required".to_string());
     }
-    let world = state
+    let mut world = state
         .world_store
         .get_world(world_id)
         .map_err(|_| format!("world not found: {world_id}"))?;
@@ -1428,6 +1428,9 @@ fn resolve_saved_world_lore(
         .world_store
         .world_version(world_id)
         .map_err(|_| format!("world not found: {world_id}"))?;
+    if package_rules::row(&world)? == Ruleset::FateCondensed {
+        gml_world::fate::authoring::normalize_world_draft(&mut world)?;
+    }
     let raw = world
         .get("world_lore")
         .cloned()
@@ -1445,9 +1448,19 @@ fn resolve_saved_world_lore(
     Ok((lore, version))
 }
 
-fn reusable_world_payload_from_body(map: &Map<String, Value>) -> Result<Value, String> {
+fn reusable_world_payload_from_body(
+    map: &Map<String, Value>,
+    mode: Ruleset,
+) -> Result<Value, String> {
     let draft = bool_from_body(map.get("draft"), false)
         || body_str(map, "status").eq_ignore_ascii_case("draft");
+    if mode == Ruleset::FateCondensed {
+        let mut candidate = Value::Object(map.clone());
+        gml_world::fate::authoring::normalize_world_draft(&mut candidate)?;
+        let mut payload = world_payload_from_body(candidate.as_object().unwrap(), true)?;
+        payload["status"] = json!(if draft { "draft" } else { "ready" });
+        return Ok(payload);
+    }
     world_payload_from_body(map, draft)
 }
 
@@ -2080,6 +2093,7 @@ async fn post_create_story(State(state): State<AppState>, body: Bytes) -> Respon
     };
     match result {
         Ok(meta) => ok_json(&json!({"ok": true, "story": Value::Object(meta)})),
+        Err(StoryStoreError::Invalid(error)) => package_rules::bad(error),
         Err(e) => json_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             &json!({"ok": false, "error": e.to_string()}),
@@ -3546,7 +3560,7 @@ fn resolve_story_architect_world(
 
     // The world package must exist: read its lore (for the model block) and its
     // live version (to pin into world_ref on a create).
-    let world = state.world_store.get_world(&world_id).map_err(|_| {
+    let mut world = state.world_store.get_world(&world_id).map_err(|_| {
         json_response(
             StatusCode::BAD_REQUEST,
             &json!({"ok": false, "error": format!("world not found: {world_id}")}),
@@ -3556,6 +3570,12 @@ fn resolve_story_architect_world(
         json_response(
             StatusCode::BAD_REQUEST,
             &json!({"ok": false, "error": format!("world not found: {world_id}")}),
+        )
+    })?;
+    package_rules::prepare_world_for_story(&mut world).map_err(|error| {
+        json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({"ok":false, "code":"world_lore_required", "error":error}),
         )
     })?;
     let lore = world.get("world_lore").cloned().unwrap_or(Value::Null);
@@ -3714,6 +3734,7 @@ async fn persist_story_payload(
             stories.retain(|row| package_rules::row(row) == Ok(mode));
             Ok((id, story, stories))
         }
+        Ok(Err(StoryStoreError::Invalid(error))) => Err(package_rules::bad(error)),
         Ok(Err(e)) => Err(json_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             &json!({"ok": false, "error": e.to_string()}),
@@ -5197,6 +5218,12 @@ async fn persist_world_payload(
                 &json!({"ok": false, "error": format!("world not found: {id}")}),
             ))
         }
+        Ok(Err(gml_persistence::StoreError::Payload(error))) if mode == Ruleset::FateCondensed => {
+            if freshly_created {
+                rollback_created(&store, &state.config, &target_id).await;
+            }
+            Err(package_rules::bad(error))
+        }
         Ok(Err(e)) => {
             if freshly_created {
                 rollback_created(&store, &state.config, &target_id).await;
@@ -5856,7 +5883,7 @@ async fn post_create_world(State(state): State<AppState>, body: Bytes) -> Respon
         Ok(mode) => mode,
         Err(response) => return response,
     };
-    let mut payload = match reusable_world_payload_from_body(&data) {
+    let mut payload = match reusable_world_payload_from_body(&data, mode) {
         Ok(payload) => payload,
         Err(error) => {
             return json_response(
@@ -5866,6 +5893,11 @@ async fn post_create_world(State(state): State<AppState>, body: Bytes) -> Respon
         }
     };
     package_rules::stamp(&mut payload, mode);
+    if mode == Ruleset::FateCondensed && payload["status"] == "ready" {
+        if let Err(error) = gml_world::fate::authoring::validate_world_handoff(&payload) {
+            return package_rules::bad(error);
+        }
+    }
     match persist_world_payload(&state, None, payload).await {
         Ok((world, worlds)) => ok_json(&json!({"ok": true, "world": world, "worlds": worlds})),
         Err(resp) => resp,
@@ -5882,10 +5914,11 @@ async fn post_update_world(
         .unwrap_or(id);
     let _architect_guard = state.architect_lock("world", &world_id).lock_owned().await;
     let data = parse_body(&body);
-    if let Err(resp) = package_rules::immutable(package_rules::world(&state, &world_id), &data) {
-        return resp;
-    }
-    let payload = match reusable_world_payload_from_body(&data) {
+    let mode = match package_rules::immutable(package_rules::world(&state, &world_id), &data) {
+        Ok(mode) => mode,
+        Err(resp) => return resp,
+    };
+    let payload = match reusable_world_payload_from_body(&data, mode) {
         Ok(payload) => payload,
         Err(error) => {
             return json_response(
@@ -6164,9 +6197,12 @@ fn resolve_story_launch(
     let kind = store.kind(story_id).map_err(|e| e.to_string())?;
     let world_ref = store.world_ref(story_id).map_err(|e| e.to_string())?;
     let story_version = store.version(story_id).map_err(|e| e.to_string())?;
-    let plot = store
+    let mut plot = store
         .plot_for_locale(story_id, locale)
         .map_err(|e| e.to_string())?;
+    if plot["ruleset_id"] == Ruleset::FateCondensed.id() {
+        gml_world::fate::authoring::normalize_story_draft(&mut plot)?;
+    }
     Ok(StoryLaunch {
         story_id: story_id.to_string(),
         story_version,

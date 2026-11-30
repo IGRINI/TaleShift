@@ -1,4 +1,5 @@
 mod actors;
+pub mod authoring;
 mod conflict;
 mod fiction;
 mod geography;
