@@ -44,6 +44,10 @@ function mergeSceneVisual(previous, incoming) {
   return preserveVisual(previous, incoming, "image_url");
 }
 
+function preservePortrait(previous, incoming) {
+  return preserveVisual(previous, preserveVisual(previous, incoming, "portrait_url"), "portrait_reference_url");
+}
+
 function mergeNpcVisuals(previous, incoming) {
   if (!Array.isArray(incoming)) return incoming;
   const previousById = new Map(
@@ -53,7 +57,7 @@ function mergeNpcVisuals(previous, incoming) {
   );
   return incoming.map((npc) => {
     const oldNpc = previousById.get(stableId(npc));
-    return oldNpc ? preserveVisual(oldNpc, npc, "portrait_url") : npc;
+    return oldNpc ? preservePortrait(oldNpc, npc) : npc;
   });
 }
 
@@ -119,11 +123,7 @@ export function applyStateSyncEvent(current, event) {
     changed = true;
   }
   if (hasOwn(state, "player_character")) {
-    next.playerCharacter = preserveVisual(
-      current?.playerCharacter,
-      state.player_character,
-      "portrait_url"
-    );
+    next.playerCharacter = preservePortrait(current?.playerCharacter, state.player_character);
     changed = true;
   }
   if (hasOwn(state, "scene")) {

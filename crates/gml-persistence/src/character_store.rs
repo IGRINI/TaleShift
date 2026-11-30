@@ -400,6 +400,15 @@ impl CharacterStore {
     ///
     /// VALIDATION: `pc` must be an object (the store never inspects its fields).
     pub fn snapshot_character(&mut self, id: &str, pc: Value) -> Result<Value, StoreError> {
+        self.snapshot_character_with_reference(id, pc, None)
+    }
+
+    pub fn snapshot_character_with_reference(
+        &mut self,
+        id: &str,
+        mut pc: Value,
+        reference: Option<&str>,
+    ) -> Result<Value, StoreError> {
         if !pc.is_object() {
             return Err(StoreError::Payload(
                 "snapshot_character: player_character must be an object".to_string(),
@@ -423,6 +432,26 @@ impl CharacterStore {
             Value::Object(m) => m,
             _ => Map::new(),
         };
+        if let Some(reference) = reference {
+            payload
+                .entry("portrait_reference")
+                .or_insert_with(|| Value::from(reference));
+        }
+        if let Some(base) = payload.get("portrait_reference").and_then(Value::as_str) {
+            if pc
+                .get("portrait_url")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+            {
+                let preview = existing
+                    .payload
+                    .pointer("/player_character/portrait_url")
+                    .and_then(Value::as_str)
+                    .filter(|url| !url.is_empty())
+                    .unwrap_or(base);
+                pc["portrait_url"] = Value::from(preview);
+            }
+        }
         payload.insert("player_character".to_string(), pc);
 
         let env = CharacterEnvelope {

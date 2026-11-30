@@ -2331,6 +2331,7 @@ async fn get_character_export(
 /// verbatim (the canonical serializer preserves it).
 struct LiveCharacterSnapshot {
     player_character: Value,
+    reference_url: Option<String>,
     world_ref: Option<gml_persistence::CharacterBaseRef>,
     story_ref: Option<gml_persistence::CharacterBaseRef>,
 }
@@ -2371,6 +2372,12 @@ async fn post_save_character(
                 };
                 LiveCharacterSnapshot {
                     player_character: pc,
+                    reference_url: rt
+                        .visual_assets
+                        .characters
+                        .get(PLAYER_VISUAL_ID)
+                        .filter(|asset| asset.has_neutral_base())
+                        .map(|asset| asset.base.clone()),
                     world_ref: to_base(&rt.session.world.world_ref),
                     story_ref: to_base(&rt.session.world.story_ref),
                 }
@@ -2380,6 +2387,7 @@ async fn post_save_character(
     .await;
     let LiveCharacterSnapshot {
         player_character: mut pc,
+        mut reference_url,
         world_ref,
         story_ref,
     } = match read {
@@ -2414,6 +2422,9 @@ async fn post_save_character(
                 .lock()
                 .expect("character store lock poisoned");
             store.get_character(&target_id).ok().and_then(|character| {
+                if character.pointer("/payload/portrait_reference").is_some() {
+                    reference_url = None;
+                }
                 let portrait = character_portrait_ref(&character);
                 (!portrait.is_empty()).then(|| portrait.to_string())
             })
@@ -2422,6 +2433,18 @@ async fn post_save_character(
             player.insert("portrait_url".to_string(), Value::String(portrait));
         }
     }
+    let reference = match reference_url {
+        Some(url) => match visuals::references::reference_image(&state, &url).await {
+            Some(image) => Some(image),
+            None => {
+                return json_response(
+                    StatusCode::BAD_GATEWAY,
+                    &json!({"ok":false, "error":"could not copy the character's identity reference"}),
+                )
+            }
+        },
+        None => None,
+    };
     // Align the pins with every other creation path (CharacterBaseRef contract:
     // "version at character creation"): re-pin LIVE package versions, keeping
     // the session's launch-time version only when the package is gone. And a
@@ -2463,15 +2486,17 @@ async fn post_save_character(
             } else {
                 name
             };
-            cstore.create_character(
-                title,
-                json!({ "player_character": pc }),
+            visuals::library::create_snapshot(
+                &mut cstore,
+                title.to_string(),
+                pc,
                 world_ref,
                 story_ref,
+                reference,
             )
         } else {
             // Snapshot an existing character (FULL REPLACE + version bump).
-            cstore.snapshot_character(&target_id, pc)
+            visuals::library::update_snapshot(&mut cstore, &target_id, pc, reference)
         }
     };
     match result {
@@ -6106,7 +6131,7 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
         version: u64,
         world_ref: Option<gml_persistence::CharacterBaseRef>,
         story_ref: Option<gml_persistence::CharacterBaseRef>,
-        portrait: Option<GeneratedImage>,
+        portrait: Option<(GeneratedImage, bool)>,
     }
     let selected_character: Option<SelectedCharacter> = if character_id.is_empty() {
         None
@@ -6116,23 +6141,12 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
                 .character_store
                 .lock()
                 .expect("character store lock poisoned");
-            store.get_character(&character_id).map(|c| {
+            store.get_character(&character_id).and_then(|c| {
                 let (base_world_ref, base_story_ref) =
                     store.base_refs(&character_id).unwrap_or((None, None));
                 let version = store.version(&character_id).unwrap_or(0);
-                let portrait = c
-                    .get("payload")
-                    .and_then(|payload| payload.get("player_character"))
-                    .and_then(character_package_portrait_filename)
-                    .and_then(|filename| {
-                        let media_type = validate_asset_filename(filename)?;
-                        let bytes = store.read_asset(&character_id, filename).ok().flatten()?;
-                        (!bytes.is_empty()).then_some(GeneratedImage {
-                            bytes,
-                            media_type: media_type.to_string(),
-                        })
-                    });
-                (c, version, base_world_ref, base_story_ref, portrait)
+                let portrait = visuals::library::read_portrait(&store, &character_id, &c)?;
+                Ok((c, version, base_world_ref, base_story_ref, portrait))
             })
         };
         match resolved {
@@ -6161,10 +6175,16 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
                     }
                 }
             }
-            Err(_) => {
+            Err(gml_persistence::StoreError::CharacterNotFound(_)) => {
                 return json_response(
                     StatusCode::BAD_REQUEST,
                     &json!({"ok": false, "error": format!("unknown character_id: {character_id}")}),
+                )
+            }
+            Err(error) => {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    &json!({"ok":false,"error":error.to_string()}),
                 )
             }
         }
@@ -6362,7 +6382,7 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
     //
     // The launched STORY id for the story-mismatch/override checks: only a real
     // named-story launch counts — a procedural campaign is not "another story".
-    let selected_dialog_portrait = if let Some(portrait) = selected_character
+    let selected_dialog_portrait = if let Some((portrait, neutral)) = selected_character
         .as_ref()
         .and_then(|character| character.portrait.clone())
     {
@@ -6373,11 +6393,19 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
                 .and_then(Value::as_str)
                 .and_then(safe_dialog_visual_url)
                 .map(|url| DialogVisualAsset {
+                    base: if neutral { url.clone() } else { String::new() },
+                    neutral_base: neutral,
                     url,
                     provider: "character_package".to_string(),
                     model: String::new(),
                     ..Default::default()
                 }),
+            Err(error) if neutral => {
+                return json_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &json!({"ok":false,"error":format!("could not preserve the character reference: {error}")}),
+                )
+            }
             Err(error) => {
                 tracing::warn!(
                     character_id,
@@ -7503,33 +7531,33 @@ pub(crate) fn decorate_player_state_visuals(state: &mut Value, visual_assets: &D
         decorate_scene_data_with_visual(scene, visual_assets);
     }
 
-    if let Some(player) = state
-        .get_mut("player_character")
-        .and_then(Value::as_object_mut)
-    {
-        if let Some(url) = visual_assets
-            .characters
-            .get(PLAYER_VISUAL_ID)
-            .and_then(|asset| safe_dialog_visual_url(&asset.url))
-        {
-            player.insert("portrait_url".to_string(), Value::String(url));
+    let attach = |card: &mut Map<String, Value>, asset: &DialogVisualAsset| {
+        if let Some(url) = safe_dialog_visual_url(&asset.url) {
+            card.insert("portrait_url".into(), Value::from(url));
         }
+        if asset.has_neutral_base() {
+            if let Some(url) = safe_dialog_visual_url(&asset.base) {
+                card.insert("portrait_reference_url".into(), Value::from(url));
+            }
+        }
+    };
+    if let (Some(player), Some(asset)) = (
+        state
+            .get_mut("player_character")
+            .and_then(Value::as_object_mut),
+        visual_assets.characters.get(PLAYER_VISUAL_ID),
+    ) {
+        attach(player, asset);
     }
-
     if let Some(npcs) = state.get_mut("npcs").and_then(Value::as_array_mut) {
-        for npc in npcs {
-            let Some(npc) = npc.as_object_mut() else {
-                continue;
-            };
-            let Some(url) = npc
+        for npc in npcs.iter_mut().filter_map(Value::as_object_mut) {
+            if let Some(asset) = npc
                 .get("id")
                 .and_then(Value::as_str)
                 .and_then(|id| visual_assets.characters.get(id))
-                .and_then(|asset| safe_dialog_visual_url(&asset.url))
-            else {
-                continue;
-            };
-            npc.insert("portrait_url".to_string(), Value::String(url));
+            {
+                attach(npc, asset);
+            }
         }
     }
 
@@ -8579,13 +8607,6 @@ async fn post_generate_image(State(state): State<AppState>, body: Bytes) -> Resp
     }
 }
 
-async fn generate_image_value(
-    state: &AppState,
-    data: &Map<String, Value>,
-) -> Result<Value, ImageServiceError> {
-    generate_image_once(state, data, &[]).await
-}
-
 async fn generate_image_once(
     state: &AppState,
     data: &Map<String, Value>,
@@ -9442,7 +9463,10 @@ async fn ensure_character_portrait(
     character_id: &str,
     mut character: Value,
 ) -> Value {
-    if !character_portrait_ref(&character).is_empty() || !image_generation_enabled(state) {
+    if (!character_portrait_ref(&character).is_empty()
+        && character.pointer("/payload/portrait_reference").is_some())
+        || !image_generation_enabled(state)
+    {
         rewrite_character_asset_url(&mut character);
         return character;
     }
@@ -9457,8 +9481,11 @@ async fn ensure_character_portrait(
     {
         return character;
     }
-    match draw_character_portrait(state, character_id, &character).await {
-        Ok(saved) => saved,
+    match visuals::library::draw_portrait(state, character_id, &character).await {
+        Ok(mut saved) => {
+            rewrite_character_asset_url(&mut saved);
+            saved
+        }
         Err(error) => {
             tracing::warn!(
                 character_id,
@@ -9469,93 +9496,6 @@ async fn ensure_character_portrait(
             character
         }
     }
-}
-
-/// Draw a new portrait for a library character, store it in the package and
-/// return the updated character.
-async fn draw_character_portrait(
-    state: &AppState,
-    character_id: &str,
-    character: &Value,
-) -> Result<Value, ImageServiceError> {
-    let failed = |message: String| ImageServiceError::new(StatusCode::BAD_GATEWAY, message);
-    let player = character
-        .get("payload")
-        .and_then(|payload| payload.get("player_character"))
-        .filter(|player| !character_prompt_field(player, "name").is_empty())
-        .ok_or_else(|| {
-            ImageServiceError::new(
-                StatusCode::BAD_REQUEST,
-                "the character needs a name before a portrait can be drawn",
-            )
-        })?;
-    let context = [
-        character_prompt_field(player, "background"),
-        character_prompt_field(player, "personality"),
-        character_prompt_field(player, "values"),
-    ]
-    .into_iter()
-    .filter(|value| !value.is_empty())
-    .collect::<Vec<_>>()
-    .join(". ");
-    let request = json!({
-        "prompt": character_visual_prompt(
-            character_prompt_field(player, "name"),
-            character_prompt_field(player, "class_role"),
-            character_prompt_field(player, "age"),
-            character_prompt_field(player, "physical_type"),
-            character_prompt_field(player, "distinctive_features"),
-            character_prompt_field(player, "current_appearance"),
-            character_prompt_field(player, "condition"),
-            &context,
-        ),
-        "width": 768,
-        "height": 1152,
-        "batch": 1,
-    });
-    let generated = generate_image_value(
-        state,
-        request
-            .as_object()
-            .expect("character portrait request is an object"),
-    )
-    .await?;
-    let generated_asset = dialog_visual_asset(&generated).map_err(failed)?;
-    let bytes = fetch_generated_image_bytes(state, &generated_asset.url)
-        .await
-        .map_err(failed)?;
-    let extension = image_extension_from_bytes(&bytes)
-        .ok_or_else(|| failed("character portrait format unsupported".to_string()))?;
-    let filename = format!("portrait_{}.{}", uuid::Uuid::new_v4().simple(), extension);
-    let store = state.character_store.clone();
-    let id = character_id.to_string();
-    let filename_for_write = filename.clone();
-    tokio::task::spawn_blocking(move || {
-        let store = store.lock().expect("character store lock poisoned");
-        store.write_asset(&id, &filename_for_write, &bytes)
-    })
-    .await
-    .map_err(|error| failed(error.to_string()))?
-    .map_err(|error| failed(format!("character portrait save failed: {error}")))?;
-
-    let mut player = player.clone();
-    if let Some(player) = player.as_object_mut() {
-        player.insert(
-            "portrait_url".to_string(),
-            Value::String(format!("{CHARACTER_ASSETS_DIR}/{filename}")),
-        );
-    }
-    let store = state.character_store.clone();
-    let id = character_id.to_string();
-    let mut saved = tokio::task::spawn_blocking(move || {
-        let mut store = store.lock().expect("character store lock poisoned");
-        snapshot_and_retitle(&mut store, &id, player)
-    })
-    .await
-    .map_err(|error| failed(error.to_string()))?
-    .map_err(|error| failed(format!("character portrait manifest save failed: {error}")))?;
-    rewrite_character_asset_url(&mut saved);
-    Ok(saved)
 }
 
 /// `POST /characters/{id}/portrait/regenerate` — draw the portrait again and
@@ -9599,20 +9539,9 @@ async fn post_regenerate_character_portrait(
             ))
         }
     };
-    let previous = character
-        .get("payload")
-        .and_then(|payload| payload.get("player_character"))
-        .and_then(character_package_portrait_filename)
-        .map(str::to_string);
-    match draw_character_portrait(&state, &id, &character).await {
-        Ok(saved) => {
-            if let Some(previous) = previous {
-                let store = state
-                    .character_store
-                    .lock()
-                    .expect("character store lock poisoned");
-                let _ = std::fs::remove_file(store.asset_path(&id, &previous));
-            }
+    match visuals::library::draw_portrait(&state, &id, &character).await {
+        Ok(mut saved) => {
+            rewrite_character_asset_url(&mut saved);
             ok_json(&json!({"ok": true, "character": saved}))
         }
         Err(error) => respond(error),
@@ -11940,6 +11869,8 @@ mod dialog_visual_tests {
             PLAYER_VISUAL_ID.to_string(),
             DialogVisualAsset {
                 url: "/image-files/run/player.png".to_string(),
+                neutral_base: true,
+                base: "/image-files/run/reference.png".into(),
                 provider: "local".to_string(),
                 model: "test".to_string(),
                 ..Default::default()
@@ -11974,6 +11905,10 @@ mod dialog_visual_tests {
         assert_eq!(
             event.data["state"]["player_character"]["portrait_url"],
             "/image-files/run/player.png"
+        );
+        assert_eq!(
+            event.data["state"]["player_character"]["portrait_reference_url"],
+            "/image-files/run/reference.png"
         );
         assert_eq!(
             event.data["state"]["location_graph"]["nodes"][0]["image_url"],

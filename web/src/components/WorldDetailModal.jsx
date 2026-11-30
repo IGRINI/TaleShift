@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ZoomableImage } from "./ImagePreview.jsx";
+import { ImageViewer, ZoomableImage } from "./ImagePreview.jsx";
 import Modal from "./Modal.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import NpcTooltip from "./NpcTooltip.jsx";
@@ -260,6 +260,20 @@ function npcHint(n) {
   return [n?.role, n?.physical_type, n?.current_appearance, n?.distinctive_features, n?.condition].filter(Boolean).join(" · ");
 }
 
+function CharacterReference({ character }) {
+  const { t } = useTranslation("studio");
+  const [open, setOpen] = useState(false);
+  const url = character?.portrait_reference_url;
+  if (!url || url === character.portrait_url) return null;
+  const label = t("worldDetail.character.identityReference");
+  return (
+    <>
+      <button type="button" className="btn small" onClick={() => setOpen(true)}>{label}</button>
+      {open && <ImageViewer src={url} alt={label} title={label} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 function LocationDetail({ scene, npcs, statusLabels, onRegenerate }) {
   const { t } = useTranslation("studio");
   const regen = typeof onRegenerate === "function" ? (body) => () => onRegenerate(body) : () => undefined;
@@ -314,6 +328,7 @@ function LocationDetail({ scene, npcs, statusLabels, onRegenerate }) {
               <NpcTooltip npc={n} label={npcName(n, t)}>
                 <b style={{ color: npcColor(n) }}>{npcName(n, t)}</b>
               </NpcTooltip>
+              <CharacterReference character={n} />
               {npcHint(n) && <span className="wd-npc-hint">{npcHint(n)}</span>}
               {txt(n?.portrait_url) && (
                 <RegenerateButton
@@ -354,6 +369,7 @@ function LocationDetail({ scene, npcs, statusLabels, onRegenerate }) {
                 >
                   <b style={{ color: npcColor(n) }}>{npcName(n, t)}</b>
                 </NpcTooltip>
+                <CharacterReference character={n} />
                 <span className="wd-npc-hint">{statusText(w.status)} · {place}</span>
                 {txt(n?.portrait_url) && (
                   <RegenerateButton
@@ -434,6 +450,7 @@ function CharacterDetail({ pc, onRegenerate }) {
           })}
         />
       )}
+      <CharacterReference character={pc} />
       {hasVitals && (
         <div className="wd-vitals">
           <Vital label={t("worldDetail.character.armorClass")} value={ac} tone="blue" />

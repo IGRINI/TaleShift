@@ -649,6 +649,7 @@
       "empty": "Подробностей о локации пока нет."
     },
     "character": {
+      "identityReference": "Базовый вид",
       "armorClass": "Класс доспеха",
       "hp": "ХП",
       "passivePerception": "Пасс. внимательность",

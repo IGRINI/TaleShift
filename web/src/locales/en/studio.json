@@ -649,6 +649,7 @@
       "empty": "No location details are available yet."
     },
     "character": {
+      "identityReference": "Base appearance",
       "armorClass": "Armor class",
       "hp": "HP",
       "passivePerception": "Passive perception",

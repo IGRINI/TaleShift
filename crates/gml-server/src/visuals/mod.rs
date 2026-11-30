@@ -6,6 +6,7 @@ pub(crate) mod dialog;
 pub(crate) mod director;
 pub(crate) mod english;
 pub(crate) mod illustrations;
+pub(crate) mod library;
 pub(crate) mod prompts;
 pub(crate) mod redraw;
 pub(crate) mod references;
