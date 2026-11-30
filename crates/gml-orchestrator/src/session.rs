@@ -859,6 +859,7 @@ pub struct Session {
     pub world_query_seen: BTreeMap<String, BTreeSet<String>>,
     pub run_usage: Map<String, Value>,
     pub last_player_action: String,
+    pub(crate) mechanical_input: bool,
     pub sid_counter: i64,
     pub turn_time_advances: Vec<Value>,
 
@@ -989,6 +990,7 @@ impl Session {
             world_query_seen: BTreeMap::new(),
             run_usage: empty_usage(),
             last_player_action: String::new(),
+            mechanical_input: false,
             sid_counter: 0,
             turn_time_advances: Vec::new(),
             events: Vec::new(),
@@ -1396,8 +1398,11 @@ impl Session {
             Value::Object(_) => data,
             _ => &Value::Object(Map::new()),
         };
-        if let Some(Value::Object(_)) = data.get("fields") {
-            self.world.update_npc(npc_id, data.get("fields").unwrap());
+        if let Some(fields) = data.get("fields").filter(|v| v.is_object()) {
+            if !self.world.allows_character_fields(fields) {
+                return false;
+            }
+            self.world.update_npc(npc_id, fields);
         }
         if let Some(present) = data.get("present") {
             let requested = crate::truthy(present);
@@ -1775,6 +1780,7 @@ impl Session {
         };
         witnesses.insert("player".to_string());
         witnesses.insert(npc_id.to_string());
+        if self.mechanical_input { return witnesses; }
         match self.turn_player_event {
             None => {
                 let seq = self.next_seq();

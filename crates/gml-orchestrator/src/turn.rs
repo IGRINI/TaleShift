@@ -6,6 +6,9 @@
 //! value (`ToolExecutionResult` / `String`). The whole turn is driven by
 //! [`run_turn`], which returns a [`Vec<Event>`] (tests) and can also stream.
 
+mod dnd;
+mod air_routes;
+
 use std::collections::BTreeSet;
 use std::time::Instant;
 
@@ -289,6 +292,19 @@ async fn drive(
     metas: &mut Vec<Value>,
     sink: &Sink,
 ) -> TurnOutcome {
+    let decision = if matches!(entry, TurnEntry::Fresh) && session.world.fate.is_some() {
+        match crate::fate_turn::player_input(&mut session.world, player_text) {
+            Ok(value) => value,
+            Err(message) => {
+                sink.emit(ev(event_kind::ERROR, Some("Fate"), json!(message), None));
+                return TurnOutcome::Failed { message, retryable: false };
+            }
+        }
+    } else {
+        None
+    };
+    session.mechanical_input = decision.is_some();
+    let player_text = decision.as_ref().map(|(label, _)| label.as_str()).unwrap_or(player_text);
     let configured_player_options = settings.gm_suggest_options_enabled(None);
     let include_player_options_tool = match entry {
         TurnEntry::Fresh => configured_player_options,
@@ -340,6 +356,9 @@ async fn drive(
             session
                 .gm_messages
                 .push(gml_agents::gm_user_message(player_text));
+            if let Some((_, result)) = &decision {
+                session.gm_messages.push(json!({"role":"user","content":format!("Confirmed Fate decision: {result}")}));
+            }
             sink.emit(ev(
                 event_kind::PLAYER,
                 Some("Player"),
@@ -466,7 +485,7 @@ async fn drive(
         let mut assistant_msg = assistant_with_tool_calls(assistant_msg, &calls);
         let mut prelude_text = content.trim().to_string();
         let mut prelude_generated = false;
-        if prelude_text.is_empty()
+        if session.world.fate.is_none() && prelude_text.is_empty()
             && !turn_visible_output_seen
             && should_generate_tool_prelude(&calls)
         {
@@ -514,7 +533,7 @@ async fn drive(
             let name = call.name.clone();
             let args = Value::Object(call.arguments.clone());
             let tool_sink = sink.for_call(&call.id);
-            let show_tool_event = name != "ask_player";
+            let show_tool_event = name != "ask_player" && session.world.fate.is_none();
             if show_tool_event {
                 tool_sink.emit(ev(
                     event_kind::GM_TOOL_CALL,
@@ -606,7 +625,7 @@ async fn drive(
         };
     }
 
-    if session.turn_player_event.is_none() {
+    if !session.mechanical_input && session.turn_player_event.is_none() {
         session.record_public("player", "speech", player_text, "");
     }
 
@@ -1053,6 +1072,13 @@ async fn run_tool(
     sink: &Sink,
     turn_tool_state: &mut TurnToolState,
 ) -> ToolExecutionResult {
+    if !gml_agents::rules::permits(session.world.ruleset(), name) {
+        return tool_error(name, "Tool unavailable in this ruleset.", None, "wrong_ruleset", &[]);
+    }
+    if session.world.fate.as_ref().is_some_and(|f| f.has_open_decision())
+        && !crate::fate_turn::permitted_while_pending(name, args) {
+        return tool_error(name, "Resolve the pending Fate decision before changing the scene.", None, "pending_decision", &[]);
+    }
     let args = if args.is_object() {
         args.clone()
     } else {
@@ -1092,18 +1118,36 @@ async fn run_executable_tool(
         return movement_blocked_by_travel_to(name, turn_tool_state, sink);
     }
 
+    if session.world.ruleset() == gml_types::Ruleset::DndLegacy {
+        if let Some(result) = dnd::execute(session, name, args, sink) {
+            return result;
+        }
+    }
     match name {
+        "fate_action" => {
+            let op = arg_str(args, "op");
+            let mut input = args.get("args").cloned().unwrap_or_else(|| json!({}));
+            if !input.is_object() {
+                return tool_error(name, "args must be an object", None, "invalid_arguments", &[]);
+            }
+            if op != "inspect" {
+                let id = input.get("request_id").and_then(Value::as_str).or(sink.call_id()).unwrap_or(op);
+                input["request_id"] = json!(format!("gm:{}:{id}", session.turn));
+            }
+            match session.world.fate_action(false, op, &input) {
+                Ok(result) => tool_result("Fate", Some(&result.to_string()), None, false),
+                Err(reason) => tool_error(name, &reason, None, "invalid_fate_action", &[]),
+            }
+        }
         "tool_search" => run_tool_search(session, args, sink),
         "load_tool_schema" => run_load_tool_schema(session, args, sink),
         "ask_player" => run_ask_player(args, sink),
-        "roll_dice" => run_roll_dice(session, args, sink),
         "get_world_fact" => run_get_world_fact(session, args, sink),
         "get_memory" => run_get_memory(session, args, sink),
         "note_memory" => run_note_memory(session, args, sink),
         "consolidate_memory" => run_consolidate_memory(session, args, sink),
         "get_npc_profile" => run_get_npc_profile(session, args, sink),
         "advance_time" => run_advance_time(session, args, sink),
-        "long_rest" => run_long_rest(session, args, sink),
         "update_character" => run_update_character(session, args, sink, None),
         // Compatibility for model histories saved before the public tool rename.
         "update_player_character" => run_update_character(session, args, sink, Some("player")),
@@ -1122,7 +1166,6 @@ async fn run_executable_tool(
         "set_passage_state" => run_set_passage_state(session, args, sink),
         "take_item" => run_take_item(session, args, sink),
         "drop_item" => run_drop_item(session, args, sink),
-        "cast_spell" => run_cast_spell(session, args, sink),
         "world_debug" => run_world_debug(session, args, sink),
         "generate_location" => run_generate_location(session, args, sink, true).await,
         "generate_npc" => run_generate_npc(session, args, sink).await,
@@ -1428,42 +1471,6 @@ fn run_ask_player(args: &Value, sink: &Sink) -> ToolExecutionResult {
     tool_result(&model_text, Some(&model_text), None, false)
 }
 
-fn run_roll_dice(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecutionResult {
-    let notation = {
-        let n = arg_str(args, "notation");
-        if n.is_empty() {
-            "1d20"
-        } else {
-            n
-        }
-    };
-    let target_number = args.get("target_number");
-    let mut payload = session.world.roll_outcome_payload(
-        notation,
-        target_number,
-        arg_str(args, "target_kind"),
-        arg_str(args, "roll_kind"),
-    );
-    let note = arg_str(args, "modifier_note").trim().to_string();
-    if !note.is_empty() && note.to_lowercase() != "none/unknown" {
-        if let Value::Object(ref mut m) = payload {
-            m.insert("modifier_note".to_string(), Value::String(note));
-        }
-    }
-    let detail = payload
-        .get("detail")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    sink.emit(ev(event_kind::DICE, Some("GM"), payload.clone(), None));
-    session.record_public("gm", "dice", "", &detail);
-    tool_result(
-        &detail,
-        Some(&model_roll_text(&payload)),
-        Some(tool_reminder("roll_dice")),
-        false,
-    )
-}
 
 fn run_get_world_fact(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecutionResult {
     let query = arg_str(args, "query").to_string();
@@ -1651,125 +1658,6 @@ fn apply_advance_time(session: &mut Session, minutes: &Value, reason: &str, sink
     }
 }
 
-/// `long_rest(reason)` — a LONG rest only (there is no `kind`: a short rest is
-/// `advance_time` + GM adjudication and must NOT call this). Restores the player
-/// to full: `spell_slots := spell_slots_max`, `hp.current := hp.max`,
-/// concentration cleared — applied through the same
-/// `update_player_character` path that emits PLAYER_CHARACTER_UPDATE — then
-/// advances the game clock by 8h (480 min) through the shared `advance_time`
-/// mechanics (canon clock, schedules). Consumes NO dice RNG and writes NO canon
-/// event beyond what the advance_time path already does.
-fn run_long_rest(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecutionResult {
-    const LONG_REST_MINUTES: i64 = 8 * 60;
-    let reason = {
-        let r = arg_str(args, "reason").trim();
-        if r.is_empty() {
-            content_text(
-                session.world.world_canon.content_locale,
-                "долгий отдых",
-                "long rest",
-            )
-            .to_string()
-        } else {
-            r.to_string()
-        }
-    };
-
-    // Build the full-restore field batch from the CURRENT card, then apply it via
-    // update_player_character (full-rewrite of spell_slots / hp; concentration is
-    // a plain text field cleared to "").
-    let had_concentration = !session
-        .world
-        .player_character
-        .concentration
-        .trim()
-        .is_empty();
-    let mut fields = Map::new();
-    if !session.world.player_character.spell_slots_max.is_empty() {
-        fields.insert(
-            "spell_slots".to_string(),
-            Value::Object(session.world.player_character.spell_slots_max.clone()),
-        );
-    }
-    if let Some(max_hp) = session.world.player_character.hp.get("max").cloned() {
-        let mut hp = session.world.player_character.hp.clone();
-        hp.insert("current".to_string(), max_hp);
-        fields.insert("hp".to_string(), Value::Object(hp));
-    }
-    fields.insert("concentration".to_string(), Value::String(String::new()));
-
-    let update_payload = session
-        .world
-        .update_player_character(&Value::Object(fields), &reason);
-    sink.emit(ev(
-        event_kind::PLAYER_CHARACTER_UPDATE,
-        Some("GM"),
-        update_payload.clone(),
-        None,
-    ));
-
-    // +8h through the exact advance_time path (canon clock + schedules + events).
-    let time_payload = apply_advance_time(session, &json!(LONG_REST_MINUTES), &reason, sink);
-
-    // Compact structured result: the new-time line (as advance_time renders it)
-    // plus a restored-summary line.
-    let pc = &session.world.player_character;
-    let slots: Vec<String> = pc
-        .spell_slots
-        .iter()
-        .map(|(level, count)| format!("{level}:{}", crate::helpers::clean_text(count)))
-        .collect();
-    let slots_text = if slots.is_empty() {
-        "none".to_string()
-    } else {
-        slots.join(", ")
-    };
-    let hp_cur = crate::helpers::clean_text(pc.hp.get("current").unwrap_or(&Value::Null));
-    let hp_max = crate::helpers::clean_text(pc.hp.get("max").unwrap_or(&Value::Null));
-    let hp_text = if hp_cur.is_empty() && hp_max.is_empty() {
-        String::new()
-    } else {
-        format!(
-            ", HP {}/{}",
-            nonempty_string(hp_cur, "?"),
-            nonempty_string(hp_max, "?")
-        )
-    };
-    let mut restored_line = format!("restored: slots {slots_text}{hp_text}");
-    if had_concentration {
-        restored_line.push_str("; concentration ended");
-    }
-    let elapsed = time_payload
-        .get("elapsed_minutes")
-        .and_then(Value::as_i64)
-        .unwrap_or(LONG_REST_MINUTES);
-    let model = format!(
-        "LONG REST\nTime: {} (+{} min)\n{}",
-        session.world.model_time_summary(),
-        elapsed,
-        restored_line,
-    );
-
-    let payload = json!({
-        "ok": true,
-        "status": "long_rest",
-        "reason": reason,
-        "elapsed_minutes": elapsed,
-        "current": session.world.time_export(),
-        "summary": session.world.time_summary(),
-        "spell_slots": Value::Object(pc.spell_slots.clone()),
-        "hp": Value::Object(pc.hp.clone()),
-        "concentration_dropped": had_concentration,
-        "restored": update_payload.get("updated").cloned().unwrap_or(json!([])),
-        "changes": update_payload.get("changes").cloned().unwrap_or(json!([])),
-        "player_character": update_payload
-            .get("player_character")
-            .cloned()
-            .unwrap_or(Value::Null),
-        "card_revision": pc.card_revision,
-    });
-    tool_result(&json_compact(&payload), Some(&model), None, false)
-}
 
 /// §4 `read_state` — deferred, on-demand read of CURRENT engine state. Renders
 /// the requested sections from live world state using the same renderers the
@@ -1880,6 +1768,9 @@ fn run_update_character(
     let target = forced_target.unwrap_or_else(|| arg_str(args, "target"));
     let normalized_target = target.trim().to_lowercase();
     let fields = args.get("fields").unwrap_or(&Value::Null);
+    if !session.world.allows_character_fields(fields) {
+        return tool_error("update_character", "Use the Fate module for mechanical changes.", None, "wrong_ruleset", &[]);
+    }
     let reason = arg_str(args, "reason");
     let reference = match args
         .get("portrait_reference")
@@ -2856,6 +2747,9 @@ async fn run_travel_to(session: &mut Session, args: &Value, sink: &Sink) -> Trav
         &destination_place_id,
         network_id.as_deref(),
     );
+    if initial_plan.is_err() && session.world.direct_fate_air_route(&destination_place_id) {
+        return reject_travel_to(&destination_place_id,"use_air_transition","Use move_player for this local crossing. No existing travel network reaches this destination from here.",sink);
+    }
     let mut candidate_canon = session.world.world_canon.clone();
     let mut generated_geography = None;
     if let Err(error) = &initial_plan {
@@ -3090,7 +2984,7 @@ fn reject_dynamic_passage_tool(
 }
 
 fn run_relocate_player(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecutionResult {
-    use gml_world::canon::{engine, Action, ProposedAction};
+    use gml_world::canon::{Action, ProposedAction};
 
     let destination_place_id = arg_str(args, "destination_place_id").trim().to_string();
     let Some(elapsed_minutes) = args.get("elapsed_minutes").and_then(Value::as_i64) else {
@@ -3123,7 +3017,7 @@ fn run_relocate_player(session: &mut Session, args: &Value, sink: &Sink) -> Tool
         "gm",
         &reason,
     );
-    let events = match engine::apply(&mut session.world.world_canon, &proposed, session.turn) {
+    let events = match air_routes::relocate(session,&proposed,&destination_place_id,arg_str(args,"cause_fact_id")) {
         Ok(events) => events,
         Err(rejection) => {
             return reject_dynamic_passage_tool(
@@ -3175,7 +3069,7 @@ async fn run_create_passage(
     args: &Value,
     sink: &Sink,
 ) -> ToolExecutionResult {
-    use gml_world::canon::{engine, ids, Action, PassageDirectionality, ProposedAction};
+    use gml_world::canon::{ids, Action, PassageDirectionality, ProposedAction};
 
     let from_place_id = arg_str(args, "from_place_id").trim().to_string();
     let to_place_id = arg_str(args, "to_place_id").trim().to_string();
@@ -3325,7 +3219,8 @@ async fn run_create_passage(
         "location_generator",
         &reason,
     );
-    let events = match engine::apply(&mut session.world.world_canon, &proposed, session.turn) {
+    let guarded = session.world.fate.is_some() && args.get("requires_flight").and_then(Value::as_bool) == Some(true);
+    let events = match air_routes::create(session,&proposed,guarded,&forward_transition_id,&reverse_transition_id) {
         Ok(events) => events,
         Err(rejection) => {
             return reject_dynamic_passage_tool(
@@ -3488,6 +3383,9 @@ from the player's current place.";
                 && route.blocked_by.is_empty()
         })
     {
+        if let Err(reason) = session.world.fate_flight_access(&transition_id,args.get("flight_method").and_then(Value::as_str)) {
+            return reject_dynamic_passage_tool("move_player","flight_required",reason,sink,&[("transition_id",json!(transition_id))]);
+        }
         let has_exact_risk = gml_world::canon::travel::TravelRisk::parse(&route.risk).is_some();
         let destination_is_shell = !route.to_place.is_empty()
             && session
@@ -3668,49 +3566,6 @@ fn run_drop_item(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecut
     }
 }
 
-/// §С2 `cast_spell` — spend a slot / set concentration for a known spell. Emits
-/// PLAYER_CHARACTER_UPDATE on success (like run_update_player_character); NO
-/// SCENE_UPDATE (the scene is untouched) and NO canon EventLog write (§0). A
-/// rejection (unknown_spell / no_slots) emits an error event and returns the
-/// structured tool error carrying the known-spells / level hints so the model
-/// can give a pre-resolution reality correction and ask for another choice.
-fn run_cast_spell(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecutionResult {
-    let name = arg_str(args, "name");
-    let slot_level = args.get("slot_level").and_then(Value::as_i64);
-    let reason = arg_str(args, "reason");
-    match session.world.cast_spell(name, slot_level, reason) {
-        Ok(payload) => {
-            sink.emit(ev(
-                event_kind::PLAYER_CHARACTER_UPDATE,
-                Some("GM"),
-                payload.clone(),
-                None,
-            ));
-            tool_result(
-                &json_compact(&payload),
-                Some(&model_player_character_update_text(&payload)),
-                Some(tool_reminder("cast_spell")),
-                false,
-            )
-        }
-        Err(rejection) => {
-            let code = rejection.get("code").and_then(Value::as_str).unwrap_or("");
-            let message = rejection
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("cast rejected");
-            let msg = format!("cast_spell rejected: {message} ({code})");
-            sink.emit(ev(event_kind::ERROR, Some("GM"), Value::String(msg), None));
-            let mut extra: Vec<(&str, Value)> = Vec::new();
-            for key in ["name", "known_spells", "level"] {
-                if let Some(value) = rejection.get(key) {
-                    extra.push((key, value.clone()));
-                }
-            }
-            tool_error("cast_spell", message, None, code, &extra)
-        }
-    }
-}
 
 /// Shared success path for take_item/drop_item: emit the card update and the
 /// refreshed scene, then return the compact structured result. The World method
@@ -5014,6 +4869,11 @@ fn commit_generated_location(
     let mut staged = session.world.world_canon.clone();
     let mut committed_events = Vec::new();
     for (action, reason) in actions {
+        if let Action::MovePlayer { transition_id } = &action {
+            if let Err(reason) = session.world.fate_flight_access(transition_id,args.get("flight_method").and_then(Value::as_str)) {
+                return json!({"ok":false,"status":"rejected","committed":false,"code":"flight_required","reason":reason,"place_id":place_id});
+            }
+        }
         let mut proposed = ProposedAction::new(action, "location_generator", &reason);
         proposed.scope = event_scope.clone();
         match engine::apply(&mut staged, &proposed, session.turn) {
@@ -5559,6 +5419,16 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
         actor.agenda = agenda.clone();
         actor.home_place_id = home_place_id.clone();
     }
+    if let Some(fate) = &mut session.world.fate {
+        let mut sheet = generated.get("fate").cloned().unwrap_or_else(|| json!({}));
+        if !sheet.is_object() {
+            return json!({"ok":false,"committed":false,"reason":"invalid Fate NPC sheet"});
+        }
+        sheet["name"] = json!(name);
+        if let Err(reason) = fate.add_npc(&npc_id, &sheet) {
+            return json!({"ok":false,"committed":false,"reason":reason});
+        }
+    }
     session.world.world_canon = staged;
 
     // Insert the full NPC card (world-model state, direct insert — the established
@@ -6066,7 +5936,10 @@ only absence, travel/search, or generic scene response."
 
     let npc = session.world.npcs[&resolved].clone();
     let constraints = session.world.constraints.clone();
-    let scene_slice = session.world.npc_scene_slice(&resolved);
+    let mut scene_slice = session.world.npc_scene_slice(&resolved);
+    if let Some(fate) = &session.world.fate {
+        scene_slice.push_str(&format!("\nFate: {}", fate.npc_view(&resolved)));
+    }
     let history = session
         .npc_messages
         .get(&resolved)

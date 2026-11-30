@@ -23,6 +23,8 @@ use serde::Serialize;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PromptId {
     GmSystem,
+    FateGmSystem,
+    FateNpcGenerator,
     GmCompactSystem,
     GmProperNounsRule,
     NpcSystem,
@@ -104,6 +106,8 @@ pub enum PromptId {
 impl PromptId {
     pub const ALL: &'static [Self] = &[
         Self::GmSystem,
+        Self::FateGmSystem,
+        Self::FateNpcGenerator,
         Self::GmCompactSystem,
         Self::GmProperNounsRule,
         Self::NpcSystem,
@@ -185,6 +189,8 @@ impl PromptId {
     pub(crate) const fn path(self) -> &'static str {
         match self {
             Self::GmSystem => "gm/system.prompt.md",
+            Self::FateGmSystem => "rulesets/fate/gm.prompt.md",
+            Self::FateNpcGenerator => "rulesets/fate/generator.prompt.md",
             Self::GmCompactSystem => "gm/compact_system.prompt.md",
             Self::GmProperNounsRule => "gm/proper_nouns_rule.prompt.md",
             Self::NpcSystem => "npc/system.prompt.md",
@@ -342,6 +348,7 @@ pub fn response_language_instruction(language_tag: &str) -> String {
 /// GM orchestrator system prompt. In Python this is an f-string fully spliced
 /// at import from `tool_guidance.*` static constants — a faithful constant.
 pub const GM_SYSTEM: &str = include_str!("../prompts/gm/system.prompt.md");
+pub const FATE_GM_SYSTEM: &str = include_str!("../prompts/rulesets/fate/gm.prompt.md");
 
 /// Static NPC sub-agent system prompt.
 pub const NPC_SYSTEM_STATIC: &str = include_str!("../prompts/npc/system.prompt.md");

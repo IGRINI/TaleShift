@@ -88,8 +88,12 @@ pub fn character_generator_messages(
         &recent,
         &request_json,
     );
-    let mut messages =
-        vec![json!({"role": "system", "content": render_character_generator_system()})];
+    let system = if world.fate.is_some() {
+        render_prompt(PromptId::FateNpcGenerator, json!({})).expect("embedded Fate generator")
+    } else {
+        render_character_generator_system()
+    };
+    let mut messages = vec![json!({"role": "system", "content": system})];
     messages.extend(history.iter().filter_map(character_history_message));
     messages.push(json!({"role": "user", "content": user}));
     messages

@@ -747,6 +747,10 @@ fn rng_state_from_payload(v: Option<&Value>) -> Option<RngState> {
 
 fn world_to_payload(world: &World) -> Value {
     let mut m = Map::new();
+    if let Some(fate) = &world.fate {
+        m.insert("ruleset_id".into(), json!(world.ruleset_id()));
+        m.insert("fate".into(), json!(fate));
+    }
     m.insert("story_id".into(), json!(world.story_id));
     m.insert("story_title".into(), json!(world.story_title));
     m.insert("story_brief".into(), json!(world.story_brief));
@@ -780,7 +784,13 @@ fn world_to_payload(world: &World) -> Value {
     m.insert("time".into(), time_to_payload(&world.time));
     m.insert(
         "player_character".into(),
-        player_character_to_payload(&world.player_character),
+        if world.fate.is_some() {
+            let mut identity = world.fate_character_baseline();
+            identity["gm_notes"] = json!(world.player_character.gm_notes);
+            identity
+        } else {
+            player_character_to_payload(&world.player_character)
+        },
     );
     m.insert("extra_proper_nouns".into(), json!(world.extra_proper_nouns));
     m.insert("scene".into(), scene_to_payload(&world.scene));
@@ -929,6 +939,14 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
     mt.setstate(&rng_state)
         .map_err(|e| format!("unsupported world payload: rng_state invalid: {e}"))?;
     let mut world = World::empty_with_rng(mt);
+    match (data.get("ruleset_id"), data.get("fate")) {
+        (None, None) => {}
+        (Some(id), None) if id == "dnd_legacy" => {}
+        (Some(id), Some(fate)) if id == "fate_condensed_v1" => {
+            world.fate = Some(gml_world::fate::FateState::from_payload(fate.clone())?);
+        }
+        _ => return Err("unsupported or inconsistent ruleset in world snapshot".into()),
+    }
     let content_locale = saved_content_locale(&data);
 
     world.story_id = s(&data, "story_id");

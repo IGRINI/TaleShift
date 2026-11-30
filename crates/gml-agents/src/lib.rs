@@ -26,6 +26,7 @@
 #![recursion_limit = "1024"]
 
 pub mod architect_runner;
+pub mod fate_architect;
 pub mod character;
 pub mod character_architect;
 pub mod coerce;
@@ -33,6 +34,7 @@ pub mod gm;
 pub mod location;
 pub mod npc;
 pub mod pictures;
+pub mod rules;
 pub mod seed;
 pub mod story_architect;
 mod tool_guidance;
@@ -129,7 +131,8 @@ pub async fn gm_turn(
 ) -> Result<ChatOutput, BackendError> {
     let messages =
         gm::gm_policy_request_messages(world, gm_messages, summary, GmRequestPolicy::default());
-    let tools = Value::Array(gm_request_tools(
+    let tools = Value::Array(rules::tools(
+        world.ruleset(),
         client.supports_native_tool_search(),
         loaded_tool_names,
         include_player_options_tool,
@@ -153,7 +156,8 @@ pub async fn gm_turn_stream(
     sink: &mut (dyn DeltaSink + Send),
 ) -> Result<ChatStreamOutput, BackendError> {
     let messages = gm::gm_policy_request_messages(world, gm_messages, summary, policy);
-    let tools = Value::Array(gm_request_tools(
+    let tools = Value::Array(rules::tools(
+        world.ruleset(),
         client.supports_native_tool_search(),
         loaded_tool_names,
         include_player_options_tool,
