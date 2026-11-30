@@ -11,6 +11,9 @@
 //!     event sequence and ends with a structured `done` frame
 //!   - unknown route -> 404 {error:"not found"}
 
+#[path = "contract/deferred_visuals.rs"]
+mod deferred_visuals;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -1089,7 +1092,8 @@ async fn state_says_whether_a_portrait_is_being_drawn_again() {
     let (status, body) = get(&state, "/state").await;
     assert_eq!(status, StatusCode::OK);
     let got: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(got["visuals"], json!({"pending": false}));
+    assert_eq!(got["visuals"]["pending"], false);
+    assert!(got["visuals"]["pictures"].as_array().unwrap().is_empty());
 }
 
 #[tokio::test]

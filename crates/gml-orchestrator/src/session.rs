@@ -876,10 +876,6 @@ pub struct Session {
     /// Pictures the game master asked to show this turn, waiting for the host to
     /// draw them after the turn. Never persisted.
     pub pending_pictures: Vec<PictureRequest>,
-    /// Called once when a turn has settled: its world is final and only the
-    /// memory upkeep is left. The host uses it to start drawing at once instead of
-    /// after that upkeep. Never persisted.
-    pub settle_hook: Option<Box<dyn FnOnce(&mut Session) + Send>>,
     /// Last player-options state recorded into the GM WORLD SNAPSHOT / toggle
     /// notice stream. `None` until the first snapshot is injected. A mid-session
     /// change vs. this value appends a one-line toggle notice (persisted).
@@ -1005,7 +1001,6 @@ impl Session {
             npc_last_contact_minutes: BTreeMap::new(),
             appearance_marks: BTreeMap::new(),
             pending_pictures: Vec::new(),
-            settle_hook: None,
             snapshot_options_state: None,
             npc_injected_card_revision: BTreeMap::new(),
             turn_player_event: None,

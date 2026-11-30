@@ -50,7 +50,7 @@ pub(crate) fn image_guide(model: &str) -> &'static str {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SceneArtInput {
     pub location: String,
     pub time: String,

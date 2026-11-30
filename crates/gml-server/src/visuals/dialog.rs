@@ -1,30 +1,18 @@
-//! The pictures a saved dialog gets after each turn: the current location and
-//! the portraits of the hero and the characters on the scene, drawn before the
-//! turn is saved. Choosing which portraits have gone out of date because the
-//! character's look changed lives here too; drawing those again is the
-//! background job in [`super::redraw`].
-//!
-//! Failures are deliberately non-fatal: the completed story turn stays
-//! saveable and a later turn retries whatever is still missing.
-
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 use axum::http::StatusCode;
 use gml_orchestrator::session::{AppearanceMark, PortraitReference};
-use gml_orchestrator::{PictureRequest, Session};
-use gml_persistence::{DialogRuntime, DialogVisualAsset, DialogVisualAssets, LocationArtMeta};
+use gml_orchestrator::Session;
+use gml_persistence::{DialogRuntime, DialogVisualAsset, DialogVisualAssets};
 use gml_world::World;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::super::TurnControl;
 use super::super::{
     dialog_visual_asset, image_generation_enabled, scene_visual_key, AppState, ImageServiceError,
     IMAGE_PROVIDER_LOCAL, PLAYER_VISUAL_ID,
 };
 use super::director::{compose_scene_art, SceneArtInput};
-use super::illustrations;
 use super::prompts::{
     location_prompt, CharacterLook, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH, NEUTRAL_VIEW,
     PORTRAIT_HEIGHT, PORTRAIT_WIDTH,
@@ -35,14 +23,14 @@ use super::scene::{art_input, needs_art};
 /// Portraits redrawn for a changed look in one pass; the rest wait for the next.
 const MAX_REDRAWS_PER_TURN: usize = 2;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum Kind {
     CharacterBase,
     Character,
     Location,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) struct Candidate {
     pub kind: Kind,
     pub key: String,
@@ -62,11 +50,18 @@ pub(super) struct Candidate {
 }
 
 pub(crate) fn look_of(world: &World, key: &str) -> Option<CharacterLook> {
-    if key == PLAYER_VISUAL_ID {
-        Some(CharacterLook::from_player(key, &world.player_character))
+    let mut look = if key == PLAYER_VISUAL_ID {
+        CharacterLook::from_player(key, &world.player_character)
     } else {
-        world.npcs.get(key).map(CharacterLook::from_npc)
+        CharacterLook::from_npc(world.npcs.get(key)?)
+    };
+    if world.fate.is_some() {
+        look.current_appearance = world.visual_appearance(key, &look.current_appearance);
+        if key == PLAYER_VISUAL_ID {
+            look.role.clear();
+        }
     }
+    Some(look)
 }
 
 fn speakers_of_turn(transcript: &[Value], turn_no: i64) -> BTreeSet<String> {
@@ -238,18 +233,24 @@ fn plan_missing(
 
     if let Some(key) = scene_visual_key(&world.scene) {
         let phase = TimePhase::of(world);
-        if needs_art(assets, &key, phase) {
+        let version = super::scene::variant(world, &key, phase);
+        if needs_art(assets, &key, phase) || super::scene::changed_features(assets, &key, &version)
+        {
             candidates.push(Candidate {
                 kind: Kind::Location,
-                key,
+                key: key.clone(),
                 prompt: location_prompt(world, phase),
                 width: LOCATION_WIDTH,
                 height: LOCATION_HEIGHT,
-                variant: phase.as_str().to_string(),
+                variant: version,
                 art_input: Some(art_input(world, phase, image_model, style)),
                 look: String::new(),
                 references: Vec::new(),
-                replaces: String::new(),
+                replaces: assets
+                    .locations
+                    .get(&key)
+                    .map(|a| a.url.clone())
+                    .unwrap_or_default(),
             });
         }
     }
@@ -396,190 +397,31 @@ pub(super) async fn draw(
     )
 }
 
-/// Put a finished picture into the dialog, or log why there is none.
-fn apply_candidate(
-    runtime: &mut DialogRuntime,
-    candidate: Candidate,
-    result: Result<DialogVisualAsset, ImageServiceError>,
-    turn_no: i64,
-) {
-    let asset = match result {
-        Ok(asset) => asset,
-        Err(error) => {
-            tracing::warn!(
-                visual_kind = ?candidate.kind,
-                visual_key = candidate.key,
-                status = %error.status,
-                error = %error.message,
-                "dialog visual generation failed"
-            );
-            return;
-        }
-    };
-    match candidate.kind {
-        Kind::Character | Kind::CharacterBase => {
-            merge_redraw(&mut runtime.visual_assets, &candidate, asset, turn_no);
-        }
-        Kind::Location => {
-            runtime.visual_assets.location_meta.insert(
-                candidate.key.clone(),
-                LocationArtMeta {
-                    variant: candidate.variant,
-                    prompt: candidate.prompt,
-                },
-            );
-            runtime.visual_assets.locations.insert(candidate.key, asset);
-        }
-    }
+pub(super) fn missing(
+    state: &AppState,
+    runtime: &DialogRuntime,
+    extra: BTreeSet<String>,
+) -> Vec<Candidate> {
+    let mut speakers = speakers_of_turn(&runtime.transcript, runtime.turn_count);
+    speakers.extend(extra);
+    let ids = tracked_characters(&runtime.session.world, speakers);
+    let settings = state.settings.get();
+    plan_missing(
+        &runtime.session.world,
+        &runtime.visual_assets,
+        &ids,
+        runtime.session.turn,
+        settings
+            .get("image_model")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        &state.settings.image_style(Some(&settings)),
+    )
 }
 
-/// What a turn's pictures need, worked out the moment the turn has settled.
-pub(crate) struct Settled {
-    candidates: Vec<Candidate>,
-    pictures: Vec<PictureRequest>,
-}
-
-/// Whether pictures can be drawn here right now.
-fn capable(state: &AppState) -> bool {
+pub(super) fn capable(state: &AppState) -> bool {
     image_generation_enabled(state)
         && !(state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL && state.sidecar.is_none())
-}
-
-/// The hook that tells the host what to draw as soon as a turn has settled, so
-/// drawing overlaps the memory upkeep the turn still does. `None` when no
-/// pictures can be drawn.
-pub(crate) fn settle_hook(
-    state: &AppState,
-    assets: &DialogVisualAssets,
-    sender: tokio::sync::mpsc::UnboundedSender<Settled>,
-) -> Option<Box<dyn FnOnce(&mut Session) + Send>> {
-    if !capable(state) {
-        return None;
-    }
-    let assets = assets.clone();
-    let image_model = state
-        .settings
-        .get()
-        .get("image_model")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let style = state.settings.image_style(None);
-    Some(Box::new(move |session: &mut Session| {
-        let pictures = session.take_pending_pictures();
-        let world = &session.world;
-        let ids = tracked_characters(
-            world,
-            pictures
-                .iter()
-                .map(|picture| picture.character_id.clone())
-                .collect(),
-        );
-        let candidates = plan_missing(world, &assets, &ids, session.turn, &image_model, &style);
-        let _ = sender.send(Settled {
-            candidates,
-            pictures,
-        });
-    }))
-}
-
-/// The pictures of one turn, drawing while the rest of the turn finishes.
-#[derive(Default)]
-pub(crate) struct TurnVisuals {
-    set: tokio::task::JoinSet<(Candidate, Result<DialogVisualAsset, ImageServiceError>)>,
-    pictures: Vec<PictureRequest>,
-    started: bool,
-}
-
-impl TurnVisuals {
-    pub(crate) fn start(
-        &mut self,
-        state: &AppState,
-        client: Arc<dyn gml_llm::Backend>,
-        settled: Settled,
-    ) {
-        self.started = true;
-        self.pictures = settled.pictures;
-        for candidate in settled.candidates {
-            self.spawn(state, &client, candidate);
-        }
-    }
-
-    fn spawn(
-        &mut self,
-        state: &AppState,
-        client: &Arc<dyn gml_llm::Backend>,
-        candidate: Candidate,
-    ) {
-        let (state, client) = (state.clone(), client.clone());
-        self.set
-            .spawn(async move { draw(&state, client.as_ref(), candidate).await });
-    }
-
-    pub(crate) async fn finish(
-        mut self,
-        state: &AppState,
-        runtime: &mut DialogRuntime,
-        control: &TurnControl,
-        turn_no: i64,
-    ) {
-        if !capable(state) {
-            return;
-        }
-        let client = super::references::chat_client(runtime);
-        if !self.started {
-            let pictures = runtime.session.take_pending_pictures();
-            let mut speakers = speakers_of_turn(&runtime.transcript, turn_no);
-            speakers.extend(pictures.iter().map(|picture| picture.character_id.clone()));
-            let ids = tracked_characters(&runtime.session.world, speakers);
-            let settings = state.settings.get();
-            let candidates = plan_missing(
-                &runtime.session.world,
-                &runtime.visual_assets,
-                &ids,
-                runtime.session.turn,
-                settings
-                    .get("image_model")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                &state.settings.image_style(Some(&settings)),
-            );
-            self.start(
-                state,
-                client.clone(),
-                Settled {
-                    candidates,
-                    pictures,
-                },
-            );
-        }
-        if let Some(key) = scene_visual_key(&runtime.session.world.scene) {
-            runtime.visual_assets.last_location = key;
-        }
-        while let Some(joined) = self.set.join_next().await {
-            match joined {
-                Ok((candidate, result)) => {
-                    let newly_drawn_base = candidate.kind == Kind::CharacterBase && result.is_ok();
-                    let key = candidate.key.clone();
-                    apply_candidate(runtime, candidate, result, turn_no);
-                    if newly_drawn_base {
-                        if let Some(scene) = character_candidate(
-                            &runtime.session.world,
-                            &runtime.visual_assets,
-                            &key,
-                            PortraitReference::Base,
-                        ) {
-                            if scene.kind == Kind::Character {
-                                self.spawn(state, &client, scene);
-                            }
-                        }
-                    }
-                }
-                Err(error) => tracing::warn!(%error, "a picture task failed"),
-            }
-        }
-        illustrations::draw_requested(state, runtime, control, self.pictures, turn_no).await;
-    }
 }
 
 #[cfg(test)]

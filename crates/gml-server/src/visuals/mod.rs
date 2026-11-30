@@ -4,6 +4,7 @@
 pub(crate) mod critic;
 pub(crate) mod dialog;
 pub(crate) mod director;
+pub(crate) mod deferred;
 pub(crate) mod english;
 pub(crate) mod illustrations;
 pub(crate) mod library;

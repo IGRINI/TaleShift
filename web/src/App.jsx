@@ -477,6 +477,9 @@ export default function App() {
       visuals: s.visuals || null,
     };
     publishServerState(nextSrv, { animateLocationChange });
+    for (const picture of s.visuals?.pictures || []) {
+      store.updateIllustration(picture.id, picture.url, picture.status);
+    }
     if (s.settings) setSettings((prev) => ({ ...prev, ...s.settings }));
     if (s.settings_options) {
       setSettingsOptions((prev) => ({ ...prev, ...s.settings_options }));
@@ -2418,12 +2421,14 @@ export default function App() {
   // Draw one picture of the running game again. The answer is the fresh game
   // state, so the new picture shows up everywhere at once.
   const onRegenerateVisual = useCallback(async (body) => {
+    const chat = activeChatIdRef.current;
     try {
       const data = await api.regenerateVisual(body);
       if (!data.ok) {
         notifyApiError(data, appText("errors.visualRegenerate"));
         return false;
       }
+      if (activeChatIdRef.current !== chat || data.state?.visuals?.chat_id !== chat) return false;
       if (data.state) setStateFromServer(data.state);
       // A picture the player asked to see lives in the timeline, not in the state.
       if (data.illustration?.id) {
@@ -2442,22 +2447,27 @@ export default function App() {
   useEffect(() => {
     if (!visualsPending || mainView !== "chat") return undefined;
     let cancelled = false;
+    let fetching = false;
+    const chat = activeChatId;
     const timer = window.setInterval(async () => {
-      if (turnInFlightRef.current) return;
+      if (fetching || turnInFlightRef.current) return;
+      fetching = true;
       try {
         const next = await api.state();
-        if (!cancelled && next?.scene !== undefined && !turnInFlightRef.current) {
+        if (!cancelled && !turnInFlightRef.current && next?.scene !== undefined
+          && next.visuals?.chat_id === chat && activeChatIdRef.current === chat) {
           setStateFromServer(next);
         }
       } catch {
-        // The next tick tries again.
+      } finally {
+        fetching = false;
       }
     }, 3000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [visualsPending, mainView, setStateFromServer]);
+  }, [visualsPending, mainView, activeChatId, setStateFromServer]);
 
   const onExportJson = useCallback(() => api.export(), []);
   const openLocationMap = useCallback(() => {

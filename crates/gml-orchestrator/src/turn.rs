@@ -613,9 +613,6 @@ async fn drive(
     finalize_turn_time(session);
     let compact_client = session.client.clone();
     session.commit_turn_without_memory_consolidation();
-    if let Some(hook) = session.settle_hook.take() {
-        hook(session);
-    }
     maybe_consolidate_memory_semantic(session, compact_client.as_ref()).await;
     TurnOutcome::Completed
 }

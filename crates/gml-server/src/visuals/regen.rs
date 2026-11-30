@@ -33,6 +33,23 @@ fn not_found(message: &str) -> ImageServiceError {
     ImageServiceError::new(StatusCode::NOT_FOUND, message)
 }
 
+fn receipt(rt: &DialogRuntime) -> Option<(i64, String)> {
+    rt.transcript
+        .iter()
+        .rev()
+        .find_map(|r| Some((r["turn"].as_i64()?, r["request_id"].as_str()?.to_owned())))
+}
+
+fn still_present(rt: &DialogRuntime, origin: &Option<(i64, String)>) -> bool {
+    origin.as_ref().is_none_or(|(turn, id)| {
+        crate::committed_turn_for_request(&rt.transcript, id) == Some(*turn)
+    })
+}
+
+fn changed() -> ImageServiceError {
+    ImageServiceError::new(StatusCode::CONFLICT, "the visual changed during generation")
+}
+
 async fn read<T, F>(state: &AppState, chat_id: &str, f: F) -> Result<T, ImageServiceError>
 where
     T: Send + 'static,
@@ -78,6 +95,8 @@ fn image_model(state: &AppState) -> String {
 }
 
 struct LocationPlan {
+    origin: Option<(i64, String)>,
+    replaces: Option<String>,
     key: String,
     variant: String,
     prompt: String,
@@ -102,10 +121,18 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
         } else {
             wanted
         };
+        let origin = receipt(runtime);
+        let replaces = runtime
+            .visual_assets
+            .locations
+            .get(&key)
+            .map(|p| p.url.clone());
         if current.as_deref() == Some(key.as_str()) {
             let phase = TimePhase::of(world);
             Some(LocationPlan {
-                variant: phase.as_str().to_string(),
+                origin,
+                replaces,
+                variant: super::scene::variant(world, &key, phase),
                 prompt: location_prompt(world, phase),
                 input: Some(art_input(world, phase, &model, &style)),
                 artist,
@@ -125,6 +152,8 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
                 .filter(|meta| !meta.prompt.is_empty() && drawn_in_style)
             {
                 Some(meta) => Some(LocationPlan {
+                    origin,
+                    replaces,
                     variant: meta.variant.clone(),
                     prompt: meta.prompt.clone(),
                     input: None,
@@ -132,8 +161,14 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
                     key,
                 }),
                 None => world.world_canon.place(&key).map(|place| LocationPlan {
-                    variant: phase.as_str().to_string(),
-                    prompt: place_prompt(&place.name, &place.default_description, phase),
+                    origin,
+                    replaces,
+                    variant: super::scene::variant(world, &key, phase),
+                    prompt: place_prompt(
+                        &place.name,
+                        &world.observed_place_description(&key, &place.default_description),
+                        phase,
+                    ),
                     input: None,
                     artist: artist.clone(),
                     key,
@@ -165,7 +200,13 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
     )
     .await?;
     let (key, variant) = (plan.key, plan.variant);
-    save(state, chat_id, move |runtime| {
+    let saved = save(state, chat_id, move |runtime| {
+        if !still_present(runtime, &plan.origin)
+            || !super::scene::still_matches(&runtime.session.world, &key, &variant)
+            || runtime.visual_assets.locations.get(&key).map(|a| &a.url) != plan.replaces.as_ref()
+        {
+            return false;
+        }
         runtime
             .visual_assets
             .location_meta
@@ -173,22 +214,24 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
         runtime.visual_assets.locations.insert(key, asset);
         let turn = runtime.turn_count;
         decorate_turn_scene_visuals(runtime, turn);
+        true
     })
-    .await
+    .await?;
+    saved.then_some(()).ok_or_else(changed)
 }
 
 async fn portrait(state: &AppState, chat_id: &str, key: &str) -> Result<(), ImageServiceError> {
     let key = key.trim();
     loop {
         let id = key.to_string();
-        let (candidate, client) = read(state, chat_id, move |runtime| {
+        let (candidate, client, origin) = read(state, chat_id, move |runtime| {
             let plan = character_candidate(
                 &runtime.session.world,
                 &runtime.visual_assets,
                 &id,
                 source_for(&runtime.session, &id),
             )?;
-            Some((plan, chat_client(runtime)))
+            Some((plan, chat_client(runtime), receipt(runtime)))
         })
         .await?
         .ok_or_else(|| not_found("no such character"))?;
@@ -196,6 +239,12 @@ async fn portrait(state: &AppState, chat_id: &str, key: &str) -> Result<(), Imag
         let (candidate, result) = dialog::draw(state, client.as_ref(), candidate).await;
         let image = result?;
         let saved = save(state, chat_id, move |runtime| {
+            if !still_present(runtime, &origin)
+                || dialog::look_of(&runtime.session.world, &candidate.key)
+                    .is_none_or(|l| l.signature() != candidate.look)
+            {
+                return false;
+            }
             merge_redraw(
                 &mut runtime.visual_assets,
                 &candidate,
@@ -226,22 +275,25 @@ async fn illustration(
 ) -> Result<Value, ImageServiceError> {
     let id = id.trim().to_string();
     let lookup = id.clone();
-    let (prompt, character, mut current, client) = read(state, chat_id, move |runtime| {
-        let (_, data) = illustrations::find(runtime, &lookup)?;
-        let prompt = data.get("prompt").and_then(Value::as_str)?.to_string();
-        let character = data
-            .get("character_id")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        Some((
-            prompt,
-            character.to_string(),
-            runtime.visual_assets.characters.get(character).cloned(),
-            chat_client(runtime),
-        ))
-    })
-    .await?
-    .ok_or_else(|| not_found("no such picture"))?;
+    let (prompt, character, mut current, client, original, origin) =
+        read(state, chat_id, move |runtime| {
+            let (_, data) = illustrations::find(runtime, &lookup)?;
+            let prompt = data.get("prompt").and_then(Value::as_str)?.to_string();
+            let character = data
+                .get("character_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            Some((
+                prompt,
+                character.to_string(),
+                runtime.visual_assets.characters.get(character).cloned(),
+                chat_client(runtime),
+                data,
+                receipt(runtime),
+            ))
+        })
+        .await?
+        .ok_or_else(|| not_found("no such picture"))?;
     if !current
         .as_ref()
         .is_some_and(DialogVisualAsset::has_scene_portrait)
@@ -261,10 +313,15 @@ async fn illustration(
     )
     .await?;
     save(state, chat_id, move |runtime| {
+        if !still_present(runtime, &origin)
+            || illustrations::find(runtime, &id).is_none_or(|(_, data)| data != original)
+        {
+            return None;
+        }
         illustrations::replace_picture(runtime, &id, &asset)
     })
     .await?
-    .ok_or_else(|| not_found("no such picture"))
+    .ok_or_else(changed)
 }
 
 /// `POST /visuals/regenerate` — `{kind, key?}` for the active chat; answers with

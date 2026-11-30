@@ -1847,11 +1847,19 @@ async fn get_state(State(state): State<AppState>) -> Response {
 async fn state_value(state: &AppState) -> Result<Value, Response> {
     let cfg = state.config.clone();
     let settings = state.settings.clone();
-    let (mut value, chat_id) = with_active(state, move |rt| {
-        (payload::state(rt, &cfg, &settings), rt.chat_id.clone())
+    let (mut value, chat_id, pending, pictures) = with_active(state, move |rt| {
+        (
+            payload::state(rt, &cfg, &settings),
+            rt.chat_id.clone(),
+            !rt.visual_assets.pending.is_empty(),
+            visuals::deferred::picture_statuses(rt),
+        )
     })
     .await?;
-    value["visuals"] = json!({"pending": visuals::redraw::is_busy(&chat_id)});
+    if pending {
+        visuals::deferred::schedule(state, &chat_id);
+    }
+    value["visuals"] = json!({"pending": pending, "chat_id": chat_id, "pictures": pictures});
     Ok(value)
 }
 
@@ -7882,12 +7890,6 @@ async fn execute_turn(
     let placeholder_locale = rt.session.world.world_canon.content_locale;
     let placeholder = placeholder_session(&fallback_factory, &fallback_binding, placeholder_locale);
     let mut session = std::mem::replace(&mut rt.session, placeholder);
-    // Pictures start drawing the moment the turn has settled, while it still does
-    // its memory upkeep; the placeholder session carries the same client factory.
-    let (settled_tx, mut settled_rx) = tokio::sync::mpsc::unbounded_channel();
-    session.settle_hook = visuals::dialog::settle_hook(&state, &rt.visual_assets, settled_tx);
-    let mut turn_visuals = visuals::dialog::TurnVisuals::default();
-    let visuals_client = visuals::references::chat_client(&rt);
     let turn_handle = tokio::spawn(async move {
         let outcome = match player_event_index {
             Some(player_event_index) => {
@@ -7910,17 +7912,7 @@ async fn execute_turn(
     let turn_abort = AbortTaskOnDrop::new(&turn_handle);
 
     let mut unexpected_player_event = false;
-    loop {
-        let mut event = tokio::select! {
-            Some(settled) = settled_rx.recv() => {
-                turn_visuals.start(&state, visuals_client.clone(), settled);
-                continue;
-            }
-            next = ev_rx.recv() => match next {
-                Some(event) => event,
-                None => break,
-            },
-        };
+    while let Some(mut event) = ev_rx.recv().await {
         if legacy_resume && event.kind == "player" {
             // A resumed turn must never duplicate the already persisted echo.
             // Drain the task but suppress this invalid event and discard all
@@ -7945,10 +7937,6 @@ async fn execute_turn(
         };
         rt.transcript.push(transcript_row);
         control.publish(event);
-    }
-
-    while let Ok(settled) = settled_rx.try_recv() {
-        turn_visuals.start(&state, visuals_client.clone(), settled);
     }
 
     let (session, outcome) = match turn_handle.await {
@@ -7984,16 +7972,9 @@ async fn execute_turn(
     }
     rt.session = session;
 
-    // Generate only missing assets for the current location, the player and
-    // characters who are present or spoke this turn. Failures are deliberately
-    // non-fatal: the completed story turn remains saveable and a later turn can
-    // retry an asset that is still absent.
-    turn_visuals
-        .finish(&state, &mut rt, &control, turn_no)
-        .await;
+    let has_visual_work = visuals::deferred::stage(&state, &mut rt, &request_id);
     visuals::dialog::stamp_portraits(&mut rt, turn_no);
     decorate_turn_scene_visuals(&mut rt, turn_no);
-    let redraw_portraits = visuals::redraw::needed(&state, &rt);
     if control.cancellation_requested() {
         return TurnDone::cancelled(request_id);
     }
@@ -8016,10 +7997,8 @@ async fn execute_turn(
     {
         Ok(Err(TurnCommitCancelled)) => TurnDone::cancelled(request_id),
         Ok(Ok(Ok(()))) => {
-            // A portrait whose character looks different now is drawn again in
-            // the background: the turn does not wait for it.
-            if redraw_portraits {
-                visuals::redraw::schedule(&state, &destination_chat_id);
+            if has_visual_work {
+                visuals::deferred::schedule(&state, &destination_chat_id);
             }
             TurnDone::completed(
                 request_id,

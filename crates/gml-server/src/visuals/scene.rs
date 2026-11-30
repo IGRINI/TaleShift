@@ -22,8 +22,34 @@ pub(crate) fn needs_art(assets: &DialogVisualAssets, key: &str, phase: TimePhase
     let stale = assets
         .location_meta
         .get(key)
-        .is_some_and(|meta| meta.variant != phase.as_str());
+        .is_some_and(|meta| meta.variant.lines().next() != Some(phase.as_str()));
     arrived && stale
+}
+
+pub(super) fn variant(world: &World, place: &str, phase: TimePhase) -> String {
+    let details = world.fate_environment(place);
+    if details.is_empty() {
+        return phase.as_str().into();
+    }
+    format!("{}\n{}", phase.as_str(), serde_json::json!(details))
+}
+
+pub(super) fn still_matches(world: &World, place: &str, requested: &str) -> bool {
+    let desired = variant(world, place, TimePhase::of(world));
+    if world.scene.location_id == place || world.world_canon.player_place_id == place {
+        return desired == requested;
+    }
+    desired.split_once('\n').map(|(_, details)| details)
+        == requested.split_once('\n').map(|(_, details)| details)
+}
+
+pub(super) fn changed_features(assets: &DialogVisualAssets, key: &str, variant: &str) -> bool {
+    let recorded = assets
+        .location_meta
+        .get(key)
+        .and_then(|meta| meta.variant.split_once('\n'))
+        .map(|(_, details)| details);
+    recorded != variant.split_once('\n').map(|(_, details)| details)
 }
 
 fn clip(text: &str, limit: usize) -> String {
@@ -81,7 +107,7 @@ pub(crate) fn art_input(
     if !world.story_brief.trim().is_empty() {
         story = format!("{story}. {}", clip(&world.story_brief, BRIEF_CHARS));
     }
-    SceneArtInput {
+    let mut input = SceneArtInput {
         location: clip(&format!("{}. {}", scene.title, scene.description), 700),
         time: format!("{}; {}", world.model_time_summary(), phase.lighting()),
         phase: phase.as_str().to_string(),
@@ -121,7 +147,28 @@ pub(crate) fn art_input(
         story,
         guide: image_guide(image_model).to_string(),
         style: style.trim().to_string(),
+    };
+    if world.fate.is_some() {
+        let id = scene.location_id.as_str();
+        input.location = clip(
+            &format!(
+                "{}. {}",
+                scene.title,
+                world.observed_place_description(id, &scene.description)
+            ),
+            900,
+        );
+        input.story = clip(&world.story_title, 120);
+        input.hidden_truth.clear();
+        input.hidden_events.clear();
+        input.hidden_items.clear();
+        input.features = world
+            .fate_environment(id)
+            .into_values()
+            .collect::<Vec<_>>()
+            .join(", ");
     }
+    input
 }
 
 #[cfg(test)]

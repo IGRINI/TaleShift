@@ -466,7 +466,14 @@ function Message({
           : undefined;
       return (
         <figure className="illustration-card">
-          <ZoomableImage
+          {!m.imageUrl ? (
+            <div role="status">
+              {t(m.status === "failed" ? "message.illustration.failed" : "message.illustration.pending")}
+              {m.status === "failed" && redraw && (
+                <button type="button" onClick={redraw}>{t("message.illustration.regenerate")}</button>
+              )}
+            </div>
+          ) : <ZoomableImage
             className="illustration-art"
             src={m.imageUrl}
             alt={caption || t("message.illustration.alt")}
@@ -475,7 +482,7 @@ function Message({
             onRegenerate={redraw}
             regenerateLabel={t("message.illustration.regenerate")}
             hostClassName="illustration-host"
-          />
+          />}
           {caption && <figcaption className="illustration-caption">{caption}</figcaption>}
         </figure>
       );

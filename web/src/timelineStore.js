@@ -345,10 +345,11 @@ export function createTimeline() {
       // A picture of a character the player asked to see; drawn after the
       // narration, so it closes the turn.
       const imageUrl = typeof d?.image_url === "string" ? d.image_url.trim() : "";
-      if (imageUrl) {
+      if (imageUrl || d?.status === "pending" || d?.status === "failed") {
         push({
           type: "illustration",
           illustrationId: String(d.id || ""),
+          status: d.status || "ready",
           characterId: String(d.character_id || ""),
           name: String(d.name || ""),
           view: String(d.view || ""),
@@ -462,12 +463,13 @@ export function createTimeline() {
       notify();
     },
     // A picture of a character was drawn again: show the new file in its row.
-    updateIllustration(illustrationId, imageUrl) {
+    updateIllustration(illustrationId, imageUrl, status = "ready") {
       const index = arr.findIndex(
         (message) => message.type === "illustration" && message.illustrationId === illustrationId
       );
-      if (index < 0 || !imageUrl) return false;
-      update(index, { imageUrl });
+      if (index < 0 || (!imageUrl && status === "ready")) return false;
+      if (arr[index].imageUrl === imageUrl && arr[index].status === status) return false;
+      update(index, { imageUrl, status });
       notify();
       return true;
     },

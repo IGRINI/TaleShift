@@ -118,10 +118,18 @@ impl CharacterLook {
                 .and_then(|actor| actor.location.place())
                 .and_then(|id| world.world_canon.place(id))
             {
-                return tags(&[&place.name, &place.default_description, lighting]);
+                return tags(&[
+                    &place.name,
+                    &world.observed_place_description(&place.place_id, &place.default_description),
+                    lighting,
+                ]);
             }
         }
-        tags(&[&world.scene.title, &world.scene.description, lighting])
+        tags(&[
+            &world.scene.title,
+            &world.observed_place_description(&world.scene.location_id, &world.scene.description),
+            lighting,
+        ])
     }
 
     /// A picture of the character as the player sees them while looking them
@@ -275,7 +283,12 @@ pub(crate) fn location_prompt(world: &World, phase: TimePhase) -> String {
         .take(6)
         .collect::<Vec<_>>()
         .join(", ");
-    scene_prompt(&scene.title, &scene.description, &items, phase)
+    scene_prompt(
+        &scene.title,
+        &world.observed_place_description(&scene.location_id, &scene.description),
+        &items,
+        phase,
+    )
 }
 
 /// A prompt for a place the player is not standing in, from its name and

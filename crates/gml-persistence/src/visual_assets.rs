@@ -121,6 +121,8 @@ pub struct DialogVisualAssets {
     /// else (or coming back at another hour) can be told from staying put.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub last_location: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending: BTreeMap<String, serde_json::Value>,
 }
 
 impl DialogVisualAssets {
@@ -129,6 +131,7 @@ impl DialogVisualAssets {
             && self.locations.is_empty()
             && self.location_meta.is_empty()
             && self.last_location.is_empty()
+            && self.pending.is_empty()
     }
 }
 
