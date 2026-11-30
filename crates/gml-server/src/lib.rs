@@ -2963,7 +2963,7 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
         };
         let result = if mode == Ruleset::FateCondensed {
             gml_agents::fate_architect::fate_architect_turn(
-                gml_agents::fate_architect::FateAuthor::World,
+                gml_agents::fate_architect::FateAuthor::World(architect_options),
                 client.as_ref(),
                 &history,
                 &[],
@@ -3354,7 +3354,7 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
         };
         let result = if mode == Ruleset::FateCondensed {
             gml_agents::fate_architect::fate_architect_turn(
-                gml_agents::fate_architect::FateAuthor::Story,
+                gml_agents::fate_architect::FateAuthor::Story(architect_options),
                 client.as_ref(),
                 &history,
                 std::slice::from_ref(&resolved.lore_block),

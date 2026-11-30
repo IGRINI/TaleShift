@@ -155,10 +155,7 @@ pub fn story_architect_world_lore_block(world_lore: &Value) -> String {
     .expect("embedded story architect world-reference prompt must render")
 }
 
-/// The `draft_story_plot` tool schema — a NESTED plot draft faithful to the
-/// runtime contract. `title`, `story_brief`, `public_intro` are required (the
-/// minimum a launchable story needs); everything else is optional.
-fn draft_story_plot_schema() -> Value {
+pub(crate) fn opening_scene_schema() -> Value {
     let str_arr = |description: &str| json!({"type": "array", "items": {"type": "string"}, "description": description});
     // Scene items/exits are OBJECTS — the same contract the world seed and the
     // GM set_scene tool use (a plain string coerces with portable:false, which
@@ -187,7 +184,7 @@ fn draft_story_plot_schema() -> Value {
             "blocked_by": {"type": "string", "description": "What blocks it (empty = passable)."}
         }, "required": ["name", "destination"], "additionalProperties": false}
     });
-    let scene_schema = json!({
+    json!({
         "type": "object",
         "additionalProperties": true,
         "description": "The starting scene the player opens in.",
@@ -201,7 +198,15 @@ fn draft_story_plot_schema() -> Value {
             "constraints": str_arr("Hard limits on the scene (what is impossible or forbidden here)."),
             "tension": {"type": "string", "description": "The immediate pressure that makes this a scene, not a lobby."}
         }
-    });
+    })
+}
+
+/// The `draft_story_plot` tool schema — a NESTED plot draft faithful to the
+/// runtime contract. `title`, `story_brief`, `public_intro` are required (the
+/// minimum a launchable story needs); everything else is optional.
+fn draft_story_plot_schema() -> Value {
+    let str_arr = |description: &str| json!({"type": "array", "items": {"type": "string"}, "description": description});
+    let scene_schema = opening_scene_schema();
     let pc_schema = json!({
         "type": "object",
         "additionalProperties": true,

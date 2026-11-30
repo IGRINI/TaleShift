@@ -49,19 +49,7 @@ impl ArchitectConfig for WorldArchitectConfig {
     }
 
     fn extra_system_blocks(&self) -> Vec<String> {
-        let mut blocks = Vec::new();
-        if self.options.image_prompts {
-            let instruction = render_prompt(
-                PromptId::ImagePromptContentRating,
-                json!({"rating": self.options.image_content_rating.as_str()}),
-            )
-            .expect("embedded image prompt content rating must render");
-            blocks.push(instruction.trim().to_string());
-        }
-        if self.options.creative_mode {
-            blocks.push(creative_mode_block(ArchitectKind::World));
-        }
-        blocks
+        world_authoring_instructions(self.options)
     }
 
     fn tools(&self) -> Vec<Value> {
@@ -390,6 +378,22 @@ const DRAFT_SUMMARY_FIELDS: [&str; 6] = [
     "population",
     "public_premise",
 ];
+
+pub(crate) fn world_authoring_instructions(options: WorldArchitectOptions) -> Vec<String> {
+    let mut blocks = Vec::new();
+    if options.image_prompts {
+        let instruction = render_prompt(
+            PromptId::ImagePromptContentRating,
+            json!({"rating": options.image_content_rating.as_str()}),
+        )
+        .expect("embedded image prompt content rating must render");
+        blocks.push(instruction.trim().to_string());
+    }
+    if options.creative_mode {
+        blocks.push(creative_mode_block(ArchitectKind::World));
+    }
+    blocks
+}
 
 pub fn world_architect_tools() -> Vec<Value> {
     world_architect_tools_with_options(WorldArchitectOptions::default())
