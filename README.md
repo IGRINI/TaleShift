@@ -10,6 +10,10 @@ The current version is `0.1.0`. The project is under active development and curr
 
 ## What TaleShift can do
 
+Choose **DnD** or **Fate Condensed** in New Game or the Library. Each ruleset has its own worlds, stories and characters. Open the Ash Harbor starter to try Fate. After a risky action the card below the chat shows the dice, opposition and fate points. The player can keep the result, invoke an aspect, or respond to a compel. Pending decisions survive closing the chat.
+
+Requested illustrations are queued. Play can continue while an image is being drawn. The finished picture appears in its original message.
+
 - stream narrative and dialogue;
 - undo and retry turns;
 - play NPCs as dedicated agents with their own personalities and memories;

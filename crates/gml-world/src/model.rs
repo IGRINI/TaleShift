@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-use gml_types::{ContentLocale, NpcBeat};
+use gml_types::NpcBeat;
 
 fn default_true() -> bool {
     true
