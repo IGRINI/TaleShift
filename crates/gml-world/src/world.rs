@@ -3649,6 +3649,10 @@ impl World {
                 }
             ),
         ];
+        let nearby_creatures = self.creature_observations(npc_id);
+        if !nearby_creatures.is_empty() {
+            parts.push(format!("Creatures visible here: {}", json!(nearby_creatures)));
+        }
         let public_facts: Vec<String> = self
             .fact_records
             .iter()

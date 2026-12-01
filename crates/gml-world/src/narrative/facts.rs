@@ -21,6 +21,8 @@ pub struct Fact {
     pub edge: i8,
     #[serde(default)]
     pub recovery: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portable: Option<bool>,
 }
 
 impl Fact {
@@ -51,6 +53,26 @@ impl Fact {
     }
     pub(super) fn visible(&self, reader: &str) -> bool {
         reader == "gm" || self.readers.contains("public") || self.readers.contains(reader)
+    }
+
+    pub(super) fn travels_with_hero(&self) -> bool {
+        if !self.recovery.trim().is_empty()
+            || matches!(
+                self.key.as_str(),
+                "magic_fatigue" | "taken_out" | "condition" | "injury"
+            )
+            || ["condition.", "injury.", "restriction."]
+                .iter()
+                .any(|prefix| self.key.starts_with(prefix))
+        {
+            return false;
+        }
+        self.portable.unwrap_or_else(|| {
+            matches!(
+                self.key.as_str(),
+                "nature" | "origin" | "heritage" | "ability"
+            ) || self.key.starts_with("ability.")
+        })
     }
 
     pub(super) fn view(&self, reader: &str) -> Option<serde_json::Value> {

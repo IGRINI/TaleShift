@@ -436,6 +436,24 @@ impl World {
         sheet
     }
 
+    pub fn narrative_character_package(&self) -> Value {
+        let Some(state) = &self.narrative else {
+            return Value::Null;
+        };
+        let mut sheet = self.fate_character_baseline();
+        sheet
+            .as_object_mut()
+            .unwrap()
+            .extend(json!(&state.actors["player"]).as_object().unwrap().clone());
+        sheet["facts"] = json!(state
+            .facts
+            .values()
+            .filter(|f| f.subject == "player" && f.travels_with_hero())
+            .filter_map(|f| f.view("player"))
+            .collect::<Vec<_>>());
+        sheet
+    }
+
     pub fn narrative_action(
         &mut self,
         op: &str,

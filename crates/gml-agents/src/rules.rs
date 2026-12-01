@@ -98,7 +98,8 @@ fn narrative_tool() -> Value {
     let ability = json!({"type":"string","enum":["str","dex","con","int","wis","cha"]});
     let fact = json!({"type":"object","required":["subject","key","text","readers"],"additionalProperties":false,
         "properties":{"subject":text,"key":text,"text":text,"readers":strings,"applies_to":strings,
-            "edge":{"type":"integer","minimum":-2,"maximum":2},"recovery":text}});
+            "edge":{"type":"integer","minimum":-2,"maximum":2},"recovery":text,
+            "portable":{"type":"boolean","description":"Allow an enduring personal fact to travel when saving the hero. Temporary conditions stay in the campaign."}}});
     let consequences = json!({"type":"array","maxItems":3,"items":fact});
     json!({"type":"function","function":{"name":"narrative_action","strict":false,
         "description":"Inspect narrative facts, resolve a diceless exchange against stored comparable stats, or persist established changes. Supply request_id per change for retries. Read actual ids with inspect.",

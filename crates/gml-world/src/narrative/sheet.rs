@@ -198,6 +198,7 @@ pub(super) fn sheet_facts(sheet: &Value, id: &str) -> Result<Vec<Fact>> {
                 .ok_or("expected fact with key and text")?;
             fields.insert("subject".into(), json!(id));
             fields.entry("readers").or_insert_with(|| json!([id]));
+            fields.entry("portable").or_insert_with(|| json!(true));
             let fact: Fact = serde_json::from_value(value).map_err(|e| e.to_string())?;
             fact.validate()?;
             if !keys.insert(fact.key.clone()) {

@@ -16,6 +16,7 @@ impl NarrativeState {
                 applies_to: BTreeSet::new(),
                 edge: 0,
                 recovery: String::new(),
+                portable: None,
             };
             self.facts.insert(fact.id(), fact);
         }

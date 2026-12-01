@@ -250,6 +250,21 @@ impl World {
             self.encounter_place_id(), json!(self.local_creatures(false)))
     }
 
+    pub(crate) fn creature_observations(&self, witness: &str) -> Vec<Value> {
+        let here = self.encounter_place_id();
+        self.creatures.values()
+            .filter(|creature| creature.active && creature.visible && creature.place_id==here)
+            .map(|creature| {
+                let mut observed=json!({"name":creature.name,"appearance":creature.template.description,
+                    "condition":creature.condition});
+                if let Some(state)=&self.narrative {
+                    let known=state.conditions(&creature.id,witness);
+                    if !known.is_empty() {observed["known_conditions"]=json!(known);}
+                }
+                observed
+            }).collect()
+    }
+
     pub fn seed_creatures(
         &mut self,
         seed: &Value,

@@ -2467,6 +2467,7 @@ async fn post_save_character(
                         }
                         (Ruleset::FateCondensed, saved)
                     }
+                    None if rt.session.world.narrative.is_some() => (Ruleset::Narrative, rt.session.world.narrative_character_package()),
                     None => (
                         Ruleset::DndLegacy,
                         gml_orchestrator::session_payload::player_character_payload(
