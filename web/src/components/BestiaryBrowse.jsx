@@ -1,53 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api } from "../api.js";
-import { requireOk } from "../bestiaryImages.js";
 import Icon from "./Icon.jsx";
 import CreatureSizeField from "./CreatureSizeField.jsx";
+import { creatureLootRows, creatureTypeLabel, CreatureTypeField } from "./CreatureLootFields.jsx";
+import { FeedEnd, useCreatureFeed } from "./BestiaryFeed.jsx";
+import { maxBestiarySelection } from "../bestiaryFeed.js";
 
-export const pageSize = 24;
-export const emptyFilters = { q: "", biome: "", faction: "", group: "", min_strength: "", max_strength: "", aggression: "", size: "" };
-
-export function useCreatures(source, filters, offset, version, worldId, limit = pageSize) {
-  const [result, setResult] = useState(null);
-  const key = JSON.stringify([source, filters, offset, version, worldId, limit]);
-  useEffect(() => {
-    if (!source) return;
-    const controller = new AbortController();
-    let timer;
-    async function load(refresh) {
-      try {
-        const query = { ...filters, offset, limit, world_id: worldId };
-        const data = requireOk(await (source === "*" ? api.bestiary(query, controller.signal) : api.bestiaryMembers(source, query, controller.signal)));
-        if (controller.signal.aborted) return;
-        setResult({ key, rows: data.creatures, more: data.has_more });
-        if (data.creatures.some(card => card.image_status === "pending")) {
-          timer = setTimeout(() => load(true), 3000);
-        }
-      } catch (e) {
-        if (controller.signal.aborted) return;
-        if (refresh) {
-          setResult(previous => ({ ...previous, error: e.message }));
-          timer = setTimeout(() => load(true), 5000);
-        } else {
-          setResult({ key, rows: [], error: e.message });
-        }
-      }
-    }
-    timer = setTimeout(() => load(false), 140);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [source, filters, offset, worldId, limit, key]);
-  return result?.key === key ? result : { rows: [], loading: true };
-}
-
-export function Pages({ offset, more, onChange }) {
-  const { t } = useTranslation("bestiary");
-  if (!offset && !more) return null;
-  return <div className="book-tools">
-    <button className="btn" disabled={!offset} onClick={() => onChange(offset - pageSize)}>{t("previous")}</button>
-    <button className="btn" disabled={!more} onClick={() => onChange(offset + pageSize)}>{t("next")}</button>
-  </div>;
-}
+export const emptyFilters = { q: "", biome: "", faction: "", group: "", min_strength: "", max_strength: "", aggression: "", size: "", creature_type: "" };
 
 export function MemberFilters({ filters, onChange }) {
   const { t } = useTranslation("bestiary");
@@ -60,6 +19,7 @@ export function MemberFilters({ filters, onChange }) {
     </div>
     {open && <div className="book-filter-fields">
       <CreatureSizeField filter value={filters.size} onChange={value => change("size", value)} />
+      <CreatureTypeField filter value={filters.creature_type} onChange={value => change("creature_type", value)} />
       {["biome", "faction", "group", "min_strength", "max_strength"].map(key =>
         <label key={key}>{t(key)}<input type={key.includes("strength") ? "number" : "text"} min="1" max="10" value={filters[key]} onChange={e => change(key, e.target.value)} /></label>)}
       <label>{t("aggression")}<select value={filters.aggression} onChange={e => change("aggression", e.target.value)}>
@@ -87,7 +47,8 @@ export function CreatureCard({ card, selected, version, onToggle, onOpen }) {
     <button className="book-card-content" onClick={onOpen}>
       {card.image ? <img loading="lazy" src={portraitUrl(card.image, version)} alt="" /> : <PortraitStatus status={card.image_status} />}
       <div><h3>{card.name}</h3><p>{card.description}</p>
-        <span className="book-card-stats"><span>{t("sizes." + (card.size ?? "medium"))}</span><span>{t("strength")} {card.strength}</span><span>{t("temper." + card.aggression)}</span></span>
+        <span className="book-card-stats">{card.creature_type && <span>{creatureTypeLabel(t, card.creature_type)}</span>}<span>{t("sizes." + (card.size ?? "medium"))}</span><span>{t("strength")} {card.strength}</span><span>{t("temper." + card.aggression)}</span></span>
+        {(card.loot_type || card.loot_quality) && <span className="book-card-stats">{t("loot")}{card.loot_type && " · " + t("lootTypes." + card.loot_type)}{card.loot_quality && " · " + t("qualities." + card.loot_quality)}</span>}
       </div>
     </button>
   </article>;
@@ -97,6 +58,7 @@ export function CreatureDetails({ card, version, busy, imageEnabled, prompt, pro
   onSavePrompt, onResetPrompt, onEdit, onDuplicate, onDraw, onUpload, onRemove }) {
   const { t } = useTranslation("bestiary");
   const rows = [
+    ...creatureLootRows(t, card),
     ["size", t("sizes." + (card.size ?? "medium"))],
     ["strength", card.strength + "/10"], ["aggression", t("temper." + card.aggression)], ["initiative", card.initiative + "/4"],
     ["speech", t(card.can_speak ? "yes" : "no")], ["behavior", card.behavior], ["intelligence", card.intelligence],
@@ -134,13 +96,12 @@ export function CatalogPicker({ book, books, busy, version, onAdd }) {
   const { t } = useTranslation("bestiary");
   const [source, setSource] = useState("*");
   const [filters, setFilters] = useState(emptyFilters);
-  const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState([]);
-  const result = useCreatures(source, filters, offset, version);
-  return <div className="book-form"><label>{t("source")}<select value={source} onChange={e => { setSource(e.target.value); setOffset(0); setSelected([]); }}>
+  const result = useCreatureFeed(source, filters, version);
+  return <div className="book-form"><label>{t("source")}<select value={source} onChange={e => { setSource(e.target.value); setSelected([]); }}>
     <option value="*">{t("entireCatalog")}</option>{books.filter(b => b.id !== book.id).map(b => <option value={b.id} key={b.id}>{b.name}</option>)}
   </select></label>
-    <MemberFilters filters={filters} onChange={v => { setFilters(v); setOffset(0); }} />
+    <MemberFilters filters={filters} onChange={setFilters} />
     {result.error && <p role="alert">{result.error}</p>}
     {result.loading ? <p role="status">{t("loading")}</p> : <div className="book-pick-list">
       {!result.error && !result.rows.length && <p>{t("empty")}</p>}
@@ -148,7 +109,8 @@ export function CatalogPicker({ book, books, busy, version, onAdd }) {
         onChange={e => setSelected(e.target.checked ? [...selected, card.id] : selected.filter(id => id !== card.id))} />
         {card.image && <img alt="" src={portraitUrl(card.image, version)} />}<span>{card.name}</span></label>)}
     </div>}
-    <Pages offset={offset} more={result.more} onChange={setOffset} />
-    <button className="btn primary" disabled={busy || !selected.length} onClick={() => onAdd(selected, source)}>{t("addSelected", { count: selected.length })}</button>
+    <button className="btn primary" disabled={busy || !selected.length || selected.length > maxBestiarySelection} onClick={() => onAdd(selected, source)}>{t("addSelected", { count: selected.length })}</button>
+    {selected.length > maxBestiarySelection && <small>{t("selectionLimit", { limit: maxBestiarySelection })}</small>}
+    <FeedEnd result={result} />
   </div>;
 }

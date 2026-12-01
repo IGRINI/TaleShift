@@ -4,7 +4,10 @@ import { api } from "../api.js";
 import { bestiaryProgress, runBestiaryAction, subscribeBestiary } from "../bestiaryActivity.js";
 import { creatureMetadata, defaultCreaturePrompt, downloadPack, drawCreature, generateSpecies, imageData, requireOk } from "../bestiaryImages.js";
 import BestiaryActivity from "./BestiaryActivity.jsx";
-import { CatalogPicker, CreatureCard, CreatureDetails, emptyFilters, MemberFilters, Pages, useCreatures } from "./BestiaryBrowse.jsx";
+import { CatalogPicker, CreatureCard, CreatureDetails, emptyFilters, MemberFilters } from "./BestiaryBrowse.jsx";
+import { FeedEnd, useCreatureFeed } from "./BestiaryFeed.jsx";
+import { maxBestiarySelection, toggleLoadedSelection } from "../bestiaryFeed.js";
+import BestiaryRevisionForm from "./BestiaryRevisionForm.jsx";
 import { CollectionForm, CreatureForm } from "./BestiaryEditors.jsx";
 import { LEGACY, FATE, NARRATIVE } from "./RulesetPicker.jsx";
 import Icon from "./Icon.jsx";
@@ -55,7 +58,6 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
   const [reload, setReload] = useState(0);
   const [ready, setReady] = useState(false);
   const [filters, setFilters] = useState(emptyFilters);
-  const [offset, setOffset] = useState(0);
   const [selection, setSelection] = useState([]);
   const [dialog, setDialog] = useState(null);
   const [discarding, setDiscarding] = useState(false);
@@ -66,7 +68,7 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
   const dirty = useRef(false);
   const afterDiscard = useRef(null);
   const book = books.find(b => b.id === bookId);
-  const result = useCreatures(book?.id, filters, offset, version + reload);
+  const result = useCreatureFeed(book?.id, filters, version + reload);
   const currentCard = dialog?.card && (result.rows.find(c => c.id === dialog.card.id) || dialog.card);
   const savedPrompt = currentCard && (currentCard.image_prompt || defaultCreaturePrompt(currentCard));
 
@@ -102,9 +104,9 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
   }, [dialog, discarding, busy]);
 
   function choose(id) {
-    setBookId(id); setSelection([]); setFilters(emptyFilters); setOffset(0); show(null);
+    setBookId(id); setSelection([]); setFilters(emptyFilters); show(null);
   }
-  function filter(values) { setFilters(values); setOffset(0); setSelection([]); }
+  function filter(values) { setFilters(values); setSelection([]); }
   function toggle(card) {
     setSelection(rows => rows.some(c => c.id === card.id) ? rows.filter(c => c.id !== card.id) : [...rows, card]);
   }
@@ -179,6 +181,8 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
     return api.createBestiaryCreature(bookId, data);
   }
   const selectedIds = selection.map(c => c.id);
+  const selectedSet = new Set(selectedIds);
+  const selectionTooLarge = selection.length > maxBestiarySelection;
   const otherBooks = books.filter(b => b.id !== bookId);
   const notice = (!activity && actionError) || bookError || result.error;
   const status = <>
@@ -187,7 +191,7 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
       ? <p className="book-status" role="status">{t(busy ? "working" : "saved")}</p> : null}
   </>;
   const titles = { create: "newBook", settings: "bookSettings", pick: "addFrom", species: "newSpecies", edit: "editSpecies", variant: "duplicate",
-    generate: "generate", remove: "removeMember", removeBook: "deleteBook", copy: "copy", assign: "assign" };
+    generate: "generate", revise: "reviseSelected", remove: "removeMember", removeBook: "deleteBook", copy: "copy", assign: "assign" };
   return <main className="bestiary-screen">
     <aside className="book-shelf"><h2><Icon name="paw" size={19} />{t("books")}</h2>
       <div className="book-shelf-list">{books.map(b => <button key={b.id} className={b.id === bookId ? "chosen" : ""} onClick={() => choose(b.id)} aria-current={b.id === bookId ? "true" : undefined}>
@@ -205,7 +209,7 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
             <button className="btn" disabled={busy} onClick={() => memberFile.current?.click()}><Icon name="upload" size={14} />{t("importInto")}</button>
             <input hidden ref={memberFile} type="file" accept=".json,application/json" onChange={e => importFile(e, false)} />
           </div></header>
-        <div className="book-toolbar"><MemberFilters filters={filters} onChange={filter} />
+        <div className="book-toolbar"><MemberFilters filters={filters} onChange={setFilters} />
           <div className="book-tools">
             <button className="btn primary" disabled={busy} onClick={() => open("pick")}><Icon name="plus" size={14} />{t("addFrom")}</button>
             <button className="btn" disabled={busy} onClick={() => open("species")}>{t("newSpecies")}</button>
@@ -213,13 +217,15 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
           </div></div>
         {Boolean(result.rows.length || selection.length) && <div className="book-selection">
           <label><input type="checkbox" disabled={!result.rows.length}
-            checked={!!result.rows.length && result.rows.every(c => selectedIds.includes(c.id))}
-            onChange={e => setSelection(e.target.checked ? [...selection, ...result.rows.filter(c => !selectedIds.includes(c.id))] : selection.filter(c => !result.rows.some(item => item.id === c.id)))} />{t("selectPage")}</label>
+            checked={!!result.rows.length && result.rows.every(c => selectedSet.has(c.id))}
+            onChange={() => setSelection(rows => toggleLoadedSelection(rows, result.rows, c => c.id))} />{t("selectLoaded")}</label>
           {!!selection.length && <><strong>{t("selected", { count: selection.length })}</strong>
-            <button className="btn" disabled={busy || !otherBooks.length} onClick={() => open("copy")}>{t("copy")}</button>
-            <button className="btn" disabled={busy} onClick={() => open("assign")}>{t("assign")}</button>
+            <button className="btn" disabled={busy || selectionTooLarge} onClick={() => open("revise")}><Icon name="sparkles" size={14} />{t("reviseSelected")}</button>
+            <button className="btn" disabled={busy || selectionTooLarge || !otherBooks.length} onClick={() => open("copy")}>{t("copy")}</button>
+            <button className="btn" disabled={busy || selectionTooLarge} onClick={() => open("assign")}>{t("assign")}</button>
             <button className="btn" disabled={busy || !imageEnabled} onClick={() => redraw(selection)}>{t("drawSelected")}</button>
             <button className="btn quiet" onClick={() => setSelection([])}>{t("clear")}</button></>}
+          {selectionTooLarge && <small>{t("selectionLimit", { limit: maxBestiarySelection })}</small>}
         </div>}
       </>}
       {!dialog && status}
@@ -227,13 +233,16 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
       {!ready || (book && result.loading) ? <p role="status">{t("loading")}</p> : book ? <>
         {!result.rows.length && !result.error && <p className="book-empty">{t(Object.values(filters).some(Boolean) ? "empty" : "emptyBook")}</p>}
         <div className="book-grid">{result.rows.map(card => <CreatureCard key={card.id} card={card} version={version + reload}
-          selected={selectedIds.includes(card.id)} onToggle={() => toggle(card)} onOpen={() => open("profile", card)} />)}</div>
-        <Pages offset={offset} more={result.more} onChange={setOffset} />
+          selected={selectedSet.has(card.id)} onToggle={() => toggle(card)} onOpen={() => open("profile", card)} />)}</div>
+        <FeedEnd result={result} />
       </> : !bookError && <p className="book-empty">{t("chooseBook")}</p>}
     </section>
     {dialog && <Modal wide={["profile","edit","species","variant","pick"].includes(dialog.type)} className="book-dialog"
       title={dialog.type === "profile" ? currentCard.name : t(titles[dialog.type])} subtitle={dialog.type === "generate" ? book?.name : undefined} onClose={closeDialog}>
-      <div hidden={discarding} onChangeCapture={() => { if (["create","settings","species","edit","variant","generate"].includes(dialog.type)) dirty.current = true; }}>
+      <div hidden={discarding} onChangeCapture={() => { if (["create","settings","species","edit","variant","generate","revise"].includes(dialog.type)) dirty.current = true; }}>
+      {dialog.type === "revise" && <BestiaryRevisionForm count={selectedIds.length} busy={busy} onSubmit={prompt => save(
+        () => api.reviseCreatures({ ids: selectedIds, prompt, collection_id: bookId, ...binding }),
+        () => { setSelection([]); show(null); })} />}
       {dialog.type === "create" && <CollectionForm busy={busy} onSubmit={data => save(() => api.createBestiary(data), r => choose(r.collection.id))} />}
       {dialog.type === "settings" && <><CollectionForm key={bookId} book={book} busy={busy} onSubmit={data => save(() => api.updateBestiary(bookId, data))} />
         {bookId !== "default" && <button className="btn danger book-delete" disabled={busy} onClick={() => open("removeBook")}>{t("deleteBook")}</button>}</>}
@@ -253,7 +262,7 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
         onDraw={() => applyPrompt({ draw: true })} onUpload={file => save(async () => api.setCreatureImage(currentCard.id, await imageData(file), bookId), () => {})} />}
       {dialog.type === "remove" && <div className="book-form"><p>{t("confirmRemove", { name: currentCard.name, book: book.name })}</p>
         <button className="btn danger" disabled={busy} onClick={() => save(() => api.removeBestiaryCreature(bookId, currentCard.id), () => {
-          setSelection(rows => rows.filter(c => c.id !== currentCard.id)); setOffset(0); show(null);
+          setSelection(rows => rows.filter(c => c.id !== currentCard.id)); show(null);
         })}>{t("removeMember")}</button></div>}
       {(dialog.type === "copy" || dialog.type === "assign") && <Destination targets={otherBooks} busy={busy} world={dialog.type === "assign"}
         onApply={target => save(() => dialog.type === "copy" ? api.addBestiaryMembers(target, selectedIds, bookId) : api.assignBestiaryMembers(bookId, selectedIds, target))} />}

@@ -4,35 +4,41 @@ import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
 import { downloadPack, drawCreature, generateSpecies, imageData, requireOk } from "../bestiaryImages.js";
 import BestiaryActivity from "./BestiaryActivity.jsx";
-import { PortraitStatus, useCreatures } from "./BestiaryBrowse.jsx";
+import { emptyFilters, PortraitStatus } from "./BestiaryBrowse.jsx";
+import { FeedEnd, useCreatureFeed } from "./BestiaryFeed.jsx";
+import { creatureLootRows, CreatureTypeField } from "./CreatureLootFields.jsx";
+import { maxBestiaryPackSize, maxBestiarySelection, toggleLoadedSelection } from "../bestiaryFeed.js";
+import BestiaryRevisionForm from "./BestiaryRevisionForm.jsx";
 import Modal from "./Modal.jsx";
 import CreatureSizeField from "./CreatureSizeField.jsx";
 import "./bestiary.css";
 
-const initialFilters = { q: "", biome: "", faction: "", group: "", min_strength: "", max_strength: "", aggression: "", size: "" };
-
 export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClose }) {
   const { t } = useTranslation("bestiary");
   const [worldId, setWorldId] = useState(fixedWorld?.id || "");
-  const [filters, setFilters] = useState(initialFilters);
+  const [filters, setFilters] = useState(emptyFilters);
   const [selection, setSelection] = useState([]);
+  const [revising, setRevising] = useState(false);
   const [target, setTarget] = useState(fixedWorld?.id || "");
   const { busy, error: actionError, saved: didSave, version, activity } = useSyncExternalStore(subscribeBestiary, bestiaryProgress);
-  const [offset, setOffset] = useState(0);
-  const { rows: creatures, more: hasMore, loading, error } = useCreatures("*", filters, offset, version, worldId, 50);
+  const result = useCreatureFeed("*", filters, version, worldId, 50);
+  const { rows: creatures, loading, error } = result;
   const [brief, setBrief] = useState("");
   const [count, setCount] = useState(1);
   const file = useRef(null);
+  const packTooLarge = selection.length > maxBestiaryPackSize;
+  const revisionTooLarge = selection.length > maxBestiarySelection;
   useEffect(() => {
     setSelection([]);
-  }, [worldId, filters, version, offset]);
+    setRevising(false);
+  }, [worldId]);
   useEffect(() => {
     function escape(event) { if (event.key === "Escape") onClose(); }
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
   }, [onClose]);
 
-  function setFilter(key, value) { setOffset(0); setFilters(current => ({ ...current, [key]: value })); }
+  function setFilter(key, value) { setFilters(current => ({ ...current, [key]: value })); }
   async function exportSelection() {
     const result = requireOk(await api.exportCreatures({ ids: selection, world_id: worldId || undefined }));
     return result.pack || result;
@@ -41,11 +47,12 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
   return <Modal title={t("title")} wide onClose={onClose} className="bestiary-modal">
     <div className="bestiary-body">
       {fixedWorld ? <strong>{fixedWorld.title}</strong> :
-        <label>{t("scope")}<select value={worldId} onChange={e => { setOffset(0); setWorldId(e.target.value); }}>
+        <label>{t("scope")}<select value={worldId} onChange={e => setWorldId(e.target.value)}>
           <option value="">{t("allWorlds")}</option>{scopeOptions}
         </select></label>}
       <div className="bestiary-filters">
         <CreatureSizeField filter value={filters.size} onChange={value => setFilter("size", value)} />
+        <CreatureTypeField filter value={filters.creature_type} onChange={value => setFilter("creature_type", value)} />
         {["q", "biome", "faction", "group"].map(key => <label key={key}>{t(key)}
           <input value={filters[key]} onChange={e => setFilter(key, e.target.value)} />
         </label>)}
@@ -58,8 +65,11 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
       </div>
       <div className="bestiary-actions">
         <button type="button" className="btn" disabled={busy || loading || !creatures.length}
-          onClick={() => setSelection(selection.length === creatures.length ? [] : creatures.map(c => c.id))}>{t("selectResults")}</button>
-        <button type="button" className="btn" disabled={busy || loading || !selection.length} onClick={() => runBestiaryAction(async () => downloadPack(await exportSelection()), { writes: false })}>{t("export")} ({selection.length})</button>
+          onClick={() => setSelection(ids => toggleLoadedSelection(ids, creatures.map(c => c.id)))}>{t("selectLoaded")}</button>
+        <button type="button" className="btn" disabled={busy || !selection.length || revisionTooLarge} aria-expanded={revising && !!selection.length && !revisionTooLarge}
+          onClick={() => setRevising(!revising)}>{t("reviseSelected")}</button>
+        {!!selection.length && <button type="button" className="btn quiet" onClick={() => setSelection([])}>{t("clear")}</button>}
+        <button type="button" className="btn" disabled={busy || loading || !selection.length || packTooLarge} onClick={() => runBestiaryAction(async () => downloadPack(await exportSelection()), { writes: false })}>{t("export")} ({selection.length})</button>
         <button type="button" className="btn" disabled={busy} onClick={() => file.current?.click()}>{t("import")}</button>
         <input hidden ref={file} type="file" accept=".json,application/json" onChange={e => {
           const chosen = e.target.files?.[0]; e.target.value = "";
@@ -70,9 +80,15 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
           });
         }} />
       </div>
+      {packTooLarge && <small>{t("packLimit", { limit: maxBestiaryPackSize })}</small>}
+      {revisionTooLarge && <small>{t("selectionLimit", { limit: maxBestiarySelection })}</small>}
+      {revising && !!selection.length && !revisionTooLarge && <BestiaryRevisionForm count={selection.length} busy={busy} onSubmit={prompt => runBestiaryAction(async () => {
+        requireOk(await api.reviseCreatures({ ids: selection, prompt, world_id: worldId || undefined, ...binding }));
+        setRevising(false);
+      })} />}
       {worlds.length > 0 && !fixedWorld && <div className="bestiary-actions"><label>{t("destination")}
         <select value={target} onChange={e => setTarget(e.target.value)}><option value="">{t("chooseWorld")}</option>{scopeOptions}</select></label>
-        <button className="btn" disabled={busy || loading || !target || !selection.length} onClick={() => runBestiaryAction(async () =>
+        <button className="btn" disabled={busy || loading || !target || !selection.length || packTooLarge} onClick={() => runBestiaryAction(async () =>
           requireOk(await api.importCreatures({ world_id: target, pack: await exportSelection() })))}>{t("assign")}</button></div>}
       <details className="bestiary-create"><summary>{t("generate")}</summary><form onSubmit={e => {
         e.preventDefault();
@@ -87,7 +103,7 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
       {(error || (!activity && actionError)) && <p role="alert" className="lib-notice lib-notice--error">{error || actionError}</p>}
       {activity ? <BestiaryActivity /> : (busy || didSave) && <p role="status">{t(busy ? "working" : "saved")}</p>}
       {loading ? <p role="status">{t("loading")}</p> : <div className="bestiary-list">
-        {!creatures.length && <p>{t("empty")}</p>}
+        {!error && !creatures.length && <p>{t("empty")}</p>}
         {creatures.map(c => <article key={c.id}>
           <label className="bestiary-name"><input type="checkbox" checked={selection.includes(c.id)} onChange={e =>
             setSelection(ids => e.target.checked ? [...ids, c.id] : ids.filter(id => id !== c.id))} />{c.name}</label>
@@ -95,6 +111,7 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
           <PortraitStatus status={c.image_status} />
           <p>{c.description}</p>
           <dl><dt>{t("size")}</dt><dd>{t("sizes." + (c.size ?? "medium"))}</dd>
+            {creatureLootRows(t, c).filter(([, value]) => value).map(([key, value]) => <div key={key}><dt>{t(key)}</dt><dd>{value}</dd></div>)}
             <dt>{t("strength")}</dt><dd>{c.strength}/10</dd><dt>{t("aggression")}</dt><dd>{t("temper." + c.aggression)}</dd>
             <dt>{t("initiative")}</dt><dd>{c.initiative}/4</dd><dt>{t("speech")}</dt><dd>{t(c.can_speak ? "yes" : "no")}</dd></dl>
           <details><summary>{t("profile")}</summary>
@@ -110,10 +127,7 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
               drawCreature(c, binding, t, undefined, worldId, report), { activity: { subject: c.name } })}>{t("draw")}</button>
           </details>
         </article>)}</div>}
-      {(offset > 0 || hasMore) && <div className="bestiary-actions">
-        <button type="button" className="btn" disabled={loading || offset === 0} onClick={() => setOffset(offset - 50)}>{t("previous")}</button>
-        <button type="button" className="btn" disabled={loading || !hasMore} onClick={() => setOffset(offset + 50)}>{t("next")}</button>
-      </div>}
+      <FeedEnd result={result} />
     </div>
   </Modal>;
 }

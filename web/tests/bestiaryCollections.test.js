@@ -39,6 +39,23 @@ test("catalog copies, authoring and membership removal address the selected book
   ]);
 });
 
+test("the Architect updates selected IDs in the active scope and reuses the known type catalog", async t => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    calls.push([String(url), opts.method || "GET", opts.body && JSON.parse(opts.body)]);
+    return Response.json({ ok: true });
+  });
+  await api.creatureTypes();
+  const request = { ids: ["owl", "guard"], prompt: "Fill in missing loot", connector_id: "xai" };
+  await api.reviseCreatures({ ...request, collection_id: "river" });
+  await api.reviseCreatures({ ...request, world_id: "valley" });
+  assert.deepEqual(calls, [
+    ["/bestiary/taxonomy/types", "GET", undefined],
+    ["/bestiary/actions/revise", "POST", { ...request, collection_id: "river" }],
+    ["/bestiary/actions/revise", "POST", { ...request, world_id: "valley" }],
+  ]);
+});
+
 test("bestiary redraw uses its saved style scope and writes the image to the same book or world", async t => {
   t.mock.method(globalThis, "fetch", async (url, opts) => {
     if (url === "/images/generate") {
