@@ -2,6 +2,9 @@ use super::{create_saved_world, get, mock_state, post, post_bytes};
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 
+#[path = "bestiary_collections.rs"]
+mod collections;
+
 fn value(bytes: &[u8]) -> Value {
     serde_json::from_slice(bytes).unwrap()
 }
@@ -311,7 +314,7 @@ async fn bestiary_pack_is_atomic_and_image_survives_world_export() {
     .await;
     assert_eq!(
         value(&bytes)["creatures"][0]["image"],
-        "/bestiary/moss_hart/image"
+        format!("/bestiary/moss_hart/image?world_id={world}")
     );
     assert_eq!(
         post(

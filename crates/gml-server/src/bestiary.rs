@@ -17,6 +17,8 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+mod collections;
+
 impl From<BestiaryError> for crate::share::ShareError {
     fn from(error: BestiaryError) -> Self {
         match error {
@@ -53,6 +55,7 @@ pub(super) fn take_world_assignment(
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
+        .merge(collections::routes())
         .route("/bestiary", get(list))
         .route(
             "/bestiary/import",
@@ -204,12 +207,14 @@ async fn list(
     Query(query): Query<BestiaryQuery>,
 ) -> Result<Response, Error> {
     check_scope(&app, query.world_id.as_deref())?;
+    let collection = query.collection_id.clone();
+    let world = query.world_id.clone();
     let (page, has_more) = blocking(move || app.store.bestiary_page(&query)).await?;
     let creatures: Vec<_> = page
         .into_iter()
         .map(|(mut entry, has_image)| {
             if has_image {
-                entry.image = format!("/bestiary/{}/image", entry.id);
+                entry.image = portrait_url(&entry.id, collection.as_deref(), world.as_deref());
             }
             entry
         })
@@ -244,27 +249,78 @@ struct ImageUpdate {
     image: String,
 }
 
+#[derive(Default, Deserialize)]
+struct ImageScope {
+    world_id: Option<String>,
+    bestiary_id: Option<String>,
+}
+
+fn portrait_url(id: &str, collection: Option<&str>, world: Option<&str>) -> String {
+    match (collection, world) {
+        (Some(collection), _) => format!(
+            "/bestiary/{id}/image?bestiary_id={}",
+            urlencoding::encode(collection)
+        ),
+        (None, Some(world)) => format!(
+            "/bestiary/{id}/image?world_id={}",
+            urlencoding::encode(world)
+        ),
+        _ => format!("/bestiary/{id}/image"),
+    }
+}
+
 async fn set_image(
     State(app): State<AppState>,
     Path(id): Path<String>,
+    Query(scope): Query<ImageScope>,
     body: Bytes,
 ) -> Result<Response, Error> {
+    if scope.world_id.is_some() && scope.bestiary_id.is_some() {
+        return Err(invalid("select one portrait scope"));
+    }
+    check_scope(&app, scope.world_id.as_deref())?;
     let update: ImageUpdate = parse(&body)?;
     let image = if update.image.is_empty() {
         String::new()
     } else {
-        format!("/bestiary/{id}/image")
+        portrait_url(&id, scope.bestiary_id.as_deref(), scope.world_id.as_deref())
     };
-    blocking(move || app.store.set_bestiary_image(&id, &update.image)).await?;
+    blocking(move || match scope.bestiary_id {
+        Some(collection) => app
+            .store
+            .set_bestiary_member_image(&collection, &id, &update.image),
+        None => match scope.world_id {
+            Some(world) => app
+                .store
+                .set_world_bestiary_image(&world, &id, &update.image),
+            None => app.store.set_bestiary_image(&id, &update.image),
+        },
+    })
+    .await?;
     Ok(ok_json(&json!({"ok":true,"image":image})))
 }
 
 async fn image(
     State(app): State<AppState>,
     Path(id): Path<String>,
-    Query(scope): Query<Scope>,
+    Query(scope): Query<ImageScope>,
 ) -> Result<Response, Error> {
-    let entry = fetch(app, id, scope).await?;
+    let entry = match scope.bestiary_id {
+        Some(collection) if scope.world_id.is_none() => {
+            blocking(move || app.store.bestiary_member(&collection, &id)).await?
+        }
+        Some(_) => return Err(invalid("select one portrait scope")),
+        None => {
+            fetch(
+                app,
+                id,
+                Scope {
+                    world_id: scope.world_id,
+                },
+            )
+            .await?
+        }
+    };
     if entry.image.is_empty() {
         return Err(Error(StatusCode::NOT_FOUND, "creature has no image".into()));
     }
@@ -429,6 +485,16 @@ async fn generate(State(app): State<AppState>, body: Bytes) -> Result<Response, 
         .map_err(|_| invalid("invalid world_id"))?
         .flatten();
     check_scope(&app, world_id.as_deref())?;
+    let collection_id: Option<String> = data
+        .get("collection_id")
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()
+        .map_err(|_| invalid("invalid collection_id"))?
+        .flatten();
+    if let Some(id) = collection_id.clone() {
+        let store = app.store.clone();
+        blocking(move || store.bestiary_collection(&id)).await?;
+    }
     let mut world_context = Value::Null;
     let binding = if let Some(id) = world_id.as_deref() {
         let world = app
@@ -473,7 +539,14 @@ async fn generate(State(app): State<AppState>, body: Bytes) -> Result<Response, 
     .await
     .map_err(|e| Error(StatusCode::BAD_GATEWAY, e))?;
     let creatures = blocking(move || {
-        app.store.import_bestiary(world_id.as_deref(), &pack)?;
+        match collection_id {
+            Some(id) => app.store.import_generated_bestiary_members(
+                &id,
+                world_id.as_deref(),
+                &pack.creatures,
+            )?,
+            None => app.store.import_bestiary(world_id.as_deref(), &pack)?,
+        }
         Ok(pack.creatures)
     })
     .await?;
