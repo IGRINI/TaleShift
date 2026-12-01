@@ -2434,17 +2434,15 @@ export default function App() {
     }
   }, [store, setStateFromServer, refreshChats, notify, notifyApiError]);
 
-  // Draw one picture of the running game again. The answer is the fresh game
-  // state, so the new picture shows up everywhere at once.
-  const onRegenerateVisual = useCallback(async (body) => {
-    const chat = activeChatIdRef.current;
+  const updateVisual = useCallback(async (chat, request, errorKey) => {
     try {
-      const data = await api.regenerateVisual(body);
+      const data = await request;
+      if (activeChatIdRef.current !== chat) return false;
       if (!data.ok) {
-        notifyApiError(data, appText("errors.visualRegenerate"));
+        notifyApiError(data, appText(errorKey));
         return false;
       }
-      if (activeChatIdRef.current !== chat || data.state?.visuals?.chat_id !== chat) return false;
+      if (data.state?.visuals?.chat_id !== chat) return false;
       if (data.state) setStateFromServer(data.state);
       // A picture the player asked to see lives in the timeline, not in the state.
       if (data.illustration?.id) {
@@ -2452,14 +2450,17 @@ export default function App() {
       }
       return true;
     } catch (e) {
-      notify(userErrorText(e, appText("errors.visualRegenerate")));
+      if (activeChatIdRef.current === chat) notify(userErrorText(e, appText(errorKey)));
       return false;
     }
   }, [store, setStateFromServer, notify, notifyApiError]);
 
-  const regenerateBasePortrait = imageLabEnabled
-    ? (key) => onRegenerateVisual({ kind: "portrait_base", key })
-    : undefined;
+  const onRegenerateVisual = useCallback((body) =>
+    updateVisual(activeChatIdRef.current, api.regenerateVisual(body), "errors.visualRegenerate"), [updateVisual]);
+  const basePortraitActions = dev.developerMode && activeChatId ? {
+    redraw: imageLabEnabled ? (key) => onRegenerateVisual({ kind: "portrait_base", key }) : undefined,
+    replace: (key, file) => updateVisual(activeChatId, api.replaceBasePortrait(activeChatId, key, file), "errors.portraitReplace"),
+  } : undefined;
 
   // A portrait whose character looks different now is drawn again after the turn
   // is saved; keep refreshing the state until the server says the work is done.
@@ -2742,7 +2743,7 @@ export default function App() {
               onExportJson={onExportJson}
               onReset={onReset}
               onRegenerate={imageLabEnabled ? onRegenerateVisual : undefined}
-              onRegenerateBase={regenerateBasePortrait}
+              basePortraitActions={basePortraitActions}
               locked={interactionBusy}
             />
             <div className="chat-pane-body">
@@ -2760,7 +2761,7 @@ export default function App() {
                 canSaveCharacter={!!activeChatId && !!srv.playerCharacter}
                 onSaveCharacter={onSaveCharacter}
                 onRegenerate={onRegenerateVisual}
-                onRegenerateBase={regenerateBasePortrait}
+                basePortraitActions={basePortraitActions}
               >
                 {activeChatId && <QuestJournal
                   key={activeChatId}
@@ -2881,7 +2882,7 @@ export default function App() {
         <DebugPanel
           key={activeChatId}
           open={debugOpen}
-          onRegenerateBase={regenerateBasePortrait}
+          basePortraitActions={basePortraitActions}
           onOpenChange={setDebugOpen}
           refreshKey={`${activeChatId}:${runUsage.turns}:${srv.model}:${srv.scene?.scene_id || ""}`}
         />

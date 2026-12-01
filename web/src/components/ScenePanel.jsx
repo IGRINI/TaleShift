@@ -44,7 +44,7 @@ export default function ScenePanel({
   canSaveCharacter = false,
   onSaveCharacter,
   onRegenerate,
-  onRegenerateBase,
+  basePortraitActions,
   children,
 }) {
   const { t } = useTranslation("game");
@@ -334,7 +334,7 @@ export default function ScenePanel({
           npcs={npcs}
           statusLabels={statusLabels}
           onRegenerate={onRegenerate}
-          onRegenerateBase={onRegenerateBase}
+          basePortraitActions={basePortraitActions}
           onClose={() => setDetail(null)}
         />
       )}

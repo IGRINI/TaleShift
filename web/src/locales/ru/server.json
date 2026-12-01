@@ -1,6 +1,8 @@
 {
   "messages": {
     "generic": "Не удалось выполнить действие.",
+    "invalid_portrait_file": "Выберите файл PNG, JPEG или WebP, который открывается как изображение.",
+    "portrait_file_too_large": "Выберите изображение размером до {{mib}} МиБ.",
     "model_call_failed": "Не удалось получить ответ от модели.",
     "architect_load_failed": "Не удалось загрузить данные архитектора.",
     "architect_turn_failed": "Архитектор не смог выполнить запрос.",

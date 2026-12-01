@@ -35,7 +35,7 @@ use axum::extract::{Path as AxPath, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::Router;
 use bytes::Bytes;
 use serde_json::{json, Map, Value};
@@ -761,6 +761,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/images/debug", get(image_debug::list))
         .route("/images/debug/clear", post(image_debug::clear))
         .route("/visuals/regenerate", post(visuals::regen::post_regenerate))
+        .route(
+            "/chats/{id}/visuals/portraits/{key}/base",
+            put(visuals::upload::put_portrait_base).layer(axum::extract::DefaultBodyLimit::max(
+                share::MAX_ENTRY_UNCOMPRESSED_BYTES as usize,
+            )),
+        )
         .route("/image-files/{run_id}/{filename}", get(get_generated_image))
         .route("/images/{run_id}/{filename}", get(get_generated_image))
         .route(
@@ -1881,12 +1887,15 @@ async fn get_state(State(state): State<AppState>) -> Response {
 /// The active chat's player-visible state, with whether a portrait is being
 /// drawn again in the background so the interface knows to keep refreshing it.
 async fn state_value(state: &AppState) -> Result<Value, Response> {
+    state_value_for_chat(state, active_chat(state)?).await
+}
+
+async fn state_value_for_chat(state: &AppState, chat_id: String) -> Result<Value, Response> {
     let cfg = state.config.clone();
     let settings = state.settings.clone();
-    let (mut value, chat_id, pending, pictures) = with_active(state, move |rt| {
+    let (mut value, pending, pictures) = with_chat(state, chat_id.clone(), move |rt| {
         (
             payload::state(rt, &cfg, &settings),
-            rt.chat_id.clone(),
             !rt.visual_assets.pending.is_empty(),
             visuals::deferred::picture_statuses(rt),
         )

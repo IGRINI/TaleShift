@@ -3,6 +3,17 @@ import test from "node:test";
 
 import { api, createTurnRequestId, streamTurn } from "../src/api.js";
 
+test("replacing a base portrait sends the original file to the selected character and chat", async (t) => {
+  const file = new Blob(["portrait"], { type: "image/png" });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "/chats/chat%20one/visuals/portraits/npc%2Ftwo/base");
+    assert.equal(init.method, "PUT");
+    assert.equal(init.body, file);
+    return Response.json({ ok: true });
+  });
+  assert.deepEqual(await api.replaceBasePortrait("chat one", "npc/two", file), { ok: true });
+});
+
 test("turn cancellation is addressed by chat and request id", async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {

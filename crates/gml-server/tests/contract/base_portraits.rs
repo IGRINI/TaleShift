@@ -1,5 +1,199 @@
 use super::*;
 use gml_persistence::DialogVisualAsset;
+use image::{ImageFormat, Rgb, RgbImage};
+use std::io::Cursor;
+
+fn portrait_file(format: ImageFormat, color: [u8; 3]) -> Vec<u8> {
+    let mut buffer = Cursor::new(Vec::new());
+    RgbImage::from_pixel(8, 12, Rgb(color))
+        .write_to(&mut buffer, format)
+        .unwrap();
+    buffer.into_inner()
+}
+
+async fn upload(state: &AppState, chat: &str, key: &str, bytes: Vec<u8>) -> (StatusCode, Value) {
+    let response = build_router(state.clone())
+        .oneshot(
+            Request::put(format!("/chats/{chat}/visuals/portraits/{key}/base"))
+                .body(Body::from(bytes))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
+#[tokio::test]
+async fn uploaded_portraits_are_saved_verbatim_in_the_chosen_chat_and_used_by_scene_generation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    state
+        .settings
+        .update(json!({"image_enabled":false}).as_object());
+    get(&state, "/state").await;
+    let chat = state.store.active_chat_id("shared").unwrap().unwrap();
+    let mut rt = state.store.load_chat("shared", &chat).unwrap();
+    rt.session.world.npcs.insert(
+        "guide".into(),
+        serde_json::from_value(json!({
+            "npc_id": "guide", "name": "Ada", "persona": "", "voice": "", "goals": "",
+            "knowledge": "", "secret": ""
+        }))
+        .unwrap(),
+    );
+    state.store.save_owned(rt).unwrap();
+    let other = state
+        .store
+        .create_chat("shared", None, None, 0, None, None, true)
+        .unwrap();
+
+    let mut first_player = String::new();
+    let mut guide = Vec::new();
+    for (key, format, color) in [
+        ("player", ImageFormat::Png, [255, 0, 0]),
+        ("guide", ImageFormat::WebP, [0, 255, 0]),
+        ("player", ImageFormat::Jpeg, [0, 0, 255]),
+    ] {
+        let bytes = portrait_file(format, color);
+        let (status, body) = upload(&state, &chat, key, bytes.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["state"]["visuals"]["chat_id"], chat);
+        let stored = state.store.load_chat("shared", &chat).unwrap();
+        let base = &stored.visual_assets.characters[key];
+        assert_eq!(base.provider, "upload");
+        assert!(base.has_neutral_base());
+        assert_eq!(base.base, base.url);
+        assert_eq!(
+            get(&state, &base.url).await,
+            (StatusCode::OK, bytes.clone())
+        );
+        if key == "guide" {
+            guide = bytes;
+            assert_eq!(body["state"]["npcs"][0]["portrait_reference_url"], base.url);
+            assert_eq!(stored.visual_assets.characters["player"].base, first_player);
+        } else {
+            assert_eq!(
+                body["state"]["player_character"]["portrait_reference_url"],
+                base.url
+            );
+            if first_player.is_empty() {
+                first_player = base.url.clone();
+            } else {
+                assert_ne!(base.url, first_player);
+                assert!(base.previous.contains(&first_player));
+            }
+        }
+    }
+    assert!(images.prompts.lock().unwrap().is_empty());
+    assert!(state
+        .store
+        .load_chat("shared", &other)
+        .unwrap()
+        .visual_assets
+        .characters
+        .is_empty());
+    state.store.activate_chat("shared", &chat).unwrap();
+    state
+        .settings
+        .update(json!({"image_enabled":true}).as_object());
+    redraw(&state, "portrait", "guide").await;
+    let references = images.last_references.lock().unwrap();
+    assert_eq!(references.len(), 1);
+    assert_eq!(references[0].bytes, guide);
+    assert_eq!(references[0].media_type, "image/webp");
+}
+
+#[tokio::test]
+async fn rejected_uploads_preserve_the_existing_base() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    get(&state, "/state").await;
+    let chat = state.store.active_chat_id("shared").unwrap().unwrap();
+    let valid = portrait_file(ImageFormat::Png, [11, 22, 33]);
+    assert_eq!(
+        upload(&state, &chat, "player", valid.clone()).await.0,
+        StatusCode::OK
+    );
+    let before = state
+        .store
+        .load_chat("shared", &chat)
+        .unwrap()
+        .visual_assets;
+    for invalid in [Vec::new(), b"<svg/>".to_vec(), valid[..16].to_vec()] {
+        let (status, body) = upload(&state, &chat, "player", invalid).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "invalid_portrait_file");
+    }
+    let (status, body) = upload(&state, &chat, "player", vec![0; 32 * 1024 * 1024 + 1]).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(body["code"], "portrait_file_too_large");
+    assert_eq!(
+        upload(&state, &chat, "missing", valid.clone()).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        upload(&state, "missing", "player", valid).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        state
+            .store
+            .load_chat("shared", &chat)
+            .unwrap()
+            .visual_assets,
+        before
+    );
+    assert_eq!(
+        std::fs::read_dir(&state.config.image_output_dir)
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn an_uploaded_base_wins_over_an_older_in_flight_redraw() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    get(&state, "/state").await;
+    let chat = state.store.active_chat_id("shared").unwrap().unwrap();
+    let mut rt = state.store.load_chat("shared", &chat).unwrap();
+    rt.session.world.player_character.current_appearance = "indigo scarf".into();
+    state.store.save_owned(rt).unwrap();
+
+    let worker = state.clone();
+    let rendering = tokio::spawn(async move {
+        post(
+            &worker,
+            "/visuals/regenerate",
+            json!({"kind":"portrait_base", "key":"player"}),
+        )
+        .await
+        .0
+    });
+    timeout(Duration::from_secs(8), images.started.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    let (status, result) = upload(
+        &state,
+        &chat,
+        "player",
+        portrait_file(ImageFormat::Png, [12, 34, 56]),
+    )
+    .await;
+    images.release.add_permits(1);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rendering.await.unwrap(), StatusCode::CONFLICT);
+    let rt = state.store.load_chat("shared", &chat).unwrap();
+    assert_eq!(
+        result["state"]["player_character"]["portrait_reference_url"],
+        rt.visual_assets.characters["player"].base
+    );
+}
 
 async fn redraw(state: &AppState, kind: &str, key: &str) -> Value {
     let (status, body) = post(

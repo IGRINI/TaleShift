@@ -682,6 +682,8 @@
     "character": {
       "identityReference": "Базовый вид",
       "regenerateBase": "Перерисовать базовый портрет",
+      "replaceBase": "Заменить из файла…",
+      "uploadingBase": "Загрузка…",
       "armorClass": "Класс доспеха",
       "hp": "ХП",
       "passivePerception": "Пасс. внимательность",

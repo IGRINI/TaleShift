@@ -132,7 +132,7 @@ export default function GameContextBar({
   onExportJson,
   onReset,
   onRegenerate,
-  onRegenerateBase,
+  basePortraitActions,
   locked = false,
 }) {
   const { t } = useTranslation("game");
@@ -294,7 +294,7 @@ export default function GameContextBar({
           narrativeSheet={narrativeSheet}
           playerCharacter={playerCharacter}
           onRegenerate={onRegenerate}
-          onRegenerateBase={onRegenerateBase}
+          basePortraitActions={basePortraitActions}
           scene={scene}
           npcs={npcs}
           statusLabels={statusLabels}

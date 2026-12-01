@@ -16,7 +16,9 @@ use super::super::{
     ok_json, parse_body, scene_visual_key, state_value, with_chat, with_chat_saved, AppState,
     ImageServiceError,
 };
-use super::dialog::{self, character_candidate, merge_redraw, source_for, Kind, PortraitTarget};
+use super::dialog::{
+    self, character_candidate, merge_redraw, source_for, Candidate, Kind, PortraitTarget,
+};
 use super::director::{compose_scene_art, SceneArtInput};
 use super::english::Shot;
 use super::illustrations;
@@ -239,6 +241,70 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
     saved.then_some(()).ok_or_else(changed)
 }
 
+pub(super) struct PortraitPlan {
+    candidate: Candidate,
+    origin: Option<(i64, String)>,
+    new_base: bool,
+}
+
+impl PortraitPlan {
+    pub(super) fn new(runtime: &DialogRuntime, key: &str, target: PortraitTarget) -> Option<Self> {
+        Some(Self {
+            candidate: character_candidate(
+                &runtime.session.world,
+                &runtime.visual_assets,
+                key,
+                target,
+            )?,
+            origin: receipt(runtime),
+            new_base: matches!(target, PortraitTarget::NewBase),
+        })
+    }
+
+    pub(super) async fn publish(
+        self,
+        state: &AppState,
+        chat_id: &str,
+        image: DialogVisualAsset,
+    ) -> Result<(), ImageServiceError> {
+        let store = state.store.clone();
+        with_chat(state, chat_id.to_owned(), move |runtime| {
+            let candidate = self.candidate;
+            let look_matches =
+                dialog::look_of(&runtime.session.world, &candidate.key).is_some_and(|look| {
+                    look.signature() == candidate.look
+                        && (candidate.kind != Kind::CharacterBase
+                            || look.card_fields().to_string() == candidate.prompt)
+                });
+            if !still_present(runtime, &self.origin) || !look_matches {
+                return Err(changed());
+            }
+            let previous = runtime.visual_assets.clone();
+            if !merge_redraw(
+                &mut runtime.visual_assets,
+                &candidate,
+                image,
+                runtime.turn_count,
+            ) {
+                return Err(changed());
+            }
+            if self.new_base {
+                super::deferred::base_replaced(runtime, &candidate.key);
+            }
+            if let Err(error) = store.save(runtime) {
+                runtime.visual_assets = previous;
+                return Err(ImageServiceError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    error.to_string(),
+                ));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|response| ImageServiceError::new(response.status(), "could not access chat"))?
+    }
+}
+
 async fn portrait(
     state: &AppState,
     chat_id: &str,
@@ -248,59 +314,24 @@ async fn portrait(
     let key = key.trim();
     loop {
         let id = key.to_string();
-        let (candidate, binding, origin, setting) = read(state, chat_id, move |runtime| {
-            let plan = character_candidate(
-                &runtime.session.world,
-                &runtime.visual_assets,
-                &id,
-                if requested == Kind::CharacterBase {
-                    PortraitTarget::NewBase
-                } else {
-                    PortraitTarget::Scene(source_for(&runtime.session, &id))
-                },
-            )?;
+        let (plan, binding, setting) = read(state, chat_id, move |runtime| {
+            let target = if requested == Kind::CharacterBase {
+                PortraitTarget::NewBase
+            } else {
+                PortraitTarget::Scene(source_for(&runtime.session, &id))
+            };
             Some((
-                plan,
+                PortraitPlan::new(runtime, &id, target)?,
                 runtime.session.model_binding().clone(),
-                receipt(runtime),
                 setting_context(&runtime.session.world),
             ))
         })
         .await?
         .ok_or_else(|| not_found("no such character"))?;
-        let finished = candidate.kind == requested;
+        let finished = plan.candidate.kind == requested;
         let writer = PromptModel::new(state, &binding);
-        let (candidate, result) = dialog::draw(state, &writer, candidate, &setting).await;
-        let image = result?;
-        let saved = save(state, chat_id, move |runtime| {
-            let Some(look) = dialog::look_of(&runtime.session.world, &candidate.key) else {
-                return false;
-            };
-            if !still_present(runtime, &origin)
-                || look.signature() != candidate.look
-                || (candidate.kind == Kind::CharacterBase
-                    && look.card_fields().to_string() != candidate.prompt)
-            {
-                return false;
-            }
-            let merged = merge_redraw(
-                &mut runtime.visual_assets,
-                &candidate,
-                image,
-                runtime.turn_count,
-            );
-            if merged && requested == Kind::CharacterBase {
-                super::deferred::base_replaced(runtime, &candidate.key);
-            }
-            merged
-        })
-        .await?;
-        if !saved {
-            return Err(ImageServiceError::new(
-                StatusCode::CONFLICT,
-                "the character portrait changed during generation",
-            ));
-        }
+        let (_, result) = dialog::draw(state, &writer, plan.candidate.clone(), &setting).await;
+        plan.publish(state, chat_id, result?).await?;
         if finished {
             return Ok(());
         }

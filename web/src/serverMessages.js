@@ -11,6 +11,8 @@ const CODE_ALIASES = Object.freeze({
 
 const KNOWN_CODES = new Set([
   "generic",
+  "invalid_portrait_file",
+  "portrait_file_too_large",
   "model_call_failed",
   "architect_load_failed",
   "architect_turn_failed",

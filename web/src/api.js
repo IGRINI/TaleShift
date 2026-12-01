@@ -250,6 +250,11 @@ export const api = {
   // game state; for an illustration also {illustration: {id, image_url}}) or
   // {ok:false, error}.
   regenerateVisual: (body) => _post("/visuals/regenerate", body),
+  replaceBasePortrait: (chatId, characterId, file) =>
+    getJSON(`/chats/${encodeURIComponent(chatId)}/visuals/portraits/${encodeURIComponent(characterId)}/base`, {
+      method: "PUT",
+      body: file,
+    }),
 
   // POST /characters/{id}/portrait/regenerate -> {ok, character} — draw the saved
   // character's portrait again and replace the stored one.

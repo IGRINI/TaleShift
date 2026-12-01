@@ -1,6 +1,8 @@
 {
   "messages": {
     "generic": "The action could not be completed.",
+    "invalid_portrait_file": "Choose a PNG, JPEG or WebP file that opens as an image.",
+    "portrait_file_too_large": "Choose an image of {{mib}} MiB or less.",
     "model_call_failed": "The model did not return a response.",
     "architect_load_failed": "The architect data could not be loaded.",
     "architect_turn_failed": "The architect could not complete the request.",

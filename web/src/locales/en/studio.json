@@ -682,6 +682,8 @@
     "character": {
       "identityReference": "Base appearance",
       "regenerateBase": "Redraw base portrait",
+      "replaceBase": "Replace from file…",
+      "uploadingBase": "Uploading…",
       "armorClass": "Armor class",
       "hp": "HP",
       "passivePerception": "Passive perception",

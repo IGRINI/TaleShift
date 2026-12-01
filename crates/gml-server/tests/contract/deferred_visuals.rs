@@ -12,6 +12,7 @@ struct GatedImages {
     bases: AtomicUsize,
     artist: Arc<visual_artist::Artist>,
     prompts: std::sync::Mutex<Vec<String>>,
+    last_references: std::sync::Mutex<Vec<gml_llm::ImageReference>>,
 }
 
 #[async_trait::async_trait]
@@ -39,6 +40,7 @@ impl ModelConnector for GatedImages {
         req: &ImageGenerationRequest,
     ) -> Result<ImageGenerationResult, ConnectorError> {
         self.prompts.lock().unwrap().push(req.prompt.clone());
+        self.last_references.lock().unwrap().clone_from(&req.references);
         if req.prompt.contains("paper menagerie") {
             self.started.add_permits(1);
             self.release.acquire().await.unwrap().forget();
@@ -81,6 +83,7 @@ fn image_state_with_binding(
         bases: AtomicUsize::new(0),
         artist: Arc::default(),
         prompts: Default::default(),
+        last_references: Default::default(),
     });
     registry
         .register(Arc::new(visual_artist::ArtistConnector(

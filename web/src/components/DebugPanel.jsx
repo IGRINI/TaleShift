@@ -968,7 +968,7 @@ function Facts({ facts, rumors }) {
   );
 }
 
-function NpcCard({ npc, statusLabels = {}, onEdit, onRegenerateBase }) {
+function NpcCard({ npc, statusLabels = {}, onEdit, basePortraitActions, onPortraitChanged }) {
   const { t } = useTranslation("developer");
   const status = npc.whereabouts?.status || (npc.present ? "present" : "unknown");
   const mechanics = npc.mechanics || {};
@@ -988,7 +988,7 @@ function NpcCard({ npc, statusLabels = {}, onEdit, onRegenerateBase }) {
           <small>{t("debug.npcs.messages", { count: npc.messages || 0 })}</small>
         </span>
       </summary>
-      <CharacterReference character={npc} onRegenerateBase={onRegenerateBase} className="dbg-controls" />
+      <CharacterReference character={npc} actions={basePortraitActions} onChanged={onPortraitChanged} className="dbg-controls" />
       <div className="debug-grid">
         <div><span>{t("debug.fields.id")}</span><b>{npc.id}</b></div>
         <div><span>{t("debug.fields.playerSees")}</span><b>{npc.player_label || npc.public_label || "—"}</b></div>
@@ -1192,7 +1192,7 @@ function RuntimeView({ meta, runtime }) {
 
 const TABS = ["overview", "story", "scene", "player", "npcs", "facts", "memory", "runtime", "images"];
 
-export default function DebugPanel({ refreshKey = "", open = false, onOpenChange, onRegenerateBase }) {
+export default function DebugPanel({ refreshKey = "", open = false, onOpenChange, basePortraitActions }) {
   const { t } = useTranslation("developer");
   const setOpen = useCallback(
     (next) => onOpenChange?.(typeof next === "function" ? next(open) : next),
@@ -1271,9 +1271,6 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
 
   const title = data?.scene?.title || t("debug.panel.storyFallback");
   const npcs = asList(data?.npcs);
-  const regenerateBase = onRegenerateBase && (async (id) => {
-    if (await onRegenerateBase(id)) await load();
-  });
 
   return (
     <>
@@ -1406,7 +1403,8 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
                       npc={npc}
                       statusLabels={data.status_labels || {}}
                       onEdit={() => openModal({ type: "npcEdit", id: npc.id })}
-                      onRegenerateBase={regenerateBase}
+                      basePortraitActions={basePortraitActions}
+                      onPortraitChanged={load}
                     />
                   ))}
                 </div>

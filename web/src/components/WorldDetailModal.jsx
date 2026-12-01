@@ -406,7 +406,7 @@ function LocationDetail({ scene, npcs, statusLabels, onRegenerate }) {
   );
 }
 
-function CharacterDetail({ pc, fateSheet, narrativeSheet, onRegenerate, onRegenerateBase }) {
+function CharacterDetail({ pc, fateSheet, narrativeSheet, onRegenerate, basePortraitActions }) {
   const { t } = useTranslation("studio");
   const regen = typeof onRegenerate === "function" ? (body) => () => onRegenerate(body) : () => undefined;
   const pronounCode = String(pc?.pronouns || "").toUpperCase();
@@ -439,7 +439,7 @@ function CharacterDetail({ pc, fateSheet, narrativeSheet, onRegenerate, onRegene
           })}
         />
       )}
-      <CharacterReference character={pc} characterId="player" onRegenerateBase={onRegenerateBase} />
+      <CharacterReference character={pc} characterId="player" actions={basePortraitActions} />
       {narrativeSheet && <Section title={t("narrative:title")}><NarrativeProfile sheet={narrativeSheet} /></Section>}
       {fateSheet && <Section title={t("game:fate.points", { n: fateSheet.points })}>
         <FateActorSheet actor={fateSheet} />
@@ -532,7 +532,7 @@ export default function WorldDetailModal({
   statusLabels,
   onClose,
   onRegenerate,
-  onRegenerateBase,
+  basePortraitActions,
   closeOnEscape = true,
   footer = null,
 }) {
@@ -581,7 +581,7 @@ export default function WorldDetailModal({
           fateSheet={fateSheet}
           narrativeSheet={narrativeSheet}
           onRegenerate={onRegenerate}
-          onRegenerateBase={onRegenerateBase}
+          basePortraitActions={basePortraitActions}
         />
       </Modal>
     );

@@ -97,6 +97,7 @@
     "connectorDisconnect": "Could not disconnect {{name}}",
     "connectorDisconnectNotConfirmed": "Disconnection of {{name}} was not confirmed",
     "gameReset": "Could not reset the game",
-    "visualRegenerate": "Could not generate the picture"
+    "visualRegenerate": "Could not generate the picture",
+    "portraitReplace": "Could not replace the base portrait."
   }
 }

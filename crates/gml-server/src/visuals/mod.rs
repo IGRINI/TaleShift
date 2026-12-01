@@ -14,3 +14,4 @@ pub(crate) mod redraw;
 pub(crate) mod references;
 pub(crate) mod regen;
 pub(crate) mod scene;
+pub(crate) mod upload;
