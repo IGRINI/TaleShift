@@ -1,0 +1,204 @@
+use super::*;
+use gml_types::ParsedCall;
+
+const MODE: &str = "narrative_v1";
+
+#[tokio::test]
+async fn narrative_character_library_preserves_hidden_facts_across_public_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let known =
+        json!({"key":"heritage","text":"I came by river.","readers":["player","river_keeper"]});
+    let private = json!({"key":"lost_oath","text":"Sealed family oath.","readers":[]});
+    let created=request(&state,"/characters",json!({"ruleset_id":MODE,"title":"Wren","payload":{
+        "player_character":{"name":"Wren","facts":[known,private],"gm_notes":"Hidden river pact"}}})).await;
+    let id = created["character"]["id"].as_str().unwrap();
+    let (_, bytes) = get(&state, "/characters?ruleset_id=narrative_v1").await;
+    for data in [
+        &created.to_string(),
+        &String::from_utf8_lossy(&bytes).into_owned(),
+    ] {
+        assert!(data.contains("I came by river."));
+        for secret in ["Hidden river pact", "Sealed family oath.", "river_keeper"] {
+            assert!(!data.contains(secret));
+        }
+    }
+    request(
+        &state,
+        &format!("/characters/{id}/draft"),
+        json!({"ruleset_id":MODE,"player_character":{
+        "facts":[{"key":"heritage","text":"I crossed the river.","readers":["player"]}]}}),
+    )
+    .await;
+    let store = state.character_store.lock().unwrap();
+    let raw = store.get_character(id).unwrap();
+    assert_eq!(
+        raw["payload"]["player_character"]["facts"][0]["readers"],
+        known["readers"]
+    );
+    assert_eq!(raw["payload"]["player_character"]["facts"][1], private);
+}
+
+async fn request(state: &AppState, path: &str, data: Value) -> Value {
+    let (status, bytes) = post(state, path, data).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[tokio::test]
+async fn narrative_library_launches_comparative_encounters_and_restores_the_decision() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    let spy = install_identity_spy(&mut state);
+    let (_, bytes) = get(&state, "/stories?ruleset_id=narrative_v1").await;
+    let catalog: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(catalog["default_story_id"], "narrative-ferry");
+    let start = request(
+        &state,
+        "/chats",
+        json!({"ruleset_id":MODE,"story_id":"narrative-ferry","activate":true}),
+    )
+    .await;
+    assert_eq!(start["state"]["ruleset_id"], MODE);
+    assert_eq!(
+        start["state"]["scene"]["creatures"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let chat = start["chat"]["id"].as_str().unwrap();
+    let args = json!({"op":"resolve","args":{"request_id":"hold_ground","intent":"Push the sentry back","approach":"Contest the shield directly","actor":"player","ability":"str","opponent":"sentry","opposition_ability":"str"}});
+    spy.lock()
+        .unwrap()
+        .scripted_calls
+        .push_back(ParsedCall::new(
+            "narrative_action",
+            args.as_object().unwrap().clone(),
+            "hold",
+        ));
+    let (_, turn) = post_turn_request(&state, "Push him back", Some("narrative-push")).await;
+    assert_successful_done(&turn);
+    let (_, bytes) = get(&state, "/state").await;
+    let public: Value = serde_json::from_slice(&bytes).unwrap();
+    let decisions = public["narrative"]["history"].as_array().unwrap();
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(decisions[0]["outcome"], "failure");
+    let (_, turn) = post_turn_request(&state, "Push him back", Some("narrative-push")).await;
+    assert_eq!(sse_payloads(&turn).last().unwrap()["replayed"], true);
+    let restored = state.store.load_chat("shared", chat).unwrap();
+    assert_eq!(restored.session.world.ruleset_id(), MODE);
+    let world = &restored.session.world;
+    assert_eq!(
+        world.narrative.as_ref().unwrap().player_view(world)["history"],
+        public["narrative"]["history"]
+    );
+    assert!(world.present_creature("sentry").is_some());
+    let saved = request(&state, &format!("/chats/{chat}/save-character"), json!({})).await;
+    let cid = &saved["character"]["id"];
+    let (_, bytes) = get(&state, "/characters?ruleset_id=narrative_v1").await;
+    let library: Value = serde_json::from_slice(&bytes).unwrap();
+    let row = library["characters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| &r["id"] == cid)
+        .unwrap();
+    assert_eq!(row["ruleset_id"], MODE);
+    assert_eq!(
+        row.pointer("/payload/player_character/skills/ferrying"),
+        Some(&json!(6))
+    );
+    assert!(row
+        .pointer("/payload/player_character/spell_slots")
+        .is_none());
+    let (code, _) = post(
+        &state,
+        "/chats",
+        json!({"ruleset_id":"fate_condensed_v1","story_id":"fate-ash-harbor","character_id":cid}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    let reset = request(&state, "/cmd", json!({"cmd":"reset"})).await;
+    assert_eq!(reset["state"]["narrative"]["revision"], 0);
+    assert_eq!(
+        reset["state"]["scene"]["creatures"],
+        start["state"]["scene"]["creatures"]
+    );
+}
+
+#[tokio::test]
+async fn narrative_studios_author_a_playable_world_story_and_hero() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    let spy = install_identity_spy(&mut state);
+    let (_,body)=post(&state,"/world-architect/chat",json!({"ruleset_id":MODE,"message":"Create Lowlands","draft":{"title":"Lowlands","public_premise":"Old forests grow along the river."}})).await;
+    let wid = architect_result(&body)["world_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ask = |args: Value| {
+        spy.lock()
+            .unwrap()
+            .scripted_calls
+            .push_back(ParsedCall::new(
+                "edit_narrative_draft",
+                args.as_object().unwrap().clone(),
+                "edit",
+            ))
+    };
+    ask(
+        json!({"title":"Lowlands crossing","public_intro":"The deer turn to look.","story_brief":"Find the herd","hidden_truth":"The keeper stole the bell","scene":{"title":"Quay","location_id":"quay","items":[],"exits":[],"creatures":[{"id":"doe","template_id":"deer"}]},"npcs":[]}),
+    );
+    let (_, body) = post(
+        &state,
+        "/story-architect/chat",
+        json!({"ruleset_id":MODE,"world_id":wid,"message":"Create a story at the ferry"}),
+    )
+    .await;
+    let sid = architect_result(&body)["story_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ask(
+        json!({"name":"Wren","skills":{"ferrying":5},"abilities":{"wis":14},"facts":[{"key":"ability.flight","text":"Can fly","readers":["player"]}]}),
+    );
+    let (_, body) = post(
+        &state,
+        "/character-architect/chat",
+        json!({"ruleset_id":MODE,"world_id":wid,"story_id":sid,"message":"Create a ferrymaster"}),
+    )
+    .await;
+    let cid = architect_result(&body)["character_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!spy
+        .lock()
+        .unwrap()
+        .messages
+        .last()
+        .unwrap()
+        .to_string()
+        .contains("keeper stole the bell"));
+    let start = request(
+        &state,
+        "/chats",
+        json!({"ruleset_id":MODE,"story_id":sid,"character_id":cid,"activate":true}),
+    )
+    .await;
+    assert_eq!(
+        start["state"]["narrative"]["player_character"]["name"],
+        "Wren"
+    );
+    assert_eq!(
+        start["state"]["narrative"]["player_character"]["skills"]["ferrying"],
+        5
+    );
+    assert_eq!(start["state"]["scene"]["creatures"][0]["id"], "doe");
+}

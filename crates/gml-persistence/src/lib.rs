@@ -100,7 +100,7 @@ impl DialogRuntime {
     /// transcript}`.
     pub fn to_payload(&self) -> Value {
         let mut payload = json!({
-            "schema_version": if self.session.world.fate.is_some() { 2 } else { SCHEMA_VERSION },
+            "schema_version": match self.session.world.ruleset_id() { "fate_condensed_v1" => 2, "narrative_v1" => 3, _ => SCHEMA_VERSION },
             "turn_count": self.turn_count,
             "session": self.session.to_payload(),
             "transcript": Value::Array(self.transcript.clone()),
@@ -1342,10 +1342,10 @@ impl DialogStore {
             .get("schema_version")
             .and_then(|v| v.as_i64())
             .unwrap_or(0);
-        let expected = if data.pointer("/session/world/ruleset_id") == Some(&json!("fate_condensed_v1")) {
-            2
-        } else {
-            SCHEMA_VERSION
+        let expected = match data.pointer("/session/world/ruleset_id").and_then(Value::as_str) {
+            Some("narrative_v1") => 3,
+            Some("fate_condensed_v1") => 2,
+            _ => SCHEMA_VERSION,
         };
         if sv != expected {
             return Err(StoreError::SchemaVersion(

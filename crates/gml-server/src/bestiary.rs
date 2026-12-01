@@ -69,6 +69,81 @@ pub(super) fn routes() -> Router<AppState> {
         )
 }
 
+pub(super) fn check_scene(app: &AppState, world: &str, seed: &Value) -> Result<(), String> {
+    let Some(rows) = seed.pointer("/scene/creatures") else {
+        return Ok(());
+    };
+    let rows = rows.as_array().ok_or("scene.creatures must be an array")?;
+    let mut ids = std::collections::BTreeSet::new();
+    let mut species = std::collections::BTreeSet::new();
+    for row in rows {
+        let id = row["id"].as_str().ok_or("a scene creature needs an id")?;
+        if !ids.insert(id) || !gml_world::encounters::valid_instance_id(id) {
+            return Err(format!("invalid or duplicate scene creature id: {id}"));
+        }
+        let template = row["template_id"]
+            .as_str()
+            .ok_or("a scene creature needs a template_id")?;
+        if species.insert(template)
+            && app
+                .store
+                .bestiary_creature(Some(world), template)
+                .map_err(|e| e.to_string())?
+                .is_none()
+        {
+            return Err(format!(
+                "unknown bestiary template in this world: {template}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn story_archive_cards(
+    store: &gml_persistence::DialogStore,
+    world_id: &str,
+    manifest: &Value,
+) -> Result<Vec<CreatureTemplate>, crate::share::ShareError> {
+    let limit = crate::share::MAX_TOTAL_UNCOMPRESSED_BYTES as usize;
+    let mut cards = store.assigned_bestiary(world_id, limit)?;
+    let mut bytes = 0;
+    for card in &cards {
+        bytes += serde_json::to_vec(card)
+            .map_err(|e| crate::share::ShareError::Io(e.to_string()))?
+            .len();
+    }
+    for instance in manifest
+        .pointer("/seed/scene/creatures")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let id = instance["template_id"].as_str().ok_or_else(|| {
+            crate::share::ShareError::Unrecognized("missing scene creature template_id".into())
+        })?;
+        if cards.iter().any(|card| card.id == id) {
+            continue;
+        }
+        let card = store
+            .bestiary_creature(Some(world_id), id)?
+            .ok_or_else(|| {
+                crate::share::ShareError::Unrecognized(format!(
+                    "scene creature template is unavailable: {id}"
+                ))
+            })?;
+        bytes += serde_json::to_vec(&card)
+            .map_err(|e| crate::share::ShareError::Io(e.to_string()))?
+            .len();
+        if bytes > limit {
+            return Err(crate::share::ShareError::Unrecognized(
+                "bestiary exceeds archive size limit".into(),
+            ));
+        }
+        cards.push(card);
+    }
+    Ok(cards)
+}
+
 struct Error(StatusCode, String);
 
 impl IntoResponse for Error {

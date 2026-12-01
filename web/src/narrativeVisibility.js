@@ -21,6 +21,7 @@ function textFields(source, keys) {
 function publicFact(fact) {
   const row = textFields(fact, ["subject", "key", "text", "recovery"]);
   if (Number.isInteger(fact.edge)) row.edge = fact.edge;
+  if (typeof fact.portable === "boolean") row.portable = fact.portable;
   if (Array.isArray(fact.applies_to)) row.applies_to = strings(fact.applies_to);
   if (Array.isArray(fact.readers)) row.readers = [fact.readers.includes("public") ? "public" : "player"];
   return row;

@@ -45,6 +45,7 @@ pub enum PromptId {
     ImagePromptContentRating,
     WorldArchitectSystem,
     StoryArchitectSystem,
+    NarrativeArchitect,
     StoryArchitectWorldReference,
     CharacterArchitectSystem,
     CharacterArchitectBaseUnavailable,
@@ -136,6 +137,7 @@ impl PromptId {
         Self::ImagePromptContentRating,
         Self::WorldArchitectSystem,
         Self::StoryArchitectSystem,
+        Self::NarrativeArchitect,
         Self::StoryArchitectWorldReference,
         Self::CharacterArchitectSystem,
         Self::CharacterArchitectBaseUnavailable,
@@ -227,6 +229,7 @@ impl PromptId {
             Self::ImagePromptContentRating => "shared/image_prompt_content_rating.prompt.md",
             Self::WorldArchitectSystem => "architects/world/system.prompt.md",
             Self::StoryArchitectSystem => "architects/story/system.prompt.md",
+            Self::NarrativeArchitect => "rulesets/narrative/architect.prompt.md",
             Self::StoryArchitectWorldReference => "architects/story/world_reference.prompt.md",
             Self::CharacterArchitectSystem => "architects/character/system.prompt.md",
             Self::CharacterArchitectBaseUnavailable => {

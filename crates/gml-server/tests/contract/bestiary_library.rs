@@ -7,7 +7,7 @@ fn value(bytes: &[u8]) -> Value {
 }
 
 #[tokio::test]
-async fn bestiary_baked_story_transports_only_its_assigned_templates() {
+async fn bestiary_baked_story_transports_assigned_and_referenced_species() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     let source = mock_state(&a);
@@ -38,12 +38,32 @@ async fn bestiary_baked_story_transports_only_its_assigned_templates() {
         .0,
         StatusCode::OK
     );
-    let (_, bytes) = post(
+    creature["id"] = json!("wandering_stag");
+    assert_eq!(
+        post(&source, "/bestiary/import", json!({"creature":creature}))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (status, invalid) = post(&source,"/stories",json!({"world_id":world,"title":"Lost herd","plot":{"scene":{"creatures":[{"id":"doe","template_id":"cloud_deer"}]}}})).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        String::from_utf8_lossy(&invalid)
+    );
+    let (created, bytes) = post(
         &source,
         "/stories",
-        json!({"kind":"procedural","world_id":world,"title":"Crossing"}),
+        json!({"kind":"authored","world_id":world,"title":"Crossing","plot":{"scene":{"creatures":[{"id":"Doe","template_id":"wandering_stag"}]}}}),
     )
     .await;
+    assert_eq!(
+        created,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
     let story = value(&bytes)["story"]["id"].as_str().unwrap().to_string();
     let (status, archive) = get(&source, &format!("/stories/{story}/export?bake=1")).await;
     assert_eq!(status, StatusCode::OK);
@@ -70,6 +90,15 @@ async fn bestiary_baked_story_transports_only_its_assigned_templates() {
     assert_eq!(
         get(&destination, "/bestiary/cloud_deer").await.0,
         StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        get(
+            &destination,
+            &format!("/bestiary/wandering_stag?world_id={world}")
+        )
+        .await
+        .0,
+        StatusCode::OK
     );
     creature["id"] = json!("local_deer");
     assert_eq!(

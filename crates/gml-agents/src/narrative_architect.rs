@@ -1,0 +1,311 @@
+use crate::architect_runner::{
+    architect_turn, ArchitectConfig, ArchitectOutput, ArchitectStream, ToolApplication,
+};
+use gml_llm::{Backend, BackendError};
+use gml_prompts::{render_prompt, PromptId};
+use serde_json::{json, Map, Value};
+
+#[derive(Clone, Copy)]
+pub enum NativeStudio {
+    Story,
+    Character,
+}
+
+fn prompt(kind: &str) -> String {
+    render_prompt(PromptId::NarrativeArchitect, json!({"kind":kind}))
+        .expect("embedded narrative architect prompt")
+}
+
+fn fields(kind: NativeStudio) -> Value {
+    let text = json!({"type":"string"});
+    let strings = json!({"type":"array","items":text});
+    let ability = json!({"type":"integer","minimum":1,"maximum":30});
+    let fact = json!({"type":"object","required":["key","text"],"additionalProperties":false,"properties":{
+        "subject":text,"key":text,"text":text,"readers":strings,"applies_to":strings,
+        "edge":{"type":"integer","minimum":-2,"maximum":2},"recovery":text,"portable":{"type":"boolean"}
+    }});
+    let facts = json!({"type":"array","items":fact});
+    let technique = json!({"type":"object","properties":{"name":text,"school":text,"effect":text,"aliases":strings},"required":["name","school","effect"]});
+    let sheet = json!({"name":text,"pronouns":text,"background":text,"age":text,"physical_type":text,
+        "current_appearance":text,"distinctive_features":text,"personality":text,"values":text,"equipment":strings,"inventory":strings,
+        "abilities":{"type":"object","properties":{"str":ability,"dex":ability,"con":ability,"int":ability,"wis":ability,"cha":ability},"additionalProperties":false},
+        "skills":{"type":"object","additionalProperties":{"type":"integer","minimum":0,"maximum":10}},
+        "facts":facts,"techniques":{"type":"array","items":technique}
+    });
+    if matches!(kind, NativeStudio::Character) {
+        return sheet;
+    }
+    let scene = crate::story_architect::opening_scene_schema();
+    let mut npc = sheet.clone();
+    for key in [
+        "id",
+        "role",
+        "persona",
+        "goals",
+        "secret",
+        "knowledge",
+        "voice",
+    ] {
+        npc[key] = text.clone();
+    }
+    json!({"title":text,"description":text,"story_brief":text,"public_intro":text,"hidden_truth":text,
+        "public_facts":strings,"scene":scene,"npcs":{"type":"array","items":{"type":"object","properties":npc}},
+        "player_character":{"anyOf":[{"type":"object","properties":sheet},{"type":"null"}]},
+        "narrative":{"type":"object","properties":{"facts":facts}}
+    })
+}
+
+pub fn public_character(sheet: &Value) -> Value {
+    let known = fields(NativeStudio::Character);
+    let mut visible = sheet.as_object().cloned().unwrap_or_default();
+    visible.retain(|key, _| known.get(key).is_some());
+    if let Some(facts) = visible.get_mut("facts").and_then(Value::as_array_mut) {
+        facts.retain(player_knows);
+        for fact in facts {
+            if let Some(audience) = fact.get_mut("readers") {
+                let public = audience
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id == "public"));
+                *audience = if public {
+                    json!(["public"])
+                } else {
+                    json!(["player"])
+                };
+            }
+        }
+    }
+    Value::Object(visible)
+}
+
+pub fn player_sheet(sheet: &Value) -> Value {
+    let mut visible = public_character(sheet);
+    for key in [
+        "portrait_url",
+        "card_revision",
+        "life_status",
+        "life_status_note",
+        "condition",
+        "specialties",
+        "ruleset_id",
+    ] {
+        if let Some(value) = sheet.get(key) {
+            visible[key] = value.clone();
+        }
+    }
+    visible
+}
+
+fn player_knows(fact: &Value) -> bool {
+    fact.get("readers").is_none_or(|readers| {
+        readers
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id == "player" || id == "public"))
+    })
+}
+
+pub fn merge_character(
+    stored: &Value,
+    before: Option<&Value>,
+    patch: &Value,
+) -> Result<Value, String> {
+    let mut next = stored.clone();
+    if !next.is_object() {
+        next = json!({});
+    }
+    let visible = public_character(stored);
+    for (key, value) in patch
+        .as_object()
+        .ok_or("character patch must be an object")?
+    {
+        if let Some(before) = before {
+            if before.get(key) == Some(value) {
+                continue;
+            }
+            if before.get(key) != visible.get(key) {
+                return Err(format!("Character field {key} changed during this turn"));
+            }
+        }
+        if key == "facts" {
+            let mut rows = value.as_array().ok_or("facts must be an array")?.clone();
+            if rows.iter().any(|f| !player_knows(f)) {
+                return Err("only player-visible personal facts may be authored here".into());
+            }
+            for previous in stored["facts"].as_array().into_iter().flatten() {
+                let updated = rows.iter_mut().find(|f| f["key"] == previous["key"]);
+                if !player_knows(previous) {
+                    if updated.is_some() {
+                        return Err("duplicate personal fact key".into());
+                    }
+                    rows.push(previous.clone());
+                } else if let (Some(row), Some(audience)) = (updated, previous.get("readers")) {
+                    row["readers"] = audience.clone();
+                }
+            }
+            for row in &mut rows {
+                if row.get("portable").is_none() {
+                    if let Some(flag) = stored["facts"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|f| f["key"] == row["key"])
+                        .and_then(|f| f.get("portable"))
+                    {
+                        row["portable"] = flag.clone();
+                    }
+                }
+            }
+            next[key] = Value::Array(rows);
+        } else {
+            next[key] = value.clone();
+        }
+    }
+    gml_world::narrative_setup::validate_draft(&next)?;
+    Ok(next)
+}
+
+struct Author<'a> {
+    kind: NativeStudio,
+    instructions: String,
+    references: &'a [String],
+}
+
+impl ArchitectConfig for Author<'_> {
+    fn system_prompt(&self) -> &str {
+        &self.instructions
+    }
+    fn extra_system_blocks(&self) -> Vec<String> {
+        self.references.to_vec()
+    }
+    fn tools(&self) -> Vec<Value> {
+        vec![
+            json!({"type":"function","function":{"name":"read_narrative_draft","description":"Read the current draft.","parameters":{"type":"object","properties":{}}}}),
+            json!({"type":"function","function":{"name":"edit_narrative_draft","strict":false,"description":"Patch the draft. Arrays replace whole lists; omit unchanged fields. Set player_character to null to leave protagonist selection to the player.","parameters":{"type":"object","properties":fields(self.kind),"additionalProperties":false}}}),
+        ]
+    }
+    fn normalize_draft(&self, value: &Value) -> Value {
+        let allowed = fields(self.kind);
+        let mut data = value.as_object().cloned().unwrap_or_default();
+        data.retain(|key, _| allowed.get(key).is_some());
+        Value::Object(data)
+    }
+    fn finalize_draft(&self, draft: Value) -> Value {
+        draft
+    }
+    fn apply_tool(
+        &self,
+        name: &str,
+        args: &Map<String, Value>,
+        draft: &mut Value,
+    ) -> ToolApplication {
+        let mut changed = false;
+        let result = match name {
+            "read_narrative_draft" => draft.to_string(),
+            "edit_narrative_draft" => {
+                let mut next = draft.clone();
+                let patch = self.normalize_draft(&Value::Object(args.clone()));
+                merge(&mut next, &patch, "");
+                let checked = match self.kind {
+                    NativeStudio::Character => gml_world::narrative_setup::validate_draft(&next),
+                    NativeStudio::Story => gml_world::narrative_setup::validate_story(&next),
+                };
+                match checked {
+                    Ok(()) => {
+                        changed = next != *draft;
+                        *draft = next;
+                        if changed {
+                            "Changes saved."
+                        } else {
+                            "Draft is unchanged."
+                        }
+                        .into()
+                    }
+                    Err(error) => format!("Edit rejected: {error}. Correct the fields and retry."),
+                }
+            }
+            _ => "Unknown tool.".into(),
+        };
+        ToolApplication {
+            args: Value::Object(args.clone()),
+            changed,
+            result,
+        }
+    }
+}
+
+fn merge(target: &mut Value, patch: &Value, parent: &str) {
+    if let (Some(base), Some(fields)) = (target.as_object_mut(), patch.as_object()) {
+        for (key, value) in fields {
+            let existing = if matches!(parent, "abilities" | "skills") {
+                base.keys()
+                    .find(|old| old.to_lowercase() == key.to_lowercase())
+                    .unwrap_or(key)
+            } else {
+                key
+            }
+            .clone();
+            merge(base.entry(existing).or_insert(Value::Null), value, key);
+        }
+    } else {
+        *target = patch.clone();
+    }
+}
+
+pub async fn turn(
+    kind: NativeStudio,
+    client: &dyn Backend,
+    history: &[Value],
+    refs: &[String],
+    draft: &Value,
+    message: &str,
+    sink: &mut (dyn ArchitectStream + Send),
+) -> Result<ArchitectOutput, BackendError> {
+    let instructions = prompt(match kind {
+        NativeStudio::Story => "story",
+        NativeStudio::Character => "character",
+    });
+    architect_turn(
+        &Author {
+            kind,
+            instructions,
+            references: refs,
+        },
+        client,
+        history,
+        draft,
+        message,
+        sink,
+    )
+    .await
+}
+
+pub async fn build_seed(client: &dyn Backend, brief: &str) -> Result<Value, BackendError> {
+    let messages = client.narrative_messages(
+        json!([{"role":"system","content":prompt("seed")},{"role":"user","content":brief}]),
+    );
+    let seed = Value::Object(
+        client
+            .chat_json(&messages, Some(false), gml_types::Role::Gm.as_str())
+            .await?,
+    );
+    gml_world::narrative_setup::validate_story(&seed).map_err(BackendError)?;
+    Ok(seed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edits_to_existing_ratings_accept_another_case_and_preserve_unmentioned_skills() {
+        let mut sheet =
+            json!({"name":"Sedge","abilities":{"STR":12},"skills":{"Ferrying":3,"tracking":2}});
+        merge(
+            &mut sheet,
+            &json!({"abilities":{"str":14},"skills":{"ferrying":4}}),
+            "",
+        );
+        assert_eq!(sheet["abilities"], json!({"STR":14}));
+        assert_eq!(sheet["skills"], json!({"Ferrying":4,"tracking":2}));
+        assert!(gml_world::narrative::validate_sheet(&sheet).is_ok());
+    }
+}

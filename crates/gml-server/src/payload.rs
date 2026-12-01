@@ -90,6 +90,10 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
     let npcs = live_state.remove("npcs").unwrap_or_else(|| json!([]));
 
     let mut data = Map::new();
+    if let Some(native) = live_state.remove("narrative") {
+        data.insert("narrative".into(), native);
+        data.insert("ruleset_id".into(), json!(w.ruleset_id()));
+    }
     if let Some(fate) = live_state.remove("fate") {
         data.insert("fate".to_owned(), fate);
         data.insert("ruleset_id".to_owned(), json!(w.ruleset_id()));

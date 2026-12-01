@@ -21,6 +21,7 @@ pub mod helpers;
 pub mod encounters;
 pub mod model;
 pub mod narrative;
+pub mod narrative_setup;
 mod public_state;
 pub mod rng;
 pub mod seed;

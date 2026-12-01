@@ -29,6 +29,7 @@ pub mod architect_runner;
 pub mod bestiary_generator;
 pub mod bestiary_tools;
 pub mod fate_architect;
+pub mod narrative_architect;
 pub mod character;
 pub mod character_architect;
 pub mod coerce;

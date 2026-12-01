@@ -14,6 +14,7 @@
 //! the campaign dice RNG, so worldgen never perturbs `golden_turns` replay.
 
 pub mod action;
+pub mod authoring;
 pub mod engine;
 pub mod entity;
 pub mod event_log;

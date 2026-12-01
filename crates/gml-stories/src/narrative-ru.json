@@ -1,0 +1,87 @@
+[
+  {
+    "id": "narrative-ferry",
+    "title": "Переправа у Чёрного леса",
+    "description": "Орк перекрыл подход к переправе. На берегу ждут люди. Ты знаешь эту реку и её паром.",
+    "seed": {
+      "ruleset_id": "narrative_v1",
+      "id": "narrative-ferry",
+      "title": "Переправа у Чёрного леса",
+      "story_brief": "Орк перекрыл подход к переправе. На берегу ждут люди. Ты знаешь эту реку и её паром.",
+      "public_intro": "Орк перекрыл подход к переправе. На берегу ждут люди. Ты знаешь эту реку и её паром.",
+      "hidden_truth": "Орк должен дождаться посыльного. Он не хочет оставлять дорогу без присмотра.",
+      "player_character": {
+        "name": "Рада",
+        "pronouns": "F",
+        "background": "Паромщица у старого тракта",
+        "current_appearance": "Выцветшая куртка и мокрые сапоги",
+        "abilities": {
+          "str": 9,
+          "dex": 12,
+          "con": 11,
+          "int": 10,
+          "wis": 13,
+          "cha": 11
+        },
+        "skills": {
+          "ferrying": 6,
+          "observation": 2
+        },
+        "facts": [
+          {
+            "key": "river_pilot",
+            "text": "С детства водит этот паром и знает отмели.",
+            "readers": [
+              "player"
+            ]
+          }
+        ]
+      },
+      "npcs": [],
+      "scene": {
+        "id": "crossing",
+        "location_id": "blackwood_ferry",
+        "title": "Старый причал",
+        "description": "Край плота трётся о сваи. У мостков орк придерживает щит, а среди ив на отмели замер олень.",
+        "items": [
+          {
+            "id": "ferry_rope",
+            "name": "Причальный канат",
+            "portable": false,
+            "visible": true
+          }
+        ],
+        "present_npcs": [],
+        "exits": [],
+        "creatures": [
+          {
+            "id": "sentry",
+            "template_id": "orc_sentry",
+            "name": "Орк у переправы"
+          },
+          {
+            "id": "stag",
+            "template_id": "deer",
+            "name": "Олень на отмели"
+          }
+        ]
+      },
+      "narrative": {
+        "facts": [
+          {
+            "subject": "blackwood_ferry",
+            "key": "mist",
+            "text": "У берега висит утренний туман.",
+            "readers": [
+              "public"
+            ],
+            "applies_to": [
+              "observation"
+            ],
+            "edge": -1
+          }
+        ]
+      }
+    }
+  }
+]

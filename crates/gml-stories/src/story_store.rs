@@ -155,25 +155,19 @@ impl StoryStore {
         Ok(store)
     }
 
-    pub fn install_fate_catalog(&mut self) -> Result<(), StoryStoreError> {
-        if self
-            .builtin_catalogs
-            .russian
-            .iter()
-            .any(|entry| entry.id == "fate-ash-harbor")
-        {
-            return Ok(());
+    pub fn install_ruleset_catalogs(&mut self) -> Result<(), StoryStoreError> {
+        let mut added = false;
+        for (id, russian, english) in [
+            ("fate-ash-harbor", include_str!("fate-ru.json"), include_str!("fate-en.json")),
+            ("narrative-ferry", include_str!("narrative-ru.json"), include_str!("narrative-en.json")),
+        ] {
+            if self.builtin_catalogs.russian.iter().any(|entry| entry.id == id) { continue; }
+            self.builtin_catalogs.russian.extend(parse_embedded_catalog(russian, id)?);
+            self.builtin_catalogs.english.extend(parse_embedded_catalog(english, id)?);
+            added = true;
         }
-        self.builtin_catalogs.russian.extend(parse_embedded_catalog(
-            include_str!("fate-ru.json"),
-            "fate-ru.json",
-        )?);
-        self.builtin_catalogs.english.extend(parse_embedded_catalog(
-            include_str!("fate-en.json"),
-            "fate-en.json",
-        )?);
-        self.ensure_defaults()?;
-        self.reload()
+        if added { self.ensure_defaults()?; self.reload()?; }
+        Ok(())
     }
 
     /// Default packages root: `GM_PACKAGES_DIR` override, else the app-data
@@ -522,6 +516,7 @@ impl StoryStore {
                 ))
             }
         };
+        if plot["ruleset_id"] == "narrative_v1" { gml_world::narrative_setup::validate_story(&plot).map_err(StoryStoreError::Invalid)?; }
         if plot["ruleset_id"] == "fate_condensed_v1" {
             gml_world::fate::authoring::normalize_story_draft(&mut plot)
                 .map_err(StoryStoreError::Invalid)?;
@@ -683,6 +678,10 @@ impl StoryStore {
                         }
                     }
                     env.seed = Value::Object(base);
+                    if self.stories[idx].seed["ruleset_id"] == "narrative_v1" {
+                        env.seed["ruleset_id"] = json!("narrative_v1");
+                        gml_world::narrative_setup::validate_story(&env.seed).map_err(StoryStoreError::Invalid)?;
+                    }
                     if fate {
                         env.seed["ruleset_id"] = json!("fate_condensed_v1");
                         gml_world::fate::authoring::normalize_story_draft(&mut env.seed)

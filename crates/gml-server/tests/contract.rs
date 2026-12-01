@@ -26,6 +26,8 @@ mod bestiary_library;
 mod fate_packages;
 #[path = "contract/fate_character_edits.rs"]
 mod fate_character_edits;
+#[path = "contract/narrative_play.rs"]
+mod narrative_play;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
