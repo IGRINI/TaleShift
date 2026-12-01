@@ -409,6 +409,52 @@ async fn bestiary_redraw_reuses_prepared_text_across_requests_and_restarts() {
 }
 
 #[tokio::test]
+async fn editing_the_collection_style_prepares_a_new_creature_description() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    let mut book = state.store.bestiary_collection("default").unwrap();
+    let request =
+        json!({"bestiary_id":book.id,"bestiary_creature_id":"deer","prompt":"Олень в лесу"});
+    let draw = || post(&state, "/images/generate", request.clone());
+
+    for (style, description) in [
+        ("ink drawing", "A stag outlined in fine black strokes."),
+        ("watercolor", "A stag formed from translucent washes."),
+    ] {
+        book.style_override = style.to_owned();
+        state.store.update_bestiary_collection(&book).unwrap();
+        images
+            .artist
+            .replies
+            .lock()
+            .unwrap()
+            .push_back(json!({"prompt": description}));
+        assert_eq!(draw().await.0, StatusCode::OK);
+        assert!(images
+            .prompts
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains(description));
+        let calls = images.artist.prompt_calls.lock().unwrap().len();
+        assert_eq!(draw().await.0, StatusCode::OK);
+        assert_eq!(images.artist.prompt_calls.lock().unwrap().len(), calls);
+    }
+
+    state
+        .settings
+        .update(json!({"image_style":"charcoal"}).as_object());
+    let calls = images.artist.prompt_calls.lock().unwrap().len();
+    assert_eq!(draw().await.0, StatusCode::OK);
+    assert_eq!(images.artist.prompt_calls.lock().unwrap().len(), calls);
+    let requests = images.artist.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].to_string().contains("ink drawing"));
+    assert!(requests[1].to_string().contains("watercolor"));
+}
+
+#[tokio::test]
 async fn image_prompt_settings_route_only_preparation_to_the_selected_model() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, images) = image_state_with_binding(&tmp, "xai");
