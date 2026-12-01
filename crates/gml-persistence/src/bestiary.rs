@@ -49,10 +49,15 @@ pub(super) fn initialize(connection: &Connection) -> Result<(), StoreError> {
             PRIMARY KEY(creature_id,kind,value)
         );
         CREATE INDEX IF NOT EXISTS bestiary_tags_value ON bestiary_tags(kind,value,creature_id);
+        CREATE TABLE IF NOT EXISTS bestiary_migrations (name TEXT PRIMARY KEY);
         CREATE INDEX IF NOT EXISTS bestiary_scopes_id ON bestiary_scopes(scope,creature_id);
     ",
     )?;
     let tx = rusqlite::Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let install_art = tx.execute(
+        "INSERT OR IGNORE INTO bestiary_migrations(name) VALUES ('starter_art_v1')",
+        [],
+    )? > 0;
     for starter in starter_pack().creatures {
         let exists: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM bestiary_creatures WHERE id=?1)",
@@ -68,6 +73,16 @@ pub(super) fn initialize(connection: &Connection) -> Result<(), StoreError> {
                 |entry| template_metadata(entry).map_err(|e| StoreError::Other(e.to_string()));
             tx.execute("UPDATE bestiary_creatures SET payload=?2, search_text=search_text||char(10)||?3 WHERE id=?1 AND payload=?4",
                 params![starter.id, encode(&starter)?, starter.capabilities.join("\n"), encode(&legacy)?])?;
+        }
+        if exists && install_art && !starter.image.is_empty() {
+            tx.execute(
+                "UPDATE bestiary_creatures SET image=?2 WHERE id=?1 AND image='' AND payload=?3",
+                params![
+                    starter.id,
+                    &starter.image,
+                    template_metadata(&starter).map_err(|e| StoreError::Other(e.to_string()))?
+                ],
+            )?;
         }
     }
     tx.commit()?;
@@ -384,6 +399,29 @@ impl BestiaryCatalog for DialogStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_starters_gain_art_once_and_keep_the_authors_changes() {
+        let db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        db.execute("DELETE FROM bestiary_migrations", []).unwrap();
+        db.execute("UPDATE bestiary_creatures SET image='' WHERE id='deer'", [])
+            .unwrap();
+        let custom = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
+        db.execute(
+            "UPDATE bestiary_creatures SET image=?1 WHERE id='dragon'",
+            [custom],
+        )
+        .unwrap();
+        initialize(&db).unwrap();
+        let read = |id| creature_by_id(&db, None, id).unwrap().unwrap().image;
+        assert!(read("deer").starts_with("data:image/webp;base64,"));
+        assert_eq!(read("dragon"), custom);
+        db.execute("UPDATE bestiary_creatures SET image='' WHERE id='deer'", [])
+            .unwrap();
+        initialize(&db).unwrap();
+        assert!(read("deer").is_empty());
+    }
 
     #[test]
     fn upgrades_legacy_starter_permissions_and_accepts_its_old_pack() {

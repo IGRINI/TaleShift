@@ -259,7 +259,27 @@ pub trait BestiaryCatalog: Send + Sync {
 }
 
 pub fn starter_pack() -> BestiaryPack {
-    serde_json::from_str(include_str!("bestiary_starters.json")).expect("embedded bestiary pack")
+    let mut pack: BestiaryPack = serde_json::from_str(include_str!("bestiary_starters.json"))
+        .expect("embedded bestiary pack");
+    for (id, bytes) in [
+        ("deer", include_bytes!("bestiary_art/deer.webp").as_slice()),
+        (
+            "orc_sentry",
+            include_bytes!("bestiary_art/orc_sentry.webp").as_slice(),
+        ),
+        (
+            "dragon",
+            include_bytes!("bestiary_art/dragon.webp").as_slice(),
+        ),
+    ] {
+        let species = pack
+            .creatures
+            .iter_mut()
+            .find(|c| c.id == id)
+            .expect("illustrated starter species");
+        species.image = format!("data:image/webp;base64,{}", STANDARD.encode(bytes));
+    }
+    pack
 }
 
 pub fn creature_schema() -> serde_json::Value {
