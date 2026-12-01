@@ -200,6 +200,19 @@ impl Backend for ResponseLanguageBackend {
             .chat_json_stream(&self.localize(messages), think, reasoning_role, sink)
             .await
     }
+
+    async fn chat_json_stream_in_language(
+        &self,
+        messages: &Value,
+        think: Option<bool>,
+        reasoning_role: &str,
+        language: &str,
+        sink: &mut (dyn DeltaSink + Send),
+    ) -> Result<JsonStreamOutput, BackendError> {
+        self.inner
+            .chat_json_stream_in_language(messages, think, reasoning_role, language, sink)
+            .await
+    }
 }
 
 #[cfg(test)]

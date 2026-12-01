@@ -1,7 +1,8 @@
-use gml_llm::Backend;
+use gml_llm::{channel, Backend, BackendError};
 use gml_prompts::{render_prompt, PromptId};
 use gml_world::bestiary::{creature_schema, BestiaryPack, CreatureTemplate};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use std::time::{Duration, Instant};
 
 mod novelty;
 pub use novelty::{review, roster_context};
@@ -13,14 +14,23 @@ pub enum ProposalError {
 
 pub(crate) fn authored_templates(rows: &[Value]) -> Result<Vec<CreatureTemplate>, String> {
     rows.iter()
-        .map(|row| {
+        .enumerate()
+        .map(|(index, row)| {
             if row.get("size").is_none() {
                 return Err(format!(
                     "Choose an explicit physical size for {}",
                     row["id"].as_str().unwrap_or("each creature")
                 ));
             }
-            serde_json::from_value(row.clone()).map_err(|error| error.to_string())
+            serde_json::from_value(row.clone()).map_err(|error| {
+                let id = row["id"]
+                    .as_str()
+                    .unwrap_or("?")
+                    .chars()
+                    .take(64)
+                    .collect::<String>();
+                format!("Creature {} ({id}): {error}", index + 1)
+            })
         })
         .collect()
 }
@@ -33,23 +43,37 @@ pub struct Assignment<'a> {
 }
 
 impl Assignment<'_> {
-    pub async fn propose(
-        &self,
-        client: &dyn Backend,
-        collection: Option<&Value>,
-        feedback: &[String],
-    ) -> Result<BestiaryPack, ProposalError> {
+    pub fn validate(&self) -> Result<(), String> {
         if self.brief.trim().is_empty()
             || self.brief.chars().count() > 8000
             || !(1..=20).contains(&self.count)
         {
-            return Err(ProposalError::Invalid(
+            return Err(
                 "bestiary generation requires a brief (1–8000 characters) and count 1–20".into(),
-            ));
+            );
         }
+        Ok(())
+    }
+
+    pub async fn propose_one(
+        &self,
+        client: &dyn Backend,
+        collection: Option<&Value>,
+        published: &[CreatureTemplate],
+        feedback: &[String],
+        progress: Option<&(dyn Fn(usize) + Send + Sync)>,
+    ) -> Result<(CreatureTemplate, String), ProposalError> {
+        self.validate().map_err(ProposalError::Invalid)?;
         let system = render_prompt(PromptId::BestiaryGenerator, Value::Null)
             .map_err(|e| ProposalError::Backend(e.to_string()))?;
-        let mut request = json!({"brief":self.brief.trim(),"count":self.count,"world":self.world,"schema":creature_schema()});
+        let mut request = json!({"brief":self.brief.trim(),"count":1,"world":self.world,"schema":creature_schema()});
+        if self.count > 1 {
+            let previous: Vec<_> = published.iter().map(|card| json!({
+                "id": card.id, "name": card.name, "description": card.description.chars().take(240).collect::<String>(),
+            })).collect();
+            request["batch"] =
+                json!({"total":self.count,"offset":published.len(),"drafted":previous});
+        }
         if let Some(book) = collection {
             request["collection"] = book.clone();
         }
@@ -57,31 +81,106 @@ impl Assignment<'_> {
             request["rejected_attempts"] = json!(feedback);
         }
         let messages = json!([{"role":"system","content":system},{"role":"user","content":request.to_string()}]);
-        let response = client
-            .chat_json_in_language(&messages, Some(false), "gm", self.language)
-            .await
-            .map_err(|e| ProposalError::Backend(e.to_string()))?;
+        let response = match progress {
+            Some(report) => draft_stream(client, &messages, self.language, report).await,
+            None => {
+                client
+                    .chat_json_in_language(&messages, Some(true), "gm", self.language)
+                    .await
+            }
+        }
+        .map_err(|e| ProposalError::Backend(e.to_string()))?;
         let rows = response
             .get("creatures")
             .and_then(Value::as_array)
             .ok_or_else(|| ProposalError::Invalid("missing creatures array".into()))?;
-        if rows.len() != self.count {
+        if rows.len() != 1 {
             return Err(ProposalError::Invalid(format!(
-                "expected {} creatures, got {}",
-                self.count,
+                "expected 1 creature, got {}",
                 rows.len()
             )));
         }
-        let creatures = authored_templates(rows).map_err(ProposalError::Invalid)?;
-        if creatures.iter().any(|c| !c.image.is_empty()) {
+        let mut cards = authored_templates(rows).map_err(ProposalError::Invalid)?;
+        let card = cards.remove(0);
+        if !card.image.is_empty() {
             return Err(ProposalError::Invalid(
                 "omit images in generated creature text".into(),
             ));
         }
-        let pack = BestiaryPack::new(creatures);
-        pack.validate().map_err(ProposalError::Invalid)?;
-        Ok(pack)
+        card.validate().map_err(ProposalError::Invalid)?;
+        if published.iter().any(|existing| {
+            existing.id == card.id || existing.name.eq_ignore_ascii_case(&card.name)
+        }) {
+            return Err(ProposalError::Invalid(format!(
+                "A species with this id or name was already published: {}",
+                card.id
+            )));
+        }
+        let note = response
+            .get("design_note")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .chars()
+            .take(500)
+            .collect();
+        Ok((card, note))
     }
+
+    pub async fn generate_and_publish(
+        &self,
+        client: &dyn Backend,
+        publish: impl Fn(&BestiaryPack) -> Result<(), String> + Send + Sync,
+    ) -> Result<BestiaryPack, String> {
+        self.validate()?;
+        let mut published = BestiaryPack::new(Vec::new());
+        while published.creatures.len() < self.count {
+            let mut feedback = Vec::new();
+            let card = loop {
+                match self
+                    .propose_one(client, None, &published.creatures, &feedback, None)
+                    .await
+                {
+                    Ok((card, _)) => break card,
+                    Err(ProposalError::Backend(reason)) => return Err(reason),
+                    Err(ProposalError::Invalid(reason)) if feedback.is_empty() => {
+                        feedback.push(reason)
+                    }
+                    Err(ProposalError::Invalid(reason)) => {
+                        return Err(format!("invalid generated bestiary: {reason}"))
+                    }
+                }
+            };
+            let mut pack = BestiaryPack::new(vec![card]);
+            publish(&pack)?;
+            published.creatures.append(&mut pack.creatures);
+        }
+        Ok(published)
+    }
+}
+
+async fn draft_stream(
+    client: &dyn Backend,
+    messages: &Value,
+    language: &str,
+    report: impl Fn(usize) + Send + Sync,
+) -> Result<Map<String, Value>, BackendError> {
+    let mut received = 0;
+    let mut reported = None;
+    report(0);
+    let mut count = |channel: &str, delta: &str| {
+        if channel == channel::CONTENT && !delta.is_empty() {
+            received += delta.chars().count();
+            let now = Instant::now();
+            if reported.is_none_or(|last| now.duration_since(last) >= Duration::from_millis(750)) {
+                report(received);
+                reported = Some(now);
+            }
+        }
+    };
+    let reply = client
+        .chat_json_stream_in_language(messages, Some(true), "gm", language, &mut count)
+        .await?;
+    Ok(reply.data)
 }
 
 pub async fn generate(
@@ -97,18 +196,7 @@ pub async fn generate(
         world: world_context,
         language,
     };
-    let mut feedback = Vec::new();
-    for _ in 0..2 {
-        match job.propose(client, None, &feedback).await {
-            Ok(pack) => return Ok(pack),
-            Err(ProposalError::Backend(error)) => return Err(error),
-            Err(ProposalError::Invalid(error)) => feedback.push(error),
-        }
-    }
-    Err(format!(
-        "invalid generated bestiary: {}",
-        feedback.join("; ")
-    ))
+    job.generate_and_publish(client, |_| Ok(())).await
 }
 
 #[cfg(test)]

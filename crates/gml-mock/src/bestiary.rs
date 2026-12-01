@@ -138,8 +138,10 @@ pub(super) fn generate(messages: &Value) -> Map<String, Value> {
     brief.hash(&mut hash);
     let prefix = format!("mock_{:x}", hash.finish());
     let attempt = request["rejected_attempts"].as_array().map_or(0, Vec::len);
+    let offset = request["batch"]["offset"].as_u64().unwrap_or(0) as usize;
+    let total = request["batch"]["total"].as_u64().unwrap_or(count) as usize;
     let creatures:Vec<_>=(0..count as usize).map(|i| {
-        let index=(i+attempt*count as usize)%SPECIES.len();
+        let index=(offset+i+attempt*total)%SPECIES.len();
         let (name,size,description)=SPECIES[index];
         json!({
         "id":format!("{prefix}_{}",index+1),"name":format!("{name} marsh grazer"),"description":description,"size":size,

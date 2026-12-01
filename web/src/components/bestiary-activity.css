@@ -1,0 +1,13 @@
+.bestiary-activity { margin-block: 12px; padding: 10px 14px; border: 1px solid var(--border-1); border-radius: var(--r-md); background: var(--surface-1); overflow-wrap: anywhere; }
+.bestiary-activity header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.bestiary-activity header strong { margin-right: auto; }
+.bestiary-activity header span, .bestiary-activity time { font-variant-numeric: tabular-nums; color: var(--text-3); font-size: 12px; }
+.bestiary-activity p { margin: 6px 0 0; }
+.bestiary-activity small { display: block; color: var(--text-2); white-space: pre-wrap; }
+.bestiary-activity ol { max-height: 15rem; overflow: auto; list-style: none; padding: 0; margin: 10px 0 0; border-top: 1px solid var(--border-1); }
+.bestiary-activity li { display: grid; grid-template-columns: 3.5rem 1fr; gap: 8px; padding-top: 6px; font-size: 13px; }
+.bestiary-activity-pulse { display: inline-block; margin-right: 7px; width: .55em; height: .55em; border-radius: 50%; background: var(--brand); }
+@media (prefers-reduced-motion: no-preference) {
+  .bestiary-activity-pulse { animation: bestiary-pulse 1.4s ease-in-out infinite alternate; }
+  @keyframes bestiary-pulse { to { opacity: .35; } }
+}

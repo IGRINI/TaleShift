@@ -78,15 +78,13 @@ pub async fn generate(
     ] {
         context.remove(key);
     }
-    let pack = crate::bestiary_generator::generate(
-        client,
+    let job = crate::bestiary_generator::Assignment {
         brief,
         count,
-        &Value::Object(context),
+        world: &Value::Object(context),
         language,
-    )
-    .await?;
-    catalog.publish(world, &pack)?;
+    };
+    let pack = job.generate_and_publish(client, |pack| catalog.publish(world, pack)).await?;
     Ok(
         json!({"published":pack.creatures.iter().map(|t|json!({"id":t.id,"name":t.name})).collect::<Vec<_>>()}),
     )

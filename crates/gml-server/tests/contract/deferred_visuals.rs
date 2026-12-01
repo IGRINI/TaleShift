@@ -884,7 +884,7 @@ async fn turn_receipt_and_next_turn_do_not_wait_for_the_gated_image() {
         .unwrap()
         .iter()
         .any(|entry| entry["status"] == "running"
-            && entry["prompt"].as_str().unwrap().contains("indigo scarf")));
+            && entry["prompt"].as_str().is_some_and(|prompt| prompt.contains("indigo scarf"))));
     let (_, replay) = timeout(
         duration,
         post_turn_request(&state, "Wait here.", Some(request)),

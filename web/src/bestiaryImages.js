@@ -1,7 +1,19 @@
 import { api, uiFetch } from "./api.js";
 
 export function requireOk(result) {
-  if (result?.ok === false || !result) throw new Error(result?.error || "Bestiary request failed");
+  if (result?.ok === false || !result) {
+    const error = new Error(result?.error || "Bestiary request failed");
+    error.detail = result?.serverDetail || result?.detail;
+    error.status = result?.httpStatus;
+    throw error;
+  }
+  return result;
+}
+
+export async function generateSpecies(request, report) {
+  const result = requireOk(await api.generateCreatures(request, report));
+  report({ stage: result.cancelled ? "cancelled" : "created", total: result.creatures.length,
+    names: result.creatures.map(card => card.name) });
   return result;
 }
 
@@ -43,17 +55,19 @@ export function creatureMetadata(card) {
   return metadata;
 }
 
-export async function drawCreature(card, binding, t, bestiaryId, worldId) {
+export async function drawCreature(card, binding, t, bestiaryId, worldId, report) {
   const result = requireOk(await api.generateImage({
     ...binding, prompt: defaultCreaturePrompt(card), width: 768, height: 768,
     bestiary_creature_id: card.id, bestiary_id: bestiaryId,
     bestiary_world_id: !bestiaryId && worldId ? worldId : undefined,
-  }));
+  }, report));
   const raw = result.images?.[0]?.url;
   if (!raw) throw new Error(t("imageFailed"));
   const url = new URL(raw, window.location.origin);
   if (url.origin !== window.location.origin) throw new Error(t("imageFailed"));
+  report?.({ stage: "image_step", step: "save_portrait" });
   const response = await uiFetch(url);
   if (!response.ok) throw new Error(t("imageFailed"));
   requireOk(await api.setCreatureImage(card.id, await imageData(await response.blob()), bestiaryId, worldId));
+  report?.({ stage: "image_saved", name: card.name });
 }

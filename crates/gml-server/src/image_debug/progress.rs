@@ -34,7 +34,7 @@ pub(super) fn changes() -> watch::Receiver<u64> {
 }
 
 pub(crate) fn enabled() -> bool {
-    CURRENT.try_with(Option::is_some).unwrap_or(false)
+    CURRENT.try_with(Option::is_some).unwrap_or(false) || crate::bestiary::activity::enabled()
 }
 
 fn update(f: impl FnOnce(&mut Progress)) {
@@ -51,6 +51,9 @@ pub(crate) fn stage(name: &str) {
 }
 
 pub(crate) fn rejection(reason: &str) {
+    crate::bestiary::activity::report(
+        || json!({"stage":"prompt_revision","reason":reason.chars().take(500).collect::<String>()}),
+    );
     update(|p| {
         if let Some(stage) = p.stages.last_mut() {
             stage["reason"] = json!(reason.chars().take(240).collect::<String>());
@@ -72,6 +75,9 @@ pub(crate) fn model_input(messages: &[Value]) {
 }
 
 pub(crate) fn step(name: &str, attempt: Option<usize>) {
+    crate::bestiary::activity::report(
+        || json!({"stage":"image_step","step":name,"attempt":attempt,"part":PART.try_with(|part| *part).ok()}),
+    );
     update(|p| {
         let part = PART.try_with(|part| *part).ok();
         if p.stages.last().is_some_and(|s| {

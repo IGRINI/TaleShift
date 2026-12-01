@@ -246,4 +246,22 @@ pub trait Backend: Send + Sync {
         reasoning_role: &str,
         sink: &mut (dyn DeltaSink + Send),
     ) -> Result<JsonStreamOutput, BackendError>;
+
+    /// Stream structured output in an explicitly selected language.
+    async fn chat_json_stream_in_language(
+        &self,
+        messages: &Value,
+        think: Option<bool>,
+        reasoning_role: &str,
+        language: &str,
+        sink: &mut (dyn DeltaSink + Send),
+    ) -> Result<JsonStreamOutput, BackendError> {
+        self.chat_json_stream(
+            &crate::messages_with_response_language(messages, language),
+            think,
+            reasoning_role,
+            sink,
+        )
+        .await
+    }
 }

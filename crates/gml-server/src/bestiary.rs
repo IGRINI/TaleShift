@@ -4,7 +4,7 @@ use crate::{
 };
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
@@ -17,6 +17,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+pub(crate) mod activity;
 mod collections;
 mod generation;
 pub(crate) mod portraits;
@@ -65,6 +66,7 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route("/bestiary/export", get(export_query).post(export_selected))
         .route("/bestiary/generate", post(generate))
+        .route("/bestiary/generate/{job}/cancel", post(cancel_generation))
         .route("/encounter-art/{digest}", get(encounter_image))
         .route("/bestiary/{id}", get(detail))
         .route(
@@ -490,8 +492,48 @@ async fn export(
     Ok(response)
 }
 
-async fn generate(State(app): State<AppState>, body: Bytes) -> Result<Response, Error> {
+async fn generate(
+    State(app): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, Error> {
     let data: Map<String, Value> = parse(&body)?;
+    let state = app.clone();
+    Ok(
+        activity::respond(&app, activity::requested(&headers), async move {
+            let mut published = Vec::new();
+            generate_cards(state, data, &mut published)
+                .await
+                .map_err(|Error(status, reason)| {
+                    tracing::warn!(%status, "bestiary generation failed: {reason}");
+                    let code = match status {
+                        StatusCode::UNPROCESSABLE_ENTITY => "bestiary_cards_rejected",
+                        StatusCode::BAD_GATEWAY => "model_call_failed",
+                        StatusCode::CONFLICT => "bestiary_generation_conflict",
+                        _ => "",
+                    };
+                    (status, json!({"ok":false,"error":reason,"code":code,"published":published.iter().map(|card| &card.id).collect::<Vec<_>>()}))
+                })
+        })
+        .await,
+    )
+}
+
+async fn cancel_generation(
+    State(app): State<AppState>,
+    Path(job): Path<String>,
+) -> Result<Response, Error> {
+    let id = uuid::Uuid::parse_str(&job).map_err(|_| invalid("invalid generation id"))?;
+    Ok(ok_json(
+        &json!({"ok":true,"active":app.bestiary_generations.cancel(id)}),
+    ))
+}
+
+async fn generate_cards(
+    app: AppState,
+    data: Map<String, Value>,
+    published: &mut Vec<CreatureTemplate>,
+) -> Result<Value, Error> {
     let brief = data
         .get("brief")
         .and_then(Value::as_str)
@@ -519,8 +561,10 @@ async fn generate(State(app): State<AppState>, body: Bytes) -> Result<Response, 
         .transpose()
         .map_err(|_| invalid("invalid collection_id"))?
         .flatten();
+    let mut run = app.bestiary_generations.begin();
+    activity::report(|| json!({"stage":"context","total":count,"job":run.id.to_string()}));
     let mut world_context = Value::Null;
-    let binding = if let Some(id) = world_id.as_deref() {
+    let stored = if let Some(id) = world_id.as_deref() {
         let world = app
             .world_store
             .get_world(id)
@@ -532,18 +576,19 @@ async fn generate(State(app): State<AppState>, body: Bytes) -> Result<Response, 
             lore.remove("world_image_prompt_en");
             lore.remove("world_map_prompt_en");
         }
-        let stored = load_world_architect_state(&app, id)
+        load_world_architect_state(&app, id)
             .await
-            .map_err(|e| Error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-        resolve_architect_binding(&app, &data, &stored)
-            .await
-            .map_err(invalid)?
+            .map_err(|e| Error(StatusCode::INTERNAL_SERVER_ERROR, e))?
     } else {
-        let stored = architect_state_parts(None).map_err(invalid)?;
-        resolve_architect_binding(&app, &data, &stored)
-            .await
-            .map_err(invalid)?
+        architect_state_parts(None).map_err(invalid)?
     };
+    let Some(binding) = run
+        .until_cancelled(resolve_architect_binding(&app, &data, &stored))
+        .await
+    else {
+        return Ok(json!({"ok":true,"cancelled":true,"creatures":published}));
+    };
+    let binding = binding.map_err(invalid)?;
     let (client, _, _) = app
         .store
         .clients_for_binding(&binding)
@@ -553,42 +598,24 @@ async fn generate(State(app): State<AppState>, body: Bytes) -> Result<Response, 
         .and_then(Value::as_str)
         .map(str::to_owned)
         .unwrap_or_else(|| app.settings.response_language(None));
-    let creatures = if let Some(id) = collection_id {
-        let job = gml_agents::bestiary_generator::Assignment {
-            brief,
-            count,
-            world: &world_context,
-            language: &language,
-        };
-        generation::populate(
-            &app,
-            client.as_ref(),
-            job,
-            &id,
-            world_id.as_deref(),
-            &binding,
-        )
-        .await?
-    } else {
-        let pack = gml_agents::bestiary_generator::generate(
-            client.as_ref(),
-            brief,
-            count,
-            &world_context,
-            &language,
-        )
-        .await
-        .map_err(|e| Error(StatusCode::BAD_GATEWAY, e))?;
-        let store = app.store.clone();
-        let art_binding = crate::image_generation_enabled(&app).then(|| binding.clone());
-        blocking(move || {
-            store.publish_bestiary(world_id.as_deref(), &pack, art_binding.as_ref())?;
-            Ok(pack.creatures)
-        })
-        .await?
+    let job = gml_agents::bestiary_generator::Assignment {
+        brief,
+        count,
+        world: &world_context,
+        language: &language,
     };
-    portraits::schedule(&app);
-    Ok(ok_json(
-        &json!({"ok":true,"creatures":creatures,"model_binding":binding}),
-    ))
+    generation::populate(
+        &app,
+        client.as_ref(),
+        job,
+        collection_id.as_deref(),
+        world_id.as_deref(),
+        &binding,
+        &mut run,
+        published,
+    )
+    .await?;
+    Ok(
+        json!({"ok":true,"creatures":published,"model_binding":binding,"cancelled":published.len() < count}),
+    )
 }

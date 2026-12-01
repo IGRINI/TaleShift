@@ -97,7 +97,8 @@ export const api = {
   bestiary: (filters, signal) => getJSON(withQuery("/bestiary", filters), { signal }),
   importCreatures: body => _post("/bestiary/import", body),
   exportCreatures: body => _post("/bestiary/export", body),
-  generateCreatures: body => _post("/bestiary/generate", body),
+  generateCreatures: (body, onProgress) => bestiaryRequest("/bestiary/generate", body, onProgress),
+  cancelBestiaryGeneration: job => _post(`/bestiary/generate/${encodeURIComponent(job)}/cancel`),
   setCreatureImage: (id, image, bestiaryId, worldId) => _post(withQuery(`/bestiary/${encodeURIComponent(id)}/image`, { bestiary_id: bestiaryId, world_id: worldId }), { image }),
   bestiaries: signal => getJSON("/bestiaries", { signal }),
   createBestiary: body => _post("/bestiaries", body),
@@ -241,7 +242,7 @@ export const api = {
 
   deleteWorld: (worldId) => _post(`/worlds/${encodeURIComponent(worldId)}/delete`),
 
-  generateImage: (body) => _post("/images/generate", body),
+  generateImage: (body, onProgress) => bestiaryRequest("/images/generate", body, onProgress),
   imageDebug: ({ before, revision, signal } = {}) => getJSON(withQuery("/images/debug", { before, revision }), { signal }),
   imageDebugClear: () => _post("/images/debug/clear"),
 
@@ -460,6 +461,58 @@ async function streamArchitectAt(endpoint, body, onEvent) {
 
 // Shared SSE reader for architect turn streams (live POST and re-attach GET).
 async function readArchitectStream(resp, onEvent) {
+  await readSseEvents(resp, event => {
+    if (event.kind !== "done") onEvent(event);
+  });
+}
+
+async function bestiaryRequest(path, body, onProgress) {
+  if (!onProgress) return _post(path, body);
+  let response;
+  try {
+    response = await uiFetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    throw interruptedBestiaryRequest(error);
+  }
+  if (!response.ok || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
+    const data = await response.json().catch(() => null);
+    if (response.ok && data?.ok === true) return data;
+    if (response.ok && !data) throw interruptedBestiaryRequest();
+    return bestiaryFailure(data, response.status);
+  }
+  let result;
+  try {
+    await readSseEvents(response, event => {
+      if (event.kind === "progress") onProgress(event.data);
+      if (event.kind === "result") result = event.data;
+      if (event.kind === "error") result = bestiaryFailure(event.data, event.data.status);
+    });
+  } catch (error) {
+    if (!result) throw interruptedBestiaryRequest(error);
+  }
+  if (!result) throw interruptedBestiaryRequest();
+  return result;
+}
+
+function interruptedBestiaryRequest(cause) {
+  const error = new Error(runtimeText("bestiary:progress.interrupted", {
+    defaultValue: "Connection lost before confirmation. Check the bestiary before trying again.",
+  }));
+  error.detail = cause?.message;
+  return error;
+}
+
+function bestiaryFailure(data, status) {
+  const payload = data || { code: status === 502 || status === 504 ? "bestiary_gateway_failed" : "" };
+  return { ...sanitizeErrorEnvelope({ ...payload, ok: false }, { ok: false, status }),
+    detail: serverMessageDetail(data), httpStatus: status };
+}
+
+async function readSseEvents(resp, onEvent) {
   const reader = resp.body.getReader();
   const dec = new TextDecoder();
   let buf = "";
@@ -467,17 +520,16 @@ async function readArchitectStream(resp, onEvent) {
     const { value, done } = await reader.read();
     if (done) break;
     buf += dec.decode(value, { stream: true });
-    let i;
-    while ((i = buf.indexOf("\n\n")) >= 0) {
-      const chunk = buf.slice(0, i);
-      buf = buf.slice(i + 2);
-      if (chunk.startsWith("data: ")) {
-        const ev = JSON.parse(chunk.slice(6));
-        if (ev.kind === "done") continue;
-        onEvent(ev);
-      }
+    for (;;) {
+      const part = takeSseFrame(buf);
+      if (!part) break;
+      buf = part.rest;
+      const event = parseSseData(part.frame);
+      if (event) onEvent(event);
     }
   }
+  const last = parseSseData(buf + dec.decode());
+  if (last) onEvent(last);
 }
 
 // Re-attach to an architect turn the server is still running for this package.
@@ -671,14 +723,9 @@ async function readTurnStream(resp, requestId, onEvent) {
     throw new Error(apiText("turnStreamMissing", "The server did not open the turn stream"));
   }
 
-  const reader = resp.body.getReader();
-  const dec = new TextDecoder();
-  let buf = "";
   let terminal = null;
 
-  const acceptFrame = (frame) => {
-    const ev = parseSseData(frame);
-    if (!ev) return;
+  await readSseEvents(resp, ev => {
     if (terminal) {
       throw new Error(apiText("eventAfterTurn", "The server sent an event after the turn had finished"));
     }
@@ -697,21 +744,7 @@ async function readTurnStream(resp, requestId, onEvent) {
       return;
     }
     onEvent(ev);
-  };
-
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    for (;;) {
-      const part = takeSseFrame(buf);
-      if (!part) break;
-      buf = part.rest;
-      acceptFrame(part.frame);
-    }
-  }
-  buf += dec.decode();
-  if (buf.trim()) acceptFrame(buf);
+  });
   if (!terminal) {
     throw new Error(
       apiText("connectionClosedBeforeTurn", "The connection closed before the turn was confirmed")

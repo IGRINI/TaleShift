@@ -121,7 +121,7 @@ pub async fn review(
     let messages =
         json!([{"role":"system","content":system},{"role":"user","content":request.to_string()}]);
     let result = client
-        .chat_json_in_language(&messages, Some(false), "gm", job.language)
+        .chat_json_in_language(&messages, Some(true), "gm", job.language)
         .await
         .map_err(|e| ProposalError::Backend(e.to_string()))?;
     let verdict: Verdict = serde_json::from_value(Value::Object(result))

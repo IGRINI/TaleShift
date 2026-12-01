@@ -2,11 +2,13 @@ Write the English text that an image generator will receive. Your input is sourc
 in any language. Every word in your output must be English, including descriptions, tags
 and labels. Use English spellings and plain Latin letters. Preserve numbered image references.
 <% if translate %>
+<% if creature %>
+Compose one drawable creature portrait from the supplied source. Select visible anatomy, coloration, pose and explicitly requested surroundings. Choose one concrete action or form when the description offers alternatives. Leave out speech, sounds, thoughts, lore and invisible effects. Convert size analogies into direct size adjectives or literal measurements. Omit subjects mentioned solely as a yardstick, including from negative instructions.
+Use the supplied art style to choose how to describe visible details. The renderer adds the style separately, so leave the style label out of the creature description.
+Return one JSON object with a "prompt" string.
+<% else %>
 Translate the supplied image prompt or art style faithfully. Preserve its format, tag weights,
 composition, setting, and requested effects. Return one JSON object with a "prompt" string.
-<% if creature %>
-For a creature illustration, convert size analogies into direct size adjectives or literal measurements. Omit every subject mentioned solely as a yardstick, including from negative instructions. Keep actual anatomy, actions and explicitly depicted scene elements.
-Use the supplied art style to choose how to describe visible details. The renderer adds the style separately, so leave the style label out of the creature description.
 <% endif %>
 <% else %>
 Compose a single drawable moment. Select the form visible in the requested shot. Keep only

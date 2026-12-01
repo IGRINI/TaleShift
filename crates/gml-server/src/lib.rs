@@ -13,6 +13,7 @@
 
 mod background;
 mod bestiary;
+pub use bestiary::activity::BestiaryGenerations;
 mod fate_character_draft;
 mod campaign_restart;
 mod image_content;
@@ -181,6 +182,7 @@ pub struct AppState {
     /// able to reach a model call while that call owns the chat lock.
     pub turn_registry: Arc<TurnRegistry>,
     pub architect_registry: Arc<ArchitectRegistry>,
+    pub bestiary_generations: Arc<BestiaryGenerations>,
     /// Resolved path to the built SPA `index.html` (`web/dist/index.html`).
     pub index_html: Arc<Option<std::path::PathBuf>>,
 }
@@ -1067,6 +1069,23 @@ fn localized_http_error(
             "xAI отклонил запрос из-за региона подключения.",
             "xAI rejected the request because of the connection region.",
         )
+    } else if code == "bestiary_cards_rejected" {
+        (
+            "Предложенные виды не прошли проверку. Попробуйте уменьшить группу или уточнить роли существ.",
+            "The proposed species did not pass validation. Try a smaller group or describe different encounter roles.",
+        )
+    } else if code == "bestiary_generation_conflict" {
+        (
+            "Каталог изменился или такой вид уже существует. Проверьте список и повторите создание.",
+            "The catalog changed or a species already exists. Review the current list and try again.",
+        )
+    } else if code == "image_prompt_timeout" {
+        (
+            "Истекло время ожидания модели при подготовке промпта.",
+            "The model took too long to prepare the image prompt.",
+        )
+    } else if code == "image_prompt_provider_failed" {
+        ("Модель для подготовки промпта не ответила.", "The prompt model did not return a response.")
     } else if code == "model_call_failed" || contains("model call", "ошибка вызова модели")
     {
         (
@@ -9007,9 +9026,18 @@ impl ImageServiceError {
             code: None,
         }
     }
+
+    fn with_code(mut self, code: &'static str) -> Self {
+        self.code = Some(code);
+        self
+    }
 }
 
-async fn post_generate_image(State(state): State<AppState>, body: Bytes) -> Response {
+async fn post_generate_image(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let mut data = parse_body(&body);
     let subject = body_str(&data, "bestiary_creature_id");
     let source = if subject.is_empty() {
@@ -9017,21 +9045,26 @@ async fn post_generate_image(State(state): State<AppState>, body: Bytes) -> Resp
     } else {
         "bestiary"
     };
-    let result = image_debug::track(&state, source, &subject, async {
-        let references = visuals::references::read_uploads(data.remove("references"))?;
-        visuals::references::from_request(&state, data, &references).await
-    })
-    .await;
-    match result {
-        Ok(value) => ok_json(&value),
-        Err(error) => {
+    let stream = source == "bestiary" && bestiary::activity::requested(&headers);
+    let app = state.clone();
+    bestiary::activity::respond(&state, stream, async move {
+        image_debug::track(&app, source, &subject, async {
+            let references = visuals::references::read_uploads(data.remove("references"))?;
+            visuals::references::from_request(&app, data, &references).await
+        })
+        .await
+        .map_err(|error| {
+            if source == "bestiary" {
+                tracing::warn!(species=%subject, status=%error.status, "bestiary illustration failed: {}", error.message);
+            }
             let mut body = json!({"ok": false, "error": error.message});
             if let Some(code) = error.code {
                 body["code"] = json!(code);
             }
-            json_response(error.status, &body)
-        }
-    }
+            (error.status, body)
+        })
+    })
+    .await
 }
 
 async fn generate_image_once(
@@ -11977,6 +12010,7 @@ mod chat_concurrency_tests {
             locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
             turn_registry: Arc::new(TurnRegistry::default()),
             architect_registry: Arc::new(ArchitectRegistry::default()),
+            bestiary_generations: Default::default(),
             index_html: Arc::new(None),
         }
     }

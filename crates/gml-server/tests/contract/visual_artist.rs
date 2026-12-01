@@ -4,6 +4,7 @@ use std::sync::Mutex;
 
 #[derive(Default)]
 pub(super) struct Artist {
+    pub hold_second_species: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     pub replies: Mutex<VecDeque<Value>>,
     pub requests: Mutex<Vec<Value>>,
     pub prompt_calls: Mutex<Vec<(String, String, Option<bool>)>>,
@@ -147,6 +148,19 @@ impl Backend for ArtistBackend {
         role: &str,
         sink: &mut (dyn DeltaSink + Send),
     ) -> Result<JsonStreamOutput, BackendError> {
+        let input = m
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|msg| msg["role"] == "user")
+            .and_then(|msg| serde_json::from_str::<Value>(msg["content"].as_str()?).ok());
+        if input.is_some_and(|body| body["batch"]["offset"] == 1) {
+            assert_eq!((think, role), (Some(true), "gm"));
+            let gate = self.artist.hold_second_species.lock().unwrap().take();
+            if let Some(wait) = gate {
+                let _ = wait.await;
+            }
+        }
         self.gm.chat_json_stream(m, think, role, sink).await
     }
 }

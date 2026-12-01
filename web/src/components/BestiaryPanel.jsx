@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { bestiaryProgress, runBestiaryAction, subscribeBestiary } from "../bestiaryActivity.js";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
-import { downloadPack, drawCreature, imageData, requireOk } from "../bestiaryImages.js";
+import { downloadPack, drawCreature, generateSpecies, imageData, requireOk } from "../bestiaryImages.js";
+import BestiaryActivity from "./BestiaryActivity.jsx";
 import { PortraitStatus, useCreatures } from "./BestiaryBrowse.jsx";
 import Modal from "./Modal.jsx";
 import CreatureSizeField from "./CreatureSizeField.jsx";
@@ -16,7 +17,7 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
   const [filters, setFilters] = useState(initialFilters);
   const [selection, setSelection] = useState([]);
   const [target, setTarget] = useState(fixedWorld?.id || "");
-  const { busy, error: actionError, saved: didSave, version } = useSyncExternalStore(subscribeBestiary, bestiaryProgress);
+  const { busy, error: actionError, saved: didSave, version, activity } = useSyncExternalStore(subscribeBestiary, bestiaryProgress);
   const [offset, setOffset] = useState(0);
   const { rows: creatures, more: hasMore, loading, error } = useCreatures("*", filters, offset, version, worldId, 50);
   const [brief, setBrief] = useState("");
@@ -75,17 +76,16 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
           requireOk(await api.importCreatures({ world_id: target, pack: await exportSelection() })))}>{t("assign")}</button></div>}
       <details className="bestiary-create"><summary>{t("generate")}</summary><form onSubmit={e => {
         e.preventDefault();
-        runBestiaryAction(async () => {
-          requireOk(await api.generateCreatures({ brief: brief.trim(), count: Number(count), world_id: worldId || undefined,
-            connector_id: binding?.connector_id || undefined, model_id: binding?.model_id || undefined }));
-          setBrief("");
-        });
-      }}><label>{t("brief")}<textarea value={brief} onChange={e => setBrief(e.target.value)} required /></label>
-        <label>{t("count")}<input type="number" min="1" max="20" value={count} onChange={e => setCount(e.target.value)} required /></label>
+        runBestiaryAction(async report => {
+          const result = await generateSpecies({ brief: brief.trim(), count: Number(count), world_id: worldId || undefined,
+            connector_id: binding?.connector_id || undefined, model_id: binding?.model_id || undefined }, report);
+          if (!result.cancelled) setBrief("");
+        }, { activity: { subject: fixedWorld?.title || worlds.find(w => w.id === worldId)?.title || t("entireCatalog") } });
+      }}><label>{t("brief")}<textarea value={brief} disabled={busy} maxLength={8000} onChange={e => setBrief(e.target.value)} required /></label>
+        <label>{t("count")}<input type="number" min="1" max="20" disabled={busy} value={count} onChange={e => setCount(e.target.value)} required /></label>
         <button className="btn primary" disabled={busy || !brief.trim()}>{t("generate")}</button></form></details>
-      {(error || actionError) && <p role="alert" className="lib-notice lib-notice--error">{error || actionError}</p>}
-      {busy && <p role="status">{t("working")}</p>}
-      {didSave && <p role="status">{t("saved")}</p>}
+      {(error || (!activity && actionError)) && <p role="alert" className="lib-notice lib-notice--error">{error || actionError}</p>}
+      {activity ? <BestiaryActivity /> : (busy || didSave) && <p role="status">{t(busy ? "working" : "saved")}</p>}
       {loading ? <p role="status">{t("loading")}</p> : <div className="bestiary-list">
         {!creatures.length && <p>{t("empty")}</p>}
         {creatures.map(c => <article key={c.id}>
@@ -106,7 +106,8 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
               const blob=e.target.files?.[0]; e.target.value="";
               if (blob) runBestiaryAction(async () => requireOk(await api.setCreatureImage(c.id, await imageData(blob), undefined, worldId)));
             }} /></label>
-            <button type="button" className="btn" disabled={busy} onClick={() => runBestiaryAction(() => drawCreature(c, binding, t, undefined, worldId))}>{t("draw")}</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => runBestiaryAction(report =>
+              drawCreature(c, binding, t, undefined, worldId, report), { activity: { subject: c.name } })}>{t("draw")}</button>
           </details>
         </article>)}</div>}
       {(offset > 0 || hasMore) && <div className="bestiary-actions">

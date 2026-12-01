@@ -27,6 +27,8 @@ const API_PATHS = [
   "/world-assets",
   "/characters",
   "/library",
+  "/bestiary",
+  "/bestiaries",
   "/architect",
   "/world-architect",
   "/story-architect",

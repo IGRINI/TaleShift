@@ -336,7 +336,14 @@ pub(crate) async fn render_request(
             _ => english::ensure(writer.client()?, prompt).await?,
         }
     };
-    generate_image_once(state, &data, references, &writer, &prompt, style.as_deref()).await
+    generate_image_once(state, &data, references, &writer, &prompt, style.as_deref())
+        .await
+        .map_err(|mut error| {
+            if style.is_some() && error.code == Some("image_prompt_rejected") {
+                error.status = StatusCode::UNPROCESSABLE_ENTITY;
+            }
+            error
+        })
 }
 
 #[cfg(test)]

@@ -744,6 +744,7 @@ fn mock_state_with_infer_url(tmp: &tempfile::TempDir, infer_base_url: &str) -> A
         locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
         turn_registry: Arc::new(TurnRegistry::default()),
         architect_registry: Arc::new(gml_server::ArchitectRegistry::default()),
+        bestiary_generations: Default::default(),
         index_html: Arc::new(None),
     }
 }
@@ -797,6 +798,7 @@ fn mock_state(tmp: &tempfile::TempDir) -> AppState {
         locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
         turn_registry: Arc::new(TurnRegistry::default()),
         architect_registry: Arc::new(gml_server::ArchitectRegistry::default()),
+        bestiary_generations: Default::default(),
         index_html: Arc::new(None),
     }
 }

@@ -85,8 +85,17 @@ async fn ask(
         ),
     )
     .await
-    .map_err(|_| failed("image prompt preparation timed out"))?
-    .map_err(|err| failed(format!("image prompt preparation failed: {err}")))
+    .map_err(|_| {
+        ImageServiceError::new(
+            StatusCode::GATEWAY_TIMEOUT,
+            "image prompt preparation timed out",
+        )
+        .with_code("image_prompt_timeout")
+    })?
+    .map_err(|err| {
+        failed(format!("image prompt preparation failed: {err}"))
+            .with_code("image_prompt_provider_failed")
+    })
 }
 
 fn plain_script(text: &str) -> bool {
@@ -236,8 +245,9 @@ async fn write(
     shot: Option<Shot>,
     source: &str,
     setting: &str,
-    creature: bool,
+    creature_feedback: Option<&str>,
 ) -> Result<PicturePrompt, ImageServiceError> {
+    let creature = creature_feedback.is_some();
     let system = render_prompt(
         PromptId::VisualPromptWriter,
         json!({
@@ -252,7 +262,13 @@ async fn write(
             .unwrap_or_else(|| Value::from(source));
         json!({"shot":shot.direction(), "setting_context":setting, "source":source})
     });
-    let brief = brief.or_else(|| creature.then(|| creature_brief(source, setting)));
+    let brief = brief.or_else(|| {
+        creature_feedback.map(|reason| {
+            let mut brief = creature_brief(source, setting);
+            brief["correction"] = json!(reason);
+            brief
+        })
+    });
     let input = brief
         .as_ref()
         .map(Value::to_string)
@@ -266,9 +282,7 @@ async fn write(
         crate::image_debug::step("prompt_write", Some(attempt));
         let reply = ask(client, &messages).await?;
         reason = match unpack(&reply, shot) {
-            Ok((_, details)) if creature && has_scale_comparison(details) => {
-                "State the size directly and omit the comparison and its reference subject.".into()
-            }
+            Ok((_, details)) if creature && has_scale_comparison(details) => SCALE_FEEDBACK.into(),
             Ok((fields, details)) => {
                 match rejection(
                     client,
@@ -295,9 +309,16 @@ async fn write(
         messages.push(json!({"role":"assistant","content":json!(reply).to_string()}));
         messages.push(json!({"role":"user","content":format!("Rejected. {reason} Regenerate the complete JSON from the original source.")}));
     }
-    Err(failed(format!(
-        "Could not prepare an English image prompt after {ATTEMPTS} attempts. {reason}"
-    )))
+    let status = if creature {
+        StatusCode::UNPROCESSABLE_ENTITY
+    } else {
+        StatusCode::BAD_GATEWAY
+    };
+    Err(ImageServiceError::new(
+        status,
+        format!("Could not prepare an English image prompt after {ATTEMPTS} attempts. {reason}"),
+    )
+    .with_code("image_prompt_rejected"))
 }
 
 pub(super) async fn compose(
@@ -306,7 +327,7 @@ pub(super) async fn compose(
     source: &str,
     setting: &str,
 ) -> Result<PicturePrompt, ImageServiceError> {
-    write(client, Some(shot), source, setting, false).await
+    write(client, Some(shot), source, setting, None).await
 }
 
 pub(super) async fn prepared_shot(
@@ -372,19 +393,25 @@ fn creature_brief(source: &str, style: &str) -> Value {
     json!({"source":source,"art_style":style,"shot":"Illustrate the creature and the explicitly requested scene. Express size directly. Omit subjects mentioned solely to convey scale, even in a negation."})
 }
 
+const SCALE_FEEDBACK: &str =
+    "State the size directly and omit the comparison and its reference subject.";
+
 pub(super) async fn creature_prompt(
     client: &dyn Backend,
     text: &str,
     style: &str,
 ) -> Result<English, ImageServiceError> {
-    if !has_scale_comparison(text)
-        && rejection(client, text, Some(&creature_brief(text, style)), None)
-            .await?
-            .is_none()
-    {
+    let reason = if has_scale_comparison(text) {
+        Some(SCALE_FEEDBACK.to_owned())
+    } else {
+        rejection(client, text, Some(&creature_brief(text, style)), None).await?
+    };
+    let Some(reason) = reason else {
         return Ok(English(text.to_owned()));
-    }
-    Ok(write(client, None, text, style, true).await?.details)
+    };
+    Ok(write(client, None, text, style, Some(&reason))
+        .await?
+        .details)
 }
 
 pub(crate) async fn ensure(client: &dyn Backend, text: &str) -> Result<English, ImageServiceError> {
@@ -399,5 +426,5 @@ pub(crate) async fn ensure(client: &dyn Backend, text: &str) -> Result<English, 
     {
         return Ok(English(text.to_owned()));
     }
-    Ok(write(client, None, text, "", false).await?.details)
+    Ok(write(client, None, text, "", None).await?.details)
 }
