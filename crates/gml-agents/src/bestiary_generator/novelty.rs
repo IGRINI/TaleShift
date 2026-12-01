@@ -26,8 +26,12 @@ fn index(roster: &[BestiarySpeciesSummary]) -> Index<'_> {
         .iter()
         .map(|row| {
             let text = format!(
-                "{} {} {} {}",
-                row.id, row.name, row.description, row.behavior
+                "{} {} {} {} {}",
+                row.id,
+                row.name,
+                row.size.as_str(),
+                row.description,
+                row.behavior
             );
             (row, words(&text))
         })
@@ -92,7 +96,14 @@ pub async fn review(
     for card in cards {
         let description = excerpt(&card.description, 480);
         let behavior = excerpt(&card.behavior, 240);
-        let query = format!("{} {} {} {}", card.id, card.name, description, behavior);
+        let query = format!(
+            "{} {} {} {} {}",
+            card.id,
+            card.name,
+            card.size.as_str(),
+            description,
+            behavior
+        );
         for row in ranking(&query, &indexed, 4) {
             matched.insert(&row.id, row);
         }
@@ -160,6 +171,7 @@ pub async fn review(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gml_world::bestiary::CreatureSize;
 
     #[test]
     fn a_candidate_can_retrieve_a_peer_outside_the_general_roster_sample() {
@@ -167,16 +179,21 @@ mod tests {
             .map(|n| BestiarySpeciesSummary {
                 id: format!("species_{n:03}"),
                 name: format!("Shore animal {n}"),
+                size: CreatureSize::Medium,
                 description: "A furred grazer at the water's edge.".into(),
                 behavior: "Hides among reeds.".into(),
             })
             .collect();
         roster[99].description = "Luminous diatoms collect in a floating jellyfish.".into();
+        roster[99].size = CreatureSize::Tiny;
         let general = roster_context("Winter", &roster);
         assert_eq!(general["examples"].as_array().unwrap().len(), 32);
         assert!(!general["examples"].to_string().contains("species_099"));
         let indexed = index(&roster);
         let nearest = ranking("jellyfish gathers luminous diatoms", &indexed, 4);
         assert_eq!(nearest[0].id, "species_099");
+        let tiny = roster_context("Tiny species", &roster);
+        assert_eq!(tiny["examples"][0]["id"], "species_099");
+        assert_eq!(tiny["examples"][0]["size"], "tiny");
     }
 }
