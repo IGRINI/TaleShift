@@ -242,6 +242,7 @@ async fn write(
         .as_ref()
         .map(Value::to_string)
         .unwrap_or_else(|| source.to_owned());
+    let brief = brief.or_else(|| creature.then(|| creature_brief(source)));
     let mut messages = vec![
         json!({"role":"system","content":system}),
         json!({"role":"user","content":input}),
@@ -318,18 +319,22 @@ fn has_scale_comparison(text: &str) -> bool {
             })
 }
 
+fn creature_brief(source: &str) -> Value {
+    json!({"source":source,"shot":"Illustrate the creature and the explicitly requested scene. Express size directly. Omit subjects mentioned solely to convey scale, even in a negation."})
+}
+
 pub(super) async fn creature_prompt(
     client: &dyn Backend,
     text: &str,
 ) -> Result<English, ImageServiceError> {
-    if !plain_script(text) || has_scale_comparison(text) {
-        return Ok(write(client, None, text, "", true).await?.details);
+    if !has_scale_comparison(text)
+        && rejection(client, text, Some(&creature_brief(text)))
+            .await?
+            .is_none()
+    {
+        return Ok(English(text.to_owned()));
     }
-    let english = ensure(client, text).await?;
-    if has_scale_comparison(english.as_str()) {
-        return Ok(write(client, None, text, "", true).await?.details);
-    }
-    Ok(english)
+    Ok(write(client, None, text, "", true).await?.details)
 }
 
 pub(crate) async fn ensure(client: &dyn Backend, text: &str) -> Result<English, ImageServiceError> {
