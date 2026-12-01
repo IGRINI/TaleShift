@@ -2,6 +2,7 @@ import Icon from "./Icon.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
+import { narrativePlayerSheet } from "../narrativeVisibility.js";
 import { ZoomableImage } from "./ImagePreview.jsx";
 import WorldDetailModal from "./WorldDetailModal.jsx";
 import useConnectorModelBinding from "../useConnectorModelBinding.js";
@@ -130,10 +131,10 @@ function stableStringify(value) {
 // Build the panel sheet from a saved character catalog row. The full sheet lives
 // in `payload.player_character`; keep EVERY key verbatim (incl. card_revision and
 // any field the panel does not render) so the snapshot-replace round-trips it.
-function characterSheetFromSaved(character) {
+function characterSheetFromSaved(character, rulesetId) {
   const payload = asObject(character?.payload) || {};
   const pc = asObject(payload.player_character) || {};
-  return { ...pc };
+  return rulesetId === NARRATIVE ? narrativePlayerSheet(pc) : { ...pc };
 }
 
 // Restore the visible conversation from the server's architect block
@@ -151,7 +152,7 @@ function characterMessagesFromChat(architect, fallback) {
 // numbers, booleans and unknown keys pass through. Строки инвентаря/снаряжения
 // нормализуются по §И1 «имя — описание» (см. sheetEditors normalizeEntryString).
 function cleanCharacterDraft(sheet, rulesetId) {
-  if (rulesetId === NARRATIVE) return { ...sheet };
+  if (rulesetId === NARRATIVE) return narrativePlayerSheet(sheet);
   const out = {};
   for (const [key, value] of Object.entries(asObject(sheet) || {})) {
     if (value == null) continue;
@@ -255,7 +256,7 @@ export default function CharacterArchitectPanel({
     }),
     [architectLanguage, rulesetId, storyId, storyTitle, t, worldId, worldTitle]
   );
-  const [sheet, setSheet] = useState(() => characterSheetFromSaved(character));
+  const [sheet, setSheet] = useState(() => characterSheetFromSaved(character, rulesetId));
   const [messages, setMessages] = useState(() => characterMessagesFromChat(null, greeting));
   useLocalizedFallbackMessage(setMessages, greeting[0].content);
   const [input, setInput] = useState("");
@@ -357,7 +358,7 @@ export default function CharacterArchitectPanel({
   // tracking compares the live draft against it; it is refreshed on every adopt.
   const draftPayload = useMemo(() => cleanCharacterDraft(sheet, rulesetId), [sheet, rulesetId]);
   const [persistedKey, setPersistedKey] = useState(() =>
-    stableStringify(cleanCharacterDraft(characterSheetFromSaved(character), rulesetId))
+    stableStringify(cleanCharacterDraft(characterSheetFromSaved(character, rulesetId), rulesetId))
   );
   const dirty = useMemo(
     () => stableStringify(draftPayload) !== persistedKey,
@@ -379,7 +380,8 @@ export default function CharacterArchitectPanel({
   // Adopt a server-authoritative sheet as the new source of truth: replace the
   // sheet, mark it persisted (clears dirty), and reseed the row buffers.
   const adoptSheet = (pc) => {
-    const next = { ...(asObject(pc) || {}) };
+    const raw = asObject(pc) || {};
+    const next = rulesetId === NARRATIVE ? narrativePlayerSheet(raw) : { ...raw };
     setSheet(next);
     setPersistedKey(stableStringify(cleanCharacterDraft(next, rulesetId)));
     setExternalRev((v) => v + 1);
@@ -430,7 +432,7 @@ export default function CharacterArchitectPanel({
     const id = textValue(character?.id) || null;
     if (id === loadedCharacterIdRef.current) return undefined;
     loadedCharacterIdRef.current = id;
-    const nextSheet = characterSheetFromSaved(character);
+    const nextSheet = characterSheetFromSaved(character, rulesetId);
     setSheet(nextSheet);
     setPersistedKey(stableStringify(cleanCharacterDraft(nextSheet, rulesetId)));
     setExternalRev((v) => v + 1);
@@ -584,7 +586,8 @@ export default function CharacterArchitectPanel({
             const call = ev.data || {};
             const name = textValue(call.name);
             if (!name) return;
-            const args = asObject(call.arguments) || {};
+            const rawArgs = asObject(call.arguments) || {};
+            const args = rulesetId === NARRATIVE && name === "edit_narrative_draft" ? narrativePlayerSheet(rawArgs) : rawArgs;
             const sid = textValue(call.sid) || "arch";
             pushLiveTool(sid, name, args);
             // draft_player_character args merge live; the targeted

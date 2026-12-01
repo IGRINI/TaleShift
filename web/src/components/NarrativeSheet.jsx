@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { playerCanReadFact } from "../narrativeVisibility.js";
 
 const abilities = ["str", "dex", "con", "int", "wis", "cha"];
 const ratings = (values = {}, titles = {}) => Object.entries(values).map(([key,value]) => (titles[key] || key) + " " + value).join(" · ");
@@ -8,7 +9,7 @@ export function NarrativeFacts({ rows = [], update, scene = false, disabled }) {
   const { t } = useTranslation("narrative");
   function change(index, key, value) { update(rows.map((r,i) => i === index ? { ...r, [key]:value } : r)); }
   return <fieldset disabled={disabled} className="world-field"><legend>{t("facts")}</legend>
-    {rows.map((row,index) => <div key={index} className="bestiary-create">
+    {rows.map((row,index) => (scene || playerCanReadFact(row, true)) && <div key={index} className="bestiary-create">
       {scene && <label>{t("subject")}<input value={row.subject || ""} onChange={e => change(index,"subject",e.target.value)} /></label>}
       <label>{t("key")}<input value={row.key || ""} onChange={e => change(index,"key",e.target.value)} /></label>
       <label>{t("description")}<input value={row.text || ""} onChange={e => change(index,"text",e.target.value)} /></label>
@@ -66,7 +67,7 @@ export function NarrativeProfile({ sheet }) {
   return <div className="narrative-profile">
     <dl>{abilities.map(k => <div key={k}><dt>{t("stats."+k)}</dt><dd>{sheet.abilities?.[k] ?? sheet.abilities?.[k.toUpperCase()] ?? 10}</dd></div>)}</dl>
     {Object.keys(sheet.skills || {}).length > 0 && <p>{t("skills")} · {ratings(sheet.skills,sheet.specialties)}</p>}
-    {(sheet.facts || []).map(f => <p key={f.key}>{f.text}</p>)}
+    {(sheet.facts || []).filter(f => playerCanReadFact(f, true)).map(f => <p key={f.key}>{f.text}</p>)}
     {(sheet.techniques || []).map(x => <p key={x.name}>{x.name} · {x.school} — {x.effect}</p>)}
   </div>;
 }

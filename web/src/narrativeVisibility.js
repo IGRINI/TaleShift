@@ -1,0 +1,49 @@
+const profileFields = [
+  "name", "background", "pronouns", "age", "physical_type", "distinctive_features",
+  "current_appearance", "life_status", "life_status_note", "condition", "personality",
+  "values", "portrait_url", "portrait_reference_url",
+];
+
+export function playerCanReadFact(fact, personal = false) {
+  if (!fact || typeof fact !== "object" || Array.isArray(fact)) return false;
+  if (!Object.hasOwn(fact, "readers")) return personal;
+  return Array.isArray(fact.readers) && fact.readers.some(id => id === "player" || id === "public");
+}
+
+function strings(value) {
+  return value.filter(entry => typeof entry === "string");
+}
+
+function textFields(source, keys) {
+  return Object.fromEntries(keys.filter(key => typeof source?.[key] === "string").map(key => [key, source[key]]));
+}
+
+function publicFact(fact) {
+  const row = textFields(fact, ["subject", "key", "text", "recovery"]);
+  if (Number.isInteger(fact.edge)) row.edge = fact.edge;
+  if (Array.isArray(fact.applies_to)) row.applies_to = strings(fact.applies_to);
+  if (Array.isArray(fact.readers)) row.readers = [fact.readers.includes("public") ? "public" : "player"];
+  return row;
+}
+
+export function narrativePlayerSheet(sheet = {}) {
+  const result = textFields(sheet, profileFields);
+  for (const key of ["inventory", "equipment"]) {
+    if (Array.isArray(sheet[key])) result[key] = strings(sheet[key]);
+  }
+  for (const key of ["skills", "abilities", "specialties"]) {
+    if (sheet[key] && typeof sheet[key] === "object" && !Array.isArray(sheet[key])) {
+      result[key] = Object.fromEntries(Object.entries(sheet[key]).filter(([, value]) =>
+        key === "specialties" ? typeof value === "string" : Number.isInteger(value)));
+    }
+  }
+  if (Array.isArray(sheet.facts)) result.facts = sheet.facts.filter(fact => playerCanReadFact(fact, true)).map(publicFact);
+  if (Array.isArray(sheet.techniques)) {
+    result.techniques = sheet.techniques.filter(row => row && typeof row === "object").map(technique => {
+      const row = textFields(technique, ["name", "school", "effect"]);
+      if (Array.isArray(technique.aliases)) row.aliases = strings(technique.aliases);
+      return row;
+    });
+  }
+  return result;
+}
