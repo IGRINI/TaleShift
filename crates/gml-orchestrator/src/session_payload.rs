@@ -750,6 +750,9 @@ fn rng_state_from_payload(v: Option<&Value>) -> Option<RngState> {
 
 fn world_to_payload(world: &World) -> Value {
     let mut m = Map::new();
+    if !world.quests.is_empty() {
+        m.insert("quests".into(), json!(world.quests));
+    }
     if !world.creatures.is_empty() {
         m.insert("encounter_creatures".into(), world.saved_creatures());
     }
@@ -1101,6 +1104,9 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
 
     if let Some(creatures) = data.get("encounter_creatures") {
         world.restore_creatures(creatures)?;
+    }
+    if let Some(quests) = data.get("quests") {
+        world.restore_quests(quests)?;
     }
     Ok(world)
 }

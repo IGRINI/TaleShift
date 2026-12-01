@@ -303,28 +303,37 @@ pub(crate) async fn render_request(
     }
     let kind = data.remove("world_visual");
     let setting = data.remove("setting_context");
-    let prompt = match kind.as_ref().and_then(Value::as_str) {
-        Some(kind @ ("map" | "cover")) => {
-            let shot = if kind == "map" {
-                "A readable world map"
-            } else {
-                "An overview illustration of the world"
-            };
-            english::compose(
-                client.as_ref(),
-                Shot::Scene(shot),
-                prompt,
-                setting.as_ref().and_then(Value::as_str).unwrap_or_default(),
-            )
-            .await?
-            .directed()
+    let style = bestiary_settings.as_ref().map(|(style, _, _)| {
+        if style.is_empty() {
+            state.settings.image_style(None)
+        } else {
+            style.clone()
         }
-        _ if bestiary_settings.is_some() => english::creature_prompt(client.as_ref(), prompt).await?,
-        _ => english::ensure(client.as_ref(), prompt).await?,
-    };
-    let (style, prompt) = match bestiary_settings {
-        Some((style, _, size)) => (Some(style), prompt.with_creature_scale(size)),
-        None => (None, prompt),
+    });
+    let prompt = if let (Some(style), Some((_, _, size))) = (&style, &bestiary_settings) {
+        english::BestiaryText::Description { style }
+            .prepare(state, prompt, || Ok(client.as_ref()))
+            .await?
+            .with_creature_scale(*size)
+    } else {
+        match kind.as_ref().and_then(Value::as_str) {
+            Some(kind @ ("map" | "cover")) => {
+                let shot = if kind == "map" {
+                    "A readable world map"
+                } else {
+                    "An overview illustration of the world"
+                };
+                english::compose(
+                    client.as_ref(),
+                    Shot::Scene(shot),
+                    prompt,
+                    setting.as_ref().and_then(Value::as_str).unwrap_or_default(),
+                )
+                .await?
+                .directed()
+            }
+            _ => english::ensure(client.as_ref(), prompt).await?,
+        }
     };
     generate_image_once(
         state,

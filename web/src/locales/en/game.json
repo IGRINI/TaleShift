@@ -329,6 +329,37 @@
     "whereToFindLabel": "Where to find:",
     "placeUnknown": "location unknown"
   },
+  "questJournal": {
+    "title": "Quest journal",
+    "empty": "No open quests. Ask a guild or someone nearby about work.",
+    "giver": "Quest giver",
+    "destination": "Destination",
+    "difficulty": "Difficulty",
+    "reward": "Reward",
+    "objectives": "Objectives",
+    "visited": "Reached",
+    "done": "Done",
+    "pending": "Pending",
+    "accept": "Accept quest",
+    "acceptIntent": "I accept the quest “{{title}}”.",
+    "travel": "Go to destination",
+    "ask": "Ask about work",
+    "askIntent": "I look for local job postings or ask someone nearby about work.",
+    "archive": "Closed quests ({{total}})",
+    "resolveFate": "Resolve the current Fate decision to take a quest action.",
+    "status": {
+      "offered": "Available",
+      "active": "In progress",
+      "completed": "Completed",
+      "failed": "Failed"
+    },
+    "difficulties": {
+      "easy": "Easy",
+      "moderate": "Moderate",
+      "hard": "Hard",
+      "extreme": "Extreme"
+    }
+  },
   "scenePanel": {
     "day": "Day {{count}}",
     "sourceFallback": "source",

@@ -6,6 +6,7 @@ use std::sync::Mutex;
 pub(super) struct Artist {
     pub replies: Mutex<VecDeque<Value>>,
     pub requests: Mutex<Vec<Value>>,
+    pub language_checks: AtomicUsize,
 }
 
 pub(super) struct ArtistConnector(pub Arc<Artist>);
@@ -66,6 +67,7 @@ impl Backend for ArtistBackend {
             .and_then(|msg| msg["content"].as_str())
             .unwrap_or_default();
         let reply = if system.starts_with("Check the language") {
+            self.artist.language_checks.fetch_add(1, Ordering::SeqCst);
             let checked = serde_json::from_str::<Value>(input).ok();
             let candidate = checked
                 .as_ref()

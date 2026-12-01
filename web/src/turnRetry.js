@@ -2,6 +2,17 @@ const GM_AGENTS = new Set(["GM", "ГМ"]);
 const MODEL_ERROR_PREFIXES = ["Model call failed:", "Ошибка вызова модели:"];
 const ZERO_USAGE_FIELDS = ["in", "out", "cached", "tokens", "peak_context"];
 
+export function localPlayerLabel(text) {
+  const command = /^\/(?:quest|fate) (.*)$/s.exec(text);
+  if (!command) return text;
+  try {
+    const label = JSON.parse(command[1])?.label;
+    return typeof label === "string" ? label.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
 export function isTerminalTurnError(message) {
   if (message?.type !== "error" || !GM_AGENTS.has(message?.agent)) return false;
   const text = typeof message.text === "string" ? message.text.trim() : "";

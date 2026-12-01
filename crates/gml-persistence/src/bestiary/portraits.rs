@@ -9,6 +9,9 @@ type Result<T> = std::result::Result<T, BestiaryError>;
 
 pub(super) fn initialize(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("
+        CREATE TABLE IF NOT EXISTS bestiary_prepared_prompts (
+            source_key TEXT PRIMARY KEY, prompt TEXT NOT NULL
+        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS bestiary_portrait_jobs (
             species TEXT PRIMARY KEY, book TEXT, binding TEXT NOT NULL,
             state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
@@ -94,6 +97,34 @@ pub enum PortraitOutcome<'a> {
 }
 
 impl DialogStore {
+    pub fn bestiary_prepared_prompt(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .connect()?
+            .query_row(
+                "SELECT prompt FROM bestiary_prepared_prompts WHERE source_key=?1",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn save_bestiary_prepared_prompt(&self, key: &str, prompt: String) -> Result<String> {
+        let db = self.connect()?;
+        if db.execute(
+            "INSERT INTO bestiary_prepared_prompts(source_key,prompt) VALUES(?1,?2)
+             ON CONFLICT(source_key) DO NOTHING",
+            params![key, prompt],
+        )? != 0
+        {
+            return Ok(prompt);
+        }
+        Ok(db.query_row(
+            "SELECT prompt FROM bestiary_prepared_prompts WHERE source_key=?1",
+            [key],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn next_bestiary_portrait(&self) -> Result<NextPortrait> {
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;

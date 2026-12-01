@@ -1,0 +1,117 @@
+import { useId, useRef } from "react";
+import { useTranslation } from "react-i18next";
+import Icon from "./Icon.jsx";
+import "./quest-journal.css";
+
+function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, onAccept, onTravel }) {
+  const { t } = useTranslation("game", { keyPrefix: "questJournal" });
+  const active = quest.status === "active";
+  const offered = quest.status === "offered";
+  const canTravel = active && !quest.arrived && quest.destination &&
+    (!quest.destination_id || quest.destination_id !== currentLocation);
+  return (
+    <details className="quest-entry" open={initiallyOpen}>
+      <summary>
+        <strong>{quest.title}</strong>
+        <span className={"quest-status quest-status--" + quest.status}>{t("status." + quest.status)}</span>
+        <Icon name="chevron-down" size={14} className="quest-caret" />
+      </summary>
+      <div className="quest-entry-body">
+        <p>{quest.description}</p>
+        <dl>
+          <div><dt>{t("giver")}</dt><dd>{quest.giver}</dd></div>
+          <div><dt>{t("destination")}</dt><dd>{quest.destination}
+            {quest.arrived && <span className="quest-arrived"><Icon name="check" size={13} />{t("visited")}</span>}
+          </dd></div>
+          <div><dt>{t("difficulty")}</dt><dd>{t("difficulties." + quest.difficulty)}</dd></div>
+          <div><dt>{t("reward")}</dt><dd>{quest.reward}</dd></div>
+        </dl>
+        <div>
+          <h3>{t("objectives")}</h3>
+          <ul>
+            {quest.objectives.map((objective, index) => (
+              <li key={index}>
+                <span className={"quest-mark" + (objective.done ? " is-done" : "")}
+                  role="img" aria-label={t(objective.done ? "done" : "pending")}>
+                  {objective.done && <Icon name="check" size={11} />}
+                </span>
+                <span>{objective.text}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        {quest.reason && <p>{quest.reason}</p>}
+        {offered && <button className="btn primary" type="button" disabled={actionsDisabled}
+          onClick={() => onAccept(quest)}>{t("accept")}</button>}
+        {canTravel && <button className="btn" type="button" disabled={actionsDisabled}
+          onClick={() => onTravel(quest)}><Icon name="walk" size={15} />{t("travel")}</button>}
+      </div>
+    </details>
+  );
+}
+
+export default function QuestJournal({ quests, busy, fateDecisionPending, currentLocation, onTurn, onTravel }) {
+  const { t } = useTranslation("game", { keyPrefix: "questJournal" });
+  const dialog = useRef(null);
+  const titleId = useId();
+  const active = quests.filter((quest) => quest.status === "active");
+  const offered = quests.filter((quest) => quest.status === "offered");
+  const archive = quests.filter((quest) => quest.status === "completed" || quest.status === "failed");
+  const openQuests = [...active, ...offered];
+  const disabled = busy || fateDecisionPending;
+
+  function send(text) {
+    dialog.current.close();
+    onTurn(text);
+  }
+
+  function accept(quest) {
+    const label = t("acceptIntent", { title: quest.title });
+    send("/quest " + JSON.stringify({ op: "accept", id: quest.id, label }));
+  }
+
+  function travel(quest) {
+    dialog.current.close();
+    onTravel({ id: quest.destination_id, title: quest.destination });
+  }
+
+  function entry(quest, initiallyOpen = false) {
+    return <QuestEntry key={quest.id} quest={quest} initiallyOpen={initiallyOpen}
+      actionsDisabled={disabled} currentLocation={currentLocation} onAccept={accept} onTravel={travel} />;
+  }
+
+  return (
+    <section className="scene-group">
+      <button type="button" className="btn quest-launch" aria-haspopup="dialog" onClick={() => dialog.current.showModal()}>
+        <Icon name="book" size={16} />
+        {t("title")}
+        {openQuests.length > 0 && <span className="quest-count">{openQuests.length}</span>}
+      </button>
+      <dialog ref={dialog} className="quest-journal" aria-labelledby={titleId}
+        onClick={(event) => { if (event.target === dialog.current) dialog.current.close(); }}>
+        <div className="quest-page">
+          <header>
+            <Icon name="book" size={20} />
+            <h2 id={titleId}>{t("title")}</h2>
+            <button type="button" className="icon-btn" onClick={() => dialog.current.close()}
+              aria-label={t("common.closeAria", { keyPrefix: "" })}><Icon name="x" size={16} /></button>
+          </header>
+          <div className="quest-list">
+            {!openQuests.length && <p className="quest-empty">{t("empty")}</p>}
+            {openQuests.map((quest, index) => entry(quest, index === 0))}
+            {archive.length > 0 && <details className="quest-archive">
+              <summary>{t("archive", { total: archive.length })}</summary>
+              {archive.map((quest) => entry(quest))}
+            </details>}
+          </div>
+          <footer>
+            {fateDecisionPending && <p>{t("resolveFate")}</p>}
+            <button type="button" className="btn" disabled={disabled} onClick={() => send(t("askIntent"))}>
+              <Icon name="message" size={15} />{t("ask")}
+            </button>
+          </footer>
+        </div>
+      </dialog>
+    </section>
+  );
+}

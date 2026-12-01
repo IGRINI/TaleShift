@@ -1,0 +1,373 @@
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::World;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestDifficulty {
+    Easy,
+    Moderate,
+    Hard,
+    Extreme,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestStatus {
+    Offered,
+    Active,
+    Completed,
+    Failed,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct QuestTerms {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub giver: String,
+    pub destination: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_id: Option<String>,
+    pub difficulty: QuestDifficulty,
+    pub reward: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Offer {
+    #[serde(flatten)]
+    terms: QuestTerms,
+    objectives: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct QuestObjective {
+    pub text: String,
+    pub done: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Quest {
+    #[serde(flatten)]
+    pub terms: QuestTerms,
+    pub objectives: Vec<QuestObjective>,
+    pub status: QuestStatus,
+    pub arrived: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    acceptance_place_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    arrival_place_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Update {
+    Accept { id: String },
+    Arrive { id: String, destination_id: String },
+    Advance { id: String, objective_index: usize },
+    Complete { id: String },
+    Fail { id: String, reason: String },
+}
+
+fn valid_text(value: &str, max: usize) -> bool {
+    !value.trim().is_empty() && !value.contains('\0') && value.chars().count() <= max
+}
+
+impl Quest {
+    fn validate(&self) -> Result<(), String> {
+        let terms = &self.terms;
+        if terms.id.is_empty()
+            || terms.id.len() > 96
+            || !terms
+                .id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        {
+            return Err("Quest id must be 1–96 letters, digits, underscores or hyphens".into());
+        }
+        for (name, value, max) in [
+            ("title", &terms.title, 240),
+            ("description", &terms.description, 4000),
+            ("giver", &terms.giver, 240),
+            ("destination", &terms.destination, 500),
+            ("reward", &terms.reward, 500),
+        ] {
+            if !valid_text(value, max) {
+                return Err(format!("Quest {name} must be 1–{max} characters"));
+            }
+        }
+        if terms
+            .destination_id
+            .as_deref()
+            .is_some_and(|id| !valid_text(id, 240))
+        {
+            return Err("Invalid quest destination_id".into());
+        }
+        let mut texts = BTreeSet::new();
+        if self.objectives.is_empty()
+            || self.objectives.len() > 24
+            || self
+                .objectives
+                .iter()
+                .any(|o| !valid_text(&o.text, 500) || !texts.insert(o.text.trim()))
+        {
+            return Err(
+                "Quest needs 1–24 distinct, nonempty objectives (up to 500 characters each)".into(),
+            );
+        }
+        let valid_status = match self.status {
+            QuestStatus::Offered => !self.arrived && self.objectives.iter().all(|o| !o.done),
+            QuestStatus::Active | QuestStatus::Failed => true,
+            QuestStatus::Completed => self.arrived && self.objectives.iter().all(|o| o.done),
+        };
+        let valid_reason = match &self.reason {
+            Some(reason) => self.status == QuestStatus::Failed && valid_text(reason, 1200),
+            None => self.status != QuestStatus::Failed,
+        };
+        let valid_origin = self.acceptance_place_id.as_deref().is_none_or(|id| {
+            valid_text(id, 240)
+                && self.status != QuestStatus::Offered
+                && terms.destination_id.is_none()
+        });
+        let valid_arrival = match &self.arrival_place_id {
+            Some(id) => terms.destination_id.is_none() && self.arrived && valid_text(id, 240),
+            None => terms.destination_id.is_some() || !self.arrived,
+        };
+        if !(valid_status && valid_reason && valid_origin && valid_arrival) {
+            return Err("Inconsistent quest progress".into());
+        }
+        Ok(())
+    }
+
+    fn require_active(&self) -> Result<(), String> {
+        if self.status == QuestStatus::Active {
+            Ok(())
+        } else {
+            Err("Quest must be active".into())
+        }
+    }
+
+    fn accept(
+        &mut self,
+        current: &str,
+        scene_title: &str,
+        place_name: Option<&str>,
+    ) -> Result<(), String> {
+        match self.status {
+            QuestStatus::Offered => self.status = QuestStatus::Active,
+            QuestStatus::Active => return Ok(()),
+            _ => return Err("Quest is already closed".into()),
+        }
+        if let Some(destination) = &self.terms.destination_id {
+            self.arrived = destination == current;
+        } else if !current.is_empty() {
+            let label = self.terms.destination.trim().to_lowercase();
+            let here = [Some(current), Some(scene_title), place_name]
+                .into_iter()
+                .flatten()
+                .any(|s| s.trim().to_lowercase() == label);
+            if here {
+                self.arrived = true;
+                self.arrival_place_id = Some(current.into());
+            } else {
+                self.acceptance_place_id = Some(current.into());
+            }
+        }
+        Ok(())
+    }
+
+    fn arrive(&mut self, current: &str, destination: &str) -> Result<(), String> {
+        self.require_active()?;
+        let known = self
+            .terms
+            .destination_id
+            .as_deref()
+            .or(self.arrival_place_id.as_deref());
+        if known.is_some_and(|id| id != destination) {
+            return Err("Place does not match the quest destination".into());
+        }
+        if !self.arrived {
+            if current != destination || !valid_text(destination, 240) {
+                return Err(
+                    "Player must reach the quest destination before recording arrival".into(),
+                );
+            }
+            if self.terms.destination_id.is_none() {
+                if self.acceptance_place_id.as_deref() == Some(destination) {
+                    return Err("The quest's uncharted destination cannot be the place where it was accepted".into());
+                }
+                self.arrival_place_id = Some(destination.into());
+            }
+            self.arrived = true;
+        }
+        Ok(())
+    }
+}
+
+impl World {
+    pub fn restore_quests(&mut self, snapshot: &Value) -> Result<(), String> {
+        let quests: Vec<Quest> =
+            serde_json::from_value(snapshot.clone()).map_err(|e| format!("Invalid quests: {e}"))?;
+        let mut ids = BTreeSet::new();
+        for quest in &quests {
+            quest.validate()?;
+            if !ids.insert(&quest.terms.id) {
+                return Err("Duplicate quest id in snapshot".into());
+            }
+        }
+        self.quests = quests;
+        Ok(())
+    }
+
+    fn player_quest(&self, quest: &Quest) -> Value {
+        let mut view = json!(quest);
+        let fields = view.as_object_mut().unwrap();
+        fields.remove("acceptance_place_id");
+        fields.remove("arrival_place_id");
+        let id = quest
+            .terms
+            .destination_id
+            .as_deref()
+            .or(quest.arrival_place_id.as_deref());
+        if let Some(id) = id.filter(|id| {
+            *id == self.encounter_place_id()
+                || self.world_canon.place(id).is_some_and(|p| p.is_visited())
+        }) {
+            fields.insert("destination_id".into(), json!(id));
+        } else {
+            fields.remove("destination_id");
+        }
+        view
+    }
+
+    pub fn player_quests(&self) -> Value {
+        Value::Array(self.quests.iter().map(|q| self.player_quest(q)).collect())
+    }
+
+    pub fn offer_quest(&mut self, args: &Value) -> Result<Value, String> {
+        let offer: Offer = serde_json::from_value(args.clone())
+            .map_err(|e| format!("Invalid quest offer: {e}"))?;
+        let quest = Quest {
+            terms: offer.terms,
+            objectives: offer
+                .objectives
+                .into_iter()
+                .map(|text| QuestObjective { text, done: false })
+                .collect(),
+            status: QuestStatus::Offered,
+            arrived: false,
+            acceptance_place_id: None,
+            arrival_place_id: None,
+            reason: None,
+        };
+        quest.validate()?;
+        if let Some(existing) = self.quests.iter().find(|q| q.terms.id == quest.terms.id) {
+            if existing.terms == quest.terms
+                && existing
+                    .objectives
+                    .iter()
+                    .map(|o| &o.text)
+                    .eq(quest.objectives.iter().map(|o| &o.text))
+            {
+                return Ok(self.player_quest(existing));
+            }
+            return Err("Quest id already used for a different offer".into());
+        }
+        if let Some(id) = &quest.terms.destination_id {
+            if id != self.encounter_place_id() && !self.world_canon.places.contains_key(id) {
+                return Err(
+                    "Unknown destination_id; omit it for a place yet to be generated".into(),
+                );
+            }
+        }
+        let view = self.player_quest(&quest);
+        self.quests.push(quest);
+        Ok(view)
+    }
+
+    pub(crate) fn record_quest_arrivals(&mut self, place_id: &str) {
+        for quest in &mut self.quests {
+            if quest.status == QuestStatus::Active
+                && quest.terms.destination_id.as_deref() == Some(place_id)
+            {
+                quest.arrived = true;
+            }
+        }
+    }
+
+    pub fn accept_quest(&mut self, id: &str) -> Result<Value, String> {
+        self.apply_quest_update(Update::Accept { id: id.into() })
+    }
+
+    pub fn update_quest(&mut self, args: &Value) -> Result<Value, String> {
+        let update = serde_json::from_value(args.clone())
+            .map_err(|e| format!("Invalid quest update: {e}"))?;
+        self.apply_quest_update(update)
+    }
+
+    fn apply_quest_update(&mut self, update: Update) -> Result<Value, String> {
+        let id = match &update {
+            Update::Accept { id }
+            | Update::Arrive { id, .. }
+            | Update::Advance { id, .. }
+            | Update::Complete { id }
+            | Update::Fail { id, .. } => id,
+        };
+        let index = self
+            .quests
+            .iter()
+            .position(|q| q.terms.id == *id)
+            .ok_or("Unknown quest id")?;
+        let current = self.encounter_place_id().to_owned();
+        let quest = &mut self.quests[index];
+        match update {
+            Update::Accept { .. } => quest.accept(
+                &current,
+                &self.scene.title,
+                self.world_canon.place(&current).map(|p| p.name.as_str()),
+            )?,
+            Update::Arrive { destination_id, .. } => quest.arrive(&current, &destination_id)?,
+            Update::Advance {
+                objective_index, ..
+            } => {
+                quest.require_active()?;
+                let objective = quest
+                    .objectives
+                    .get_mut(objective_index)
+                    .ok_or("Unknown objective_index")?;
+                objective.done = true;
+            }
+            Update::Complete { .. } => {
+                if quest.status != QuestStatus::Completed {
+                    quest.require_active()?;
+                    if !quest.arrived || quest.objectives.iter().any(|o| !o.done) {
+                        return Err("Reach the destination and finish every objective before completing the quest".into());
+                    }
+                    self.player_character
+                        .inventory
+                        .push(quest.terms.reward.clone());
+                    self.player_character.card_revision += 1;
+                    quest.status = QuestStatus::Completed;
+                }
+            }
+            Update::Fail { reason, .. } => {
+                if !(quest.status == QuestStatus::Failed && quest.reason.as_ref() == Some(&reason))
+                {
+                    quest.require_active()?;
+                    if !valid_text(&reason, 1200) {
+                        return Err("Quest failure needs a reason of 1–1200 characters".into());
+                    }
+                    quest.status = QuestStatus::Failed;
+                    quest.reason = Some(reason);
+                }
+            }
+        }
+        Ok(self.player_quest(&self.quests[index]))
+    }
+}

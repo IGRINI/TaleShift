@@ -14,6 +14,8 @@ Choose **DnD**, **Fate Condensed**, or **Narrative** in New Game or the Library.
 
 In **Narrative**, try *The Blackwood Crossing*. Play the ferrymaster facing an orc at the landing. The GM compares established abilities, training and circumstances, and the decision journal records each contested outcome. The **Bestiary** tab lets you edit creatures, organize them into named collections, set a collection's art style, share illustrated sets and assign creatures to a world.
 
+In any ruleset, ask an adventurers’ guild about work or speak to an NPC who needs help. Open the **Quest journal** on the right to compare the offers, check the destination, difficulty and payment, and accept a job. The journal tracks your arrival and completed objectives as you play.
+
 In **Settings → Model → Narration style**, choose a conversational or atmospheric style, or enter your own prompt. The default adds no style instructions. Your selection applies to new GM and NPC replies and to text created in the world, story and character studios in all three rulesets.
 
 Requested illustrations are queued. Play can continue while an image is being drawn. The finished picture appears in its original message.

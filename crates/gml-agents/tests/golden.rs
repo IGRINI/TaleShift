@@ -485,9 +485,9 @@ fn build_for_model_filters_loaded_set() {
     // The full catalog is the static tools PLUS living-world canon tools and
     // the stable loader/invoker tools appended at the end.
     let all = agents::build_gm_tools_for_model(None, false);
-    assert_eq!(all.len(), 28); // catalog minus ask_player, including deferred canon tools
+    assert_eq!(all.len(), 29); // catalog minus ask_player, including deferred canon tools
     let all_with = agents::build_gm_tools_for_model(None, true);
-    assert_eq!(all_with.len(), 29);
+    assert_eq!(all_with.len(), 30);
     // Hidden loaded names no longer mutate top-level tools; move_player is a
     // PRIMARY/initial tool, world_debug and move_npc are invoked through the
     // stable schema loader path.
@@ -502,6 +502,7 @@ fn build_for_model_filters_loaded_set() {
         "loaded hidden tools must not change top-level tools"
     );
     assert!(names.contains("ask_npc"));
+    assert!(names.contains("quest"));
     assert!(
         names.contains("move_player"),
         "move_player is a primary/initial tool"
@@ -545,6 +546,7 @@ fn native_tool_search_catalog_is_cache_stable() {
         })
         .collect();
     assert!(function_names.contains("ask_npc"));
+    assert!(function_names.contains("quest"));
     assert!(function_names.contains("move_player"));
     assert!(function_names.contains("travel_to"));
     assert!(function_names.contains("get_memory"));
@@ -629,6 +631,12 @@ fn npc_tool_catalog_has_only_actor_bound_tools() {
 
 #[test]
 fn search_select_and_keyword() {
+    let quest = agents::search_gm_tools("select:quest", 5, None, false);
+    assert_eq!(quest["matches"][0]["name"], "quest");
+    assert_eq!(quest["matches"][0]["loaded"], true);
+    let quest_schema = agents::load_gm_tool_schema("quest", None, false);
+    assert_eq!(quest_schema["status"], "already_loaded");
+    assert_eq!(quest_schema["schema"]["function"]["name"], "quest");
     // select: exact catalog lookup; schema loading is a separate step.
     let res = agents::search_gm_tools("select:move_npc,set_scene", 5, None, false);
     assert!(

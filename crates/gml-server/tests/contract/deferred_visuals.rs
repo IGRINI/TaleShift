@@ -322,6 +322,68 @@ async fn bestiary_redraw_uses_the_selected_books_style_and_leaves_other_draws_al
 }
 
 #[tokio::test]
+async fn bestiary_redraw_reuses_prepared_text_across_requests_and_restarts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    state
+        .settings
+        .update(json!({"image_style":"рисунок тушью"}).as_object());
+    images.artist.replies.lock().unwrap().extend([
+        json!({"prompt":"A white stag in the woods."}),
+        json!({"prompt":"black ink drawing"}),
+    ]);
+    let request = json!({"bestiary_creature_id":"deer","prompt":"Белый олень в лесу"});
+    let (first, second) = tokio::join!(
+        post(&state, "/images/generate", request.clone()),
+        post(&state, "/images/generate", request.clone())
+    );
+    assert_eq!((first.0, second.0), (StatusCode::OK, StatusCode::OK));
+    assert_eq!(images.artist.requests.lock().unwrap().len(), 2);
+    let sent = images.prompts.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1]);
+    drop(state);
+
+    let (state, images) = image_state(&tmp);
+    assert_eq!(
+        post(&state, "/images/generate", request.clone()).await.0,
+        StatusCode::OK
+    );
+    assert!(images.artist.requests.lock().unwrap().is_empty());
+    assert_eq!(images.artist.language_checks.load(Ordering::SeqCst), 0);
+    assert_eq!(images.prompts.lock().unwrap()[0], sent[0]);
+
+    state
+        .settings
+        .update(json!({"image_style":"акварель"}).as_object());
+    images.artist.replies.lock().unwrap().extend([
+        json!({"prompt":"A white stag outlined against green trees."}),
+        json!({"prompt":"watercolor"}),
+    ]);
+    assert_eq!(
+        post(&state, "/images/generate", request.clone()).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(images.artist.requests.lock().unwrap().len(), 2);
+    assert!(images.prompts.lock().unwrap()[1].contains("watercolor"));
+    assert!(images.prompts.lock().unwrap()[1].contains("outlined"));
+    let mut edited = request;
+    edited["prompt"] = json!("Рыжий олень на снегу");
+    images
+        .artist
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(json!({"prompt":"A red deer in the snow."}));
+    assert_eq!(
+        post(&state, "/images/generate", edited).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(images.artist.requests.lock().unwrap().len(), 3);
+    assert!(images.prompts.lock().unwrap()[2].contains("red deer in the snow"));
+}
+
+#[tokio::test]
 async fn scale_comparisons_are_removed_but_a_requested_hand_is_preserved() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, images) = image_state(&tmp);

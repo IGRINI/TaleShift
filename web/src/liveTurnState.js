@@ -117,6 +117,10 @@ export function applyStateSyncEvent(current, event) {
 
   let changed = false;
   const next = { ...current };
+  if (hasOwn(state, "quests")) {
+    next.quests = state.quests;
+    changed = true;
+  }
   if (hasOwn(state, "narrative")) {
     next.narrative = state.narrative;
     changed = true;

@@ -8,6 +8,7 @@
   "load_tool_schema",
   "move_player",
   "note_memory",
+  "quest",
   "roll_dice",
   "tool_search",
   "travel_to",

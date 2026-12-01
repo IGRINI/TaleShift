@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createTimeline } from "../src/timelineStore.js";
-import { historicalFailedTurn, isTerminalTurnError } from "../src/turnRetry.js";
+import { historicalFailedTurn, isTerminalTurnError, localPlayerLabel } from "../src/turnRetry.js";
 
 globalThis.requestAnimationFrame = (callback) => {
   callback();
@@ -30,6 +30,14 @@ const safeTail = () => [
   error(2, "Ошибка вызова модели: SuperGrok API error 503: Connection refused"),
   usage(3),
 ];
+
+test("local retry rows show player labels for structured turns and preserve ordinary messages", () => {
+  assert.equal(localPlayerLabel('/quest {"op":"accept","id":"mill","label":"Visit the mill"}'), "Visit the mill");
+  assert.equal(localPlayerLabel('/fate {"op":"pass","label":"Pass"}'), "Pass");
+  assert.equal(localPlayerLabel('/quest {"op":"accept","id":"mill"}'), "");
+  assert.equal(localPlayerLabel('/quest {'), "");
+  assert.equal(localPlayerLabel("I take the road."), "I take the road.");
+});
 
 test("restores a legacy resume only for the exact persisted model-error tail", () => {
   assert.deepEqual(historicalFailedTurn(safeTail(), "chat-1"), {

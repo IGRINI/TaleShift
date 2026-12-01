@@ -82,6 +82,18 @@ test("missing state_sync fields are not treated as clears", () => {
   assert.equal(next.time.time_of_day, "Вечер");
 });
 
+test("quest offers, progress and an empty journal replace the previous projection", () => {
+  const offer = { id: "courier", status: "offered" };
+  const offered = applyStateSyncEvent({}, sync(1, { quests: [offer] }));
+  const travel = applyStateSyncEvent(offered, sync(2, { scene: { location_id: "mill" } }));
+  assert.deepEqual(travel.quests, [offer]);
+
+  const active = { ...offer, status: "active", arrived: true };
+  const progressed = applyStateSyncEvent(travel, sync(3, { quests: [active] }));
+  assert.deepEqual(progressed.quests, [active]);
+  assert.deepEqual(applyStateSyncEvent(progressed, sync(4, { quests: [] })).quests, []);
+});
+
 test("non-sync events and empty syncs are no-ops", () => {
   const current = { scene: { title: "Рынок" } };
   assert.equal(applyStateSyncEvent(current, { kind: "scene_update", data: {} }), current);

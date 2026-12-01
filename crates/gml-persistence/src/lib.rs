@@ -137,6 +137,7 @@ pub struct TurnCheckpoint {
     pub turn: i64,
     pub request_id: String,
     pub player_text: String,
+    submitted_text: Option<String>,
     snapshot_json: String,
 }
 
@@ -157,8 +158,14 @@ impl TurnCheckpoint {
             turn,
             request_id: request_id.into(),
             player_text: player_text.into(),
+            submitted_text: None,
             snapshot_json: runtime.payload_json(),
         })
+    }
+
+    pub fn with_submitted_text(mut self, text: &str) -> Self {
+        self.submitted_text = (text != self.player_text).then(|| text.to_owned());
+        self
     }
 }
 
@@ -190,6 +197,7 @@ pub struct HistoryTurnReceipt {
 pub struct PreparedHistoryTurn {
     pub runtime: DialogRuntime,
     pub commit: PreparedHistoryCommit,
+    pub source_player_text: String,
 }
 
 /// Opaque proof tying a staged history turn to the canonical source bytes that
@@ -1082,10 +1090,10 @@ impl DialogStore {
 
         let con = self.connect()?;
         #[allow(clippy::type_complexity)]
-        let row: Option<(String, String, String, String, String, String, i64)> = con
+        let row: Option<(String, String, String, String, String, String, i64, String)> = con
             .query_row(
                 "SELECT cp.snapshot, c.payload, c.title, c.preview,
-                        c.created_at, c.updated_at, c.turn_count
+                        c.created_at, c.updated_at, c.turn_count, cp.player_text
                  FROM dialog_turn_checkpoints cp
                  JOIN dialog_chats c
                    ON c.guest_id = cp.guest_id AND c.chat_id = cp.chat_id
@@ -1100,6 +1108,7 @@ impl DialogStore {
                         row.get::<_, Option<String>>(4)?.unwrap_or_default(),
                         row.get::<_, Option<String>>(5)?.unwrap_or_default(),
                         row.get::<_, Option<i64>>(6)?.unwrap_or(0),
+                        row.get(7)?,
                     ))
                 },
             )
@@ -1112,6 +1121,7 @@ impl DialogStore {
             source_created_at,
             source_updated_at,
             source_turn_count,
+            source_player_text,
         )) = row
         else {
             return if chat_exists(&con, guest_id, source_chat_id)? {
@@ -1180,6 +1190,7 @@ impl DialogStore {
 
         Ok(PreparedHistoryTurn {
             runtime,
+            source_player_text,
             commit: PreparedHistoryCommit {
                 kind: prepared_kind,
                 guest_id: guest_id.to_string(),
@@ -1319,7 +1330,7 @@ impl DialogStore {
                 receipt_kind,
                 prepared.turn,
                 &runtime.chat_id,
-                &checkpoint.player_text,
+                checkpoint.submitted_text.as_ref().unwrap_or(&checkpoint.player_text),
             ],
         )?;
         prune_turn_checkpoints(&tx, &runtime.guest_id, &runtime.chat_id)?;

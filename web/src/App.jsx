@@ -12,7 +12,7 @@ import {
   streamCharacterArchitect,
 } from "./api.js";
 import { createTimeline } from "./timelineStore.js";
-import { historicalFailedTurn } from "./turnRetry.js";
+import { historicalFailedTurn, localPlayerLabel } from "./turnRetry.js";
 import {
   ttsPrime,
   ttsAutoEnqueue,
@@ -38,6 +38,7 @@ import FatePanel from "./components/FatePanel.jsx";
 import BasePickerModal from "./components/BasePickerModal.jsx";
 import GameContextBar from "./components/GameContextBar.jsx";
 import ScenePanel from "./components/ScenePanel.jsx";
+import QuestJournal from "./components/QuestJournal.jsx";
 import Toasts, { useToasts } from "./components/Toasts.jsx";
 import BestiaryScreen from "./components/BestiaryScreen.jsx";
 import ImageLabPanel from "./components/ImageLabPanel.jsx";
@@ -137,6 +138,7 @@ const EMPTY_SRV = {
   charRef: null,
   worldRef: null,
   npcs: [],
+  quests: [],
   entities: { byKey: {} },
   statusLabels: {},
   locationGraph: null,
@@ -480,6 +482,7 @@ export default function App() {
       // world badge against the loaded worlds list.
       worldRef: s.world_ref || null,
       npcs: s.npcs || [],
+      quests: s.quests || [],
       entities: normalizeEntities(s.entities, s.npcs),
       statusLabels: s.status_labels || {},
       locationGraph: s.location_graph || null,
@@ -867,6 +870,11 @@ export default function App() {
       setStatus(appText("status.gmThinking"));
       let streamError = null;
       let playerEventSeen = false;
+      const showMissingPlayerEvent = () => {
+        if (playerEventSeen) return;
+        const label = localPlayerLabel(failedAttempt.text);
+        if (label) store.pushLocal({ type: "player", text: label });
+      };
       let terminal = null;
       // A reconnect replays the feed from the start; each narration/speech may
       // reach this handler several times but must be voiced at most once.
@@ -915,11 +923,7 @@ export default function App() {
         if (ev.kind === "player_options") setPlayerOptions(normalizePlayerOptions(ev.data));
         if (ev.kind === "player") {
           playerEventSeen = true;
-          // The replayed feed is the only place an attached client learns
-          // the player text; keep it for the manual-retry checkpoint.
-          if (typeof ev.data === "string" && ev.data.trim()) {
-            failedAttempt.text = ev.data;
-          }
+          if (!failedAttempt.text) failedAttempt.text = textValue(ev.data);
           setPlayerOptions(null);
         }
         if (ev.kind === "meta_total") {
@@ -1006,8 +1010,7 @@ export default function App() {
             // retryable-failure path): the retry's rollbackTurn then removes
             // these rows, so the replayed player event is not duplicated.
             const retryText = textValue(failedAttempt.text);
-            if (!playerEventSeen && retryText)
-              store.pushLocal({ type: "player", text: retryText });
+            showMissingPlayerEvent();
             store.pushLocal({ type: "error", ...errorRow });
             setFailedTurn(retryText ? { ...failedAttempt, attach: false } : null);
             return {
@@ -1029,8 +1032,7 @@ export default function App() {
             store.rollbackTurn();
             setFailedTurn(failedAttempt);
           } else {
-            if (!playerEventSeen && textValue(failedAttempt.text))
-              store.pushLocal({ type: "player", text: failedAttempt.text });
+            showMissingPlayerEvent();
             if (!streamError) store.pushLocal({ type: "error", ...errorRow });
             else store.flush();
             setFailedTurn(failedAttempt);
@@ -1062,8 +1064,7 @@ export default function App() {
             agent: "GM",
             text: textValue(terminal.error) || appText("errors.turnFailed"),
           };
-          if (!legacyResume && !playerEventSeen && textValue(failedAttempt.text))
-            store.pushLocal({ type: "player", text: failedAttempt.text });
+          if (!legacyResume) showMissingPlayerEvent();
           if (!legacyResume && !streamError) {
             streamError = errorRow;
             store.pushLocal({ type: "error", ...errorRow });
@@ -1109,8 +1110,7 @@ export default function App() {
               store.rollbackTurn();
               notify(userErrorText(error, appText("errors.turnCommittedTranscriptRefresh")));
             } else {
-              if (!playerEventSeen && textValue(failedAttempt.text))
-                store.pushLocal({ type: "player", text: failedAttempt.text });
+              showMissingPlayerEvent();
               store.pushLocal({
                 type: "error",
                 agent: "GM",
@@ -2754,7 +2754,17 @@ export default function App() {
                 canSaveCharacter={!!activeChatId && !!srv.playerCharacter}
                 onSaveCharacter={onSaveCharacter}
                 onRegenerate={onRegenerateVisual}
-              />
+              >
+                {activeChatId && <QuestJournal
+                  key={activeChatId}
+                  quests={srv.quests}
+                  busy={interactionBusy}
+                  fateDecisionPending={Boolean(srv.fate?.pending || srv.fate?.compel)}
+                  currentLocation={srv.scene?.location_id}
+                  onTurn={sendTurn}
+                  onTravel={requestMappedLocationTravel}
+                />}
+              </ScenePanel>
               <Chat
                 key={activeChatId || "active-chat"}
                 messages={visibleMessages}

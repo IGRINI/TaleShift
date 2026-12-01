@@ -1,0 +1,30 @@
+use serde_json::{json, Value};
+
+pub(crate) fn tool() -> Value {
+    let text = json!({"type":"string"});
+    json!({
+        "type":"function",
+        "function":{
+            "name":"quest",
+            "strict":false,
+            "description":"Keep the player's campaign quest journal. When the player seeks work at a guild, create distinct contracts suited to the local dangers, economy and player's abilities. A present NPC may also offer work through ask_npc. Record each offer the player actually learns about, in their language. Include only public terms. State what to do, where to go and how to get there, and how to earn payment. Offer does not accept or move the player. Accept only the job the player explicitly takes. Play travel and obstacles through normal movement and the campaign's own rules. Advance an objective only when the events of play establish it. Complete at the agreed hand-in or payment; the engine credits the reward once. Never grant it separately.",
+            "parameters":{
+                "type":"object","additionalProperties":false,"required":["op"],
+                "properties":{
+                    "op":{"type":"string","enum":["list","offer","accept","advance","arrive","complete","fail"]},
+                    "id":{"type":"string","description":"Stable quest id. Required for changes. For list, supply an id for its full details or omit it to inspect the journal."},
+                    "title":text,
+                    "description":{"type":"string","description":"For offer: the brief, directions, known risks, contact, and any deadline or hand-in terms."},
+                    "giver":{"type":"string","description":"For offer: public name of the commissioning guild or NPC."},
+                    "difficulty":{"type":"string","enum":["easy","moderate","hard","extreme"]},
+                    "reward":{"type":"string","description":"For offer: a concrete payment in local currency or goods suitable for inventory, e.g. 20 silver pieces."},
+                    "destination":{"type":"string","description":"For offer: the player-facing name or recognizable description of the destination."},
+                    "destination_id":{"type":"string","description":"For offer: an existing exact place id when known. Omit for an uncharted destination. For arrive: the actual current place id, after reaching the previously uncharted destination. Bound destinations register arrival automatically."},
+                    "objectives":{"type":"array","minItems":1,"items":text,"description":"For offer: distinct, observable objectives, including returning to the giver when required. Include each step in completion order."},
+                    "objective_index":{"type":"integer","minimum":0,"description":"For advance: zero-based index of the fulfilled objective in the stored quest."},
+                    "reason":{"type":"string","description":"For fail: the established, player-visible event that made this contract impossible."}
+                }
+            }
+        }
+    })
+}

@@ -8156,7 +8156,7 @@ async fn execute_turn(
                     }
                     return store
                         .load_chat(&scope, &receipt.destination_chat_id)
-                        .map(|runtime| (runtime, None));
+                        .map(|runtime| (runtime, None, history_text));
                 }
                 let source = store.load_chat(&scope, &chat_id)?;
                 if committed_turn_for_request(&source.transcript, &history_request_id).is_some() {
@@ -8166,7 +8166,18 @@ async fn execute_turn(
                 }
                 let (turn, kind) = history.into_persistence();
                 let prepared = store.prepare_history_turn(&scope, &chat_id, turn, kind)?;
-                Ok((prepared.runtime, Some(prepared.commit)))
+                let keep_quest_selection = prepared.source_player_text.starts_with("/quest ")
+                    && source.transcript.iter().any(|row| {
+                        row["turn"].as_i64() == Some(turn)
+                            && row["event"]["kind"] == "player"
+                            && row["event"]["data"].as_str() == Some(history_text.as_str())
+                    });
+                let execution_text = if keep_quest_selection {
+                    prepared.source_player_text
+                } else {
+                    history_text
+                };
+                Ok((prepared.runtime, Some(prepared.commit), execution_text))
             }
             None => {
                 if store
@@ -8179,12 +8190,12 @@ async fn execute_turn(
                 }
                 store
                     .load_chat(&scope, &chat_id)
-                    .map(|runtime| (runtime, None))
+                    .map(|runtime| (runtime, None, history_text))
             }
         })
         .await
     };
-    let (mut rt, prepared_history) = match loaded {
+    let (mut rt, prepared_history, turn_text) = match loaded {
         Ok(Ok(runtime)) => runtime,
         Ok(Err(error)) => {
             send_turn_error(&control, error.to_string());
@@ -8220,8 +8231,8 @@ async fn execute_turn(
         None
     } else {
         let next_turn = rt.turn_count.saturating_add(1);
-        match TurnCheckpoint::capture(&rt, next_turn, request_id.clone(), text.clone()) {
-            Ok(checkpoint) => Some(checkpoint),
+        match TurnCheckpoint::capture(&rt, next_turn, request_id.clone(), turn_text.clone()) {
+            Ok(checkpoint) => Some(checkpoint.with_submitted_text(&text)),
             Err(error) => {
                 send_turn_error(&control, error.to_string());
                 return TurnDone::failed(request_id, false);
@@ -8273,7 +8284,6 @@ async fn execute_turn(
     // for transcript persistence. Failed attempts are streamed but discarded.
     let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel::<gml_types::Event>();
     let settings = state.settings.clone();
-    let turn_text = text.clone();
     let fallback_factory = rt.session.npc_client_factory.clone();
     let fallback_binding = rt.session.model_binding().clone();
     let placeholder_locale = rt.session.world.world_canon.content_locale;
@@ -9007,7 +9017,7 @@ async fn generate_image_once(
     let provider = state.settings.image_provider(Some(&settings));
     let rating = state.settings.image_content_rating(Some(&settings));
     let style = match bestiary_style {
-        Some(style) if !style.is_empty() => style.to_owned(),
+        Some(style) => style.to_owned(),
         None if data.get("apply_style") == Some(&Value::Bool(false)) => String::new(),
         _ => state.settings.image_style(Some(&settings)),
     };
@@ -9024,7 +9034,13 @@ async fn generate_image_once(
         None
     } else {
         image_content::check_rating(&style, rating)?;
-        Some(visuals::english::ensure(client, &style).await?)
+        Some(if bestiary_style.is_some() {
+            visuals::english::BestiaryText::Style
+                .prepare(state, &style, || Ok(client))
+                .await?
+        } else {
+            visuals::english::ensure(client, &style).await?
+        })
     };
     let mut styled = data.clone();
     styled.remove("apply_style");

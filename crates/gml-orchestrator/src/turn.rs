@@ -10,6 +10,7 @@ mod dnd;
 mod narrative;
 mod air_routes;
 mod bestiary;
+mod quests;
 
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -294,16 +295,23 @@ async fn drive(
     metas: &mut Vec<Value>,
     sink: &Sink,
 ) -> TurnOutcome {
-    let decision = if matches!(entry, TurnEntry::Fresh) && session.world.fate.is_some() {
-        match crate::fate_turn::player_input(&mut session.world, player_text) {
-            Ok(value) => value,
-            Err(message) => {
-                sink.emit(ev(event_kind::ERROR, Some("Fate"), json!(message), None));
-                return TurnOutcome::Failed { message, retryable: false };
-            }
+    let mut journal_turn_state = None;
+    let (source, selection) = match (entry, player_text.strip_prefix("/quest ")) {
+        (TurnEntry::Fresh, Some(raw)) => {
+            journal_turn_state = Some(TurnToolState::new(session));
+            ("Quest", quests::player_input(&mut session.world, raw).map(Some))
         }
-    } else {
-        None
+        (TurnEntry::Fresh, None) if session.world.fate.is_some() => {
+            ("Fate", crate::fate_turn::player_input(&mut session.world, player_text))
+        }
+        _ => ("", Ok(None)),
+    };
+    let decision = match selection {
+        Ok(value) => value,
+        Err(message) => {
+            sink.emit(ev(event_kind::ERROR, Some(source), json!(message), None));
+            return TurnOutcome::Failed { message, retryable: false };
+        }
     };
     session.mechanical_input = decision.is_some();
     let player_text = decision.as_ref().map(|(label, _)| label.as_str()).unwrap_or(player_text);
@@ -362,7 +370,8 @@ async fn drive(
             narrative::note_conditions(session);
             session.gm_messages.push(gml_agents::gm_user_message(player_text));
             if let Some((_, result)) = &decision {
-                session.gm_messages.push(json!({"role":"user","content":format!("Confirmed Fate decision: {result}")}));
+                let header = if source == "Quest" { "Accepted quest" } else { "Confirmed Fate decision" };
+                session.gm_messages.push(json!({"role":"user","content":format!("{header}: {result}")}));
             }
             sink.emit(ev(
                 event_kind::PLAYER,
@@ -370,6 +379,9 @@ async fn drive(
                 Value::String(player_text.to_string()),
                 None,
             ));
+            if let Some(state) = &mut journal_turn_state {
+                emit_state_sync_if_changed(session, sink, state);
+            }
 
             maybe_compact(session, client.as_ref()).await;
         }
@@ -382,7 +394,7 @@ async fn drive(
     let max_tool_hops = settings.max_tool_hops(None);
     let mut tool_hops = 0_i64;
     let mut player_options_shown = false;
-    let mut turn_tool_state = TurnToolState::new(session);
+    let mut turn_tool_state = journal_turn_state.unwrap_or_else(|| TurnToolState::new(session));
 
     while max_tool_hops <= 0 || tool_hops < max_tool_hops {
         tool_hops += 1;
@@ -542,7 +554,7 @@ async fn drive(
             let name = call.name.clone();
             let args = Value::Object(call.arguments.clone());
             let tool_sink = sink.for_call(&call.id);
-            let show_tool_event = name != "ask_player" && !call_targets_tool(call,"bestiary")
+            let show_tool_event = name != "ask_player" && !call_targets_tool(call,"bestiary") && !call_targets_tool(call,"quest")
                 && session.world.ruleset() == gml_types::Ruleset::DndLegacy;
             if show_tool_event {
                 tool_sink.emit(ev(
@@ -711,7 +723,7 @@ async fn generate_pre_tool_prelude(
     let sid = session.next_sid();
     let calls_value: Vec<Value> = calls
         .iter()
-        .filter(|call| !call_targets_tool(call,"bestiary"))
+        .filter(|call| !call_targets_tool(call,"bestiary") && !call_targets_tool(call,"quest"))
         .map(|c| json!({"name": c.name, "arguments": Value::Object(c.arguments.clone())}))
         .collect();
     let client = session.client.clone();
@@ -1140,6 +1152,7 @@ async fn run_executable_tool(
     }
     match name {
         "bestiary" => bestiary::execute(session,args).await,
+        "quest" => quests::execute(&mut session.world, args),
         "narrative_action" => narrative::execute(session, &args, sink),
         "fate_action" => {
             let op = arg_str(args, "op");

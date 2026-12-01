@@ -86,7 +86,7 @@ const NPC_PROFILE_FIELDS: [&str; 26] = [
 /// so the generator is DEFERRED like the other canon tools and the GM reaches it
 /// through `tool_search`. Loaded tools persist for the session, so that search is
 /// a one-time cost, not a per-turn hop.
-pub(crate) const INITIAL_GM_TOOL_NAMES: [&str; 12] = [
+pub(crate) const INITIAL_GM_TOOL_NAMES: [&str; 13] = [
     "ask_npc",
     "roll_dice",
     "get_world_fact",
@@ -96,6 +96,7 @@ pub(crate) const INITIAL_GM_TOOL_NAMES: [&str; 12] = [
     "advance_time",
     "move_player",
     "travel_to",
+    "quest",
     "load_tool_schema",
     "invoke_loaded_tool",
     "tool_search",
@@ -109,7 +110,8 @@ pub(crate) const INVOKE_LOADED_TOOL_NAME: &str = "invoke_loaded_tool";
 
 /// `_TOOL_SEARCH_HINTS` — name -> hint keywords. Includes the living-world canon
 /// tools (`move_player`, `travel_to`, `world_debug`).
-pub(crate) const TOOL_SEARCH_HINTS: [(&str, &str); 26] = [
+pub(crate) const TOOL_SEARCH_HINTS: [(&str, &str); 27] = [
+    ("quest", "quest guild NPC work job offer contract journal objectives difficulty payment reward hand-in"),
     (
         "ask_npc",
         "npc character talk ask question interrogate answer response reaction speech \
@@ -1416,6 +1418,8 @@ pub fn gm_tool_catalog() -> indexmap::IndexMap<String, Value> {
     for tool in build_loader_gm_tools() {
         map.insert(tool_name(&tool), tool);
     }
+    let quest = crate::quests::tool();
+    map.insert(tool_name(&quest), quest);
     map
 }
 
@@ -1516,7 +1520,15 @@ struct ToolSearchMetadata {
     capabilities: &'static [&'static str],
 }
 
-const TOOL_SEARCH_METADATA: [ToolSearchMetadata; 26] = [
+const TOOL_SEARCH_METADATA: [ToolSearchMetadata; 27] = [
+    ToolSearchMetadata {
+        name: "quest",
+        title: "Quest Journal",
+        description: "Offer a guild or NPC contract, track objectives and settle the agreed payment.",
+        keywords: &["quest", "guild", "contract", "job", "objective", "payment", "journal"],
+        aliases: &["mission", "work order", "quest log"],
+        capabilities: &["quest_offer", "quest_progress", "quest_reward"],
+    },
     ToolSearchMetadata {
         name: "ask_npc",
         title: "Ask NPC",

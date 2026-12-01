@@ -6,6 +6,7 @@ Translate the supplied image prompt or art style faithfully. Preserve its format
 composition, setting, and requested effects. Return one JSON object with a "prompt" string.
 <% if creature %>
 For a creature illustration, convert size analogies into direct size adjectives or literal measurements. Omit every subject mentioned solely as a yardstick, including from negative instructions. Keep actual anatomy, actions and explicitly depicted scene elements.
+Use the supplied art style to choose how to describe visible details. The renderer adds the style separately, so leave the style label out of the creature description.
 <% endif %>
 <% else %>
 Compose a single drawable moment. Select the form visible in the requested shot. Keep only

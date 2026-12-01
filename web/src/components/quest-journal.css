@@ -1,0 +1,76 @@
+.quest-launch { justify-content: flex-start; }
+.quest-count {
+  margin-left: auto;
+  color: var(--brand-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.quest-journal {
+  position: fixed;
+  inset: 12px 12px 12px auto;
+  width: min(460px, calc(100vw - 24px));
+  height: calc(100% - 24px);
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-xl);
+  background: var(--surface-1);
+  color: var(--text-1);
+}
+.quest-journal::backdrop { background: rgb(0 0 0 / 48%); }
+.quest-page { display: flex; flex-direction: column; height: 100%; }
+.quest-page header, .quest-page footer { padding: 14px 18px; }
+.quest-page header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--border-1);
+}
+.quest-page header > .ico { color: var(--brand-text); }
+.quest-page h2 { flex: 1; margin: 0; font-size: 17px; }
+.quest-page footer { border-top: 1px solid var(--border-1); }
+.quest-page footer p, .quest-empty { margin: 0 0 10px; color: var(--text-2); }
+.quest-list { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px; }
+.quest-entry, .quest-archive { margin-bottom: 10px; overflow-wrap: anywhere; }
+.quest-entry {
+  overflow: hidden;
+  border: 1px solid var(--border-1);
+  border-radius: var(--r-md);
+  background: var(--surface-0);
+}
+.quest-entry > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 8px;
+  padding: 12px 14px;
+  cursor: pointer;
+}
+.quest-entry > summary::-webkit-details-marker { display: none; }
+.quest-entry > summary:hover { background: var(--surface-2); }
+.quest-entry > summary:focus-visible { outline-offset: -2px; }
+.quest-caret { grid-area: 1 / 2 / span 2; color: var(--text-3); }
+.quest-entry[open] > summary .quest-caret { transform: rotate(180deg); }
+.quest-status { font-size: 12px; color: var(--text-3); }
+.quest-status--offered { color: var(--brand-text); }
+.quest-status--active, .quest-arrived { color: var(--ok); }
+.quest-status--failed { color: var(--danger); }
+.quest-entry-body { display: grid; gap: 14px; padding: 2px 14px 14px; font-size: 13px; line-height: 1.5; }
+.quest-entry-body p, .quest-entry-body dl, .quest-entry-body dd, .quest-entry-body ul { margin: 0; }
+.quest-entry-body p { white-space: pre-line; }
+.quest-entry-body dl { padding-block: 9px; border-block: 1px solid var(--border-1); }
+.quest-entry-body dl div { display: grid; grid-template-columns: 35% minmax(0, 1fr); gap: 8px; padding: 3px 0; }
+.quest-entry-body dt { color: var(--text-3); }
+.quest-arrived { display: flex; gap: 3px; align-items: center; font-size: 11px; }
+.quest-entry-body h3 { margin: 0 0 4px; font-size: 13px; }
+.quest-entry-body ul { list-style: none; padding: 0; }
+.quest-entry-body li { display: flex; align-items: baseline; gap: 8px; margin-block: 5px; }
+.quest-mark {
+  display: inline-flex; flex: none; align-self: flex-start; align-items: center; justify-content: center;
+  width: 14px; height: 14px; margin-top: 3px; border: 1px solid var(--border-2); border-radius: 50%;
+}
+.quest-mark.is-done { border-color: var(--ok-line); background: var(--ok-tint); color: var(--ok); }
+.quest-entry-body > button { justify-self: start; }
+.quest-archive > summary { padding: 7px 0; cursor: pointer; color: var(--text-2); }

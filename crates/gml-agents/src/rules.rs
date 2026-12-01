@@ -26,6 +26,7 @@ const SHARED_TOOLS: &[&str] = &[
     "generate_npc",
     "show_character_picture",
     "update_character",
+    "quest",
 ];
 
 pub fn permits(ruleset: Ruleset, name: &str) -> bool {

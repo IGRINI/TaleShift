@@ -304,6 +304,7 @@ impl World {
             "npcs": npcs,
             "entities": entities,
             "location_graph": location_graph,
+            "quests": self.player_quests(),
         });
         if let Some(fate) = &self.fate {
             state["ruleset_id"] = json!(self.ruleset_id());

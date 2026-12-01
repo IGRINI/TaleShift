@@ -429,6 +429,7 @@ const DEBUG_NPC_CHARACTER_FIELDS: &[&str] = &[
 /// - [`World::empty_with_rng`] reproduces the `World.__new__` bypass the dice
 ///   fixture uses (no seed loaded, RNG pinned).
 pub struct World {
+    pub quests: Vec<crate::quests::Quest>,
     pub creatures: BTreeMap<String, crate::encounters::CreatureInstance>,
     pub narrative: Option<crate::narrative::NarrativeState>,
     pub fate: Option<crate::fate::FateState>,
@@ -574,6 +575,7 @@ impl World {
     /// builds the World this way (`World.__new__` + `random.Random(424242)`).
     pub fn empty_with_rng(rng: MersenneTwister) -> Self {
         World {
+            quests: Vec::new(),
             creatures: BTreeMap::new(),
             fate: None,
             narrative: None,
@@ -4734,6 +4736,7 @@ impl World {
             return;
         }
         let anchor_id = self.world_canon.player_place_id.clone();
+        self.record_quest_arrivals(&anchor_id);
         let old_id = self.scene.location_id.clone();
         if let Some(fate) = &mut self.fate {
             if !old_id.is_empty() {

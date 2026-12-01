@@ -44,6 +44,7 @@ export default function ScenePanel({
   canSaveCharacter = false,
   onSaveCharacter,
   onRegenerate,
+  children,
 }) {
   const { t } = useTranslation("game");
   // `regen({kind, key})` is a click handler that draws that picture again, or
@@ -101,7 +102,7 @@ export default function ScenePanel({
   };
 
   const nothingToShow = !dateLabel && !timeOfDay && !sceneTitle && !pcName && present.length === 0 && !scene?.creatures?.length;
-  if (nothingToShow && !canSaveCharacter) return null;
+  if (nothingToShow && !canSaveCharacter && !children) return null;
 
   return (
     <>
@@ -124,6 +125,7 @@ export default function ScenePanel({
           )}
           <Icon name={expanded ? "chevron-up" : "chevron-down"} size={14} className="scene-summary-caret" />
         </button>
+        {children}
         <section className="scene-group">
           <div className="scene-group-kicker">{t("scenePanel.scene")}</div>
           {txt(scene?.image_url) && (

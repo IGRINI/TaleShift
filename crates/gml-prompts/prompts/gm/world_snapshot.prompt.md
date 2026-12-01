@@ -19,7 +19,10 @@ CANON WORLD (structured truth — region, settlement, factions, recent history):
 << canon_world >><% endif %><% if memory_context %>
 
 LIVING MEMORY SNAPSHOT:
-<< memory_context >><% endif %>
+<< memory_context >><% endif %><% if open_quests %>
+
+QUEST JOURNAL (latest open entries; use the quest tool for the complete journal and full terms):
+<< open_quests >><% endif %>
 
 ENTITY REFERENCE MARKUP:
 << entity_refs >><% if constraints %>

@@ -28,6 +28,8 @@ mod fate_packages;
 mod fate_character_edits;
 #[path = "contract/narrative_play.rs"]
 mod narrative_play;
+#[path = "contract/quest_journal.rs"]
+mod quest_journal;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};

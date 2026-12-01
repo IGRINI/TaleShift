@@ -88,6 +88,15 @@ pub fn gm_world_snapshot(
         .join("\n");
     let canon_world = world.canon_world_context();
     let memory_context = world.gm_memory_context();
+    let open_quests = world.quests.iter().rev()
+        .filter(|quest| matches!(quest.status, gml_world::quests::QuestStatus::Offered | gml_world::quests::QuestStatus::Active))
+        .take(20)
+        .map(|quest| json!({
+            "id":quest.terms.id,"title":quest.terms.title,"status":quest.status,
+            "destination":quest.terms.destination,"arrived":quest.arrived,
+            "next_objective":quest.objectives.iter().find(|objective| !objective.done).map(|objective| &objective.text)
+        }).to_string())
+        .collect::<Vec<_>>().join("\n");
     let constraints = world
         .constraints
         .iter()
@@ -120,6 +129,7 @@ pub fn gm_world_snapshot(
             "scene_context": scene_context,
             "canon_world": canon_world,
             "memory_context": memory_context,
+            "open_quests": open_quests,
             "entity_refs": entity_refs,
             "constraints": constraints,
             "options_state": options_state,

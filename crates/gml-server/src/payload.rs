@@ -90,6 +90,10 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
     let npcs = live_state.remove("npcs").unwrap_or_else(|| json!([]));
 
     let mut data = Map::new();
+    data.insert(
+        "quests".into(),
+        live_state.remove("quests").unwrap_or_else(|| json!([])),
+    );
     if let Some(native) = live_state.remove("narrative") {
         data.insert("narrative".into(), native);
         data.insert("ruleset_id".into(), json!(w.ruleset_id()));
@@ -369,6 +373,7 @@ pub fn export_data(runtime: &mut DialogRuntime, cfg: &Config) -> Value {
     let player_character = w.player_character_export(false);
     let constraints: Vec<Value> = w.constraints.iter().cloned().map(Value::String).collect();
     let scene = w.scene_export();
+    let quests = w.player_quests();
     let rumors: Vec<Value> = w.rumors.iter().map(rumor_to_export_value).collect();
     let events: Vec<Value> = session.events.iter().map(event_to_export_value).collect();
 
@@ -392,6 +397,7 @@ pub fn export_data(runtime: &mut DialogRuntime, cfg: &Config) -> Value {
             "player_character": player_character,
             "constraints": constraints,
             "scene": scene,
+            "quests": quests,
             "rumors": rumors,
             "state_records": state_records,
             "npc_commitments": commitments,
