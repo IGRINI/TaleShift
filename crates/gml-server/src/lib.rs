@@ -8985,6 +8985,7 @@ async fn generate_image_once(
     references: &[gml_llm::ImageReference],
     client: &dyn gml_llm::Backend,
     prompt: &visuals::english::English,
+    bestiary_style: Option<&str>,
 ) -> Result<Value, ImageServiceError> {
     let settings = state.settings.get();
     if !state.config.image_enabled || !state.settings.image_enabled(Some(&settings)) {
@@ -8995,10 +8996,10 @@ async fn generate_image_once(
     }
     let provider = state.settings.image_provider(Some(&settings));
     let rating = state.settings.image_content_rating(Some(&settings));
-    let style = if data.get("apply_style").and_then(Value::as_bool) == Some(false) {
-        String::new()
-    } else {
-        state.settings.image_style(Some(&settings))
+    let style = match bestiary_style {
+        Some(style) if !style.is_empty() => style.to_owned(),
+        None if data.get("apply_style") == Some(&Value::Bool(false)) => String::new(),
+        _ => state.settings.image_style(Some(&settings)),
     };
     let tag_model = provider == IMAGE_PROVIDER_LOCAL
         && visuals::director::is_tag_model(

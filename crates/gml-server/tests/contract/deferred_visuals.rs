@@ -97,6 +97,67 @@ fn image_state_with_binding(
 }
 
 #[tokio::test]
+async fn bestiary_redraw_uses_the_selected_books_style_and_leaves_other_draws_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    state
+        .settings
+        .update(json!({"image_style":"soft pastels"}).as_object());
+    let (status, book) = post(
+        &state,
+        "/bestiaries",
+        json!({
+            "name":"Woodland", "description":"", "style_override":"рисунок тушью"
+        }),
+    )
+    .await;
+    assert!(status.is_success(), "{}", String::from_utf8_lossy(&book));
+    let book: Value = serde_json::from_slice(&book).unwrap();
+    let id = book["collection"]["id"].as_str().unwrap();
+    assert!(post(
+        &state,
+        &format!("/bestiaries/{id}/members"),
+        json!({"ids":["deer"]})
+    )
+    .await
+    .0
+    .is_success());
+    images
+        .artist
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(json!({"prompt":"ink drawing"}));
+    let cases = [
+        (
+            json!({"bestiary_id":id,"bestiary_creature_id":"deer"}),
+            StatusCode::OK,
+        ),
+        (
+            json!({"bestiary_id":"default","bestiary_creature_id":"deer"}),
+            StatusCode::OK,
+        ),
+        (json!({}), StatusCode::OK),
+        (
+            json!({"bestiary_id":id,"bestiary_creature_id":"dragon"}),
+            StatusCode::NOT_FOUND,
+        ),
+        (json!({"bestiary_id":id}), StatusCode::BAD_REQUEST),
+    ];
+    for (mut request, expected) in cases {
+        request["prompt"] = json!("A stag in the woods");
+        let (actual, body) = post(&state, "/images/generate", request).await;
+        assert_eq!(actual, expected, "{}", String::from_utf8_lossy(&body));
+    }
+    let sent = images.prompts.lock().unwrap();
+    assert_eq!(sent.len(), 3);
+    assert!(sent[0].contains("ink drawing") && !sent[0].contains("soft pastels"));
+    for prompt in &sent[1..] {
+        assert!(prompt.contains("soft pastels") && !prompt.contains("ink drawing"));
+    }
+}
+
+#[tokio::test]
 async fn architect_portrait_rewrites_the_complete_card_before_calling_the_image_provider() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, images) = image_state_with_binding(&tmp, "xai");

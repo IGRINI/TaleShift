@@ -195,6 +195,7 @@ pub(crate) async fn draw_portrait(
         &references,
         artist.as_ref(),
         &prompt,
+        None,
     )
     .await?;
     let asset = dialog_visual_asset(&generated).map_err(failed)?;

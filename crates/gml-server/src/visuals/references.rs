@@ -145,6 +145,7 @@ pub(super) async fn generate_picture(
             &references,
             client,
             &directed,
+            None,
         )
         .await
         {
@@ -196,6 +197,43 @@ pub(super) async fn generate_picture(
     })
 }
 
+async fn bestiary_style(
+    state: &AppState,
+    data: &mut Map<String, Value>,
+) -> Result<Option<String>, ImageServiceError> {
+    let (book, creature) = match (
+        data.remove("bestiary_id"),
+        data.remove("bestiary_creature_id"),
+    ) {
+        (None, None) => return Ok(None),
+        (Some(Value::String(book)), Some(Value::String(creature)))
+            if !book.is_empty() && !creature.is_empty() =>
+        {
+            (book, creature)
+        }
+        _ => {
+            return Err(ImageServiceError::new(
+                StatusCode::BAD_REQUEST,
+                "bestiary_id and bestiary_creature_id must be supplied together",
+            ))
+        }
+    };
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || store.bestiary_member_style(&book, &creature))
+        .await
+        .map_err(|error| {
+            ImageServiceError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        })?
+        .map(Some)
+        .map_err(|error| {
+            let status = match error {
+                gml_persistence::bestiary::BestiaryError::Missing(_) => StatusCode::NOT_FOUND,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            ImageServiceError::new(status, error.to_string())
+        })
+}
+
 pub(crate) async fn from_request(
     state: &AppState,
     mut data: Map<String, Value>,
@@ -207,6 +245,7 @@ pub(crate) async fn from_request(
             "image generation disabled",
         ));
     }
+    let bestiary_style = bestiary_style(state, &mut data).await?;
     let binding = crate::requested_binding(state, &data, state.store.default_binding())
         .map_err(|why| ImageServiceError::new(StatusCode::BAD_REQUEST, why))?;
     data.remove("model_id");
@@ -243,7 +282,15 @@ pub(crate) async fn from_request(
         }
         _ => english::ensure(client.as_ref(), &prompt).await?,
     };
-    generate_image_once(state, &data, references, client.as_ref(), &prompt).await
+    generate_image_once(
+        state,
+        &data,
+        references,
+        client.as_ref(),
+        &prompt,
+        bestiary_style.as_deref(),
+    )
+    .await
 }
 
 #[cfg(test)]
