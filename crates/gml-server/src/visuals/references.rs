@@ -5,6 +5,7 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use base64::Engine as _;
 use gml_persistence::DialogRuntime;
+use gml_world::bestiary::CreatureSize;
 use serde_json::{json, Map, Value};
 
 use super::english::{self, Shot};
@@ -197,41 +198,64 @@ pub(super) async fn generate_picture(
     })
 }
 
+fn take_bestiary_id(
+    data: &mut Map<String, Value>,
+    key: &str,
+) -> Result<Option<String>, ImageServiceError> {
+    match data.remove(key) {
+        None => Ok(None),
+        Some(Value::String(id)) if !id.trim().is_empty() => Ok(Some(id)),
+        _ => Err(ImageServiceError::new(
+            StatusCode::BAD_REQUEST,
+            format!("invalid {key}"),
+        )),
+    }
+}
+
 async fn bestiary_image_settings(
     state: &AppState,
     data: &mut Map<String, Value>,
-) -> Result<Option<(String, String)>, ImageServiceError> {
-    let (book, creature) = match (
-        data.remove("bestiary_id"),
-        data.remove("bestiary_creature_id"),
-    ) {
-        (None, None) => return Ok(None),
-        (Some(Value::String(book)), Some(Value::String(creature)))
-            if !book.is_empty() && !creature.is_empty() =>
-        {
-            (book, creature)
-        }
-        _ => {
+) -> Result<Option<(String, String, CreatureSize)>, ImageServiceError> {
+    let book = take_bestiary_id(data, "bestiary_id")?;
+    let world = take_bestiary_id(data, "bestiary_world_id")?;
+    let Some(creature) = take_bestiary_id(data, "bestiary_creature_id")? else {
+        return if book.is_none() && world.is_none() {
+            Ok(None)
+        } else {
+            Err(ImageServiceError::new(
+                StatusCode::BAD_REQUEST,
+                "a bestiary redraw requires bestiary_creature_id",
+            ))
+        };
+    };
+    if let Some(id) = &world {
+        if book.is_some() || !crate::validate_world_id_segment(id) {
             return Err(ImageServiceError::new(
                 StatusCode::BAD_REQUEST,
-                "bestiary_id and bestiary_creature_id must be supplied together",
-            ))
+                "invalid bestiary world scope",
+            ));
         }
-    };
+        if !state.world_store.world_exists(id) {
+            return Err(ImageServiceError::new(
+                StatusCode::NOT_FOUND,
+                "world not found",
+            ));
+        }
+    }
     let store = state.store.clone();
-    tokio::task::spawn_blocking(move || store.bestiary_member_image_settings(&book, &creature))
-        .await
-        .map_err(|error| {
-            ImageServiceError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-        })?
-        .map(Some)
-        .map_err(|error| {
-            let status = match error {
-                gml_persistence::bestiary::BestiaryError::Missing(_) => StatusCode::NOT_FOUND,
-                _ => StatusCode::INTERNAL_SERVER_ERROR,
-            };
-            ImageServiceError::new(status, error.to_string())
-        })
+    tokio::task::spawn_blocking(move || {
+        store.bestiary_image_context(book.as_deref(), world.as_deref(), &creature)
+    })
+    .await
+    .map_err(|error| ImageServiceError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+    .map(Some)
+    .map_err(|error| {
+        let status = match error {
+            gml_persistence::bestiary::BestiaryError::Missing(_) => StatusCode::NOT_FOUND,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        ImageServiceError::new(status, error.to_string())
+    })
 }
 
 pub(crate) async fn from_request(
@@ -254,14 +278,13 @@ pub(crate) async fn from_request(
         .store
         .clients_for_binding(&binding)
         .map_err(|err| ImageServiceError::new(StatusCode::BAD_GATEWAY, err.to_string()))?;
-    let (bestiary_style, prompt) = match bestiary_settings {
-        Some((style, prompt)) if !prompt.is_empty() => (Some(style), prompt),
-        settings => (
-            settings.map(|(style, _)| style),
-            crate::body_str(&data, "prompt"),
-        ),
-    };
-    crate::image_content::check_rating(&prompt, state.settings.image_content_rating(None))?;
+    let submitted_prompt = crate::body_str(&data, "prompt");
+    let prompt = bestiary_settings
+        .as_ref()
+        .map(|(_, text, _)| text.as_str())
+        .filter(|text| !text.is_empty())
+        .unwrap_or(&submitted_prompt);
+    crate::image_content::check_rating(prompt, state.settings.image_content_rating(None))?;
     if prompt.is_empty() {
         return Err(ImageServiceError::new(
             StatusCode::BAD_REQUEST,
@@ -280,13 +303,17 @@ pub(crate) async fn from_request(
             english::compose(
                 client.as_ref(),
                 Shot::Scene(shot),
-                &prompt,
+                prompt,
                 setting.as_ref().and_then(Value::as_str).unwrap_or_default(),
             )
             .await?
             .directed()
         }
-        _ => english::ensure(client.as_ref(), &prompt).await?,
+        _ => english::ensure(client.as_ref(), prompt).await?,
+    };
+    let (style, prompt) = match bestiary_settings {
+        Some((style, _, size)) => (Some(style), prompt.with_creature_scale(size)),
+        None => (None, prompt),
     };
     generate_image_once(
         state,
@@ -294,7 +321,7 @@ pub(crate) async fn from_request(
         references,
         client.as_ref(),
         &prompt,
-        bestiary_style.as_deref(),
+        style.as_deref(),
     )
     .await
 }

@@ -26,6 +26,13 @@ impl English {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
+
+    pub(super) fn with_creature_scale(mut self, size: gml_world::bestiary::CreatureSize) -> Self {
+        self.0.push_str("\nPhysical scale of the creature: ");
+        self.0.push_str(size.image_scale_hint());
+        self.0.push_str(". Show its size relative to familiar details in the surroundings at the same distance.");
+        self
+    }
 }
 
 pub(super) struct PicturePrompt {

@@ -177,6 +177,15 @@ async fn bestiary_redraw_uses_the_selected_books_style_and_leaves_other_draws_al
     );
     let sent = images.prompts.lock().unwrap();
     assert_eq!(sent.len(), 4);
+    let deer = state
+        .store
+        .bestiary_creature(None, "deer")
+        .unwrap()
+        .unwrap();
+    for i in [0, 1, 3] {
+        assert!(sent[i].contains(deer.size.image_scale_hint()));
+    }
+    assert!(!sent[2].contains(deer.size.image_scale_hint()));
     assert!(sent[0].contains("ink drawing") && !sent[0].contains("soft pastels"));
     assert!(sent[0].contains("frozen river") && !sent[0].contains("in the woods"));
     for prompt in &sent[1..3] {
@@ -184,6 +193,44 @@ async fn bestiary_redraw_uses_the_selected_books_style_and_leaves_other_draws_al
         assert!(prompt.contains("in the woods") && !prompt.contains("frozen river"));
     }
     assert!(sent[3].contains("in the woods") && sent[3].contains("ink drawing"));
+}
+
+#[tokio::test]
+async fn catalog_and_world_portraits_take_the_creatures_current_size() {
+    use gml_world::bestiary::{BestiaryPack, CreatureSize};
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    let habitat = create_saved_world(&state, "Marshes").await;
+    let elsewhere = create_saved_world(&state, "Plateau").await;
+    let mut wyrm = state
+        .store
+        .bestiary_creature(None, "dragon")
+        .unwrap()
+        .unwrap();
+    wyrm.id = "leaf_wyrm".into();
+    wyrm.size = CreatureSize::Tiny;
+    state
+        .store
+        .import_bestiary(Some(&habitat), &BestiaryPack::new(vec![wyrm.clone()]))
+        .unwrap();
+    let mut body = json!({"bestiary_creature_id":wyrm.id, "bestiary_world_id":habitat, "prompt":"A green wyrm under a leaf"});
+    let draw = |request| post(&state, "/images/generate", request);
+    assert_eq!(draw(body.clone()).await.0, StatusCode::OK);
+    wyrm.size = CreatureSize::Gargantuan;
+    state
+        .store
+        .update_bestiary_member("default", &wyrm)
+        .unwrap();
+    body.as_object_mut().unwrap().remove("bestiary_world_id");
+    assert_eq!(draw(body.clone()).await.0, StatusCode::OK);
+    body["bestiary_world_id"] = json!(elsewhere);
+    assert_eq!(draw(body.clone()).await.0, StatusCode::NOT_FOUND);
+    body["bestiary_id"] = json!("default");
+    assert_eq!(draw(body).await.0, StatusCode::BAD_REQUEST);
+    let sent = images.prompts.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[0].contains(CreatureSize::Tiny.image_scale_hint()));
+    assert!(sent[1].contains(CreatureSize::Gargantuan.image_scale_hint()));
 }
 
 #[tokio::test]
