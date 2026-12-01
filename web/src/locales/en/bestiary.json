@@ -5,6 +5,8 @@
   "imageFile": "Upload illustration",
   "imageFailed": "Could not read the generated illustration.",
   "draw": "Generate illustration",
+  "portraitPending": "Preparing illustration…",
+  "portraitFailed": "Illustration unavailable. You can try again from the creature card.",
   "scope": "World",
   "allWorlds": "All worlds",
   "q": "Search",

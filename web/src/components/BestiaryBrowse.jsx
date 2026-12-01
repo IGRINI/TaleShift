@@ -8,23 +8,35 @@ import CreatureSizeField from "./CreatureSizeField.jsx";
 export const pageSize = 24;
 export const emptyFilters = { q: "", biome: "", faction: "", group: "", min_strength: "", max_strength: "", aggression: "", size: "" };
 
-export function useCreatures(source, filters, offset, version) {
+export function useCreatures(source, filters, offset, version, worldId, limit = pageSize) {
   const [result, setResult] = useState(null);
-  const key = JSON.stringify([source, filters, offset, version]);
+  const key = JSON.stringify([source, filters, offset, version, worldId, limit]);
   useEffect(() => {
     if (!source) return;
     const controller = new AbortController();
-    const request = setTimeout(async () => {
+    let timer;
+    async function load(refresh) {
       try {
-        const query = { ...filters, offset, limit: pageSize };
+        const query = { ...filters, offset, limit, world_id: worldId };
         const data = requireOk(await (source === "*" ? api.bestiary(query, controller.signal) : api.bestiaryMembers(source, query, controller.signal)));
-        if (!controller.signal.aborted) setResult({ key, rows: data.creatures, more: data.has_more });
+        if (controller.signal.aborted) return;
+        setResult({ key, rows: data.creatures, more: data.has_more });
+        if (data.creatures.some(card => card.image_status === "pending")) {
+          timer = setTimeout(() => load(true), 3000);
+        }
       } catch (e) {
-        if (!controller.signal.aborted) setResult({ key, rows: [], error: e.message });
+        if (controller.signal.aborted) return;
+        if (refresh) {
+          setResult(previous => ({ ...previous, error: e.message }));
+          timer = setTimeout(() => load(true), 5000);
+        } else {
+          setResult({ key, rows: [], error: e.message });
+        }
       }
-    }, 140);
-    return () => { clearTimeout(request); controller.abort(); };
-  }, [source, filters, offset, key]);
+    }
+    timer = setTimeout(() => load(false), 140);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [source, filters, offset, worldId, limit, key]);
   return result?.key === key ? result : { rows: [], loading: true };
 }
 
@@ -61,12 +73,19 @@ export function portraitUrl(image, version) {
   return image?.startsWith("/") ? image + (image.includes("?") ? "&" : "?") + "v=" + version : image;
 }
 
+export function PortraitStatus({ status }) {
+  const { t } = useTranslation("bestiary");
+  if (status === "pending") return <small>{t("portraitPending")}</small>;
+  if (status === "failed") return <small>{t("portraitFailed")}</small>;
+  return null;
+}
+
 export function CreatureCard({ card, selected, version, onToggle, onOpen }) {
   const { t } = useTranslation("bestiary");
   return <article className={"book-card" + (selected ? " selected" : "")}>
     <label className="book-card-check"><input type="checkbox" checked={selected} aria-label={t("selectSpecies", { name: card.name })} onChange={onToggle} /></label>
     <button className="book-card-content" onClick={onOpen}>
-      {card.image && <img loading="lazy" src={portraitUrl(card.image, version)} alt="" />}
+      {card.image ? <img loading="lazy" src={portraitUrl(card.image, version)} alt="" /> : <PortraitStatus status={card.image_status} />}
       <div><h3>{card.name}</h3><p>{card.description}</p>
         <span className="book-card-stats"><span>{t("sizes." + (card.size ?? "medium"))}</span><span>{t("strength")} {card.strength}</span><span>{t("temper." + card.aggression)}</span></span>
       </div>
@@ -87,7 +106,7 @@ export function CreatureDetails({ card, version, busy, imageEnabled, prompt, pro
     ["capabilities", card.capabilities?.join(" · ")], ["facts", card.facts?.join(" · ")]
   ];
   return <div className="book-details">
-    {card.image && <img src={portraitUrl(card.image, version)} alt={card.name} />}
+    {card.image ? <img src={portraitUrl(card.image, version)} alt={card.name} /> : <PortraitStatus status={card.image_status} />}
     <p>{card.description}</p>
     <div className="book-tools">
       <button className="btn primary" disabled={busy} onClick={onEdit}>{t("editSpecies")}</button>

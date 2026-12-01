@@ -39,7 +39,7 @@ export function defaultCreaturePrompt(card) {
 }
 
 export function creatureMetadata(card) {
-  const { image, image_prompt, ...metadata } = card;
+  const { image, image_prompt, image_status, ...metadata } = card;
   return metadata;
 }
 

@@ -2459,7 +2459,7 @@ export default function App() {
 
   // A portrait whose character looks different now is drawn again after the turn
   // is saved; keep refreshing the state until the server says the work is done.
-  const visualsPending = srv.visuals?.pending === true;
+  const visualsPending = srv.visuals?.pending === true || srv.scene?.creatures?.some(c => c.image_pending);
   useEffect(() => {
     if (!visualsPending || mainView !== "chat") return undefined;
     let cancelled = false;

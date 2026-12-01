@@ -85,7 +85,7 @@ test("species edits omit collection art and a saved image prompt can be reset in
     calls.push([path, opts.method, JSON.parse(opts.body)]);
     return Response.json({ ok: true });
   });
-  const card = { id: "deer", name: "Deer", size: "large", description: "Brown antlers", image: "/art", image_prompt: "Old prompt" };
+  const card = { id: "deer", name: "Deer", size: "large", description: "Brown antlers", image: "/art", image_prompt: "Old prompt", image_status: "pending" };
   assert.deepEqual(creatureMetadata(card), { id: "deer", name: "Deer", size: "large", description: "Brown antlers" });
   assert.equal(defaultCreaturePrompt(card), "Deer. Brown antlers");
   await api.setBestiaryImagePrompt("forest", card.id, "At a salt lick");

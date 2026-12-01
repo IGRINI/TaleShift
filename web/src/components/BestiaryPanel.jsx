@@ -3,6 +3,7 @@ import { bestiaryProgress, runBestiaryAction, subscribeBestiary } from "../besti
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
 import { downloadPack, drawCreature, imageData, requireOk } from "../bestiaryImages.js";
+import { PortraitStatus, useCreatures } from "./BestiaryBrowse.jsx";
 import Modal from "./Modal.jsx";
 import CreatureSizeField from "./CreatureSizeField.jsx";
 import "./bestiary.css";
@@ -13,31 +14,16 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
   const { t } = useTranslation("bestiary");
   const [worldId, setWorldId] = useState(fixedWorld?.id || "");
   const [filters, setFilters] = useState(initialFilters);
-  const [creatures, setCreatures] = useState([]);
   const [selection, setSelection] = useState([]);
   const [target, setTarget] = useState(fixedWorld?.id || "");
   const { busy, error: actionError, saved: didSave, version } = useSyncExternalStore(subscribeBestiary, bestiaryProgress);
   const [offset, setOffset] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const { rows: creatures, more: hasMore, loading, error } = useCreatures("*", filters, offset, version, worldId, 50);
   const [brief, setBrief] = useState("");
   const [count, setCount] = useState(1);
   const file = useRef(null);
   useEffect(() => {
-    let active = true;
-    const controller = new AbortController();
-    setLoading(true);
     setSelection([]);
-    const timer = setTimeout(async () => {
-      try {
-        const data = requireOk(await api.bestiary({ ...filters, world_id: worldId, offset, limit: 50 }, controller.signal));
-        if (active) { setCreatures(data.creatures); setHasMore(Boolean(data.has_more)); setError(""); }
-      } catch (e) {
-        if (active) { setError(e.message); setCreatures([]); }
-      } finally { if (active) setLoading(false); }
-    }, 140);
-    return () => { active = false; clearTimeout(timer); controller.abort(); };
   }, [worldId, filters, version, offset]);
   useEffect(() => {
     function escape(event) { if (event.key === "Escape") onClose(); }
@@ -106,6 +92,7 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
           <label className="bestiary-name"><input type="checkbox" checked={selection.includes(c.id)} onChange={e =>
             setSelection(ids => e.target.checked ? [...ids, c.id] : ids.filter(id => id !== c.id))} />{c.name}</label>
           {c.image && <img loading="lazy" src={c.image.startsWith("/") ? c.image + (c.image.includes("?") ? "&" : "?")+"v="+version : c.image} alt={c.name} />}
+          <PortraitStatus status={c.image_status} />
           <p>{c.description}</p>
           <dl><dt>{t("size")}</dt><dd>{t("sizes." + (c.size ?? "medium"))}</dd>
             <dt>{t("strength")}</dt><dd>{c.strength}/10</dd><dt>{t("aggression")}</dt><dd>{t("temper." + c.aggression)}</dd>
