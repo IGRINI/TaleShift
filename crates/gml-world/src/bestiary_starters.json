@@ -3,6 +3,7 @@
   "creatures": [
     {
       "id": "deer", "name": "Лесной олень", "size": "medium",
+      "creature_type":"beast", "loot_quality":"common", "loot_type":"natural_trophy", "loot_notes":"Одна оленья шкура. У взрослого самца в сезон могут быть рога.",
       "description": "Чуткое стадное животное с длинными ногами. У самцов ветвистые рога.",
       "groups": ["wildlife"], "biomes": ["forest", "meadow"], "factions": [],
       "strength": 2, "aggression": 0, "initiative": 0, "intelligence": "Животное, запоминает тропы и привычные запахи.",
@@ -12,6 +13,7 @@
     },
     {
       "id": "orc_sentry", "name": "Орк-дозорный", "size": "medium",
+      "creature_type":"humanoid", "loot_quality":"uncommon", "loot_type":"equipment", "loot_notes":"Тяжёлый щит дозорного или оружие, которое он нёс в бою.",
       "description": "Опытный воин с тяжёлым щитом. Знает условные сигналы своего дозора.",
       "groups": ["border_watch"], "biomes": ["hills","fortress"], "factions": ["orc_watch"],
       "strength": 5, "aggression": 2, "initiative": 3, "intelligence": "Разумен, обучен патрулированию.",
@@ -21,6 +23,7 @@
     },
     {
       "id": "dragon", "name": "Огненный дракон", "size": "huge",
+      "creature_type":"dragon", "loot_quality":"legendary", "loot_type":"natural_trophy", "loot_notes":"Медные чешуйки, обугленный коготь или единственная железа огненного дыхания.",
       "description": "Крупный крылатый хищник с медной чешуёй и обугленными когтями.",
       "groups": ["dragons"], "biomes": ["mountains","volcanic"], "factions": [],
       "strength": 9, "aggression": 4, "initiative": 4, "intelligence": "Разумен, запоминает нарушителей и оценивает угрозы.",
@@ -31,6 +34,7 @@
     },
     {
       "id": "salt_hare", "name": "Солончаковый заяц", "size": "small",
+      "creature_type":"beast", "loot_quality":"junk", "loot_type":"natural_trophy", "loot_notes":"Одна небольшая заячья шкурка.",
       "description": "Серый заяц с белыми ступнями. Его парные следы пересекают соляную корку между островками осоки.",
       "groups": ["wildlife"], "biomes": ["coast","marsh"], "factions": [],
       "strength": 1, "aggression": 0, "initiative": 0, "intelligence": "Животное, помнит цепочку укрытий и узнаёт запах хищника.",
@@ -40,6 +44,7 @@
     },
     {
       "id": "signal_raven", "name": "Сигнальный ворон", "size": "tiny",
+      "creature_type":"beast", "loot_quality":"common", "loot_type":"natural_trophy", "loot_notes":"Длинные чёрные маховые перья.",
       "description": "Крупный чёрный ворон с плетёным кольцом дозора на лапе. На заставе для него держат высокий шест.",
       "groups": ["border_watch","wildlife"], "biomes": ["hills","fortress"], "factions": ["orc_watch"],
       "strength": 1, "aggression": 0, "initiative": 4, "intelligence": "Обучен узнавать знамёна и передавать три разных сигнала.",
@@ -50,6 +55,7 @@
     },
     {
       "id": "reed_boar", "name": "Камышовый вепрь", "size": "medium",
+      "creature_type":"beast", "loot_quality":"uncommon", "loot_type":"natural_trophy", "loot_notes":"Одна щетинистая шкура или клыки вепря.",
       "description": "Мощный кабан в корке засохшей глины. На болотной отмели оставляет широкие борозды в поисках корней.",
       "groups": ["wildlife"], "biomes": ["forest","marsh"], "factions": [],
       "strength": 4, "aggression": 1, "initiative": 1, "intelligence": "По запаху различает сородичей и запоминает опасные переправы.",
@@ -59,6 +65,7 @@
     },
     {
       "id": "grey_ridge_wolf", "name": "Серый грядовый волк", "size": "medium",
+      "creature_type":"beast", "loot_quality":"common", "loot_type":"natural_trophy", "loot_notes":"Одна волчья шкура со светлым загривком или несколько клыков.",
       "description": "Длинноногий волк со светлым загривком. Стая пользуется одними и теми же тропами по склонам.",
       "groups": ["wildlife","pack_hunters"], "biomes": ["forest","hills"], "factions": [],
       "strength": 3, "aggression": 3, "initiative": 2, "intelligence": "Согласует действия с соседями по стае голосом и позой.",
@@ -68,6 +75,7 @@
     },
     {
       "id": "estuary_eel", "name": "Иловый угорь", "size": "small",
+      "creature_type":"beast", "loot_quality":"uncommon", "loot_type":"natural_trophy", "loot_notes":"Чувствительные усы с нижней челюсти.",
       "description": "Толстый тёмный угорь с усами вдоль челюсти. Под корягами видна только колышущаяся бахрома усов.",
       "groups": ["wildlife","ambush_predators"], "biomes": ["river","marsh","coast"], "factions": [],
       "strength": 5, "aggression": 4, "initiative": 1, "intelligence": "Различает вибрации возле укрытия, на открытом берегу теряет след.",
@@ -78,6 +86,7 @@
     },
     {
       "id": "tunnel_waykeeper", "name": "Смотритель подземных вех", "size": "medium",
+      "creature_type":"humanoid", "loot_quality":"uncommon", "loot_type":"equipment", "loot_notes":"Плащ со светоотражающей слюдой или дорожные принадлежности смотрителя.",
       "description": "Коренастый подземный житель в плаще со светоотражающей слюдой. Отличает маршрутные метки по форме насечек.",
       "groups": ["guides","border_watch"], "biomes": ["cavern","fortress"], "factions": ["lantern_keepers"],
       "strength": 4, "aggression": 0, "initiative": 4, "intelligence": "Разумен, ведёт учёт путников и замечает подмену меток.",
@@ -87,6 +96,7 @@
     },
     {
       "id": "chalk_basilisk", "name": "Меловой василиск", "size": "large",
+      "creature_type":"monstrosity", "loot_quality":"rare", "loot_type":"natural_trophy", "loot_notes":"Меловой гребень или сохранившийся глаз василиска.",
       "description": "Приземистая ящерица с бледными наростами на спине. У её гнезда на камнях видны белые отпечатки лап.",
       "groups": ["wildlife","ambush_predators"], "biomes": ["desert","canyon"], "factions": [],
       "strength": 6, "aggression": 2, "initiative": 1, "intelligence": "Узнаёт границы участка и движения соперника, на приманки реагирует медленно.",
@@ -97,6 +107,7 @@
     },
     {
       "id": "basalt_gatekeeper", "name": "Базальтовый привратник", "size": "large",
+      "creature_type":"construct", "loot_quality":"epic", "loot_type":"material", "loot_notes":"Базальтовая плита со знаком древнего приказа.",
       "description": "Грузная фигура из чёрных плит. Пока створки ворот закрыты, её плечи выглядят частью кладки.",
       "groups": ["constructs","border_watch"], "biomes": ["volcanic","fortress"], "factions": ["lantern_keepers"],
       "strength": 7, "aggression": 2, "initiative": 0, "intelligence": "Выполняет условия древнего приказа и распознаёт знак законного проводника.",
@@ -107,6 +118,7 @@
     },
     {
       "id": "glacier_ray", "name": "Ледниковый скат", "size": "huge",
+      "creature_type":"monstrosity", "loot_quality":"epic", "loot_type":"natural_trophy", "loot_notes":"Полупрозрачная перепонка огромного крыла.",
       "description": "Ширококрылый обитатель горных потоков воздуха. Его полупрозрачная тень пересекает ледник раньше, чем видно тело.",
       "groups": ["wildlife","highland_fliers"], "biomes": ["mountains","glacier"], "factions": [],
       "strength": 8, "aggression": 1, "initiative": 3, "intelligence": "Помнит сезонные ветра перевала и узнаёт проводников, которые помогали молодняку.",

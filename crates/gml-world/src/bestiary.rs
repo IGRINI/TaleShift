@@ -4,9 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod collection;
 mod concepts;
+mod loot;
 mod size;
 pub use collection::*;
 pub use concepts::same_species_concept;
+pub use loot::{LootQuality, LootType, STANDARD_CREATURE_TYPES};
 pub use size::CreatureSize;
 
 pub const PACK_FORMAT: &str = "taleshift.bestiary.v1";
@@ -22,6 +24,14 @@ pub struct CreatureTemplate {
     pub name: String,
     pub description: String,
     pub size: CreatureSize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creature_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loot_quality: Option<LootQuality>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loot_type: Option<LootType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loot_notes: Option<String>,
     #[serde(skip)]
     size_was_omitted: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -114,6 +124,21 @@ impl BestiaryPack {
 }
 
 impl CreatureTemplate {
+    pub fn match_missing_loot_fields(&mut self, incoming: &Self) {
+        if incoming.creature_type.is_none() {
+            self.creature_type = None;
+        }
+        if incoming.loot_quality.is_none() {
+            self.loot_quality = None;
+        }
+        if incoming.loot_type.is_none() {
+            self.loot_type = None;
+        }
+        if incoming.loot_notes.is_none() {
+            self.loot_notes = None;
+        }
+    }
+
     pub fn size_was_omitted(&self) -> bool {
         self.size_was_omitted
     }
@@ -127,6 +152,26 @@ impl CreatureTemplate {
             return Err(
                 "use a distinct 1–64 character lowercase ASCII creature id; import, export and generate are reserved".into(),
             );
+        }
+        if self
+            .creature_type
+            .as_deref()
+            .is_some_and(|s| !loot::valid_creature_type(s))
+        {
+            return Err(format!(
+                "{}: creature_type must be a lowercase snake_case key of 1–64 characters",
+                self.id
+            ));
+        }
+        if self
+            .loot_notes
+            .as_deref()
+            .is_some_and(|s| !valid_text(s, 600))
+        {
+            return Err(format!(
+                "{}: expected 1–600 characters of loot notes",
+                self.id
+            ));
         }
         for (key, value, max) in [
             ("name", &self.name, 160),
@@ -274,6 +319,7 @@ pub struct BestiaryQuery {
     pub biome: Option<String>,
     pub faction: Option<String>,
     pub group: Option<String>,
+    pub creature_type: Option<String>,
     pub size: Option<CreatureSize>,
     pub min_strength: Option<u8>,
     pub max_strength: Option<u8>,
@@ -284,6 +330,13 @@ pub struct BestiaryQuery {
 
 impl BestiaryQuery {
     pub fn validate(&self) -> Result<(), String> {
+        if self
+            .creature_type
+            .as_deref()
+            .is_some_and(|s| !loot::valid_creature_type(s))
+        {
+            return Err("invalid bestiary creature type".into());
+        }
         if self
             .collection_id
             .as_deref()
@@ -308,6 +361,12 @@ impl BestiaryQuery {
 }
 
 pub trait BestiaryCatalog: Send + Sync {
+    fn creature_types(&self) -> Result<Vec<String>, String> {
+        Ok(STANDARD_CREATURE_TYPES
+            .into_iter()
+            .map(String::from)
+            .collect())
+    }
     fn search(&self, query: &BestiaryQuery) -> Result<Vec<CreatureTemplate>, String>;
     fn import(&self, world_id: Option<&str>, pack: &BestiaryPack) -> Result<(), String>;
     fn publish(&self, world_id: Option<&str>, pack: &BestiaryPack) -> Result<(), String> {
@@ -360,10 +419,14 @@ pub fn creature_schema() -> serde_json::Value {
     }
     json!({
         "type":"object","additionalProperties":false,
-        "required":["id","name","description","size","strength","aggression","initiative","intelligence","can_speak","behavior","abilities"],
+        "required":["id","name","description","size","creature_type","loot_quality","loot_type","strength","aggression","initiative","intelligence","can_speak","behavior","abilities"],
         "properties":{
             "id":{"type":"string","pattern":"^[a-z0-9_-]{1,64}$","description":"Stable template id, lowercase ASCII."},
             "name":text,"description":text,"biomes":labels,"factions":labels,"groups":labels,
+            "creature_type":{"type":"string","maxLength":64,"pattern":"^[a-z][a-z0-9]*(_[a-z0-9]+)*$","description":format!("Reuse a known type. Standard types: {}. If none fit, coin a distinct lowercase snake_case key.", STANDARD_CREATURE_TYPES.join(", "))},
+            "loot_quality":{"type":"string","enum":LootQuality::ALL,"description":"Species rarity and the value tier of its ordinary drops. Match its strength and rarity in this setting."},
+            "loot_type":{"type":"string","enum":LootType::ALL,"description":"Usual source of loot on defeat. Use none for a species with no ordinary drops."},
+            "loot_notes":{"type":"string","minLength":1,"maxLength":600,"description":"Species-specific examples and physical limits, e.g. one full-sized pelt, paired fangs or equipment actually carried."},
             "size":{"type":"string","enum":CreatureSize::ALL,"description":"Physical scale of a typical adult of this species. Tiny: hand or forearm scale; small: child or small dog; medium: adult human; large: horse; huge: elephant; gargantuan: building or larger. Choose independently of strength."},
             "strength":{"type":"integer","minimum":1,"maximum":10,"description":"Relative individual encounter strength: 1 fragile, 3 trained, 5 formidable, 7 exceptional, 10 legendary."},
             "aggression":{"type":"integer","minimum":0,"maximum":4,"description":"Disposition: 0 avoids violence, 1 defensive, 2 confrontational if challenged, 3 hostile, 4 actively hunts."},

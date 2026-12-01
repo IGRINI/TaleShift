@@ -1,13 +1,14 @@
 use crate::{DialogStore, StoreError};
 use gml_world::bestiary::{
     starter_pack, valid_id, BestiaryCatalog, BestiaryPack, BestiaryQuery, CreatureSize,
-    CreatureTemplate, MAX_PACK_BYTES, MAX_PACK_SIZE,
+    CreatureTemplate, MAX_PACK_BYTES, MAX_PACK_SIZE, STANDARD_CREATURE_TYPES,
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::collections::BTreeSet;
 
 mod collections;
 pub mod portraits;
+mod revisions;
 
 const FILTERS: &str = "
     FROM bestiary_creatures c
@@ -23,6 +24,7 @@ const FILTERS: &str = "
     AND (?8 IS NULL OR c.aggression=?8)
     AND (?11 IS NULL OR m.creature_id IS NOT NULL)
     AND (?12 IS NULL OR json_extract(c.payload,'$.size')=?12)
+    AND (?13 IS NULL OR json_extract(c.payload,'$.creature_type')=?13)
     ORDER BY c.id LIMIT ?9 OFFSET ?10";
 
 #[derive(Debug, thiserror::Error)]
@@ -91,6 +93,10 @@ pub(super) fn initialize(connection: &Connection) -> Result<(), StoreError> {
         "INSERT OR IGNORE INTO bestiary_migrations(name) VALUES ('starter_capabilities_v1')",
         [],
     )? > 0;
+    let install_loot = tx.execute(
+        "INSERT OR IGNORE INTO bestiary_migrations(name) VALUES ('starter_loot_v1')",
+        [],
+    )? > 0;
     for starter in starter_pack().creatures {
         let exists: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM bestiary_creatures WHERE id=?1)",
@@ -99,13 +105,33 @@ pub(super) fn initialize(connection: &Connection) -> Result<(), StoreError> {
         )?;
         if !exists {
             save_creature(&tx, &starter, "").map_err(|e| StoreError::Other(e.to_string()))?;
-        } else if install_capabilities && !starter.capabilities.is_empty() {
-            let mut legacy = starter.clone();
-            legacy.capabilities.clear();
-            let encode =
-                |entry| template_metadata(entry).map_err(|e| StoreError::Other(e.to_string()));
-            tx.execute("UPDATE bestiary_creatures SET payload=?2, search_text=search_text||char(10)||?3 WHERE id=?1 AND payload=?4",
-                params![starter.id, encode(&starter)?, starter.capabilities.join("\n"), encode(&legacy)?])?;
+        } else if install_capabilities || install_loot {
+            let payload: String = tx.query_row(
+                "SELECT payload FROM bestiary_creatures WHERE id=?1",
+                [&starter.id],
+                |r| r.get(0),
+            )?;
+            let stored: CreatureTemplate =
+                serde_json::from_str(&payload).map_err(|e| StoreError::Payload(e.to_string()))?;
+            let mut expected = starter.clone();
+            expected.image.clear();
+            if install_loot {
+                expected.match_missing_loot_fields(&stored);
+            }
+            if install_capabilities && stored.capabilities.is_empty() {
+                expected.capabilities.clear();
+            }
+            if expected == stored {
+                tx.execute(
+                    "UPDATE bestiary_creatures SET payload=?2, search_text=?3 WHERE id=?1",
+                    params![
+                        starter.id,
+                        template_metadata(&starter)
+                            .map_err(|e| StoreError::Payload(e.to_string()))?,
+                        search_text(&starter)
+                    ],
+                )?;
+            }
         }
         if exists && install_art && !starter.image.is_empty() {
             tx.execute(
@@ -167,6 +193,8 @@ fn search_text(creature: &CreatureTemplate) -> String {
         &creature.intelligence,
         &creature.behavior,
     ];
+    searchable.extend(creature.creature_type.as_deref());
+    searchable.extend(creature.loot_notes.as_deref());
     searchable.extend(
         creature
             .biomes
@@ -207,6 +235,7 @@ fn insert_or_match_creature(
         )?;
         if stored != payload {
             let mut previous: CreatureTemplate = serde_json::from_str(&stored)?;
+            previous.match_missing_loot_fields(creature);
             if creature.capabilities.is_empty() {
                 previous.capabilities.clear();
             }
@@ -284,7 +313,8 @@ fn rows(
         limit as i64,
         query.offset.unwrap_or_default() as i64,
         query.collection_id,
-        query.size.map(CreatureSize::as_str)
+        query.size.map(CreatureSize::as_str),
+        query.creature_type
     ])?;
     let mut result = Vec::new();
     while let Some(row) = matches.next()? {
@@ -328,6 +358,19 @@ fn creature_by_id(
 }
 
 impl DialogStore {
+    pub fn bestiary_creature_types(&self) -> Result<Vec<String>, BestiaryError> {
+        let db = self.connect()?;
+        let mut stmt = db.prepare("SELECT DISTINCT json_extract(payload,'$.creature_type') FROM bestiary_creatures WHERE json_type(payload,'$.creature_type')='text'")?;
+        let mut types: BTreeSet<String> = STANDARD_CREATURE_TYPES
+            .into_iter()
+            .map(String::from)
+            .collect();
+        for key in stmt.query_map([], |row| row.get::<_, String>(0))? {
+            types.insert(key?);
+        }
+        Ok(types.into_iter().collect())
+    }
+
     pub fn assigned_bestiary(
         &self,
         world_id: &str,
@@ -532,6 +575,9 @@ impl DialogStore {
 }
 
 impl BestiaryCatalog for DialogStore {
+    fn creature_types(&self) -> Result<Vec<String>, String> {
+        self.bestiary_creature_types().map_err(|e| e.to_string())
+    }
     fn search(&self, query: &BestiaryQuery) -> Result<Vec<CreatureTemplate>, String> {
         self.bestiary_page(query)
             .map(|(rows, _)| rows.into_iter().map(|(c, _)| c).collect())
@@ -558,6 +604,50 @@ impl BestiaryCatalog for DialogStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_starters_gain_loot_once_and_remain_compatible_with_old_packs() {
+        let db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let mut original = creature_by_id(&db, None, "deer").unwrap().unwrap();
+        original.creature_type = None;
+        original.loot_quality = None;
+        original.loot_type = None;
+        original.loot_notes = None;
+        db.execute(
+            "UPDATE bestiary_creatures SET payload=?1 WHERE id='deer'",
+            [template_metadata(&original).unwrap()],
+        )
+        .unwrap();
+        db.execute(
+            "DELETE FROM bestiary_migrations WHERE name='starter_loot_v1'",
+            [],
+        )
+        .unwrap();
+        initialize(&db).unwrap();
+        let upgraded = creature_by_id(&db, None, "deer").unwrap().unwrap();
+        assert_eq!(upgraded.creature_type.as_deref(), Some("beast"));
+        assert!(upgraded.loot_notes.is_some());
+        save_creature(&db, &original, "woods").unwrap();
+        original.loot_type = Some(gml_world::bestiary::LootType::None);
+        assert!(matches!(
+            save_creature(&db, &original, "woods"),
+            Err(BestiaryError::Conflict(_))
+        ));
+        db.execute(
+            "UPDATE bestiary_creatures SET payload=?1 WHERE id='deer'",
+            [template_metadata(&original).unwrap()],
+        )
+        .unwrap();
+        initialize(&db).unwrap();
+        assert_eq!(
+            creature_by_id(&db, None, "deer")
+                .unwrap()
+                .unwrap()
+                .loot_type,
+            original.loot_type
+        );
+    }
 
     #[test]
     fn existing_starters_gain_art_once_and_keep_the_authors_changes() {

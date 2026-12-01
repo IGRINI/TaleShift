@@ -30,6 +30,31 @@ fn book(id: &str, style: &str) -> BestiaryCollection {
 }
 
 #[test]
+fn imported_creature_types_join_the_standard_catalog_and_can_be_reused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = store(tmp.path());
+    let mut creature = new_card("glass_moth");
+    creature.creature_type = Some("living_crystal".into());
+    let pack = BestiaryPack::new(vec![creature.clone()]);
+    db.import_bestiary(Some("caves"), &pack).unwrap();
+    let types = db.bestiary_creature_types().unwrap();
+    assert_eq!(types.len(), 15);
+    assert!(types.iter().any(|key| key == "undead"));
+    assert!(types.iter().any(|key| key == "living_crystal"));
+    let query = BestiaryQuery {
+        creature_type: creature.creature_type.clone(),
+        world_id: Some("caves".into()),
+        ..Default::default()
+    };
+    assert_eq!(db.export_bestiary(&query, None).unwrap(), pack);
+    let elsewhere = BestiaryQuery {
+        world_id: Some("desert".into()),
+        ..query
+    };
+    assert!(db.bestiary_page(&elsewhere).unwrap().0.is_empty());
+}
+
+#[test]
 fn automatic_portraits_recover_after_restart_without_replacing_manual_work() {
     let tmp = tempfile::tempdir().unwrap();
     let first = store(tmp.path());

@@ -4,6 +4,55 @@ use gml_world::bestiary::{
 use std::collections::BTreeSet;
 
 #[test]
+fn loot_is_portable_and_distinguishes_unclassified_species_from_no_drops() {
+    let schema = creature_schema();
+    let mut raw = serde_json::to_value(&starter_pack().creatures[0]).unwrap();
+    for key in ["creature_type", "loot_type", "loot_quality", "loot_notes"] {
+        raw.as_object_mut().unwrap().shift_remove(key);
+    }
+    let legacy: CreatureTemplate = serde_json::from_value(raw.clone()).unwrap();
+    legacy.validate().unwrap();
+    assert_eq!(serde_json::to_value(&legacy).unwrap(), raw);
+    raw["loot_type"] = "none".into();
+    raw["creature_type"] = "living_constellation".into();
+    let qualities = [
+        "junk",
+        "common",
+        "uncommon",
+        "rare",
+        "epic",
+        "legendary",
+        "divine",
+    ];
+    assert_eq!(
+        schema["properties"]["loot_quality"]["enum"],
+        serde_json::json!(qualities)
+    );
+    for (rank, quality) in qualities.into_iter().enumerate() {
+        raw["loot_quality"] = quality.into();
+        let card: CreatureTemplate = serde_json::from_value(raw.clone()).unwrap();
+        card.validate().unwrap();
+        assert_eq!(usize::from(card.loot_quality.unwrap().rank()), rank);
+        assert_eq!(serde_json::to_value(card).unwrap(), raw);
+    }
+    for invalid in [
+        "",
+        "Beast",
+        "_beast",
+        "beast_",
+        "dark__beast",
+        "1beast",
+        "two words",
+    ] {
+        raw["creature_type"] = invalid.into();
+        let card: CreatureTemplate = serde_json::from_value(raw.clone()).unwrap();
+        assert!(card.validate().is_err(), "{invalid}");
+    }
+    raw["loot_type"] = "invalid".into();
+    assert!(serde_json::from_value::<CreatureTemplate>(raw).is_err());
+}
+
+#[test]
 fn sizes_have_stable_wire_names_and_upgrade_only_missing_sizes() {
     let schema = creature_schema();
     assert!(schema["required"]

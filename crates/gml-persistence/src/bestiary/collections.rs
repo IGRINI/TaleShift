@@ -1,5 +1,5 @@
 use super::{
-    attach_scope, insert_or_match_creature, search_text, template_metadata, write_tags,
+    attach_scope, insert_or_match_creature, template_metadata,
     BestiaryError,
 };
 use crate::DialogStore;
@@ -431,16 +431,7 @@ impl DialogStore {
                     return Err(BestiaryError::Conflict(card.id.clone()));
                 }
             }
-            let changed = db.execute(
-                "UPDATE bestiary_creatures SET payload=?3,search_text=?4,strength=?5,aggression=?6
-                WHERE id=?2 AND EXISTS (SELECT 1 FROM bestiary_members WHERE collection_id=?1 AND creature_id=?2)",
-                params![collection, card.id, super::metadata_with_legacy_size(card, current.size)?, search_text(card), card.strength, card.aggression],
-            )?;
-            if changed == 0 {
-                return Err(BestiaryError::Missing(format!("{collection}/{}", card.id)));
-            }
-            db.execute("DELETE FROM bestiary_tags WHERE creature_id=?1", [&card.id])?;
-            write_tags(db, card)?;
+            super::revisions::write_metadata(db, card, current.size)?;
             if let Some(prompt) = image_prompt {
                 image_prompts::write(db, collection, &card.id, prompt)?;
             }
