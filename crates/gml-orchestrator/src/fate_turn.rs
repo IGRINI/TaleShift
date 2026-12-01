@@ -4,7 +4,10 @@ use serde_json::Value;
 pub(crate) fn permitted_while_pending(tool: &str, args: &Value) -> bool {
     match tool {
         "quest" => args["op"] == "list",
-        "bestiary" => matches!(args["op"].as_str(),Some("search"|"get"|"encounter")),
+        "bestiary" => matches!(
+            args["op"].as_str(),
+            Some("creature_types" | "search" | "get" | "encounter")
+        ),
         "fate_action" => matches!(
             args["op"].as_str(),
             Some(

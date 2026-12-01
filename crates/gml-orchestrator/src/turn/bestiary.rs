@@ -15,6 +15,12 @@ async fn perform(session: &mut Session, args: &Value) -> Result<Value, String> {
         .ok_or("The bestiary is unavailable")?;
     let world = session.world.world_ref.as_ref().map(|r| r.id.as_str());
     match args["op"].as_str() {
+        Some("defeat") => {
+            let id = args["id"].as_str().ok_or("Missing defeated creature id")?;
+            session
+                .world
+                .defeat_creature(id, args.get("loot").unwrap_or(&json!({})))
+        }
         Some("encounter") => {
             if let Some(id) = args.get("id").and_then(Value::as_str) {
                 let creature = session

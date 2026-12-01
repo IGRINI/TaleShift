@@ -55,6 +55,22 @@ pub(super) struct Advancement {
 }
 
 impl FateState {
+    pub(crate) fn encounter_defeat_pending(&self, id: &str) -> bool {
+        self.conflict
+            .as_ref()
+            .is_some_and(|c| c.sides.contains_key(id) && !c.out.contains(id))
+            || self.compel.as_ref().is_some_and(|c| c.actor == id)
+            || self.pending.as_ref().is_some_and(|c| {
+                c.actor == id
+                    || c.opponent.as_deref() == Some(id)
+                    || c.helpers.iter().any(|actor| actor == id)
+                    || c.zone_targets
+                        .iter()
+                        .skip(c.zone_index)
+                        .any(|actor| actor == id)
+            })
+    }
+
     pub(super) fn begin_conflict(&mut self, a: &Value) -> FateResult<Value> {
         self.require_idle()?;
         if self.conflict.is_some() {

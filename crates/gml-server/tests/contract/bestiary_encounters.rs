@@ -14,6 +14,58 @@ fn call(spy: &Arc<std::sync::Mutex<IdentitySpyState>>, args: Value) {
 }
 
 #[tokio::test]
+async fn defeated_enemy_leaves_world_granted_loot_in_the_playable_scene_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    let spy = install_identity_spy(&mut state);
+    let (_, response) = post(
+        &state,
+        "/chats",
+        json!({"ruleset_id":"fate_condensed_v1","story_id":"fate-ash-harbor","activate":true}),
+    )
+    .await;
+    let chat = serde_json::from_slice::<Value>(&response).unwrap()["chat"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let law = "Every slain creature leaves a mana crystal matching its strength.";
+    let mut runtime = state.store.load_chat("shared", &chat).unwrap();
+    runtime
+        .session
+        .world
+        .world_canon
+        .world_lore
+        .world_laws
+        .push(law.into());
+    state.store.save_owned(runtime).unwrap();
+    call(
+        &spy,
+        json!({"op":"spawn","instances":[{"id":"doe","template_id":"deer"}]}),
+    );
+    let (_, spawn) = post_turn_request(&state, "Approach the deer", Some("approach")).await;
+    assert_successful_done(&spawn);
+    let defeat = json!({"op":"defeat","id":"doe","loot":{"world_drop":{
+        "rule":law,"chance_percent":100,"replaces_species":true,
+        "items":[{"name":"Mana crystal","details":"Its light matches the animal's strength."}]}}});
+    for request in ["defeat", "retry_defeat"] {
+        call(&spy, defeat.clone());
+        let (_, stream) = post_turn_request(&state, "Inspect the remains", Some(request)).await;
+        assert_successful_done(&stream);
+        let runtime = state.store.load_chat("shared", &chat).unwrap();
+        let scene = &runtime.session.world.scene;
+        assert_eq!(
+            scene
+                .items
+                .iter()
+                .filter(|item| item.name == "Mana crystal")
+                .count(),
+            1
+        );
+        assert!(runtime.session.world.present_creature("doe").is_none());
+    }
+}
+
+#[tokio::test]
 async fn encounter_art_is_immutable_replayable_and_available_only_after_observation() {
     use sha2::{Digest, Sha256};
 

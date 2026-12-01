@@ -6,6 +6,9 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+mod loot;
+use loot::DefeatLoot;
+
 fn image_digest(template: &CreatureTemplate) -> Result<Arc<str>, String> {
     if template.image.is_empty() {
         return Ok(Arc::from(""));
@@ -23,6 +26,7 @@ pub struct CreatureInstance {
     pub visible: bool,
     pub condition: String,
     pub active: bool,
+    loot: Option<DefeatLoot>,
     image_digest: Arc<str>,
     observed: bool,
     awaiting_portrait: bool,
@@ -131,6 +135,8 @@ struct SavedCreature {
     visible: bool,
     condition: String,
     active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    loot: Option<DefeatLoot>,
     #[serde(default)]
     observed: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -190,6 +196,7 @@ impl CreatureInstance {
             observed: visible,
             awaiting_portrait: false,
             active: true,
+            loot: None,
             condition: String::new(),
             image_digest,
         }
@@ -235,6 +242,8 @@ impl CreatureInstance {
             "condition":self.condition,"visible":self.visible,"can_speak":self.template.can_speak,
             "intelligence":self.template.intelligence,"aggression":self.template.aggression,
             "initiative":self.template.initiative,"behavior":self.template.behavior,"strength":self.template.strength,
+            "creature_type":self.template.creature_type,"loot_type":self.template.loot_type,
+            "loot_quality":self.template.loot_quality,"loot_notes":self.template.loot_notes,
             "contact":approach,"capabilities":self.template.capabilities})
     }
 
@@ -369,7 +378,7 @@ impl World {
     }
 
     pub fn encounter_context(&self) -> String {
-        format!("CURRENT ENCOUNTER at {} (GM only; inspect individual instances with bestiary encounter): {}",
+        format!("CURRENT ENCOUNTER at {} (GM only). Inspect individuals with bestiary encounter. When an enemy is defeated, use bestiary defeat to resolve its loot under the world rules before narrating rewards. Creatures: {}",
             self.encounter_place_id(), json!(self.local_creatures(false)))
     }
 
@@ -590,6 +599,7 @@ impl World {
                 visible: creature.visible,
                 condition: creature.condition.clone(),
                 active: creature.active,
+                loot: creature.loot.clone(),
                 observed: Some(creature.observed),
                 awaiting_portrait: creature.awaiting_portrait,
             });
@@ -619,6 +629,7 @@ impl World {
                     let mut old = builtin.clone();
                     old.capabilities.clear();
                     old.image.clone_from(&template.image);
+                    old.match_missing_loot_fields(&template);
                     if old == template {
                         template.capabilities.clone_from(&builtin.capabilities);
                     }
@@ -655,6 +666,7 @@ impl World {
                 row.awaiting_portrait && creature.template.image.is_empty();
             creature.condition = row.condition;
             creature.active = row.active;
+            creature.loot = row.loot;
             instances.insert(row.id, creature);
         }
         self.creatures = instances;
