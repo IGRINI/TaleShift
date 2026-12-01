@@ -34,9 +34,18 @@ export async function imageData(blob) {
   });
 }
 
+export function defaultCreaturePrompt(card) {
+  return [card.name, card.description].filter(Boolean).join(". ");
+}
+
+export function creatureMetadata(card) {
+  const { image, image_prompt, ...metadata } = card;
+  return metadata;
+}
+
 export async function drawCreature(card, binding, t, bestiaryId, worldId) {
   const result = requireOk(await api.generateImage({
-    ...binding, prompt: [card.name, card.description].filter(Boolean).join(". "), width: 768, height: 768,
+    ...binding, prompt: defaultCreaturePrompt(card), width: 768, height: 768,
     bestiary_id: bestiaryId, bestiary_creature_id: bestiaryId ? card.id : undefined,
   }));
   const raw = result.images?.[0]?.url;

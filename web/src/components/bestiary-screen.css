@@ -57,6 +57,11 @@
 .book-repeat .icon-btn { flex: none; }
 .book-details > img { width: min(100%,420px); max-height: 48vh; object-fit: contain; justify-self: center; }
 .book-details p, .book-details dl { margin: 0; }
+.book-art-editor { padding-block: 12px; border-block: 1px solid var(--border-1); display: grid; gap: 7px; }
+.book-art-editor > label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+.book-art-editor textarea { width: 100%; min-height: 84px; border: 1px solid var(--border-1); border-radius: var(--r-md); padding: 8px; background: var(--surface-1); color: var(--text-1); font: inherit; resize: vertical; box-sizing: border-box; }
+.book-art-editor small { color: var(--text-3); font-size: 12px; }
+.book-form textarea[name=brief] { min-height: 110px; }
 .book-details dl > div { display: grid; grid-template-columns: minmax(100px, 25%) minmax(0,1fr); padding: 5px 0; border-bottom: 1px solid var(--border-0); font-size: 13px; gap: 8px; }
 .book-details dt { color: var(--text-3); }
 .book-details dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }

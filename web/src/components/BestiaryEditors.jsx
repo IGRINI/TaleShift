@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import Icon from "./Icon.jsx";
+import { creatureMetadata } from "../bestiaryImages.js";
 
 const abilities = ["str", "dex", "con", "int", "wis", "cha"];
 
@@ -35,7 +36,7 @@ export function CreatureForm({ creature, duplicate, busy, onSubmit }) {
   const { t } = useTranslation("bestiary");
   const [card, setCard] = useState(() => {
     if (creature) {
-      const { image, ...rest } = creature;
+      const rest = creatureMetadata(creature);
       return duplicate ? { ...rest, id: "" } : rest;
     }
     return { id: "", name: "", description: "", behavior: "", intelligence: "", can_speak: false,

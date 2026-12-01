@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { api } from "../src/api.js";
-import { drawCreature } from "../src/bestiaryImages.js";
+import { creatureMetadata, defaultCreaturePrompt, drawCreature } from "../src/bestiaryImages.js";
 
 test("catalog copies, authoring and membership removal address the selected book", async (t) => {
   const calls = [];
@@ -43,14 +43,32 @@ test("bestiary redraw uses its saved style scope and writes the image to the sam
     readAsDataURL() { this.result = "data:image/png;base64,dGVzdA=="; this.onload(); }
   };
   const jobs = [], written = [];
-  const card = { id: "deer", name: "Deer", description: "Brown antlers" };
+  const card = { id: "deer", name: "Deer", description: "Brown antlers", image_prompt: "previous prompt from a cached row" };
   const binding = { connector_id: "xai", model_id: "grok-4.5" };
   await drawCreature(card, binding, key => key, "forest");
   await drawCreature(card, binding, key => key, undefined, "valley");
   assert.equal(jobs[0].bestiary_id, "forest");
   assert.equal(jobs[0].bestiary_creature_id, "deer");
   assert.equal(jobs[0].model_id, "grok-4.5");
+  assert.equal(jobs[0].prompt, defaultCreaturePrompt(card));
   assert.equal(jobs[0].apply_style, undefined);
   assert.equal(jobs[1].bestiary_id, undefined);
   assert.deepEqual(written.map(([path]) => path), ["/bestiary/deer/image?bestiary_id=forest", "/bestiary/deer/image?world_id=valley"]);
+});
+
+test("species edits omit collection art and a saved image prompt can be reset independently", async t => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (path, opts) => {
+    calls.push([path, opts.method, JSON.parse(opts.body)]);
+    return Response.json({ ok: true });
+  });
+  const card = { id: "deer", name: "Deer", description: "Brown antlers", image: "/art", image_prompt: "Old prompt" };
+  assert.deepEqual(creatureMetadata(card), { id: "deer", name: "Deer", description: "Brown antlers" });
+  assert.equal(defaultCreaturePrompt(card), "Deer. Brown antlers");
+  await api.setBestiaryImagePrompt("forest", card.id, "At a salt lick");
+  await api.setBestiaryImagePrompt("forest", card.id, "");
+  assert.deepEqual(calls, [
+    ["/bestiaries/forest/creatures/deer/image-prompt", "PUT", { prompt: "At a salt lick" }],
+    ["/bestiaries/forest/creatures/deer/image-prompt", "PUT", { prompt: "" }],
+  ]);
 });

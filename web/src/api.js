@@ -108,6 +108,8 @@ export const api = {
   exportBestiary: id => getJSON(bestiaryPath(id, "/export")),
   bestiaryMembers: (id, filters, signal) => getJSON(withQuery(bestiaryPath(id, "/creatures"), filters), { signal }),
   bestiaryMember: (id, species) => getJSON(bestiaryPath(id, "/creatures/" + encodeURIComponent(species))),
+  setBestiaryImagePrompt: (id, species, prompt) =>
+    putJSON(bestiaryPath(id, "/creatures/" + encodeURIComponent(species) + "/image-prompt"), { prompt }),
   addBestiaryMembers: (id, ids, sourceBook) => _post(bestiaryPath(id, "/members"), { ids, source_bestiary_id: sourceBook }),
   assignBestiaryMembers: (id, ids, worldId) => _post(bestiaryPath(id, "/assign"), { ids, world_id: worldId }),
   createBestiaryCreature: (id, body) => _post(bestiaryPath(id, "/creatures"), body),

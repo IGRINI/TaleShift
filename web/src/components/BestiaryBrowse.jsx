@@ -72,7 +72,8 @@ export function CreatureCard({ card, selected, version, onToggle, onOpen }) {
   </article>;
 }
 
-export function CreatureDetails({ card, version, busy, imageEnabled, onEdit, onDuplicate, onDraw, onUpload, onRemove }) {
+export function CreatureDetails({ card, version, busy, imageEnabled, prompt, promptChanged, onPromptChange,
+  onSavePrompt, onResetPrompt, onEdit, onDuplicate, onDraw, onUpload, onRemove }) {
   const { t } = useTranslation("bestiary");
   const rows = [
     ["strength", card.strength + "/10"], ["aggression", t("temper." + card.aggression)], ["initiative", card.initiative + "/4"],
@@ -88,10 +89,19 @@ export function CreatureDetails({ card, version, busy, imageEnabled, onEdit, onD
     <div className="book-tools">
       <button className="btn primary" disabled={busy} onClick={onEdit}>{t("editSpecies")}</button>
       <button className="btn" disabled={busy} onClick={onDuplicate}>{t("duplicate")}</button>
-      <button className="btn" disabled={busy || !imageEnabled} onClick={onDraw}>{t(card.image ? "redraw" : "draw")}</button>
-      <label className="btn book-upload">{t("imageFile")}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e => {
-        const file = e.target.files?.[0]; e.target.value = ""; if (file) onUpload(file);
-      }} /></label>
+    </div>
+    <div className="book-art-editor">
+      <label>{t("imagePrompt")}<textarea name="image_prompt" value={prompt} maxLength={4000} disabled={busy}
+        aria-describedby="book-prompt-hint" onChange={e => onPromptChange(e.target.value)} /></label>
+      <small id="book-prompt-hint">{t("imagePromptHint")}</small>
+      <div className="book-tools">
+        <button className="btn" disabled={busy || !imageEnabled} onClick={onDraw}><Icon name="image" size={14} />{t(card.image ? "redraw" : "draw")}</button>
+        <button className="btn" disabled={busy || !promptChanged} onClick={onSavePrompt}>{t("savePrompt")}</button>
+        <button className="btn quiet" disabled={busy || (!promptChanged && !card.image_prompt)} onClick={onResetPrompt}>{t("resetPrompt")}</button>
+        <label className="btn book-upload">{t("imageFile")}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e => {
+          const file = e.target.files?.[0]; e.target.value = ""; if (file) onUpload(file);
+        }} /></label>
+      </div>
     </div>
     <dl>{rows.filter(([, value]) => value).map(([key, value]) => <div key={key}><dt>{t(key)}</dt><dd>{value}</dd></div>)}</dl>
     <button className="btn danger" disabled={busy} onClick={onRemove}>{t("removeMember")}</button>

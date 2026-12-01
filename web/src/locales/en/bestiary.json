@@ -23,7 +23,7 @@
   "assign": "Add to world",
   "generate": "Generate creatures",
   "brief": "Describe the creatures",
-  "count": "Number of templates",
+  "count": "Number of species (1–20)",
   "saved": "Saved to the bestiary.",
   "working": "Working…",
   "loading": "Loading creatures…",
@@ -96,5 +96,11 @@
   "keepEditing": "Keep editing",
   "discard": "Discard changes",
   "concurrentEdit": "This species was edited elsewhere. Copy the changes you want to keep, then close and reopen the editor to see the latest profile.",
-  "useMemberImport": "Import as new requires an exported bestiary. To add a species or a legacy pack, choose a bestiary and use “Import into bestiary”."
+  "useMemberImport": "Import as new requires an exported bestiary. To add a species or a legacy pack, choose a bestiary and use “Import into bestiary”.",
+  "settingBrief": "Setting and creature brief",
+  "settingExample": "A cold coastal archipelago. Create creatures adapted to storms, including a peaceful scavenger and a territorial predator.",
+  "imagePrompt": "Illustration prompt",
+  "imagePromptHint": "Describe the creature, pose and surroundings. This bestiary adds its illustration style when generating the picture.",
+  "savePrompt": "Save prompt",
+  "resetPrompt": "Use species description"
 }
