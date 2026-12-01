@@ -1125,6 +1125,10 @@ async fn visual_regeneration_validates_what_it_is_asked_to_redraw() {
             StatusCode::NOT_FOUND,
         ),
         (
+            json!({"kind": "portrait_base", "key": "nobody"}),
+            StatusCode::NOT_FOUND,
+        ),
+        (
             json!({"kind": "illustration", "key": "pic-9-9"}),
             StatusCode::NOT_FOUND,
         ),

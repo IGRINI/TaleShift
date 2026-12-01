@@ -245,7 +245,7 @@ export const api = {
   imageDebug: ({ before, signal } = {}) => getJSON(withQuery("/images/debug", { before }), { signal }),
   imageDebugClear: () => _post("/images/debug/clear"),
 
-  // POST /visuals/regenerate {kind: "location"|"portrait"|"illustration", key?} —
+  // POST /visuals/regenerate {kind: "location"|"portrait"|"portrait_base"|"illustration", key?} —
   // draw one picture of the ACTIVE game again. Resolves to {ok, state} (the fresh
   // game state; for an illustration also {illustration: {id, image_url}}) or
   // {ok:false, error}.

@@ -3,6 +3,9 @@ use gml_llm::{GeneratedImage, ImageGenerationRequest, ImageGenerationResult};
 use tokio::sync::Semaphore;
 use tokio::time::{timeout, Duration};
 
+#[path = "base_portraits.rs"]
+mod base_portraits;
+
 struct GatedImages {
     started: Arc<Semaphore>,
     release: Arc<Semaphore>,

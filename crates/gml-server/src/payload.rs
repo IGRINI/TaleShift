@@ -739,6 +739,7 @@ pub fn debug_data(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeS
         result["ruleset_id"] = json!(session.world.ruleset_id());
         result["fate"] = fate.gm_view();
     }
+    crate::decorate_player_state_visuals(&mut result, &runtime.visual_assets);
     result
 }
 

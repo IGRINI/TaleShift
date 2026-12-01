@@ -225,7 +225,7 @@ export function ImageViewer({ src, title, alt, onClose }) {
   );
 }
 
-function useImageViewerPortal(src, title, alt) {
+export function useImageViewerPortal(src, title, alt) {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {

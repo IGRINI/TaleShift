@@ -164,16 +164,26 @@ fn needs_redraw(
     !asset.look.is_empty() && asset.look != look.signature() && turn - asset.turn >= min_turns
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum PortraitTarget {
+    NewBase,
+    Scene(PortraitReference),
+}
+
 pub(super) fn character_candidate(
     world: &World,
     assets: &DialogVisualAssets,
     key: &str,
-    source: PortraitReference,
+    target: PortraitTarget,
 ) -> Option<Candidate> {
     let look = look_of(world, key)?;
     let old = assets.characters.get(key);
-    let (kind, prompt, references) = match old {
-        Some(asset) if asset.has_neutral_base() => (
+    let reference = match target {
+        PortraitTarget::NewBase => None,
+        PortraitTarget::Scene(source) => old.map(|asset| (asset, source)),
+    };
+    let (kind, prompt, references) = match reference {
+        Some((asset, source)) if asset.has_neutral_base() => (
             Kind::Character,
             look.scene_prompt(world),
             portrait_references(asset, source),
@@ -181,7 +191,8 @@ pub(super) fn character_candidate(
         _ => (
             Kind::CharacterBase,
             look.card_fields().to_string(),
-            old.map(|asset| asset.identity_url().to_string())
+            reference
+                .map(|(asset, _)| asset.identity_url().to_string())
                 .into_iter()
                 .collect(),
         ),
@@ -279,7 +290,7 @@ fn plan_missing(
                 world,
                 assets,
                 id,
-                PortraitReference::Base,
+                PortraitTarget::Scene(PortraitReference::Base),
             ));
         }
     }
@@ -309,7 +320,12 @@ fn plan_redraws(
             .get(id)
             .map(|mark| mark.portrait_reference)
             .unwrap_or_default();
-        redraws.extend(character_candidate(world, assets, id, source));
+        redraws.extend(character_candidate(
+            world,
+            assets,
+            id,
+            PortraitTarget::Scene(source),
+        ));
     }
     redraws.truncate(MAX_REDRAWS_PER_TURN);
     redraws
@@ -353,12 +369,15 @@ pub(super) fn merge_redraw(
     if old.map(|asset| asset.url.as_str()).unwrap_or_default() != candidate.replaces {
         return false;
     }
-    if (candidate.kind == Kind::Character) != old.is_some_and(DialogVisualAsset::has_neutral_base) {
+    if candidate.kind == Kind::Character && !old.is_some_and(DialogVisualAsset::has_neutral_base) {
         return false;
     }
     asset.look = candidate.look.clone();
     asset.turn = turn;
-    let asset = asset.replacing(old);
+    let mut asset = asset.replacing(old);
+    if candidate.kind == Kind::CharacterBase {
+        asset.base.clone_from(&asset.url);
+    }
     assets.characters.insert(candidate.key.clone(), asset);
     true
 }
@@ -531,8 +550,13 @@ mod tests {
             serde_json::from_value(serde_json::to_value(&assets).unwrap()).unwrap();
         assert_eq!(next(&restored).references, ["/base"]);
         assert!(merge_redraw(&mut restored, &scene, picture("/scene"), 2));
-        let current =
-            character_candidate(&world, &restored, "guard", PortraitReference::Current).unwrap();
+        let current = character_candidate(
+            &world,
+            &restored,
+            "guard",
+            PortraitTarget::Scene(PortraitReference::Current),
+        )
+        .unwrap();
         assert_eq!(current.references, ["/scene", "/base"]);
         assert!(merge_redraw(
             &mut restored,
@@ -540,8 +564,13 @@ mod tests {
             picture("/changed"),
             3
         ));
-        let reset =
-            character_candidate(&world, &restored, "guard", PortraitReference::Base).unwrap();
+        let reset = character_candidate(
+            &world,
+            &restored,
+            "guard",
+            PortraitTarget::Scene(PortraitReference::Base),
+        )
+        .unwrap();
         assert_eq!(reset.references, ["/base"]);
         assert_eq!(restored.characters["guard"].base, "/base");
     }
@@ -557,7 +586,7 @@ mod tests {
             &world,
             &assets,
             PLAYER_VISUAL_ID,
-            PortraitReference::Current,
+            PortraitTarget::Scene(PortraitReference::Current),
         )
         .unwrap();
         assert_eq!(first.kind, Kind::CharacterBase);

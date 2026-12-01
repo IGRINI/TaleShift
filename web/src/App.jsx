@@ -2457,6 +2457,10 @@ export default function App() {
     }
   }, [store, setStateFromServer, notify, notifyApiError]);
 
+  const regenerateBasePortrait = imageLabEnabled
+    ? (key) => onRegenerateVisual({ kind: "portrait_base", key })
+    : undefined;
+
   // A portrait whose character looks different now is drawn again after the turn
   // is saved; keep refreshing the state until the server says the work is done.
   const visualsPending = srv.visuals?.pending === true || srv.scene?.creatures?.some(c => c.image_pending);
@@ -2737,6 +2741,8 @@ export default function App() {
               onOpenMap={openLocationMap}
               onExportJson={onExportJson}
               onReset={onReset}
+              onRegenerate={imageLabEnabled ? onRegenerateVisual : undefined}
+              onRegenerateBase={regenerateBasePortrait}
               locked={interactionBusy}
             />
             <div className="chat-pane-body">
@@ -2754,6 +2760,7 @@ export default function App() {
                 canSaveCharacter={!!activeChatId && !!srv.playerCharacter}
                 onSaveCharacter={onSaveCharacter}
                 onRegenerate={onRegenerateVisual}
+                onRegenerateBase={regenerateBasePortrait}
               >
                 {activeChatId && <QuestJournal
                   key={activeChatId}
@@ -2872,7 +2879,9 @@ export default function App() {
       <Toasts toasts={toasts} onDismiss={dismissToast} />
       {visibility.historyDebug && (
         <DebugPanel
+          key={activeChatId}
           open={debugOpen}
+          onRegenerateBase={regenerateBasePortrait}
           onOpenChange={setDebugOpen}
           refreshKey={`${activeChatId}:${runUsage.turns}:${srv.model}:${srv.scene?.scene_id || ""}`}
         />

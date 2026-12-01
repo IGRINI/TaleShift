@@ -5,7 +5,7 @@ use gml_persistence::{DialogRuntime, DialogVisualAsset, LocationArtMeta};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::dialog::{self, Candidate, Kind};
+use super::dialog::{self, Candidate, Kind, PortraitTarget};
 use super::illustrations;
 use super::prompt_model::PromptModel;
 use crate::{scene_visual_key, AppState, ImageServiceError};
@@ -69,6 +69,42 @@ fn enqueue_asset(rt: &mut DialogRuntime, candidate: Candidate, request: &str, tu
             task: Task::Asset(candidate),
         }),
     );
+}
+
+pub(super) fn base_replaced(rt: &mut DialogRuntime, character: &str) {
+    let portrait_key = format!("character/{character}");
+    super::redraw::clear_failure(&rt.chat_id, &portrait_key);
+    let mut origin = None;
+    for (key, saved) in &mut rt.visual_assets.pending {
+        let Ok(mut work) = serde_json::from_value::<Work>(saved.clone()) else {
+            continue;
+        };
+        match &mut work.task {
+            Task::Asset(_) if key == &portrait_key => {}
+            Task::Picture {
+                character: subject,
+                portrait,
+                source,
+                ..
+            } if subject == character => {
+                *portrait = rt.visual_assets.characters.get(character).cloned();
+                *source = PortraitReference::Base;
+                *saved = json!(work);
+            }
+            _ => continue,
+        }
+        origin.get_or_insert((work.request, work.turn));
+    }
+    if let Some((request, turn)) = origin {
+        if let Some(candidate) = dialog::character_candidate(
+            &rt.session.world,
+            &rt.visual_assets,
+            character,
+            PortraitTarget::Scene(PortraitReference::Base),
+        ) {
+            enqueue_asset(rt, candidate, &request, turn);
+        }
+    }
 }
 
 pub(crate) fn stage(state: &AppState, rt: &mut DialogRuntime, request: &str) -> bool {
@@ -150,7 +186,10 @@ fn ready(rt: &DialogRuntime) -> Vec<(String, Value, Work)> {
             ..
         } = &mut work.task
         {
-            if portrait.is_none() {
+            if !portrait
+                .as_ref()
+                .is_some_and(DialogVisualAsset::has_scene_portrait)
+            {
                 *portrait = rt
                     .visual_assets
                     .characters
@@ -216,7 +255,7 @@ fn apply_asset(
             &rt.session.world,
             &rt.visual_assets,
             &candidate.key,
-            PortraitReference::Base,
+            PortraitTarget::Scene(PortraitReference::Base),
         ) {
             enqueue_asset(rt, next, &work.request, work.turn);
         }

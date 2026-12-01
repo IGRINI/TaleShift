@@ -1,8 +1,9 @@
 import { NarrativeProfile } from "./NarrativeSheet.jsx";
 import FateActorSheet from "./FateActorSheet.jsx";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { ImageViewer, ZoomableImage } from "./ImagePreview.jsx";
+import { ZoomableImage } from "./ImagePreview.jsx";
+import CharacterReference from "./CharacterReference.jsx";
 import Modal from "./Modal.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import NpcTooltip from "./NpcTooltip.jsx";
@@ -262,20 +263,6 @@ function npcHint(n) {
   return [n?.role, n?.physical_type, n?.current_appearance, n?.distinctive_features, n?.condition].filter(Boolean).join(" · ");
 }
 
-function CharacterReference({ character }) {
-  const { t } = useTranslation("studio");
-  const [open, setOpen] = useState(false);
-  const url = character?.portrait_reference_url;
-  if (!url || url === character.portrait_url) return null;
-  const label = t("worldDetail.character.identityReference");
-  return (
-    <>
-      <button type="button" className="btn small" onClick={() => setOpen(true)}>{label}</button>
-      {open && <ImageViewer src={url} alt={label} title={label} onClose={() => setOpen(false)} />}
-    </>
-  );
-}
-
 function LocationDetail({ scene, npcs, statusLabels, onRegenerate }) {
   const { t } = useTranslation("studio");
   const regen = typeof onRegenerate === "function" ? (body) => () => onRegenerate(body) : () => undefined;
@@ -419,7 +406,7 @@ function LocationDetail({ scene, npcs, statusLabels, onRegenerate }) {
   );
 }
 
-function CharacterDetail({ pc, fateSheet, narrativeSheet, onRegenerate }) {
+function CharacterDetail({ pc, fateSheet, narrativeSheet, onRegenerate, onRegenerateBase }) {
   const { t } = useTranslation("studio");
   const regen = typeof onRegenerate === "function" ? (body) => () => onRegenerate(body) : () => undefined;
   const pronounCode = String(pc?.pronouns || "").toUpperCase();
@@ -452,7 +439,7 @@ function CharacterDetail({ pc, fateSheet, narrativeSheet, onRegenerate }) {
           })}
         />
       )}
-      <CharacterReference character={pc} />
+      <CharacterReference character={pc} characterId="player" onRegenerateBase={onRegenerateBase} />
       {narrativeSheet && <Section title={t("narrative:title")}><NarrativeProfile sheet={narrativeSheet} /></Section>}
       {fateSheet && <Section title={t("game:fate.points", { n: fateSheet.points })}>
         <FateActorSheet actor={fateSheet} />
@@ -545,6 +532,7 @@ export default function WorldDetailModal({
   statusLabels,
   onClose,
   onRegenerate,
+  onRegenerateBase,
   closeOnEscape = true,
   footer = null,
 }) {
@@ -588,7 +576,13 @@ export default function WorldDetailModal({
         className="wd-modal"
         footer={footer}
       >
-        <CharacterDetail pc={pc} fateSheet={fateSheet} narrativeSheet={narrativeSheet} onRegenerate={onRegenerate} />
+        <CharacterDetail
+          pc={pc}
+          fateSheet={fateSheet}
+          narrativeSheet={narrativeSheet}
+          onRegenerate={onRegenerate}
+          onRegenerateBase={onRegenerateBase}
+        />
       </Modal>
     );
   }

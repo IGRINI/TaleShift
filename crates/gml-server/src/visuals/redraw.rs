@@ -12,6 +12,13 @@ pub(super) fn failed(chat: &str, key: &str) {
     entries.insert((chat.to_owned(), key.to_owned()), Instant::now());
 }
 
+pub(super) fn clear_failure(chat: &str, key: &str) {
+    FAILURES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&(chat.to_owned(), key.to_owned()));
+}
+
 pub(super) fn can_retry(chat: &str, key: &str) -> bool {
     !FAILURES
         .lock()

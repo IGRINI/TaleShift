@@ -681,6 +681,7 @@
     },
     "character": {
       "identityReference": "Базовый вид",
+      "regenerateBase": "Перерисовать базовый портрет",
       "armorClass": "Класс доспеха",
       "hp": "ХП",
       "passivePerception": "Пасс. внимательность",

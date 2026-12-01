@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
 import ImageDebugLog from "./ImageDebugLog.jsx";
+import CharacterReference from "./CharacterReference.jsx";
 import MarkdownText from "./MarkdownText.jsx";
 import Modal from "./Modal.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
@@ -967,7 +968,7 @@ function Facts({ facts, rumors }) {
   );
 }
 
-function NpcCard({ npc, statusLabels = {}, onEdit }) {
+function NpcCard({ npc, statusLabels = {}, onEdit, onRegenerateBase }) {
   const { t } = useTranslation("developer");
   const status = npc.whereabouts?.status || (npc.present ? "present" : "unknown");
   const mechanics = npc.mechanics || {};
@@ -987,6 +988,7 @@ function NpcCard({ npc, statusLabels = {}, onEdit }) {
           <small>{t("debug.npcs.messages", { count: npc.messages || 0 })}</small>
         </span>
       </summary>
+      <CharacterReference character={npc} onRegenerateBase={onRegenerateBase} className="dbg-controls" />
       <div className="debug-grid">
         <div><span>{t("debug.fields.id")}</span><b>{npc.id}</b></div>
         <div><span>{t("debug.fields.playerSees")}</span><b>{npc.player_label || npc.public_label || "—"}</b></div>
@@ -1190,7 +1192,7 @@ function RuntimeView({ meta, runtime }) {
 
 const TABS = ["overview", "story", "scene", "player", "npcs", "facts", "memory", "runtime", "images"];
 
-export default function DebugPanel({ refreshKey = "", open = false, onOpenChange }) {
+export default function DebugPanel({ refreshKey = "", open = false, onOpenChange, onRegenerateBase }) {
   const { t } = useTranslation("developer");
   const setOpen = useCallback(
     (next) => onOpenChange?.(typeof next === "function" ? next(open) : next),
@@ -1269,6 +1271,9 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
 
   const title = data?.scene?.title || t("debug.panel.storyFallback");
   const npcs = asList(data?.npcs);
+  const regenerateBase = onRegenerateBase && (async (id) => {
+    if (await onRegenerateBase(id)) await load();
+  });
 
   return (
     <>
@@ -1401,6 +1406,7 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
                       npc={npc}
                       statusLabels={data.status_labels || {}}
                       onEdit={() => openModal({ type: "npcEdit", id: npc.id })}
+                      onRegenerateBase={regenerateBase}
                     />
                   ))}
                 </div>

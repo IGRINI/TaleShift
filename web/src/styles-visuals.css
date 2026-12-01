@@ -44,6 +44,8 @@
 /* Studio cards that show a generated picture. */
 .regen-btn--card { position: static; }
 
+.portrait-reference-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
 /* Narrow layout: the pictures shrink, so the corner control follows their edge. */
 @media (max-width: 1220px) {
   .scene-art-host { width: min(260px, 100%); }
