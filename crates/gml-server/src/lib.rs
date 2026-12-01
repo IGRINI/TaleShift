@@ -752,8 +752,8 @@ pub fn build_router(state: AppState) -> Router {
                 32 * 1024 * 1024 + 128 * 1024,
             )),
         )
-        .route("/images/debug", get(get_image_debug))
-        .route("/images/debug/clear", post(post_image_debug_clear))
+        .route("/images/debug", get(image_debug::list))
+        .route("/images/debug/clear", post(image_debug::clear))
         .route("/visuals/regenerate", post(visuals::regen::post_regenerate))
         .route("/image-files/{run_id}/{filename}", get(get_generated_image))
         .route("/images/{run_id}/{filename}", get(get_generated_image))
@@ -8941,7 +8941,7 @@ async fn generate_image_once(
     let styled = styled_request(data, &style, tag_model);
     let mut data = image_content::prepare_request(&styled, rating)?;
     let _counting = (provider == IMAGE_PROVIDER_LOCAL).then(image_debug::Generating::start);
-    let result = if provider == IMAGE_PROVIDER_LOCAL {
+    if provider == IMAGE_PROVIDER_LOCAL {
         for (input, setting) in [
             ("model", "image_model"),
             ("text_encoder", "image_text_encoder"),
@@ -8967,26 +8967,20 @@ async fn generate_image_once(
             state.settings.image_steps(Some(&settings)),
             state.settings.image_resolution(Some(&settings)),
         );
-        let debug_id = state
-            .settings
-            .image_debug_enabled(Some(&settings))
-            .then(|| image_debug::begin(&provider, &data, references.len()));
-        let result = generate_local_image_value(state, &data, references).await;
-        if let Some(id) = debug_id {
-            image_debug::finish(id, debug_outcome(&result));
-        }
-        result
+    }
+    let logged = if state.settings.image_debug_enabled(Some(&settings)) {
+        image_debug::begin(&state.store, &provider, &data, references.len()).await
     } else {
-        let debug_id = state
-            .settings
-            .image_debug_enabled(Some(&settings))
-            .then(|| image_debug::begin(&provider, &data, references.len()));
-        let result = generate_remote_image_value(state, &data, &provider, references).await;
-        if let Some(id) = debug_id {
-            image_debug::finish(id, debug_outcome(&result));
-        }
-        result
+        None
     };
+    let result = if provider == IMAGE_PROVIDER_LOCAL {
+        generate_local_image_value(state, &data, references).await
+    } else {
+        generate_remote_image_value(state, &data, &provider, references).await
+    };
+    if let Some(request) = logged {
+        request.finish(&result).await;
+    }
     let mut generated = result?;
     if data.get("require_references") == Some(&Value::Bool(true))
         && generated.get("references_used").and_then(Value::as_u64) != Some(references.len() as u64)
@@ -9026,36 +9020,6 @@ fn apply_local_image_settings(data: &mut Map<String, Value>, steps: i64, resolut
     };
     data.insert("width".into(), Value::from(new_width));
     data.insert("height".into(), Value::from(new_height));
-}
-
-fn debug_outcome(result: &Result<Value, ImageServiceError>) -> Result<Vec<String>, (u16, &str)> {
-    match result {
-        Ok(value) => Ok(value
-            .get("images")
-            .and_then(Value::as_array)
-            .map(|images| {
-                images
-                    .iter()
-                    .filter_map(|image| image.get("url").and_then(Value::as_str))
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default()),
-        Err(error) => Err((error.status.as_u16(), error.message.as_str())),
-    }
-}
-
-async fn get_image_debug(State(state): State<AppState>) -> Response {
-    ok_json(&json!({
-        "ok": true,
-        "enabled": state.settings.image_debug_enabled(None),
-        "entries": image_debug::entries(),
-    }))
-}
-
-async fn post_image_debug_clear() -> Response {
-    image_debug::clear();
-    ok_json(&json!({"ok": true}))
 }
 
 /// The request with the player's art style put in front of its prompt, before

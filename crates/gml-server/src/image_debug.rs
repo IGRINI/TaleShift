@@ -1,21 +1,20 @@
-//! What the image generation is doing right now, for the status chip and for
-//! the optional debug log: the prompt that went out and whether a result came
-//! back.
-
-use std::collections::VecDeque;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use serde_json::{json, Value};
+use axum::extract::{Query, State};
+use axum::response::Response;
+use gml_persistence::{DialogStore, StoreError};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
 
-const KEPT_ENTRIES: usize = 40;
+use crate::{join_json, AppState, ImageServiceError};
 
+const PAGE_SIZE: usize = 40;
 static GENERATING: AtomicUsize = AtomicUsize::new(0);
-static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
-static LOG: LazyLock<Mutex<VecDeque<Value>>> = LazyLock::new(Mutex::default);
+static ACTIVE_REQUESTS: LazyLock<Mutex<HashSet<(String, i64)>>> = LazyLock::new(Mutex::default);
 
-/// Counts one local generation while it lives.
 pub(crate) struct Generating;
 
 impl Generating {
@@ -31,7 +30,6 @@ impl Drop for Generating {
     }
 }
 
-/// Local generations running right now.
 pub(crate) fn generating() -> usize {
     GENERATING.load(Ordering::SeqCst)
 }
@@ -43,17 +41,35 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Record a request that is about to be sent. Returns the entry id.
-pub(crate) fn begin(
+async fn write<T: Send + 'static>(
+    store: &Arc<DialogStore>,
+    operation: impl FnOnce(&DialogStore) -> Result<T, StoreError> + Send + 'static,
+) -> Option<T> {
+    let store = store.clone();
+    match tokio::task::spawn_blocking(move || operation(&store)).await {
+        Ok(Ok(value)) => return Some(value),
+        Ok(Err(error)) => tracing::warn!("image request log write failed: {error}"),
+        Err(error) => tracing::warn!("image request log task failed: {error}"),
+    }
+    None
+}
+
+pub(super) struct LoggedRequest {
+    store: Arc<DialogStore>,
+    id: i64,
+    started: Instant,
+}
+
+pub(super) async fn begin(
+    store: &Arc<DialogStore>,
     provider: &str,
-    request: &serde_json::Map<String, Value>,
+    request: &Map<String, Value>,
     references: usize,
-) -> usize {
-    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+) -> Option<LoggedRequest> {
+    let started = Instant::now();
     let text = |key: &str| request.get(key).and_then(Value::as_str).unwrap_or_default();
     let number = |key: &str| request.get(key).and_then(Value::as_u64);
     let entry = json!({
-        "id": id,
         "at": now_ms(),
         "provider": provider,
         "model": text("model"),
@@ -63,108 +79,125 @@ pub(crate) fn begin(
         "prompt": text("prompt"),
         "text_encoder": text("text_encoder"),
         "auto_prompt": request.get("auto_prompt").and_then(Value::as_bool).unwrap_or(false),
-        "status": "running",
+        "status": "sent",
     });
-    let mut log = LOG.lock().unwrap_or_else(PoisonError::into_inner);
-    log.push_back(entry);
-    while log.len() > KEPT_ENTRIES {
-        log.pop_front();
-    }
-    id
+    let id = write(store, move |store| store.append_image_log_entry(&entry)).await?;
+    ACTIVE_REQUESTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert((store.db_path().to_owned(), id));
+    Some(LoggedRequest {
+        store: store.clone(),
+        id,
+        started,
+    })
 }
 
-/// Record how the request ended: `Ok(images)` or `Err((http status, message))`.
-pub(crate) fn finish(id: usize, outcome: Result<Vec<String>, (u16, &str)>) {
-    let mut log = LOG.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some(entry) = log
-        .iter_mut()
-        .find(|entry| entry.get("id").and_then(Value::as_u64) == Some(id as u64))
-    else {
-        return;
-    };
-    let started = entry.get("at").and_then(Value::as_u64).unwrap_or(0);
-    entry["elapsed_ms"] = json!(now_ms().saturating_sub(started));
-    match outcome {
-        Ok(urls) => {
-            entry["status"] = json!("ok");
-            entry["images"] = json!(urls.len());
-            entry["image_urls"] = json!(urls);
-        }
-        Err((status, message)) => {
-            entry["status"] = json!("error");
-            entry["http_status"] = json!(status);
-            entry["error"] = json!(message);
-        }
+impl LoggedRequest {
+    pub(super) async fn finish(self, result: &Result<Value, ImageServiceError>) {
+        let mut outcome = match result {
+            Ok(value) => {
+                let urls: Vec<_> = value
+                    .get("images")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|image| image.get("url").and_then(Value::as_str))
+                    .collect();
+                json!({ "status": "ok", "images": urls.len(), "image_urls": urls })
+            }
+            Err(error) => json!({
+                "status": "error",
+                "http_status": error.status.as_u16(),
+                "error": error.message,
+            }),
+        };
+        outcome["elapsed_ms"] = json!(self.started.elapsed().as_millis() as u64);
+        let id = self.id;
+        write(&self.store, move |store| {
+            store.finish_image_log_entry(id, &outcome)
+        })
+        .await;
     }
 }
 
-/// A rating the self-check gave to a picture, shown in the log beside the
-/// request that made it.
-pub(crate) fn record_check(score: f64, problems: &[String], prompt: &str) {
-    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
-    let mut log = LOG.lock().unwrap_or_else(PoisonError::into_inner);
-    log.push_back(json!({
-        "id": id,
+impl Drop for LoggedRequest {
+    fn drop(&mut self) {
+        ACTIVE_REQUESTS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(self.store.db_path().to_owned(), self.id));
+    }
+}
+
+pub(super) async fn record_check(
+    store: &Arc<DialogStore>,
+    score: f64,
+    problems: &[String],
+    prompt: &str,
+) {
+    let entry = json!({
         "at": now_ms(),
         "status": "check",
         "score": score,
         "problems": problems,
         "prompt": prompt,
-    }));
-    while log.len() > KEPT_ENTRIES {
-        log.pop_front();
-    }
+    });
+    write(store, move |store| store.append_image_log_entry(&entry)).await;
 }
 
-/// Newest first.
-pub(crate) fn entries() -> Vec<Value> {
-    LOG.lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .iter()
-        .rev()
-        .cloned()
-        .collect()
+#[derive(Deserialize)]
+pub(super) struct LogQuery {
+    before: Option<i64>,
 }
 
-pub(crate) fn clear() {
-    LOG.lock().unwrap_or_else(PoisonError::into_inner).clear();
+pub(super) async fn list(State(state): State<AppState>, Query(query): Query<LogQuery>) -> Response {
+    join_json(
+        tokio::task::spawn_blocking(move || {
+            let mut entries = state.store.image_log_entries(query.before, PAGE_SIZE + 1)?;
+            let next_before = if entries.len() > PAGE_SIZE {
+                entries.pop();
+                entries.last().and_then(|entry| entry["id"].as_i64())
+            } else {
+                None
+            };
+            let active = ACTIVE_REQUESTS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for entry in &mut entries {
+                if entry["status"] == "sent"
+                    && entry["id"]
+                        .as_i64()
+                        .is_some_and(|id| active.contains(&(state.store.db_path().to_owned(), id)))
+                {
+                    entry["status"] = json!("running");
+                }
+            }
+            drop(active);
+            Ok(json!({
+                "ok": true,
+                "enabled": state.settings.image_debug_enabled(None),
+                "entries": entries,
+                "next_before": next_before,
+            }))
+        })
+        .await,
+    )
+}
+
+pub(super) async fn clear(State(state): State<AppState>) -> Response {
+    join_json(
+        tokio::task::spawn_blocking(move || {
+            state.store.clear_image_log()?;
+            Ok(json!({ "ok": true }))
+        })
+        .await,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_entry_records_the_prompt_and_how_the_request_ended() {
-        let request = json!({"prompt": "a quiet tavern", "width": 768, "model": "m"});
-        let id = begin("local", request.as_object().unwrap(), 1);
-        let running = entries()
-            .into_iter()
-            .find(|e| e["id"] == json!(id))
-            .unwrap();
-        assert_eq!(running["status"], "running");
-        assert_eq!(running["prompt"], "a quiet tavern");
-        assert_eq!(running["references"], 1);
-
-        finish(id, Err((503, "sidecar down")));
-        let failed = entries()
-            .into_iter()
-            .find(|e| e["id"] == json!(id))
-            .unwrap();
-        assert_eq!(failed["status"], "error");
-        assert_eq!(failed["http_status"], 503);
-        assert_eq!(failed["error"], "sidecar down");
-
-        let id = begin("local", request.as_object().unwrap(), 0);
-        finish(id, Ok(vec!["/image-files/run/a.png".to_string()]));
-        let done = entries()
-            .into_iter()
-            .find(|e| e["id"] == json!(id))
-            .unwrap();
-        assert_eq!(done["status"], "ok");
-        assert_eq!(done["images"], 1);
-        assert_eq!(done["image_urls"][0], "/image-files/run/a.png");
-    }
 
     #[test]
     fn the_counter_follows_the_guard() {

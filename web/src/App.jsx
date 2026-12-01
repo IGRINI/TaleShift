@@ -2707,6 +2707,7 @@ export default function App() {
               locked={interactionBusy}
               sidecarStatus={sidecarStatus}
               model={settings?.image_model}
+              historyEnabled={settings.image_debug === true}
               onGenerateImage={onGenerateImage}
             />
           </main>

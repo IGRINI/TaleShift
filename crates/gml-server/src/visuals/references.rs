@@ -169,7 +169,8 @@ pub(crate) async fn generate_picture(
             return Ok(best.map_or(generated, |(_, picked)| picked));
         };
         if state.settings.image_debug_enabled(None) {
-            crate::image_debug::record_check(rating.score, &rating.problems, &prompt);
+            crate::image_debug::record_check(&state.store, rating.score, &rating.problems, &prompt)
+                .await;
         }
         let score = rating.score;
         if best.as_ref().is_none_or(|(top, _)| score > *top) {

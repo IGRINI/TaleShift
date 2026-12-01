@@ -42,18 +42,19 @@ impl ModelConnector for GatedImages {
         }
         Ok(ImageGenerationResult {
             model: "test".into(),
-            images: vec![GeneratedImage {
-                bytes: STUB_PNG.to_vec(),
-                media_type: "image/png".into(),
-            }],
+            images: vec![
+                GeneratedImage {
+                    bytes: STUB_PNG.to_vec(),
+                    media_type: "image/png".into(),
+                };
+                req.count as usize
+            ],
         })
     }
 }
 
-#[tokio::test]
-async fn turn_receipt_and_next_turn_do_not_wait_for_the_gated_image() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mut state = mock_state(&tmp);
+fn image_state(tmp: &tempfile::TempDir) -> (AppState, Arc<GatedImages>) {
+    let mut state = mock_state(tmp);
     let registry = Arc::new(ConnectorRegistry::new());
     let images = Arc::new(GatedImages {
         started: Arc::new(Semaphore::new(0)),
@@ -74,6 +75,133 @@ async fn turn_receipt_and_next_turn_do_not_wait_for_the_gated_image() {
     state
         .settings
         .update(json!({"image_provider": "grok", "image_enabled": true}).as_object());
+    (state, images)
+}
+
+async fn image_log(state: &AppState, url: &str) -> Value {
+    let (status, body) = get(state, url).await;
+    assert_eq!(status, StatusCode::OK);
+    serde_json::from_slice(&body).unwrap()
+}
+
+#[tokio::test]
+async fn image_log_keeps_prompts_and_batch_files_across_restart_only_while_enabled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _) = image_state(&tmp);
+    let request = json!({"prompt": "a quiet tavern", "batch": 2, "apply_style": false});
+    assert_eq!(
+        post(&state, "/images/generate", request.clone()).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        image_log(&state, "/images/debug").await["entries"],
+        json!([])
+    );
+
+    state
+        .settings
+        .update(json!({"image_debug": true}).as_object());
+    let (status, result) = post(&state, "/images/generate", request).await;
+    assert_eq!(status, StatusCode::OK);
+    let result: Value = serde_json::from_slice(&result).unwrap();
+    let urls: Vec<_> = result["images"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|image| image["url"].clone())
+        .collect();
+    assert_eq!(urls.len(), 2);
+
+    state
+        .settings
+        .update(json!({"image_provider": "local"}).as_object());
+    let (status, _) = post(
+        &state,
+        "/images/generate",
+        json!({"prompt": "a snowy hill"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    drop(state);
+
+    let reopened = mock_state(&tmp);
+    let page = image_log(&reopened, "/images/debug").await;
+    assert_eq!(page["entries"].as_array().unwrap().len(), 2);
+    let failed = &page["entries"][0];
+    assert_eq!(failed["status"], "error");
+    assert_eq!(failed["http_status"], 503);
+    assert!(failed["prompt"].as_str().unwrap().contains("a snowy hill"));
+    let done = &page["entries"][1];
+    assert_eq!(done["status"], "ok");
+    assert!(done["prompt"].as_str().unwrap().contains("a quiet tavern"));
+    assert_eq!(done["images"], 2);
+    assert_eq!(done["image_urls"], json!(urls));
+    for url in &urls {
+        let (status, bytes) = get(&reopened, url.as_str().unwrap()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(bytes, STUB_PNG);
+    }
+
+    reopened
+        .settings
+        .update(json!({"image_debug": false}).as_object());
+    post(&reopened, "/images/generate", json!({"prompt": "unlogged"})).await;
+    assert_eq!(
+        image_log(&reopened, "/images/debug").await["entries"],
+        page["entries"]
+    );
+    assert_eq!(
+        post(&reopened, "/images/debug/clear", json!({})).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        image_log(&mock_state(&tmp), "/images/debug").await["entries"],
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn image_log_pages_older_requests_and_ignores_a_completion_after_clear() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let sent = json!({"status": "sent", "prompt": "pending"});
+    let first = state.store.append_image_log_entry(&sent).unwrap();
+    for _ in 0..40 {
+        state
+            .store
+            .append_image_log_entry(&json!({"status": "check", "score": 8}))
+            .unwrap();
+    }
+    let page = image_log(&state, "/images/debug").await;
+    assert_eq!(page["entries"].as_array().unwrap().len(), 40);
+    let before = page["next_before"].as_i64().unwrap();
+    let older = image_log(&state, &format!("/images/debug?before={before}")).await;
+    assert_eq!(
+        older["entries"],
+        json!([{"id": first, "status": "sent", "prompt": "pending"}])
+    );
+    assert!(older["next_before"].is_null());
+
+    post(&state, "/images/debug/clear", json!({})).await;
+    let next = state.store.append_image_log_entry(&sent).unwrap();
+    assert!(next > before);
+    state
+        .store
+        .finish_image_log_entry(first, &json!({"status": "ok"}))
+        .unwrap();
+    assert_eq!(
+        image_log(&state, "/images/debug").await["entries"],
+        json!([{"id": next, "status": "sent", "prompt": "pending"}])
+    );
+}
+
+#[tokio::test]
+async fn turn_receipt_and_next_turn_do_not_wait_for_the_gated_image() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    state
+        .settings
+        .update(json!({"image_debug": true}).as_object());
     get(&state, "/state").await;
     let id = state.store.active_chat_id("shared").unwrap().unwrap();
     let mut rt = state.store.load_chat("shared", &id).unwrap();
@@ -96,6 +224,13 @@ async fn turn_receipt_and_next_turn_do_not_wait_for_the_gated_image() {
         .expect("image started")
         .unwrap()
         .forget();
+    let page = image_log(&state, "/images/debug").await;
+    assert!(page["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["status"] == "running"
+            && entry["prompt"].as_str().unwrap().contains("indigo scarf")));
     let (_, replay) = timeout(
         duration,
         post_turn_request(&state, "Wait here.", Some(request)),
@@ -156,4 +291,15 @@ async fn turn_receipt_and_next_turn_do_not_wait_for_the_gated_image() {
     let rt = state.store.load_chat("shared", &id).unwrap();
     assert!(rt.visual_assets.characters["player"].has_neutral_base());
     assert_eq!(rt.turn_count, 1);
+    let page = image_log(&state, "/images/debug").await;
+    assert!(page["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(
+            |entry| entry["prompt"].as_str().unwrap().contains("indigo scarf")
+                && entry["image_urls"]
+                    .as_array()
+                    .is_some_and(|urls| !urls.is_empty())
+        ));
 }

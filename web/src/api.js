@@ -209,7 +209,7 @@ export const api = {
   deleteWorld: (worldId) => _post(`/worlds/${encodeURIComponent(worldId)}/delete`),
 
   generateImage: (body) => _post("/images/generate", body),
-  imageDebug: () => getJSON("/images/debug"),
+  imageDebug: ({ before, signal } = {}) => getJSON(withQuery("/images/debug", { before }), { signal }),
   imageDebugClear: () => _post("/images/debug/clear"),
 
   // POST /visuals/regenerate {kind: "location"|"portrait"|"illustration", key?} —

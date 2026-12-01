@@ -26,6 +26,7 @@ use gml_types::ContentLocale;
 
 pub mod character_store;
 pub mod chat_search;
+mod image_log;
 pub mod visual_assets;
 pub mod world_store;
 pub use character_store::{
@@ -504,6 +505,10 @@ impl DialogStore {
                 state TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (kind, package_id)
+            );
+            CREATE TABLE IF NOT EXISTS image_request_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entry TEXT NOT NULL
             );
             "#,
         )?;

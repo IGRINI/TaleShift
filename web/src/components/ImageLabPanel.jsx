@@ -2,6 +2,7 @@ import Icon from "./Icon.jsx";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ImageThumbnail from "./ImagePreview.jsx";
+import ImageDebugLog from "./ImageDebugLog.jsx";
 import { localizeServerMessage } from "../serverMessages.js";
 
 function textValue(value) {
@@ -31,7 +32,7 @@ function fileBase64(file) {
   });
 }
 
-export default function ImageLabPanel({ locked, sidecarStatus, model, onGenerateImage }) {
+export default function ImageLabPanel({ locked, sidecarStatus, model, historyEnabled, onGenerateImage }) {
   const { t } = useTranslation("studio");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -104,7 +105,7 @@ export default function ImageLabPanel({ locked, sidecarStatus, model, onGenerate
   };
 
   return (
-    <form className="image-lab" onSubmit={submit}>
+    <div className="image-lab">
       <header className="image-lab-head">
         <div className="image-lab-id">
           <span className="image-lab-emblem" aria-hidden="true"><Icon name="image" size={18} /></span>
@@ -116,7 +117,7 @@ export default function ImageLabPanel({ locked, sidecarStatus, model, onGenerate
         <span className={`image-lab-chip${imageReady ? " ready" : ""}`}>{label}</span>
       </header>
 
-      <section className="image-lab-body">
+      <form className="image-lab-body" onSubmit={submit}>
         <label className="image-lab-prompt">
           <span>{t("imageLab.promptLabel")}</span>
           <textarea
@@ -184,7 +185,8 @@ export default function ImageLabPanel({ locked, sidecarStatus, model, onGenerate
             <div className="image-lab-empty">{t("imageLab.empty")}</div>
           )}
         </div>
-      </section>
-    </form>
+      </form>
+      {historyEnabled && <ImageDebugLog gallery refreshKey={result} />}
+    </div>
   );
 }
