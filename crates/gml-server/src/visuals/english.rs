@@ -30,7 +30,7 @@ impl English {
     pub(super) fn with_creature_scale(mut self, size: gml_world::bestiary::CreatureSize) -> Self {
         self.0.push_str("\nPhysical scale of the creature: ");
         self.0.push_str(size.image_scale_hint());
-        self.0.push_str(". Show its size relative to familiar details in the surroundings at the same distance.");
+        self.0.push('.');
         self
     }
 }
@@ -222,11 +222,12 @@ async fn write(
     shot: Option<Shot>,
     source: &str,
     setting: &str,
+    creature: bool,
 ) -> Result<PicturePrompt, ImageServiceError> {
     let system = render_prompt(
         PromptId::VisualPromptWriter,
         json!({
-            "translate":shot.is_none(), "neutral":matches!(shot, Some(Shot::Neutral)),
+            "translate":shot.is_none(), "neutral":matches!(shot, Some(Shot::Neutral)), "creature":creature,
         }),
     )
     .expect("embedded image prompt writer");
@@ -249,6 +250,9 @@ async fn write(
     for _ in 0..ATTEMPTS {
         let reply = ask(client, &messages).await?;
         reason = match unpack(&reply, shot) {
+            Ok((_, details)) if creature && has_scale_comparison(details) => {
+                "State the size directly and omit the comparison and its reference subject.".into()
+            }
             Ok((fields, details)) => {
                 match rejection(client, &format!("{fields}\n{details}"), brief.as_ref()).await? {
                     None => {
@@ -278,7 +282,54 @@ pub(super) async fn compose(
     source: &str,
     setting: &str,
 ) -> Result<PicturePrompt, ImageServiceError> {
-    write(client, Some(shot), source, setting).await
+    write(client, Some(shot), source, setting, false).await
+}
+
+fn has_scale_comparison(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "the size of",
+        "the scale of",
+        "sized like",
+        "as small as",
+        "as big as",
+        "as large as",
+        "as tall as",
+        "larger than",
+        "smaller than",
+        "small enough to",
+        "fits in the palm",
+        "fits in a palm",
+        "palm-sized",
+        "hand-sized",
+        "comparable in size",
+        "comparable to",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+        || lower
+            .split(|c: char| !c.is_ascii_alphabetic() && c != '-')
+            .filter_map(|word| word.strip_suffix("-sized"))
+            .any(|reference| {
+                !matches!(
+                    reference,
+                    "small" | "medium" | "large" | "normal" | "full" | "life"
+                )
+            })
+}
+
+pub(super) async fn creature_prompt(
+    client: &dyn Backend,
+    text: &str,
+) -> Result<English, ImageServiceError> {
+    if !plain_script(text) || has_scale_comparison(text) {
+        return Ok(write(client, None, text, "", true).await?.details);
+    }
+    let english = ensure(client, text).await?;
+    if has_scale_comparison(english.as_str()) {
+        return Ok(write(client, None, text, "", true).await?.details);
+    }
+    Ok(english)
 }
 
 pub(crate) async fn ensure(client: &dyn Backend, text: &str) -> Result<English, ImageServiceError> {
@@ -291,5 +342,5 @@ pub(crate) async fn ensure(client: &dyn Backend, text: &str) -> Result<English, 
     if text == gml_config::DEFAULT_IMAGE_STYLE || rejection(client, text, None).await?.is_none() {
         return Ok(English(text.to_owned()));
     }
-    Ok(write(client, None, text, "").await?.details)
+    Ok(write(client, None, text, "", false).await?.details)
 }

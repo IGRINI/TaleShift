@@ -322,6 +322,34 @@ async fn bestiary_redraw_uses_the_selected_books_style_and_leaves_other_draws_al
 }
 
 #[tokio::test]
+async fn scale_comparisons_are_removed_but_a_requested_hand_is_preserved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    images.artist.replies.lock().unwrap().extend([
+        json!({"prompt":"A blue moth small enough to perch on a hand or forearm."}),
+        json!({"prompt":"A tiny blue moth."}),
+    ]);
+    for prompt in [
+        "A blue moth small enough to perch on a hand or forearm.",
+        "A blue moth resting on an open hand.",
+    ] {
+        let (status, body) = post(
+            &state,
+            "/images/generate",
+            json!({
+                "bestiary_creature_id":"signal_raven","prompt":prompt
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    }
+    let sent = images.prompts.lock().unwrap();
+    assert!(sent[0].contains("tiny blue moth"));
+    assert!(!sent[0].contains("hand") && !sent[0].contains("forearm"));
+    assert!(sent[1].contains("resting on an open hand"));
+}
+
+#[tokio::test]
 async fn catalog_and_world_portraits_take_the_creatures_current_size() {
     use gml_world::bestiary::{BestiaryPack, CreatureSize};
     let tmp = tempfile::tempdir().unwrap();

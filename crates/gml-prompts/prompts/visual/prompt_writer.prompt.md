@@ -4,6 +4,9 @@ and labels. Use English spellings and plain Latin letters. Preserve numbered ima
 <% if translate %>
 Translate the supplied image prompt or art style faithfully. Preserve its format, tag weights,
 composition, setting, and requested effects. Return one JSON object with a "prompt" string.
+<% if creature %>
+For a creature illustration, convert size analogies into direct size adjectives or literal measurements. Omit every subject mentioned solely as a yardstick, including from negative instructions. Keep actual anatomy, actions and explicitly depicted scene elements.
+<% endif %>
 <% else %>
 Compose a single drawable moment. Select the form visible in the requested shot. Keep only
 observable anatomy, hair, clothing, pose, expression, visible action, surroundings and light.

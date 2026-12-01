@@ -319,6 +319,7 @@ pub(crate) async fn render_request(
             .await?
             .directed()
         }
+        _ if bestiary_settings.is_some() => english::creature_prompt(client.as_ref(), prompt).await?,
         _ => english::ensure(client.as_ref(), prompt).await?,
     };
     let (style, prompt) = match bestiary_settings {

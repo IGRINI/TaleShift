@@ -37,18 +37,12 @@ impl CreatureSize {
 
     pub fn image_scale_hint(self) -> &'static str {
         match self {
-            Self::Tiny => "tiny, small enough to perch on a hand or forearm. Show a close view beside a familiar small feature already in the scene, such as a single leaf, blossom, or door handle, at the same depth",
-            Self::Small => {
-                "small, much smaller than an adult human, about the scale of a child or a small dog"
-            }
-            Self::Medium => "medium, roughly the overall size of an adult human",
-            Self::Large => {
-                "large, substantially larger than an adult human, about the scale of a horse"
-            }
-            Self::Huge => "huge, several adult human lengths in scale, comparable to an elephant",
-            Self::Gargantuan => {
-                "gargantuan, building-sized or larger. Use a wide establishing view that shows the whole creature next to a complete recognizable feature of its setting at the same depth. In a settlement its body spans several roofs or doorways and rises above the roofline. In wilderness or space use comparable terrain or structures already present"
-            }
+            Self::Tiny => "tiny, miniature in physical scale",
+            Self::Small => "small in physical scale",
+            Self::Medium => "medium in physical scale",
+            Self::Large => "large in physical scale",
+            Self::Huge => "huge in physical scale",
+            Self::Gargantuan => "gargantuan, colossal in physical scale",
         }
     }
 
