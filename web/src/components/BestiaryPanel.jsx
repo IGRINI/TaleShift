@@ -1,45 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { bestiaryProgress, runBestiaryAction, subscribeBestiary } from "../bestiaryActivity.js";
 import { useTranslation } from "react-i18next";
-import { api, uiFetch } from "../api.js";
+import { api } from "../api.js";
+import { downloadPack, drawCreature, imageData, requireOk } from "../bestiaryImages.js";
 import Modal from "./Modal.jsx";
 import "./bestiary.css";
 
 const initialFilters = { q: "", biome: "", faction: "", group: "", min_strength: "", max_strength: "", aggression: "" };
-
-function requireOk(result) {
-  if (result?.ok === false || !result) throw new Error(result?.error || "Bestiary request failed");
-  return result;
-}
-
-function downloadPack(pack) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(pack, null, 2)], { type: "application/json" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "taleshift-bestiary.json";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-async function imageData(blob) {
-  if (blob.size > 2 * 1024 * 1024) {
-    const bitmap = await createImageBitmap(blob);
-    try {
-      const scale = Math.min(1, 960 / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL("image/webp", 0.85);
-    } finally { bitmap.close(); }
-  }
-  return new Promise((resolve,reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
-}
 
 export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClose }) {
   const { t } = useTranslation("bestiary");
@@ -81,17 +48,6 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
   async function exportSelection() {
     const result = requireOk(await api.exportCreatures({ ids: selection, world_id: worldId || undefined }));
     return result.pack || result;
-  }
-  async function generateImage(c) {
-    const result = requireOk(await api.generateImage({ prompt:[c.name,c.description].filter(Boolean).join(". "),
-      width:768,height:768, ...binding }));
-    const raw = result.images?.[0]?.url;
-    if (!raw) throw new Error(t("imageFailed"));
-    const url = new URL(raw,window.location.origin);
-    if (url.origin !== window.location.origin) throw new Error(t("imageFailed"));
-    const response = await uiFetch(url);
-    if (!response.ok) throw new Error(t("imageFailed"));
-    requireOk(await api.setCreatureImage(c.id, await imageData(await response.blob())));
   }
   const scopeOptions = worlds.map(world => <option key={world.id} value={world.id}>{world.title}</option>);
   return <Modal title={t("title")} wide onClose={onClose} className="bestiary-modal">
@@ -158,9 +114,9 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
               .filter(([,v]) => v).map(([k,v]) => <div key={k}><dt>{t(k)}</dt><dd>{v}</dd></div>)}</dl>
             <label>{t("imageFile")}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e => {
               const blob=e.target.files?.[0]; e.target.value="";
-              if (blob) runBestiaryAction(async () => requireOk(await api.setCreatureImage(c.id,await imageData(blob))));
+              if (blob) runBestiaryAction(async () => requireOk(await api.setCreatureImage(c.id, await imageData(blob), undefined, worldId)));
             }} /></label>
-            <button type="button" className="btn" disabled={busy} onClick={() => runBestiaryAction(() => generateImage(c))}>{t("draw")}</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => runBestiaryAction(() => drawCreature(c, binding, t, undefined, worldId))}>{t("draw")}</button>
           </details>
         </article>)}</div>}
       {(offset > 0 || hasMore) && <div className="bestiary-actions">

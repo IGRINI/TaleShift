@@ -1,0 +1,49 @@
+import { api, uiFetch } from "./api.js";
+
+export function requireOk(result) {
+  if (result?.ok === false || !result) throw new Error(result?.error || "Bestiary request failed");
+  return result;
+}
+
+export function downloadPack(pack, id = "bestiary") {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(pack, null, 2)], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `taleshift-${id}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function imageData(blob) {
+  if (blob.size > 2 * 1024 * 1024) {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const scale = Math.min(1, 960 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/webp", 0.85);
+    } finally { bitmap.close(); }
+  }
+  return new Promise((resolve,reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function drawCreature(card, binding, t, bestiaryId, worldId) {
+  const result = requireOk(await api.generateImage({
+    ...binding, prompt: [card.name, card.description].filter(Boolean).join(". "), width: 768, height: 768,
+    bestiary_id: bestiaryId, bestiary_creature_id: bestiaryId ? card.id : undefined,
+  }));
+  const raw = result.images?.[0]?.url;
+  if (!raw) throw new Error(t("imageFailed"));
+  const url = new URL(raw, window.location.origin);
+  if (url.origin !== window.location.origin) throw new Error(t("imageFailed"));
+  const response = await uiFetch(url);
+  if (!response.ok) throw new Error(t("imageFailed"));
+  requireOk(await api.setCreatureImage(card.id, await imageData(await response.blob()), bestiaryId, worldId));
+}

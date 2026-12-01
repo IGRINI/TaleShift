@@ -39,6 +39,7 @@ import BasePickerModal from "./components/BasePickerModal.jsx";
 import GameContextBar from "./components/GameContextBar.jsx";
 import ScenePanel from "./components/ScenePanel.jsx";
 import Toasts, { useToasts } from "./components/Toasts.jsx";
+import BestiaryScreen from "./components/BestiaryScreen.jsx";
 import ImageLabPanel from "./components/ImageLabPanel.jsx";
 import GlobalSearchPalette from "./components/GlobalSearchPalette.jsx";
 import LocationMapOverlay from "./components/LocationMapOverlay.jsx";
@@ -1443,6 +1444,10 @@ export default function App() {
     setStatus("");
     setMainView("image");
   }, [imageLabEnabled]);
+  const showBestiary = useCallback(() => {
+    setStatus("");
+    setMainView("bestiary");
+  }, []);
   const openGlobalSearch = useCallback(() => setGlobalSearchOpen(true), []);
   const closeGlobalSearch = useCallback(() => setGlobalSearchOpen(false), []);
 
@@ -2529,6 +2534,7 @@ export default function App() {
         onNavGame={showGame}
         onNavLibrary={showLibrary}
         onNavImage={showImage}
+        onNavBestiary={showBestiary}
         onOpenSearch={openGlobalSearch}
         imageLabEnabled={imageLabEnabled}
         srv={srv}
@@ -2571,14 +2577,17 @@ export default function App() {
           onNavGame={showGame}
           onNavLibrary={showLibrary}
           onNavImage={showImage}
+          onNavBestiary={showBestiary}
           imageLabEnabled={imageLabEnabled}
         />
         {/* дровер смонтирован во всех вьюхах: на мобилке он носит навигацию
             разделов; на десктопе вне игры прячется CSS'ом (.sidebar-off-game) */}
-        {mainView === "library" ? (
+        {mainView === "bestiary" ? (
+          <BestiaryScreen binding={srv.modelBinding} imageEnabled={settings.image_enabled === true} />
+        ) : mainView === "library" ? (
           <main className="world-creation-pane">
             <LibraryScreen
-              binding={srv.modelBinding}
+              onBestiary={showBestiary}
               rulesetId={catalogRuleset}
               rulesetPicker={<RulesetPicker value={catalogRuleset} onChange={selectRuleset} disabled={interactionBusy} />}
               worlds={worlds}

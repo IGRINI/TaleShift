@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { api } from "../src/api.js";
+import { drawCreature } from "../src/bestiaryImages.js";
+
+test("catalog copies, authoring and membership removal address the selected book", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    calls.push([String(url), opts.method || "GET", opts.body && JSON.parse(opts.body)]);
+    return Response.json({ ok: true });
+  });
+  const card = { id: "blue_deer", name: "Blue deer" };
+  await api.addBestiaryMembers("river", [card.id], "forest");
+  const expected = { ...card, name: "Deer" };
+  await api.updateBestiaryCreature("river", card.id, card, expected);
+  await api.removeBestiaryCreature("river", card.id);
+  await api.assignBestiaryMembers("forest", [card.id], "valley");
+  assert.deepEqual(calls, [
+    ["/bestiaries/river/members", "POST", { ids: ["blue_deer"], source_bestiary_id: "forest" }],
+    ["/bestiaries/river/creatures/blue_deer", "PUT", { creature: card, expected }],
+    ["/bestiaries/river/creatures/blue_deer", "DELETE", undefined],
+    ["/bestiaries/forest/assign", "POST", { ids: ["blue_deer"], world_id: "valley" }],
+  ]);
+});
+
+test("bestiary redraw uses its saved style scope and writes the image to the same book or world", async t => {
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    if (url === "/images/generate") {
+      jobs.push(JSON.parse(opts.body));
+      return Response.json({ ok: true, images: [{ url: "/images/job/image.png" }] });
+    }
+    if (url instanceof URL) return new Response(new Blob(["test"], { type: "image/png" }));
+    written.push([String(url), JSON.parse(opts.body)]);
+    return Response.json({ ok: true });
+  });
+  const oldWindow = globalThis.window, oldReader = globalThis.FileReader;
+  t.after(() => {
+    if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow;
+    if (oldReader === undefined) delete globalThis.FileReader; else globalThis.FileReader = oldReader;
+  });
+  globalThis.window = { location: { origin: "http://127.0.0.1" } };
+  globalThis.FileReader = class {
+    readAsDataURL() { this.result = "data:image/png;base64,dGVzdA=="; this.onload(); }
+  };
+  const jobs = [], written = [];
+  const card = { id: "deer", name: "Deer", description: "Brown antlers" };
+  const binding = { connector_id: "xai", model_id: "grok-4.5" };
+  await drawCreature(card, binding, key => key, "forest");
+  await drawCreature(card, binding, key => key, undefined, "valley");
+  assert.equal(jobs[0].bestiary_id, "forest");
+  assert.equal(jobs[0].bestiary_creature_id, "deer");
+  assert.equal(jobs[0].model_id, "grok-4.5");
+  assert.equal(jobs[0].apply_style, undefined);
+  assert.equal(jobs[1].bestiary_id, undefined);
+  assert.deepEqual(written.map(([path]) => path), ["/bestiary/deer/image?bestiary_id=forest", "/bestiary/deer/image?world_id=valley"]);
+});

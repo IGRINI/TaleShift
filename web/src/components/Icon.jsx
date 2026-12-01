@@ -54,6 +54,7 @@ const P = {
   map: <><path d="M9 4.5L3.5 6.7v12.8L9 17.3l6 2.2 5.5-2.2V4.5L15 6.7 9 4.5Z" /><path d="M9 4.5v12.8M15 6.7v12.8" /></>,
   pin: <><path d="M12 21.5S5.5 15.8 5.5 11a6.5 6.5 0 1 1 13 0c0 4.8-6.5 10.5-6.5 10.5Z" /><circle cx="12" cy="11" r="2.4" /></>,
   target: <><circle cx="12" cy="12" r="8.6" /><circle cx="12" cy="12" r="4.6" /><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" /></>,
+  paw: <><ellipse cx="5" cy="10" rx="1.7" ry="2.4" transform="rotate(-23 5 10)" /><ellipse cx="9.5" cy="6.1" rx="1.6" ry="2.4" /><ellipse cx="14.8" cy="6.1" rx="1.6" ry="2.4" /><ellipse cx="19" cy="10" rx="1.7" ry="2.4" transform="rotate(23 19 10)" /><path d="M7.2 14.6c1.6-2 2.6-4 4.8-4s3.2 2 4.8 4c2.4 3.1.1 5.9-2.8 4.9a5.8 5.8 0 0 0-4 0c-2.9 1-5.2-1.8-2.8-4.9Z" /></>,
   shield: <path d="M12 3l7 2.6v5.1c0 4.6-2.9 7.9-7 9.8-4.1-1.9-7-5.2-7-9.8V5.6L12 3Z" />,
   walk: <><circle cx="13" cy="4.5" r="1.8" /><path d="M12.5 8l-3 4 2.5 2.5V20M9.5 12l-2.5 6M12.5 8l3.5 2.5 2.5 1M12 14.5l3 2 1 3.5" /></>,
   image: <><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="8.7" cy="10" r="1.6" /><path d="M20.5 14.8l-4.3-4.3L6.5 19" /></>,

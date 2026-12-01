@@ -946,6 +946,7 @@ export default function Header({
   onNavGame,
   onNavLibrary,
   onNavImage,
+  onNavBestiary,
   onOpenSearch,
   imageLabEnabled = false,
   srv,
@@ -1000,7 +1001,8 @@ export default function Header({
   // Nav highlight: the studios (world/story/character) live inside Библиотека.
   const isGame = mainView === "chat";
   const isImage = mainView === "image";
-  const isLibrary = !isGame && !isImage;
+  const isBestiary = mainView === "bestiary";
+  const isLibrary = !isGame && !isImage && !isBestiary;
 
   return (
     <header>
@@ -1071,6 +1073,10 @@ export default function Header({
             <span>{t("common:nav.imageLab")}</span>
           </button>
         )}
+        <button type="button" className={"header-nav-btn" + (isBestiary ? " active" : "")}
+          onClick={onNavBestiary} aria-current={isBestiary ? "page" : undefined}>
+          <Icon name="paw" size={14} /><span>{t("bestiary:title")}</span>
+        </button>
       </nav>
       <div className="header-right">
       {onOpenSearch && (

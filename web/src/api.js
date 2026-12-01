@@ -57,7 +57,11 @@ export function uiFetch(input, init = {}) {
 async function getJSON(url, opts) {
   const r = await uiFetch(url, opts);
   const data = await r.json();
-  return sanitizeErrorEnvelope(data, r);
+  const result = sanitizeErrorEnvelope(data, r);
+  if (!r.ok && result && typeof result === "object") {
+    Object.defineProperty(result, "httpStatus", { value: r.status });
+  }
+  return result;
 }
 
 function _post(url, body, opts = {}) {
@@ -67,6 +71,14 @@ function _post(url, body, opts = {}) {
     headers: { ...opts.headers, "Content-Type": "application/json" },
     body: JSON.stringify(body || {}),
   });
+}
+
+function bestiaryPath(id, suffix = "") {
+  return `/bestiaries/${encodeURIComponent(id)}${suffix}`;
+}
+
+function putJSON(url, body) {
+  return getJSON(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
 function withQuery(path, params) {
@@ -86,7 +98,21 @@ export const api = {
   importCreatures: body => _post("/bestiary/import", body),
   exportCreatures: body => _post("/bestiary/export", body),
   generateCreatures: body => _post("/bestiary/generate", body),
-  setCreatureImage: (id,image) => _post(`/bestiary/${encodeURIComponent(id)}/image`, { image }),
+  setCreatureImage: (id, image, bestiaryId, worldId) => _post(withQuery(`/bestiary/${encodeURIComponent(id)}/image`, { bestiary_id: bestiaryId, world_id: worldId }), { image }),
+  bestiaries: signal => getJSON("/bestiaries", { signal }),
+  createBestiary: body => _post("/bestiaries", body),
+  updateBestiary: (id, body) => putJSON(bestiaryPath(id), body),
+  deleteBestiary: id => getJSON(bestiaryPath(id), { method: "DELETE" }),
+  importBestiary: pack => _post("/bestiaries/import", pack),
+  importBestiaryMembers: (id, pack) => _post(bestiaryPath(id, "/import"), pack),
+  exportBestiary: id => getJSON(bestiaryPath(id, "/export")),
+  bestiaryMembers: (id, filters, signal) => getJSON(withQuery(bestiaryPath(id, "/creatures"), filters), { signal }),
+  bestiaryMember: (id, species) => getJSON(bestiaryPath(id, "/creatures/" + encodeURIComponent(species))),
+  addBestiaryMembers: (id, ids, sourceBook) => _post(bestiaryPath(id, "/members"), { ids, source_bestiary_id: sourceBook }),
+  assignBestiaryMembers: (id, ids, worldId) => _post(bestiaryPath(id, "/assign"), { ids, world_id: worldId }),
+  createBestiaryCreature: (id, body) => _post(bestiaryPath(id, "/creatures"), body),
+  updateBestiaryCreature: (id, species, creature, expected) => putJSON(bestiaryPath(id, "/creatures/" + encodeURIComponent(species)), { creature, expected }),
+  removeBestiaryCreature: (id, species) => getJSON(bestiaryPath(id, "/creatures/" + encodeURIComponent(species)), { method: "DELETE" }),
   state: () => getJSON("/state"),
 
   debug: () => getJSON("/debug"),

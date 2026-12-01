@@ -1,6 +1,5 @@
 import Icon from "./Icon.jsx";
 import { FATE } from "./RulesetPicker.jsx";
-import BestiaryPanel from "./BestiaryPanel.jsx";
 import { fateConcept } from "../fateStudio.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -207,7 +206,7 @@ function EmptyState({ icon, title, text, ctaLabel, onCta, locked }) {
 }
 
 export default function LibraryScreen({
-  binding,
+  onBestiary,
   rulesetPicker,
   rulesetId,
   worlds = [],
@@ -231,7 +230,6 @@ export default function LibraryScreen({
 }) {
   const { t } = useTranslation("library");
   const [filter, setFilter] = useState("all");
-  const [bestiaryOpen, setBestiaryOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [confirmTarget, setConfirmTarget] = useState(null); // { entity, kind }
   const [deleting, setDeleting] = useState(false);
@@ -618,7 +616,7 @@ export default function LibraryScreen({
           ))}
         </div>
         <div className="lib-toolbar-actions">
-          <button type="button" className="btn" onClick={() => setBestiaryOpen(true)}>{t("bestiary:title")}</button>
+          <button type="button" className="btn" onClick={onBestiary}>{t("bestiary:title")}</button>
           <DropMenu
             label={<><Icon name="plus" size={14} /> {t("actions.create")}</>}
             ariaLabel={t("create.packageAria")}
@@ -667,7 +665,6 @@ export default function LibraryScreen({
       {importNotice && <div className="lib-notice">{importNotice}</div>}
 
       <div className="lib-grid-scroll">{renderGrid()}</div>
-      {bestiaryOpen && <BestiaryPanel worlds={worldList} binding={binding} onClose={() => setBestiaryOpen(false)} />}
 
       {confirmTarget && (
         <div className="confirm-backdrop" role="presentation" onMouseDown={cancelDelete}>
