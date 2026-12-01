@@ -122,6 +122,10 @@ async fn bestiary_redraw_uses_the_selected_books_style_and_leaves_other_draws_al
     .await
     .0
     .is_success());
+    state
+        .store
+        .set_bestiary_member_prompt(id, "deer", "A white stag crossing a frozen river")
+        .unwrap();
     images
         .artist
         .replies
@@ -149,12 +153,37 @@ async fn bestiary_redraw_uses_the_selected_books_style_and_leaves_other_draws_al
         let (actual, body) = post(&state, "/images/generate", request).await;
         assert_eq!(actual, expected, "{}", String::from_utf8_lossy(&body));
     }
+    state
+        .store
+        .set_bestiary_member_prompt(id, "deer", "")
+        .unwrap();
+    images
+        .artist
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(json!({"prompt":"ink drawing"}));
+    assert_eq!(
+        post(
+            &state,
+            "/images/generate",
+            json!({
+                "bestiary_id":id, "bestiary_creature_id":"deer", "prompt":"A stag in the woods"
+            })
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
     let sent = images.prompts.lock().unwrap();
-    assert_eq!(sent.len(), 3);
+    assert_eq!(sent.len(), 4);
     assert!(sent[0].contains("ink drawing") && !sent[0].contains("soft pastels"));
-    for prompt in &sent[1..] {
+    assert!(sent[0].contains("frozen river") && !sent[0].contains("in the woods"));
+    for prompt in &sent[1..3] {
         assert!(prompt.contains("soft pastels") && !prompt.contains("ink drawing"));
+        assert!(prompt.contains("in the woods") && !prompt.contains("frozen river"));
     }
+    assert!(sent[3].contains("in the woods") && sent[3].contains("ink drawing"));
 }
 
 #[tokio::test]

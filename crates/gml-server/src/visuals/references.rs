@@ -197,10 +197,10 @@ pub(super) async fn generate_picture(
     })
 }
 
-async fn bestiary_style(
+async fn bestiary_image_settings(
     state: &AppState,
     data: &mut Map<String, Value>,
-) -> Result<Option<String>, ImageServiceError> {
+) -> Result<Option<(String, String)>, ImageServiceError> {
     let (book, creature) = match (
         data.remove("bestiary_id"),
         data.remove("bestiary_creature_id"),
@@ -219,7 +219,7 @@ async fn bestiary_style(
         }
     };
     let store = state.store.clone();
-    tokio::task::spawn_blocking(move || store.bestiary_member_style(&book, &creature))
+    tokio::task::spawn_blocking(move || store.bestiary_member_image_settings(&book, &creature))
         .await
         .map_err(|error| {
             ImageServiceError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
@@ -245,7 +245,7 @@ pub(crate) async fn from_request(
             "image generation disabled",
         ));
     }
-    let bestiary_style = bestiary_style(state, &mut data).await?;
+    let bestiary_settings = bestiary_image_settings(state, &mut data).await?;
     let binding = crate::requested_binding(state, &data, state.store.default_binding())
         .map_err(|why| ImageServiceError::new(StatusCode::BAD_REQUEST, why))?;
     data.remove("model_id");
@@ -254,7 +254,13 @@ pub(crate) async fn from_request(
         .store
         .clients_for_binding(&binding)
         .map_err(|err| ImageServiceError::new(StatusCode::BAD_GATEWAY, err.to_string()))?;
-    let prompt = crate::body_str(&data, "prompt");
+    let (bestiary_style, prompt) = match bestiary_settings {
+        Some((style, prompt)) if !prompt.is_empty() => (Some(style), prompt),
+        settings => (
+            settings.map(|(style, _)| style),
+            crate::body_str(&data, "prompt"),
+        ),
+    };
     crate::image_content::check_rating(&prompt, state.settings.image_content_rating(None))?;
     if prompt.is_empty() {
         return Err(ImageServiceError::new(
