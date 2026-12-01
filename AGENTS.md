@@ -32,7 +32,7 @@ python -m unittest discover tests   # sidecar tests (unittest, no pytest)
 
 ## Git
 
-The agent may create commits in this repository without asking for explicit permission (this overrides the global "no commits by default" rule). Make one commit per piece of work, with a short summary and notes in the description. Pushing, force-operations and history rewrites still require an explicit user request.
+The agent should create commits in this repository without asking for explicit permission (this overrides the global "no commits by default" rule). Make one commit per piece of work, with a short summary and notes in the description. Pushing, force-operations and history rewrites still require an explicit user request.
 
 ## Architecture
 
