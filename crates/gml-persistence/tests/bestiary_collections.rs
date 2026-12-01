@@ -187,6 +187,46 @@ fn books_share_species_but_own_their_style_and_art_and_world_receives_the_chosen
 }
 
 #[test]
+fn two_editors_share_one_metadata_revision_while_each_portrait_can_change() {
+    let temp = tempfile::tempdir().unwrap();
+    let one = store(temp.path());
+    let two = store(temp.path());
+    let second_book = book("woodland", "ink");
+    one.create_bestiary_collection(&second_book).unwrap();
+    one.add_bestiary_members(&second_book.id, &cards(&["deer"]))
+        .unwrap();
+    let first_read = one.bestiary_member("default", "deer").unwrap();
+    let second_read = two.bestiary_member(&second_book.id, "deer").unwrap();
+    two.set_bestiary_member_image(&second_book.id, "deer", PIXEL)
+        .unwrap();
+    one.set_bestiary_member_image("default", "deer", "")
+        .unwrap();
+
+    let mut notes = first_read.clone();
+    notes.description.push_str(" A distinct winter coat.");
+    one.update_bestiary_member_if_current("default", &notes, Some(&first_read))
+        .unwrap();
+    let mut stale = second_read.clone();
+    stale.aggression = 4;
+    assert!(matches!(
+        two.update_bestiary_member_if_current(&second_book.id, &stale, Some(&second_read)),
+        Err(BestiaryError::Conflict(id)) if id == "deer"
+    ));
+    let refreshed = two.bestiary_member(&second_book.id, "deer").unwrap();
+    assert_eq!(refreshed.description, notes.description);
+    assert_eq!(refreshed.aggression, first_read.aggression);
+    assert_eq!(refreshed.image, PIXEL);
+    let mut merged = refreshed.clone();
+    merged.aggression = 4;
+    two.update_bestiary_member_if_current(&second_book.id, &merged, Some(&refreshed))
+        .unwrap();
+    let current = one.bestiary_member("default", "deer").unwrap();
+    assert_eq!(current.aggression, 4);
+    assert_eq!(current.description, notes.description);
+    assert!(current.image.is_empty());
+}
+
+#[test]
 fn removing_builtin_capabilities_survives_startup_and_an_encounter_reload() {
     use gml_world::{encounters::CreatureInstance, World};
     use serde_json::json;
