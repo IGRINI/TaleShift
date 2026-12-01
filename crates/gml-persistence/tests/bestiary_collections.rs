@@ -1,0 +1,277 @@
+use gml_config::Config;
+use gml_mock::MockClient;
+use gml_persistence::{bestiary::BestiaryError, DialogStore};
+use gml_world::bestiary::{
+    starter_pack, BestiaryCollection, BestiaryPack, BestiaryQuery, CreatureTemplate,
+    DEFAULT_COLLECTION_ID,
+};
+use rusqlite::Connection;
+use std::{path::Path, sync::Arc};
+
+const PIXEL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
+
+fn store(dir: &Path) -> DialogStore {
+    DialogStore::new(
+        dir.join("db.sqlite").to_string_lossy(),
+        Arc::new(|| Arc::new(MockClient::new())),
+        Arc::new(Config::from_env()),
+    )
+    .unwrap()
+}
+
+fn book(id: &str, style: &str) -> BestiaryCollection {
+    BestiaryCollection {
+        id: id.into(),
+        name: format!("Book {id}"),
+        description: "Field sightings".into(),
+        style_override: style.into(),
+    }
+}
+
+fn cards(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|id| id.to_string()).collect()
+}
+
+fn new_card(id: &str) -> CreatureTemplate {
+    let mut entry = starter_pack().creatures.remove(0);
+    entry.id = id.into();
+    entry.image.clear();
+    entry
+}
+
+#[test]
+fn upgrades_existing_private_and_global_species_once_without_altering_world_availability() {
+    let temp = tempfile::tempdir().unwrap();
+    let first = store(temp.path());
+    let card = new_card("private_stag");
+    first
+        .import_bestiary(Some("east"), &BestiaryPack::new(vec![card.clone()]))
+        .unwrap();
+    let raw = Connection::open(first.db_path()).unwrap();
+    raw.execute_batch("DROP TABLE bestiary_members; DROP TABLE bestiary_collections; DROP TABLE bestiary_scope_art;
+        DELETE FROM bestiary_migrations WHERE name='collections_v1';").unwrap();
+    drop(raw);
+    let migrated = store(temp.path());
+    assert_eq!(migrated.bestiary_member("default", &card.id).unwrap(), card);
+    assert!(migrated.bestiary_member("default", "dragon").is_ok());
+    assert!(migrated
+        .bestiary_creature(Some("west"), &card.id)
+        .unwrap()
+        .is_none());
+    migrated
+        .remove_bestiary_members("default", &cards(&["private_stag", "deer"]))
+        .unwrap();
+    let reopened = store(temp.path());
+    assert!(reopened.bestiary_member("default", "deer").is_err());
+    reopened
+        .import_bestiary(Some("east"), &BestiaryPack::new(vec![card]))
+        .unwrap();
+    assert!(reopened.bestiary_member("default", "private_stag").is_err());
+    reopened
+        .import_bestiary(Some("west"), &BestiaryPack::new(vec![new_card("grey_bat")]))
+        .unwrap();
+    assert!(reopened.bestiary_member("default", "grey_bat").is_ok());
+    assert!(reopened
+        .bestiary_creature(Some("east"), "private_stag")
+        .unwrap()
+        .is_some());
+}
+
+#[test]
+fn books_share_species_but_own_their_style_and_art_and_world_receives_the_chosen_copy() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = store(temp.path());
+    let a = book("isles", "ink");
+    let b = book("peaks", "pastel");
+    db.create_bestiary_collection(&a).unwrap();
+    db.create_bestiary_collection(&b).unwrap();
+    let selection = cards(&["deer"]);
+    db.add_bestiary_members(&a.id, &selection).unwrap();
+    db.add_bestiary_members(&b.id, &selection).unwrap();
+    let canonical = db.bestiary_member("default", "deer").unwrap();
+    assert!(!canonical.image.is_empty());
+    db.set_bestiary_member_image(&a.id, "deer", PIXEL).unwrap();
+    assert_eq!(db.bestiary_member_style(&a.id, "deer").unwrap(), "ink");
+    assert!(db.bestiary_member_style(&a.id, "dragon").is_err());
+    db.copy_bestiary_members(&a.id, &b.id, &selection).unwrap();
+    assert_eq!(
+        db.bestiary_member(&b.id, "deer").unwrap().image,
+        canonical.image
+    );
+    db.remove_bestiary_members(&b.id, &selection).unwrap();
+    db.copy_bestiary_members(&a.id, &b.id, &selection).unwrap();
+    assert_eq!(db.bestiary_member(&b.id, "deer").unwrap().image, PIXEL);
+    db.set_bestiary_member_image(&b.id, "deer", "").unwrap();
+    let scoped = BestiaryQuery {
+        collection_id: Some(b.id.clone()),
+        ..Default::default()
+    };
+    assert!(!db.bestiary_page(&scoped).unwrap().0[0].1);
+    assert_eq!(
+        db.bestiary_member("default", "deer").unwrap().image,
+        canonical.image
+    );
+    let mut edit = canonical.clone();
+    edit.name = "Silver elk".into();
+    edit.biomes = vec!["tundra".into()];
+    db.update_bestiary_member(&a.id, &edit).unwrap();
+    let query = BestiaryQuery {
+        collection_id: Some(a.id.clone()),
+        biome: Some("TUNDRA".into()),
+        q: Some("Silver".into()),
+        ..Default::default()
+    };
+    assert_eq!(db.bestiary_page(&query).unwrap().0[0].0.name, "Silver elk");
+    assert_eq!(
+        db.bestiary_member(&b.id, "deer").unwrap().name,
+        "Silver elk"
+    );
+    db.assign_bestiary_members(&a.id, "west", &selection)
+        .unwrap();
+    assert_eq!(
+        db.bestiary_creature(Some("west"), "deer")
+            .unwrap()
+            .unwrap()
+            .image,
+        PIXEL
+    );
+    assert_eq!(
+        db.bestiary_creature(Some("east"), "deer")
+            .unwrap()
+            .unwrap()
+            .image,
+        canonical.image
+    );
+    let port = db.assigned_bestiary("west", 1024 * 1024).unwrap();
+    db.replace_world_bestiary_with("restored", &port, || Ok::<(), BestiaryError>(()))
+        .unwrap();
+    assert_eq!(
+        db.bestiary_creature(Some("restored"), "deer")
+            .unwrap()
+            .unwrap()
+            .image,
+        PIXEL
+    );
+    let pack = db.export_bestiary_collection(&a.id).unwrap();
+    pack.validate().unwrap();
+    assert_eq!(pack.collection, a);
+    assert_eq!(pack.creatures[0].image, PIXEL);
+    let mut imported = pack.collection.clone();
+    imported.id = "backup".into();
+    db.restore_bestiary_collection(&imported, &pack.creatures)
+        .unwrap();
+    db.delete_bestiary_collection(&a.id).unwrap();
+    assert!(db.bestiary_member(&a.id, "deer").is_err());
+    assert_eq!(
+        db.bestiary_member(&imported.id, "deer").unwrap(),
+        pack.creatures[0]
+    );
+    assert_eq!(
+        db.bestiary_creature(Some("west"), "deer")
+            .unwrap()
+            .unwrap()
+            .image,
+        PIXEL
+    );
+    assert!(db
+        .delete_bestiary_collection(DEFAULT_COLLECTION_ID)
+        .is_err());
+    db.set_world_bestiary_image("east", "deer", "").unwrap();
+    assert!(db.assigned_bestiary("east", 1024 * 1024).unwrap()[0]
+        .image
+        .is_empty());
+    assert_eq!(
+        db.bestiary_member("default", "deer").unwrap().image,
+        canonical.image
+    );
+}
+
+#[test]
+fn removing_builtin_capabilities_survives_startup_and_an_encounter_reload() {
+    use gml_world::{encounters::CreatureInstance, World};
+    use serde_json::json;
+    let temp = tempfile::tempdir().unwrap();
+    let db = store(temp.path());
+    let mut dragon = db.bestiary_member("default", "dragon").unwrap();
+    dragon.capabilities.clear();
+    db.update_bestiary_member("default", &dragon).unwrap();
+    assert!(store(temp.path())
+        .bestiary_member("default", "dragon")
+        .unwrap()
+        .capabilities
+        .is_empty());
+    let mut world = World::from_seed_with_dice_seed(&json!({}), 5);
+    let npc =
+        CreatureInstance::from_template("elder", "Old dragon", "ridge", Arc::new(dragon), true)
+            .unwrap();
+    world.creatures.insert(npc.id.clone(), npc);
+    let mut saved = world.saved_creatures();
+    world.restore_creatures(&saved).unwrap();
+    assert!(world.creatures["elder"].template.capabilities.is_empty());
+    saved.as_object_mut().unwrap().remove("template_version");
+    world.restore_creatures(&saved).unwrap();
+    assert!(!world.creatures["elder"].template.capabilities.is_empty());
+}
+
+#[test]
+fn failed_batches_leave_no_members_species_or_new_books_and_large_collections_roundtrip() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = store(temp.path());
+    let atlas = book("atlas", "");
+    db.create_bestiary_collection(&atlas).unwrap();
+    let anonymous = new_card("new_one");
+    let mut conflicting = db.bestiary_member("default", "deer").unwrap();
+    conflicting.name = "different deer".into();
+    let batch = [anonymous.clone(), conflicting];
+    assert!(db.import_bestiary_members("atlas", &batch).is_err());
+    assert!(db.bestiary_creature(None, "new_one").unwrap().is_none());
+    assert!(db
+        .restore_bestiary_collection(&book("rollback", ""), &batch)
+        .is_err());
+    assert!(db.bestiary_collection("rollback").is_err());
+    assert!(db
+        .add_bestiary_members("atlas", &cards(&["deer", "absent"]))
+        .is_err());
+    assert!(db
+        .export_bestiary_collection("atlas")
+        .unwrap()
+        .creatures
+        .is_empty());
+    db.create_bestiary_member("atlas", &anonymous).unwrap();
+    assert!(db.create_bestiary_member("atlas", &anonymous).is_err());
+    let batch = (0..257)
+        .map(|i| CreatureTemplate {
+            id: format!("animal_{i}"),
+            ..anonymous.clone()
+        })
+        .collect::<Vec<_>>();
+    db.import_generated_bestiary_members("atlas", Some("forest"), &batch)
+        .unwrap();
+    assert!(db
+        .bestiary_creature(Some("other"), "animal_11")
+        .unwrap()
+        .is_none());
+    assert!(db.bestiary_member("default", "animal_11").is_err());
+    let pack = db.export_bestiary_collection("atlas").unwrap();
+    assert_eq!(pack.creatures.len(), 258);
+    db.restore_bestiary_collection(&book("copy", ""), &pack.creatures)
+        .unwrap();
+    assert!(db
+        .bestiary_creature(Some("other"), "animal_11")
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        db.export_bestiary_collection("copy").unwrap().creatures,
+        pack.creatures
+    );
+    let mut updated = atlas.clone();
+    updated.style_override = "  watercolor  ".into();
+    db.update_bestiary_collection(&updated).unwrap();
+    assert_eq!(
+        db.bestiary_member_style("atlas", "new_one").unwrap(),
+        "watercolor"
+    );
+    assert!(db
+        .update_bestiary_collection(&book("atlas", &"x".repeat(241)))
+        .is_err());
+}

@@ -138,6 +138,8 @@ struct SavedCreature {
 struct Archive {
     templates: BTreeMap<String, CreatureTemplate>,
     instances: Vec<SavedCreature>,
+    #[serde(default)]
+    template_version: u8,
 }
 
 pub fn valid_instance_id(id: &str) -> bool {
@@ -538,19 +540,22 @@ impl World {
                 observed: Some(creature.observed),
             });
         }
-        json!({"templates":templates,"instances":instances,"art_version":1})
+        json!({"templates":templates,"instances":instances,"art_version":1,"template_version":1})
     }
 
     pub fn restore_creatures(&mut self, saved: &Value) -> Result<(), String> {
         let archive: Archive = serde_json::from_value(saved.clone()).map_err(|e| e.to_string())?;
         let mut templates = BTreeMap::new();
-        let starters = crate::bestiary::starter_pack();
+        let legacy_starters = (archive.template_version == 0).then(crate::bestiary::starter_pack);
         for (id, mut template) in archive.templates {
             if id != template.id {
                 return Err("Invalid saved creature template".into());
             }
             template.validate()?;
-            if template.capabilities.is_empty() {
+            if let Some(starters) = legacy_starters
+                .as_ref()
+                .filter(|_| template.capabilities.is_empty())
+            {
                 if let Some(builtin) = starters
                     .creatures
                     .iter()

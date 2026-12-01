@@ -6,8 +6,12 @@ use gml_world::bestiary::{
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::collections::BTreeSet;
 
+mod collections;
+
 const FILTERS: &str = "
     FROM bestiary_creatures c
+    LEFT JOIN bestiary_members m ON m.creature_id=c.id AND m.collection_id=?11
+    LEFT JOIN bestiary_scope_art a ON a.creature_id=c.id AND a.scope=?1
     WHERE (?1 IS NULL OR EXISTS (SELECT 1 FROM bestiary_scopes s
         WHERE s.creature_id=c.id AND s.scope IN ('',?1)))
     AND (?2 IS NULL OR instr(c.search_text, ?2)>0)
@@ -16,6 +20,7 @@ const FILTERS: &str = "
     AND (?5 IS NULL OR EXISTS (SELECT 1 FROM bestiary_tags t WHERE t.creature_id=c.id AND t.kind='group' AND t.value=?5))
     AND (?6 IS NULL OR c.strength>=?6) AND (?7 IS NULL OR c.strength<=?7)
     AND (?8 IS NULL OR c.aggression=?8)
+    AND (?11 IS NULL OR m.creature_id IS NOT NULL)
     ORDER BY c.id LIMIT ?9 OFFSET ?10";
 
 #[derive(Debug, thiserror::Error)]
@@ -24,7 +29,7 @@ pub enum BestiaryError {
     Invalid(String),
     #[error("bestiary id already exists with different content: {0}")]
     Conflict(String),
-    #[error("creature not found: {0}")]
+    #[error("bestiary entry not found: {0}")]
     Missing(String),
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -54,8 +59,13 @@ pub(super) fn initialize(connection: &Connection) -> Result<(), StoreError> {
     ",
     )?;
     let tx = rusqlite::Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    collections::initialize(&tx)?;
     let install_art = tx.execute(
         "INSERT OR IGNORE INTO bestiary_migrations(name) VALUES ('starter_art_v1')",
+        [],
+    )? > 0;
+    let install_capabilities = tx.execute(
+        "INSERT OR IGNORE INTO bestiary_migrations(name) VALUES ('starter_capabilities_v1')",
         [],
     )? > 0;
     for starter in starter_pack().creatures {
@@ -66,7 +76,7 @@ pub(super) fn initialize(connection: &Connection) -> Result<(), StoreError> {
         )?;
         if !exists {
             save_creature(&tx, &starter, "").map_err(|e| StoreError::Other(e.to_string()))?;
-        } else if !starter.capabilities.is_empty() {
+        } else if install_capabilities && !starter.capabilities.is_empty() {
             let mut legacy = starter.clone();
             legacy.capabilities.clear();
             let encode =
@@ -100,7 +110,23 @@ fn save_creature(
     creature: &CreatureTemplate,
     scope: &str,
 ) -> Result<(), BestiaryError> {
-    let payload = template_metadata(creature)?;
+    let added = insert_or_match_creature(db, creature, true)?;
+    if added {
+        collections::attach_default(db, &creature.id)?;
+    }
+    attach_scope(db, &creature.id, scope)?;
+    Ok(())
+}
+
+fn attach_scope(db: &Connection, creature_id: &str, scope: &str) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT OR IGNORE INTO bestiary_scopes(creature_id,scope) VALUES(?1,?2)",
+        params![creature_id, scope],
+    )?;
+    Ok(())
+}
+
+fn search_text(creature: &CreatureTemplate) -> String {
     let mut searchable = vec![
         creature.id.as_str(),
         &creature.name,
@@ -119,6 +145,15 @@ fn save_creature(
             .chain(creature.skills.keys())
             .map(String::as_str),
     );
+    searchable.join("\n").to_lowercase()
+}
+
+fn insert_or_match_creature(
+    db: &Connection,
+    creature: &CreatureTemplate,
+    fill_missing_art: bool,
+) -> Result<bool, BestiaryError> {
+    let payload = template_metadata(creature)?;
     let added = db.execute(
         "INSERT INTO bestiary_creatures(id,payload,image,search_text,strength,aggression)
         VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO NOTHING",
@@ -126,7 +161,7 @@ fn save_creature(
             creature.id,
             payload,
             creature.image,
-            searchable.join("\n").to_lowercase(),
+            search_text(creature),
             creature.strength,
             creature.aggression
         ],
@@ -146,30 +181,31 @@ fn save_creature(
                 return Err(BestiaryError::Conflict(creature.id.clone()));
             }
         }
-        if !creature.image.is_empty() {
+        if fill_missing_art && !creature.image.is_empty() {
             db.execute(
                 "UPDATE bestiary_creatures SET image=?2 WHERE id=?1 AND image=''",
                 params![creature.id, creature.image],
             )?;
         }
     } else {
-        for (kind, values) in [
-            ("biome", &creature.biomes),
-            ("faction", &creature.factions),
-            ("group", &creature.groups),
-        ] {
-            for name in values {
-                db.execute(
-                    "INSERT INTO bestiary_tags(creature_id,kind,value) VALUES(?1,?2,?3)",
-                    params![creature.id, kind, name.trim().to_lowercase()],
-                )?;
-            }
+        write_tags(db, creature)?;
+    }
+    Ok(added != 0)
+}
+
+fn write_tags(db: &Connection, creature: &CreatureTemplate) -> rusqlite::Result<()> {
+    for (kind, values) in [
+        ("biome", &creature.biomes),
+        ("faction", &creature.factions),
+        ("group", &creature.groups),
+    ] {
+        for name in values {
+            db.execute(
+                "INSERT INTO bestiary_tags(creature_id,kind,value) VALUES(?1,?2,?3)",
+                params![creature.id, kind, name.trim().to_lowercase()],
+            )?;
         }
     }
-    db.execute(
-        "INSERT INTO bestiary_scopes(creature_id,scope) VALUES(?1,?2) ON CONFLICT DO NOTHING",
-        params![creature.id, scope],
-    )?;
     Ok(())
 }
 
@@ -186,7 +222,11 @@ fn rows(
     limit: usize,
 ) -> Result<Vec<(CreatureTemplate, bool)>, BestiaryError> {
     query.validate().map_err(BestiaryError::Invalid)?;
-    let mut stmt = db.prepare(&format!("SELECT c.payload, c.image<>'' {FILTERS}"))?;
+    if let Some(id) = query.collection_id.as_deref() {
+        collections::require_collection(db, id)?;
+    }
+    let mut stmt = db.prepare(&format!("SELECT c.payload,
+        (CASE WHEN ?11 IS NULL THEN coalesce(a.image,c.image) ELSE coalesce(m.image,c.image) END)<>'' {FILTERS}"))?;
     let mut matches = stmt.query(params![
         query.world_id,
         term(&query.q),
@@ -197,7 +237,8 @@ fn rows(
         query.max_strength,
         query.aggression,
         limit as i64,
-        query.offset.unwrap_or_default() as i64
+        query.offset.unwrap_or_default() as i64,
+        query.collection_id
     ])?;
     let mut result = Vec::new();
     while let Some(row) = matches.next()? {
@@ -215,7 +256,8 @@ fn creature_by_id(
     if !valid_id(id) {
         return Err(BestiaryError::Invalid("invalid creature id".into()));
     }
-    let stored=db.query_row("SELECT c.payload,c.image FROM bestiary_creatures c WHERE c.id=?1 AND
+    let stored=db.query_row("SELECT c.payload,coalesce(a.image,c.image) FROM bestiary_creatures c
+        LEFT JOIN bestiary_scope_art a ON a.creature_id=c.id AND a.scope=?2 WHERE c.id=?1 AND
         (?2 IS NULL OR EXISTS (SELECT 1 FROM bestiary_scopes s WHERE s.creature_id=c.id AND s.scope IN ('',?2)))",
         params![id,world_id],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?))).optional()?;
     stored
@@ -234,7 +276,8 @@ impl DialogStore {
         max_bytes: usize,
     ) -> Result<Vec<CreatureTemplate>, BestiaryError> {
         let db = self.connect()?;
-        let mut stmt=db.prepare("SELECT c.payload, c.image FROM bestiary_scopes s JOIN bestiary_creatures c ON c.id=s.creature_id WHERE s.scope=?1 ORDER BY c.id")?;
+        let mut stmt=db.prepare("SELECT c.payload,coalesce(a.image,c.image) FROM bestiary_scopes s
+            JOIN bestiary_creatures c ON c.id=s.creature_id LEFT JOIN bestiary_scope_art a ON a.creature_id=c.id AND a.scope=s.scope WHERE s.scope=?1 ORDER BY c.id")?;
         let mut selected = stmt.query([world_id])?;
         let mut bytes = 0;
         let mut templates = Vec::new();
@@ -269,9 +312,20 @@ impl DialogStore {
             .map_err(BestiaryError::from)?;
         tx.execute("DELETE FROM bestiary_scopes WHERE scope=?1", [world_id])
             .map_err(BestiaryError::from)?;
+        tx.execute("DELETE FROM bestiary_scope_art WHERE scope=?1", [world_id])
+            .map_err(BestiaryError::from)?;
         for creature in creatures {
             creature.validate().map_err(BestiaryError::Invalid)?;
-            save_creature(&tx, creature, world_id)?;
+            if insert_or_match_creature(&tx, creature, false)? {
+                collections::attach_default(&tx, &creature.id).map_err(BestiaryError::from)?;
+            }
+            attach_scope(&tx, &creature.id, world_id).map_err(BestiaryError::from)?;
+            tx.execute(
+                "INSERT INTO bestiary_scope_art(scope,creature_id,image)
+                VALUES (?1,?2,?3)",
+                params![world_id, creature.id, creature.image],
+            )
+            .map_err(BestiaryError::from)?;
         }
         let installed = install()?;
         tx.commit().map_err(BestiaryError::from)?;
@@ -366,8 +420,11 @@ impl DialogStore {
         let mut creatures = Vec::new();
         let mut size = 0;
         for id in ids {
-            let creature = creature_by_id(&tx, query.world_id.as_deref(), &id)?
-                .ok_or(BestiaryError::Missing(id))?;
+            let mut creature = creature_by_id(&tx, query.world_id.as_deref(), &id)?
+                .ok_or_else(|| BestiaryError::Missing(id.clone()))?;
+            if let Some(collection) = &query.collection_id {
+                creature = collections::member(&tx, collection, &id)?;
+            }
             size += creature.image.len();
             if size > MAX_PACK_BYTES {
                 return Err(BestiaryError::Invalid(
@@ -435,6 +492,11 @@ mod tests {
             .iter()
             .any(|key| key == "ability.flight.wings"));
         dragon.capabilities.clear();
+        db.execute(
+            "DELETE FROM bestiary_migrations WHERE name='starter_capabilities_v1'",
+            [],
+        )
+        .unwrap();
         db.execute(
             "UPDATE bestiary_creatures SET payload=?1 WHERE id='dragon'",
             [template_metadata(&dragon).unwrap()],

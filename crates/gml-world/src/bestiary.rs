@@ -2,6 +2,9 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod collection;
+pub use collection::*;
+
 pub const PACK_FORMAT: &str = "taleshift.bestiary.v1";
 pub const MAX_PACK_SIZE: usize = 256;
 pub const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
@@ -223,6 +226,7 @@ pub fn image_bytes(data: &str) -> Result<(&'static str, Vec<u8>), String> {
 #[serde(default, deny_unknown_fields)]
 pub struct BestiaryQuery {
     pub world_id: Option<String>,
+    pub collection_id: Option<String>,
     pub q: Option<String>,
     pub biome: Option<String>,
     pub faction: Option<String>,
@@ -236,6 +240,13 @@ pub struct BestiaryQuery {
 
 impl BestiaryQuery {
     pub fn validate(&self) -> Result<(), String> {
+        if self
+            .collection_id
+            .as_deref()
+            .is_some_and(|id| !valid_id(id))
+        {
+            return Err("invalid bestiary collection id".into());
+        }
         if self.min_strength.is_some_and(|n| !(1..=10).contains(&n))
             || self.max_strength.is_some_and(|n| !(1..=10).contains(&n))
             || self.min_strength.unwrap_or(1) > self.max_strength.unwrap_or(10)
