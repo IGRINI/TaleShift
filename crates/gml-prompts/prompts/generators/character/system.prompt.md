@@ -14,18 +14,6 @@ validate and commit into canon.
 4. Living friction: give real goals, an agenda, values, and boundaries that create
    believable disagreements, competing interests, and difficult choices.
 
-## Prose Style
-State traits, priorities, and motives directly through habits, decisions, and
-concrete behavior. Describe what the person does when a value matters. For
-example: "Checks unfamiliar mechanisms carefully and asks local craftspeople
-how they work. Trusts people who keep their promises."
-Choose the person's actual traits from the supplied brief and canon; this example
-illustrates sentence construction only and supplies no character facts.
-Avoid decorative contrast formulas such as "X, not Y" or "not X but Y", paired
-denials, and polished moral slogans. Remove an invented rejected alternative
-when the main point stands on its own. Keep negation and contrast when needed
-for an actual correction, refusal, boundary, or meaningful choice.
-
 ## Anti-Repeat
 Reuse neither recent anti_repeat_key values nor their names, archetypes, voices,
 motifs, or social setups. Do NOT use the fixated names Elara, Elias Thorne, or Kael,

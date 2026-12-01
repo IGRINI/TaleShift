@@ -521,7 +521,7 @@ fn world_architect_tool_schema(options: WorldArchitectOptions) -> Value {
     );
     properties.insert(
         "tone".to_string(),
-        json!({"type": "string", "description": "Short tone label, e.g. tense hopeful, bleak, mythic."}),
+        json!({"type": "string", "description": "Short label for the tone of the setting in the user's concept."}),
     );
     properties.insert(
         "world_size".to_string(),

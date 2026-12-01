@@ -190,7 +190,7 @@ pub(crate) fn opening_scene_schema() -> Value {
         "description": "The starting scene the player opens in.",
         "properties": {
             "title": {"type": "string", "description": "Short scene/location name."},
-            "description": {"type": "string", "description": "What the player sees on arrival — concrete and sensory."},
+            "description": {"type": "string", "description": "What the player can observe on arrival."},
             "location_id": {"type": "string", "description": "Stable ascii snake_case id (a-z, 0-9, _ only) for this place (honored verbatim in canon)."},
             "present_npcs": str_arr("Ids of NPCs present in the scene at the start (must match npcs[].id)."),
             "exits": exit_arr,

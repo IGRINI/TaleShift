@@ -1686,6 +1686,7 @@ name = "gml-config"
 version = "0.1.0"
 dependencies = [
  "directories",
+ "gml-prompts",
  "gml-types",
  "once_cell",
  "regex",
@@ -1799,7 +1800,6 @@ dependencies = [
 name = "gml-prompts"
 version = "0.1.0"
 dependencies = [
- "gml-config",
  "gml-types",
  "minijinja",
  "minijinja-embed",

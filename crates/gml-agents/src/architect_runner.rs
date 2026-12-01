@@ -233,7 +233,7 @@ pub async fn architect_turn(
         history,
         user_msg.clone(),
     );
-    let request_messages = public_request_messages(&messages);
+    let mut request_messages = Value::Null;
     let tools = Value::Array(config.tools());
 
     let mut visible_segments: Vec<Value> = Vec::new();
@@ -259,9 +259,15 @@ pub async fn architect_turn(
                 sid: sid.clone(),
                 inner: &mut *stream,
             };
+            let request = client.narrative_messages(Value::Array(messages.clone()));
+            if hop == 1 {
+                request_messages = public_request_messages(
+                    request.as_array().map(Vec::as_slice).unwrap_or_default(),
+                );
+            }
             client
                 .chat_stream(
-                    &Value::Array(messages.clone()),
+                    &request,
                     Some(&tools),
                     Some(true),
                     Role::Gm.as_str(),

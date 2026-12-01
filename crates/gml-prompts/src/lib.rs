@@ -9,6 +9,9 @@
 //! through the shared catalog.
 
 mod catalog;
+mod narration;
+
+pub use narration::{narration_style_instruction, NARRATION_STYLE_PRESETS};
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -32,6 +35,9 @@ pub enum PromptId {
     NpcCard,
     NpcCompactSystem,
     ResponseLanguage,
+    NarrationStyle,
+    NarrationConversational,
+    NarrationAtmospheric,
     GmContentRating,
     GmCreativeMode,
     ImagePromptContentRating,
@@ -117,6 +123,9 @@ impl PromptId {
         Self::NpcCard,
         Self::NpcCompactSystem,
         Self::ResponseLanguage,
+        Self::NarrationStyle,
+        Self::NarrationConversational,
+        Self::NarrationAtmospheric,
         Self::GmContentRating,
         Self::GmCreativeMode,
         Self::ImagePromptContentRating,
@@ -202,6 +211,9 @@ impl PromptId {
             Self::NpcCard => "npc/card.prompt.md",
             Self::NpcCompactSystem => "npc/compact_system.prompt.md",
             Self::ResponseLanguage => "shared/response_language.prompt.md",
+            Self::NarrationStyle => "narration/style.prompt.md",
+            Self::NarrationConversational => "narration/conversational.prompt.md",
+            Self::NarrationAtmospheric => "narration/atmospheric.prompt.md",
             Self::GmContentRating => "gm/content_rating.prompt.md",
             Self::GmCreativeMode => "gm/creative_mode.prompt.md",
             Self::ImagePromptContentRating => "shared/image_prompt_content_rating.prompt.md",
@@ -708,9 +720,9 @@ mod tests {
 
     // Hashes and lengths intentionally pin the cacheable English prompt prefix.
     // The selected response language is injected separately at request time.
-    const GM_SYSTEM_SHA: &str = "56bfa0040dea2810855bf83e24d0d1b1578fd7cc0b1fc124475d7974406dd01e";
+    const GM_SYSTEM_SHA: &str = "48ab390d29aedd257a97af4705c72e98283d07f63c09d4ecfd5740d42613f69e";
     const NPC_SYSTEM_STATIC_SHA: &str =
-        "a21531b5ddd4c2dbc2fc111c0eb275198933352c87e11677135db2be28b291a3";
+        "2217ff4483380a1102ee6b9a4d584cb2fc915dba60c1bb744c166fa6f1221ca6";
     const NPC_CARD_TEMPLATE_SHA: &str =
         "7996b4189350ed25fac6bfafa96d3fff4fe00e6f1ef15576403ef2a4b331a147";
     const NPC_COMPACT_SYSTEM_SHA: &str =
@@ -731,16 +743,16 @@ mod tests {
     fn gm_system_byte_identical() {
         assert_bytes_eq!(gm_system(), "GM_SYSTEM.txt");
         assert_eq!(sha256_hex(GM_SYSTEM), GM_SYSTEM_SHA);
-        assert_eq!(GM_SYSTEM.chars().count(), 61461);
-        assert_eq!(GM_SYSTEM.len(), 61540);
+        assert_eq!(GM_SYSTEM.chars().count(), 56221);
+        assert_eq!(GM_SYSTEM.len(), 56281);
     }
 
     #[test]
     fn npc_system_static_byte_identical() {
         assert_bytes_eq!(npc_system_static(), "NPC_SYSTEM_STATIC.txt");
         assert_eq!(sha256_hex(NPC_SYSTEM_STATIC), NPC_SYSTEM_STATIC_SHA);
-        assert_eq!(NPC_SYSTEM_STATIC.chars().count(), 8964);
-        assert_eq!(NPC_SYSTEM_STATIC.len(), 8964);
+        assert_eq!(NPC_SYSTEM_STATIC.chars().count(), 6870);
+        assert_eq!(NPC_SYSTEM_STATIC.len(), 6870);
     }
 
     #[test]
@@ -1197,7 +1209,7 @@ mod tests {
             .contains("Established visible NPC details are continuity constraints, not a ceiling"));
         assert!(prompt.contains("`current_appearance` is the ONE complete mutable snapshot"));
         assert!(prompt.contains("distinctive_features_add before narrating it"));
-        assert!(prompt.contains("Freely author harmless sensory texture"));
+        assert!(prompt.contains("You may supply an unspecified incidental detail"));
     }
 
     #[test]

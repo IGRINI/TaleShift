@@ -540,14 +540,25 @@ async fn build_app() -> Result<App, String> {
     Ok(App { state, sidecar })
 }
 
+struct ModelResponseSettings(Arc<RuntimeSettings>);
+
+impl gml_llm::ResponseSettingsSource for ModelResponseSettings {
+    fn response_language(&self) -> String {
+        self.0.response_language(None)
+    }
+
+    fn narration_style_prompt(&self) -> String {
+        self.0.narration_style_prompt()
+    }
+}
+
 async fn build_connectors(
     config: Arc<Config>,
     settings: Arc<RuntimeSettings>,
     dirs: &AppDirs,
 ) -> Result<(Arc<ConnectorRegistry>, ModelBinding), String> {
-    let response_language_settings = settings.clone();
-    let registry = Arc::new(ConnectorRegistry::with_response_language_source(
-        move || response_language_settings.response_language(None),
+    let registry = Arc::new(ConnectorRegistry::with_response_settings(
+        ModelResponseSettings(settings.clone()),
     ));
     registry
         .register(Arc::new(MockConnector))

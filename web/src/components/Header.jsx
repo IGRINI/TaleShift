@@ -11,6 +11,7 @@ import {
 } from "../i18n/index.js";
 import ImageStyleField from "./ImageStyleField.jsx";
 import ImageModelFields from "./ImageModelFields.jsx";
+import NarrationStyleField from "./NarrationStyleField.jsx";
 import TokenCounter from "./TokenCounter.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import { ConnectorAuthPrompt } from "./ConnectorModelPicker.jsx";
@@ -458,7 +459,8 @@ function SettingsModal({
   onConnectorLogout,
 }) {
   const { i18n, t } = useTranslation(["common", "connectors", "settings"]);
-  const [draft, setDraft] = useState(settings);
+  const [edits, setEdits] = useState({});
+  const draft = { ...settings, ...edits };
   const dev = useDevSettings();
   const interfaceSettings = useInterfaceSettings();
   const [tab, setTab] = useState("model");
@@ -474,10 +476,6 @@ function SettingsModal({
   const image = sidecarStatus?.components?.image;
   const maxSteps = Math.min(100, image?.max_steps || 100);
 
-  useEffect(() => {
-    setDraft(settings);
-  }, [settings]);
-
   // Leaving developer mode hides the debug-view tab; bounce off it if it's open.
   useEffect(() => {
     if (!dev.developerMode && tab === "debug") setTab("view");
@@ -488,7 +486,7 @@ function SettingsModal({
     if ((!connectors || connectors.length === 0) && tab === "connection") setTab("model");
   }, [connectors, tab]);
 
-  const set = (patch) => setDraft((prev) => ({ ...prev, ...patch }));
+  const set = (patch) => setEdits((prev) => ({ ...prev, ...patch }));
   const setRole = (role, patch) => {
     const next = {};
     if ("effort" in patch) next[roleField(role, "effort")] = patch.effort;
@@ -497,7 +495,7 @@ function SettingsModal({
   };
   const submit = (e) => {
     e.preventDefault();
-    onApply(draft);
+    onApply(edits);
     onClose();
   };
 
@@ -789,6 +787,8 @@ function SettingsModal({
             ))}
           </select>
         </label>
+
+        <NarrationStyleField draft={draft} settingsOptions={settingsOptions} onChange={set} />
 
         <label className="field">
           <span className="toggle-label">

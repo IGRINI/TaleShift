@@ -220,10 +220,10 @@ pub(crate) async fn build_seed(
     if mode == Ruleset::DndLegacy {
         return gml_agents::build_world_seed(client, brief).await;
     }
-    let messages = json!([
-        {"role":"system","content":"Create a standalone Fate Condensed opening in the language of the brief. Return a JSON object with title, story_brief, public_intro, hidden_truth, npcs (array with id, name, role, persona, aspects, skills), and scene (id, location_id, title, description, present_npcs). Keep secret information out of public fields. Magic and fatigue are contextual fiction. Use no D&D fields, spell slots, mana or fixed casting limits."},
+    let messages = client.narrative_messages(json!([
+        {"role":"system","content":"Create a standalone roleplaying scene in the language of the brief. Return a JSON object with title, story_brief, public_intro, hidden_truth, npcs (array with id, name, role, persona, aspects, skills), and scene (id, location_id, title, description, present_npcs). Use Fate Condensed aspects and skills. Keep secret information out of public fields. Magic and fatigue are contextual fiction. Use no D&D fields, spell slots, mana or fixed casting limits."},
         {"role":"user","content":brief}
-    ]);
+    ]));
     let mut seed = Value::Object(
         client
             .chat_json(&messages, Some(false), gml_types::Role::Gm.as_str())

@@ -21,6 +21,7 @@ both missing files and orphan files that no caller can address safely.
 Directory names follow the model role that consumes the prompt:
 
 - `gm/` and `npc/` contain live-game prompts;
+- `narration/` contains the optional style shared by GM, NPC and authoring requests.
 - `architects/`, `generators/`, and `seed/` contain authoring flows;
 - `orchestrator/` contains model-facing tool and memory policy;
 - `rag/` contains embedding instructions;

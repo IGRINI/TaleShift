@@ -19,6 +19,18 @@
     "response": "Response language",
     "responseHint": "The model will answer in this language. This setting is independent from the interface language."
   },
+  "narrationStyle": {
+    "label": "Narration style",
+    "hint": "Applies to new narration, NPC dialogue and text written by the world, story and character architects.",
+    "customPrompt": "Your style instructions",
+    "presetPrompt": "Preset instructions",
+    "options": {
+      "none": "No extra instructions",
+      "conversational": "Conversational",
+      "atmospheric": "Atmospheric",
+      "custom": "Custom"
+    }
+  },
   "appearance": {
     "section": "Appearance",
     "description": "Visual preferences apply immediately and are saved for this browser.",

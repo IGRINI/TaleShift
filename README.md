@@ -12,6 +12,8 @@ The current version is `0.1.0`. The project is under active development and curr
 
 Choose **DnD** or **Fate Condensed** in New Game or the Library. Each ruleset has its own worlds, stories and characters. Open the Ash Harbor starter to try Fate. After a risky action the card below the chat shows the dice, opposition and fate points. The player can keep the result, invoke an aspect, or respond to a compel. Pending decisions survive closing the chat.
 
+In **Settings → Model → Narration style**, choose a conversational or atmospheric style, or enter your own prompt. The default adds no style instructions. Your selection applies to new GM and NPC replies and to text created in the world, story and character studios in either ruleset.
+
 Requested illustrations are queued. Play can continue while an image is being drawn. The finished picture appears in its original message.
 
 - stream narrative and dialogue;

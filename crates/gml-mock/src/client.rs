@@ -81,7 +81,7 @@ impl MockClient {
     /// The synchronous body of `chat` — used by both `chat` and `chat_stream`.
     fn chat_impl(&self, messages: &Value) -> ChatOutput {
         self.remember("chat");
-        let system_text = join_role_contents(messages, "system");
+        let system_text = primary_system_prompt(messages);
         if system_text.contains("TaleShift world architect") {
             // Agent loop: first hop drafts the bible (tool call); once the draft
             // result is fed back, finish with a chat reply (no tool) so the loop
@@ -175,9 +175,9 @@ impl MockClient {
     /// the system/user message text. Faithful to Python `MockClient.chat_json`.
     fn chat_json_impl(&self, messages: &Value) -> Map<String, Value> {
         self.remember("chat_json");
-        let system_text = join_role_contents(messages, "system");
+        let system_text = primary_system_prompt(messages);
 
-        if let Some(reply) = crate::visuals::reply(&system_text, messages) {
+        if let Some(reply) = crate::visuals::reply(system_text, messages) {
             return reply;
         }
         if system_text.contains("current-scene NPC roster changes") {
@@ -737,6 +737,14 @@ fn join_role_contents(messages: &Value, role: &str) -> String {
     parts.join(" ")
 }
 
+fn primary_system_prompt(messages: &Value) -> &str {
+    messages
+        .as_array()
+        .and_then(|items| items.iter().find(|message| message["role"] == "system"))
+        .and_then(|message| message["content"].as_str())
+        .unwrap_or_default()
+}
+
 /// `str(_attr(m, "content", ""))` — Python str() of the content (default "").
 fn py_str_content(v: Option<&Value>) -> String {
     match v {
@@ -1109,6 +1117,7 @@ mod tests {
         let mc = MockClient::new();
         let messages = serde_json::json!([
             {"role": "system", "content": "GM"},
+            {"role": "system", "content": "Use the same style as the TaleShift world architect."},
             {"role": "user", "content": "Я обвиняю Борина!"}
         ]);
         let out = mc.chat(&messages, None, Some(false), "gm").await.unwrap();

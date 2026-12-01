@@ -5,16 +5,25 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 
-use gml_prompts::{response_language_instruction, RESPONSE_LANGUAGE_INSTRUCTION_PREFIX};
+use gml_prompts::{
+    narration_style_instruction, response_language_instruction,
+    RESPONSE_LANGUAGE_INSTRUCTION_PREFIX,
+};
 
 use crate::{Backend, BackendError, ChatOutput, ChatStreamOutput, DeltaSink, JsonStreamOutput};
 
-/// Runtime source used to snapshot the selected language once per model call.
-pub trait ResponseLanguageSource: Send + Sync {
+/// Live text preferences shared by a history's primary and child clients.
+pub trait ResponseSettingsSource: Send + Sync {
     fn response_language(&self) -> String;
+
+    fn narration_style_prompt(&self) -> String {
+        String::new()
+    }
 }
 
-impl<F> ResponseLanguageSource for F
+pub use ResponseSettingsSource as ResponseLanguageSource;
+
+impl<F> ResponseSettingsSource for F
 where
     F: Fn() -> String + Send + Sync,
 {
@@ -38,18 +47,16 @@ pub fn messages_with_response_language(messages: &Value, language_tag: &str) -> 
         .filter(|message| !is_response_language_instruction(message))
         .cloned()
         .collect();
-    let insert_at = localized
-        .iter()
-        .take_while(|message| message.get("role").and_then(Value::as_str) == Some("system"))
-        .count();
-    localized.insert(
-        insert_at,
-        json!({
-            "role": "system",
-            "content": response_language_instruction(language_tag),
-        }),
-    );
+    append_system_instruction(&mut localized, response_language_instruction(language_tag));
     Value::Array(localized)
+}
+
+fn append_system_instruction(messages: &mut Vec<Value>, content: String) {
+    let position = messages
+        .iter()
+        .take_while(|message| message["role"] == "system")
+        .count();
+    messages.insert(position, json!({"role": "system", "content": content}));
 }
 
 fn is_response_language_instruction(message: &Value) -> bool {
@@ -67,11 +74,11 @@ fn is_response_language_instruction(message: &Value) -> bool {
 /// receives the same already-localized message list.
 pub struct ResponseLanguageBackend {
     inner: Arc<dyn Backend>,
-    source: Arc<dyn ResponseLanguageSource>,
+    source: Arc<dyn ResponseSettingsSource>,
 }
 
 impl ResponseLanguageBackend {
-    pub fn new(inner: Arc<dyn Backend>, source: Arc<dyn ResponseLanguageSource>) -> Self {
+    pub fn new(inner: Arc<dyn Backend>, source: Arc<dyn ResponseSettingsSource>) -> Self {
         Self { inner, source }
     }
 
@@ -83,6 +90,16 @@ impl ResponseLanguageBackend {
 
 #[async_trait]
 impl Backend for ResponseLanguageBackend {
+    fn narrative_messages(&self, mut messages: Value) -> Value {
+        if let (Some(items), Some(instruction)) = (
+            messages.as_array_mut(),
+            narration_style_instruction(&self.source.narration_style_prompt()),
+        ) {
+            append_system_instruction(items, instruction);
+        }
+        messages
+    }
+
     fn connector_id(&self) -> &str {
         self.inner.connector_id()
     }

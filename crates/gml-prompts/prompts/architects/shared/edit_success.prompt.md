@@ -1,1 +1,1 @@
-Continue with targeted edits, or reply briefly in chat in the configured response language.
+Continue with targeted edits, or reply in chat in the configured response language.

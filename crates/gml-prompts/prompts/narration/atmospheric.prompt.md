@@ -1,0 +1,1 @@
+Write immersive, sensory prose. Give a place a presence through its sounds, textures, light or smells. Let a character's movement or pauses carry tension. Vary the pace with the scene and give an important discovery room to land. Choose imagery that belongs to the setting and let each character's speech reflect their own experience. Keep the player's available choices clear.

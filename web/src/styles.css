@@ -769,6 +769,13 @@
 .settings-section .field:first-of-type { border-top: 0; }
 .field span { color: var(--text-2); font-size: 13px; }
 .field select, .field input[type="number"] { width: 100%; }
+.narration-style-field { align-items: start; }
+.narration-style-caption, .narration-style-controls, .narration-style-editor { display: grid; min-width: 0; gap: 6px; }
+.narration-style-caption, .narration-style-editor { color: var(--text-2); font-size: 13px; }
+.narration-style-caption small { color: var(--text-3); font-size: 11.5px; line-height: 1.4; }
+.narration-style-editor textarea { width: 100%; resize: vertical; line-height: 1.45; }
+.narration-style-preview summary { cursor: pointer; color: var(--text-2); font-size: 12px; }
+.narration-style-preview p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .check-field input { justify-self: start; width: 18px; height: 18px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
 .settings-main .modal-actions { flex: none; margin: 0; padding: 12px 20px; border-top: 1px solid var(--border-0); }

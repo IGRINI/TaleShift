@@ -778,12 +778,7 @@ impl World {
                 habits: String::new(),
                 pressure_response: String::new(),
                 boundaries: String::new(),
-                voice: localized_text(
-                    locale,
-                    "Естественно, кратко, в образе.",
-                    "Natural, concise, and in character.",
-                )
-                .to_string(),
+                voice: String::new(),
                 goals,
                 knowledge: localized_text(
                     locale,
@@ -1456,14 +1451,7 @@ impl World {
                 habits: get_str(raw, "habits"),
                 pressure_response: get_str(raw, "pressure_response"),
                 boundaries: get_str(raw, "boundaries"),
-                voice: nonempty_or(
-                    get_str(raw, "voice"),
-                    localized_text(
-                        locale,
-                        "Естественно, кратко, в образе.",
-                        "Natural, concise, and in character.",
-                    ),
-                ),
+                voice: get_str(raw, "voice"),
                 goals: nonempty_or(
                     get_str(raw, "goals"),
                     localized_text(
@@ -1533,12 +1521,7 @@ impl World {
                     "A cautious person present in the new scene.",
                 )
                 .to_string(),
-                voice: localized_text(
-                    locale,
-                    "Кратко, настороженно, естественно.",
-                    "Brief, wary, and natural.",
-                )
-                .to_string(),
+                voice: String::new(),
                 goals: localized_text(
                     locale,
                     "Оставаться в безопасности и правдоподобно реагировать на игрока.",

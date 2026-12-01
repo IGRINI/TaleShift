@@ -102,7 +102,7 @@ pub fn npc_card_block(npc: &Npc) -> String {
         habits: or_default(&npc.habits, NOT_SPECIFIED),
         pressure_response: or_default(&npc.pressure_response, NOT_SPECIFIED),
         boundaries: or_default(&npc.boundaries, NOT_SPECIFIED),
-        voice: &npc.voice,
+        voice: or_default(&npc.voice, NOT_SPECIFIED),
         goals: &npc.goals,
         knowledge: &npc.knowledge,
         mechanics: &mechanics_json,

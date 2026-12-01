@@ -126,6 +126,11 @@ impl BackendError {
 /// string (`config.ROLE_GM` etc.).
 #[async_trait]
 pub trait Backend: Send + Sync {
+    /// Apply the current presentation settings to a request that writes roleplay content.
+    fn narrative_messages(&self, messages: Value) -> Value {
+        messages
+    }
+
     /// Stable connector id that created this backend. Production histories pass
     /// an explicit binding; this fallback keeps compatibility constructors free
     /// from process-wide provider configuration.

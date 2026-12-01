@@ -22,14 +22,6 @@ travel-geography addition for the engine to validate and commit.
    not establish it.
    Never turn the order of exploration into containment.
 
-## Prose Style
-Describe the place directly through observable features, activity, and useful
-spatial relationships. Avoid decorative contrast formulas such as "X, not Y"
-or "not X but Y", paired denials, and concluding aphorisms. Remove an invented
-rejected alternative when the main point stands on its own. Keep negation and
-contrast when they establish a physical limit, correct an actual assertion, or
-distinguish meaningful routes or choices.
-
 ## Visibility
 Write every natural-language JSON value in the configured response language. Keep
 field names, supplied ids, and anti_repeat_key exactly as specified. The English
@@ -200,10 +192,10 @@ when they add no useful signal.
   "parent_place_id": "grey_heron_inn",
   "region_id": "lower_river_ward",
   "visible_summary": "A cramped working kitchen opens onto a wet service yard.",
-  "description": "Smoke hangs beneath the rafters; muddy footprints lead to the rear door.",
+  "description": "Muddy footprints lead from the table to the rear door.",
   "hidden_summary": "The cook hides messages beneath the flour bin.",
   "features": ["banked hearth", "scarred preparation table", "rear door"],
-  "sensory_details": ["onion, damp ash, and river air"],
+  "sensory_details": ["The hearth is still warm."],
   "choices": ["inspect the footprints", "search the flour bin", "open the rear door"],
   "consequences": ["noise may alert someone in the yard"],
   "hidden_clues": ["a folded message beneath the flour bin"],

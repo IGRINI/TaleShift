@@ -138,6 +138,7 @@ pub async fn gm_turn(
         include_player_options_tool,
         false,
     ));
+    let messages = client.narrative_messages(messages);
     client
         .chat(&messages, Some(&tools), Some(true), Role::Gm.as_str())
         .await
@@ -163,6 +164,7 @@ pub async fn gm_turn_stream(
         include_player_options_tool,
         policy.pictures,
     ));
+    let messages = client.narrative_messages(messages);
     client
         .chat_stream(&messages, Some(&tools), Some(true), Role::Gm.as_str(), sink)
         .await
@@ -230,11 +232,11 @@ pub async fn gm_prelude_stream(
         player_text.trim(),
         &brief_clip,
     );
-    let messages = json!([
+    let messages = client.narrative_messages(json!([
         {"role": "system", "content": system},
         gm::gm_content_rating_message(content_rating),
         {"role": "user", "content": user},
-    ]);
+    ]));
     client
         .chat_stream(&messages, None, Some(false), Role::Gm.as_str(), sink)
         .await
@@ -262,7 +264,8 @@ pub async fn npc_turn(
         constraints,
         scene_slice,
     );
-    let msgs = Value::Array(npc_request_messages(npc, history, summary, &user_message));
+    let messages = npc_request_messages(npc, history, summary, &user_message);
+    let msgs = client.narrative_messages(Value::Array(messages));
     let data = client
         .chat_json(&msgs, Some(true), Role::Npc.as_str())
         .await?;
@@ -292,7 +295,8 @@ pub async fn npc_turn_stream(
         constraints,
         scene_slice,
     );
-    let msgs = Value::Array(npc_request_messages(npc, history, summary, &user_message));
+    let messages = npc_request_messages(npc, history, summary, &user_message);
+    let msgs = client.narrative_messages(Value::Array(messages));
     let JsonStreamOutput { data, stats } = client
         .chat_json_stream(&msgs, Some(true), Role::Npc.as_str(), sink)
         .await?;

@@ -51,6 +51,19 @@ fn pinned_world() -> World {
 }
 
 #[test]
+fn seeded_npcs_preserve_authored_voices_and_leave_missing_voices_unspecified() {
+    let mut seed = sample_seed();
+    let voice = "Обращается к гостям по имени и отчеству.";
+    seed["npcs"][0]["voice"] = json!(voice);
+    let loose_seed = json!({"present_npcs": ["borin", "lysa"], "npcs": seed["npcs"]});
+    for input in [&seed, &loose_seed] {
+        let world = World::from_seed_with_dice_seed(input, 424242);
+        assert_eq!(world.npcs["borin"].voice, voice);
+        assert!(world.npcs["lysa"].voice.is_empty());
+    }
+}
+
+#[test]
 fn seed_loads_core_fields() {
     let w = pinned_world();
     assert_eq!(w.story_id, "test_story");

@@ -13,7 +13,7 @@ use std::sync::{Arc, RwLock};
 use async_trait::async_trait;
 use serde::{de, Deserialize, Deserializer, Serialize};
 
-use crate::{Backend, ResponseLanguageBackend, ResponseLanguageSource};
+use crate::{Backend, ResponseLanguageBackend, ResponseSettingsSource};
 
 const MAX_CONNECTOR_ID_CHARS: usize = 64;
 const MAX_MODEL_ID_CHARS: usize = 256;
@@ -535,7 +535,7 @@ struct RegisteredConnector {
 #[derive(Default)]
 pub struct ConnectorRegistry {
     connectors: RwLock<HashMap<ConnectorId, RegisteredConnector>>,
-    response_language_source: Option<Arc<dyn ResponseLanguageSource>>,
+    response_settings: Option<Arc<dyn ResponseSettingsSource>>,
 }
 
 impl fmt::Debug for ConnectorRegistry {
@@ -556,11 +556,18 @@ impl ConnectorRegistry {
     /// policy to every backend created by every connector.
     pub fn with_response_language_source<S>(source: S) -> Self
     where
-        S: ResponseLanguageSource + 'static,
+        S: ResponseSettingsSource + 'static,
+    {
+        Self::with_response_settings(source)
+    }
+
+    pub fn with_response_settings<S>(source: S) -> Self
+    where
+        S: ResponseSettingsSource + 'static,
     {
         Self {
             connectors: RwLock::new(HashMap::new()),
-            response_language_source: Some(Arc::new(source)),
+            response_settings: Some(Arc::new(source)),
         }
     }
 
@@ -809,7 +816,7 @@ impl ConnectorRegistry {
     ) -> Result<Arc<dyn Backend>, ConnectorError> {
         let connector = self.require_connector(binding.connector_id())?;
         let backend = connector.create_backend(binding.model_id());
-        match &self.response_language_source {
+        match &self.response_settings {
             Some(source) => Ok(Arc::new(ResponseLanguageBackend::new(
                 backend,
                 source.clone(),

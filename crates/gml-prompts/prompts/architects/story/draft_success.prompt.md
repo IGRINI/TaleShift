@@ -1,1 +1,1 @@
-The story draft was created or updated and shown to the user. Continue with targeted edits through edit_story_plot (do not resend the whole plot), or reply briefly to the user in the configured response language.
+The story draft was created or updated and shown to the user. Continue with targeted edits through edit_story_plot (do not resend the whole plot), or reply to the user in the configured response language.

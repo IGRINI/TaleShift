@@ -1,11 +1,21 @@
-<% if repair %>Repair this tabletop RP world seed into the required strict JSON shape. Return JSON only. Keep the same scene idea, visible objects, exits, and public facts. Create a `npcs` array with one full NPC object for every id in scene.present_npcs or present_npcs. Preserve exact user-provided display names from the brief, including names written in non-Latin scripts. NPC ids remain lowercase ascii snake_case; NPC `name` is the display name shown to the player. Include `story_brief`: 2-4 short sentences in the configured response language for the player's start card with no hidden truth, future spoilers, or mechanics. Write all player-facing strings in the configured response language: story_brief, scene title, scene description, item names, exit names, public facts, NPC display names, NPC roles, NPC persona/voice/goals summaries, gender custom notes, and scene positions/activities. Use `gender` as M, F, N, PL, OTHER, or a short custom note in the configured response language. Keep proper nouns from the brief exactly as written; do not translate names of places, ships, people, factions, or objects. Do not add action ids or intent ids.<% else %>Create a compact tabletop RP starting scene from the user's brief. Return JSON only. This is not prose for the player; it is a seed that code will validate. Keep it small: 2-4 NPCs, 2-5 visible objects, 1-3 visible exits, 3-6 public facts. Include `story_brief`: 2-4 short sentences in the configured response language shown to the player at the start: who they are, where they are, what just happened, and what is expected from them. Do not put hidden truth, GM-only causes, future spoilers, or mechanical meta-information in `story_brief`. NPC ids must be lowercase ascii snake_case. Put only NPC ids in scene.present_npcs. Every present NPC must also have a full object in `npcs` with id, exact display name, role, gender marker if known, persona, voice, goals, knowledge, and secret. Use `gender` as M, F, N, PL, OTHER, or a short custom note in the configured response language: M=masculine, F=feminine, N=neuter, PL=plural. If the user gives NPC names, preserve those names exactly in `name`; never return only ids like iva/run without display names. Write all player-facing seed text in the configured response language: story_brief, public_intro, scene title, scene description, item names, exit names, public facts, NPC display names, NPC roles, NPC persona/voice/goals summaries, gender custom notes, and scene positions/activities. Preserve proper nouns from the brief exactly as written; do not translate them. The scene must contain enough concrete state to start play: where the player is, who is present, what is visible, what exits exist, and what physical limits matter. Do not create action ids or intent ids; characters will act in free text.<% endif %>
+<% if repair %>Repair this tabletop RP world seed into the required JSON shape. Preserve the
+starting scene, objects, exits, public facts, and established character voices.
+Include a full NPC in `npcs` for every id in scene.present_npcs or present_npcs.
+<% else %>Create a compact tabletop RP starting scene from the user's brief. Include 2-4
+NPCs, 2-5 visible objects, 1-3 visible exits, and 3-6 public facts. Establish
+the player's location, who is present and what physical limits apply.
+<% endif %>
+Write story_brief in 2-4 sentences for the player's start card. State who they
+are, where they are, what happened, and what is expected of them. Keep hidden
+truth, GM-only causes, future spoilers and mechanics out of player-facing fields.
 
-Describe the scene, people, and their priorities directly through concrete details,
-habits, and decisions. Avoid decorative contrast formulas such as "X, not Y" or
-"not X but Y", paired denials, and polished moral slogans. Remove an invented
-rejected alternative when the main point stands on its own. Keep negation and
-contrast when needed for an actual correction, refusal, boundary, or meaningful
-choice. During repair, preserve established facts and the supplied character voices.
+Use lowercase ASCII snake_case NPC ids. Put ids in scene.present_npcs and the
+corresponding full records in npcs. Each record includes id, display name, role,
+gender if known, persona, voice, goals, knowledge and secret. Gender is M, F, N,
+PL, OTHER, or a custom grammar note. M means masculine, F feminine, N neuter
+and PL plural. Preserve the display names and other proper nouns from the brief
+exactly, including non-Latin names. Write all other player-facing strings in the
+configured response language. Characters act in free text. Omit action and intent ids.
 
 Return exactly one JSON object with this shape; repeat array entries as needed:
 {"story_brief":"Who the player is, where they are, what happened, and what is expected of them.","public_intro":"Short player-facing introduction.","hidden_truth":"GM-only hidden truth.","proper_nouns":["Exact name"],"public_facts":["Public fact"],"npcs":[{"id":"npc_id","name":"Display name","role":"Role","gender":"M","persona":"Personality","voice":"Manner of speech","goals":"Goals","knowledge":"Knowledge","secret":"Secret"}],"scene":{"id":"scene_id","location_id":"location_id","title":"Scene title","description":"Scene description","present_npcs":["npc_id"],"items":[{"id":"item_id","name":"Item","location":"Where it is","visible":true,"portable":true,"owner":"","details":"Details"}],"exits":[{"id":"exit_id","name":"Exit","destination":"Where it leads","visible":true,"blocked_by":""}],"constraints":["Physical constraint"],"tension":"Current tension"}}

@@ -1,1 +1,1 @@
-The character draft was created or updated and shown to the user. Continue with targeted edits through edit_player_character (do not resend the whole sheet), or reply briefly to the user in the configured response language.
+The character draft was created or updated and shown to the user. Continue with targeted edits through edit_player_character (do not resend the whole sheet), or reply to the user in the configured response language.

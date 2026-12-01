@@ -15,6 +15,7 @@
 //! source of truth); they are re-exported here for convenience.
 
 pub mod config;
+mod narration_style;
 pub mod runtime_settings;
 
 pub use config::{

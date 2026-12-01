@@ -5756,7 +5756,7 @@ async fn npc_turn_stream_with_tools(
     let mut total_stats = Map::new();
 
     for hop in 0..=NPC_TOOL_HOPS {
-        let request_messages = Value::Array(messages.clone());
+        let request_messages = npc_client.narrative_messages(Value::Array(messages.clone()));
         let output = {
             let mut collector = NpcSpeechCollector {
                 sink,

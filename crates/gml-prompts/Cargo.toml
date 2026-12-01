@@ -5,7 +5,6 @@ edition = "2021"
 license.workspace = true
 
 [dependencies]
-gml-config = { workspace = true }
 gml-types = { workspace = true }
 minijinja = { workspace = true }
 minijinja-embed = { workspace = true }

@@ -2184,10 +2184,8 @@ export default function App() {
 
   const onSettingsChange = useCallback(
     async (patch) => {
-      const next = { ...settings, ...patch };
-      setSettings(next);
       try {
-        const data = await api.updateSettings(next);
+        const data = await api.updateSettings(patch);
         if (!data.ok) throw new Error(data.error || appText("errors.settingsSave"));
         if (data.settings) setSettings((prev) => ({ ...prev, ...data.settings }));
         if (data.settings_options) {
@@ -2195,10 +2193,10 @@ export default function App() {
         }
         if (data.state) setStateFromServer(data.state);
       } catch (e) {
-      notify(userErrorText(e, appText("errors.settingsSave")));
+        notify(userErrorText(e, appText("errors.settingsSave")));
       }
     },
-    [settings, setStateFromServer, notify]
+    [setStateFromServer, notify]
   );
 
   const updateConnectorAuth = useCallback((connectorId, auth) => {

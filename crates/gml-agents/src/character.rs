@@ -106,12 +106,12 @@ pub async fn generate_character(
     recent_anti_repeat: &[String],
     history: &[Value],
 ) -> Result<Map<String, Value>, BackendError> {
-    let messages = Value::Array(character_generator_messages(
+    let messages = client.narrative_messages(Value::Array(character_generator_messages(
         world,
         request,
         recent_anti_repeat,
         history,
-    ));
+    )));
     client
         .chat_json(&messages, Some(true), Role::Character.as_str())
         .await

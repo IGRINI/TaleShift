@@ -34,4 +34,5 @@ pub use json_helpers::{
 pub use parsing::{assistant_msg, clean, proper_nouns_line, stats, think};
 pub use response_language::{
     messages_with_response_language, ResponseLanguageBackend, ResponseLanguageSource,
+    ResponseSettingsSource,
 };

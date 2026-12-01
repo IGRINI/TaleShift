@@ -155,10 +155,7 @@ pub fn normalize_seed_for_locale(seed: &Value, locale: ContentLocale) -> Map<Str
             ),
             "pronouns": pronouns,
             "persona": persona,
-            "voice": nonempty(
-                get_str(&raw, "voice"),
-                localized(locale, "Естественно, кратко, в образе.", "Natural, concise, and in character."),
-            ),
+            "voice": get_str(&raw, "voice"),
             "goals": nonempty(
                 get_str(&raw, "goals"),
                 localized(

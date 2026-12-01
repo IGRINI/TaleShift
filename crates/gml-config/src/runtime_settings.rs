@@ -25,6 +25,7 @@ use gml_types::{normalize_language_tag, DEFAULT_RESPONSE_LANGUAGE};
 use serde_json::{Map, Value};
 
 use crate::config::{self, Config};
+use crate::narration_style;
 
 /// `REASONING_EFFORTS = ("none","minimal","low","medium","high","xhigh")`.
 pub const REASONING_EFFORTS: [&str; 6] = ["none", "minimal", "low", "medium", "high", "xhigh"];
@@ -225,6 +226,7 @@ impl RuntimeSettings {
             Value::from(ContentRating::ALL.map(ContentRating::as_str).to_vec()),
         );
         m.insert("max_tool_hops_max".into(), Value::from(MAX_TOOL_HOPS_CAP));
+        narration_style::add_options(&mut m);
         m.insert(
             "max_output_tokens_max".into(),
             Value::from(self.max_output_tokens_cap),
@@ -703,6 +705,7 @@ impl RuntimeSettings {
     // _clean(data, base): validate/normalize the known keys present in `data`.
     fn clean(&self, data: &Map<String, Value>, base: &SettingsMap) -> SettingsMap {
         let mut out: SettingsMap = BTreeMap::new();
+        narration_style::clean(data, &mut out);
 
         for role in reasoning_role_keys() {
             let effort_key = format!("{role}_reasoning_effort");
@@ -1150,6 +1153,7 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     );
     defaults.insert("image_enabled".into(), Value::from(cfg.image_enabled));
     defaults.insert(IMAGE_STYLE.into(), Value::from(DEFAULT_IMAGE_STYLE));
+    narration_style::add_defaults(&mut defaults);
     defaults.insert(IMAGE_DEBUG.into(), Value::from(false));
     defaults.insert(IMAGE_AUTO_PROMPT.into(), Value::from(false));
     defaults.insert("image_text_encoder".into(), Value::from(""));

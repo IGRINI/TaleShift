@@ -1,1 +1,1 @@
-The world draft was created or updated and shown to the user. Continue with targeted edits through edit_world_bible (do not resend the whole draft), or reply briefly to the user in the configured response language.
+The world draft was created or updated and shown to the user. Continue with targeted edits through edit_world_bible (do not resend the whole draft), or reply to the user in the configured response language.

@@ -1,18 +1,18 @@
 {
   "GM_SYSTEM": {
-    "sha256": "d603d446e014a4db24be244058306d8547b4f5e7a6bfbddec567548b4a0aaef0",
-    "chars": 58974,
-    "bytes": 59045
+    "sha256": "48ab390d29aedd257a97af4705c72e98283d07f63c09d4ecfd5740d42613f69e",
+    "chars": 56221,
+    "bytes": 56281
   },
   "NPC_SYSTEM_STATIC": {
-    "sha256": "a21531b5ddd4c2dbc2fc111c0eb275198933352c87e11677135db2be28b291a3",
-    "chars": 8964,
-    "bytes": 8964
+    "sha256": "2217ff4483380a1102ee6b9a4d584cb2fc915dba60c1bb744c166fa6f1221ca6",
+    "chars": 6870,
+    "bytes": 6870
   },
   "NPC_SYSTEM_TEMPLATE": {
-    "sha256": "a21531b5ddd4c2dbc2fc111c0eb275198933352c87e11677135db2be28b291a3",
-    "chars": 8964,
-    "bytes": 8964
+    "sha256": "2217ff4483380a1102ee6b9a4d584cb2fc915dba60c1bb744c166fa6f1221ca6",
+    "chars": 6870,
+    "bytes": 6870
   },
   "NPC_CARD_TEMPLATE": {
     "sha256": "73cb6261b026b1d1b8682caf45047ca625b601f43147f48a6c9b0f3e2dd3a454",

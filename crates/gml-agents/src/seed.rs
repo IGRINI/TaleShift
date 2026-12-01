@@ -332,10 +332,10 @@ pub async fn build_world_seed(client: &dyn Backend, brief: &str) -> Result<Value
             t.to_string()
         }
     };
-    let messages = json!([
+    let messages = client.narrative_messages(json!([
         {"role": "system", "content": system},
         {"role": "user", "content": brief_user},
-    ]);
+    ]));
     let raw = client
         .chat_json(&messages, Some(false), Role::Gm.as_str())
         .await?;
@@ -347,10 +347,10 @@ pub async fn build_world_seed(client: &dyn Backend, brief: &str) -> Result<Value
 
     let broken = serde_json::to_string(&seed).unwrap_or_default();
     let repair_user = render_world_seed_repair_user(&brief_user, &broken);
-    let repair_messages = json!([
+    let repair_messages = client.narrative_messages(json!([
         {"role": "system", "content": repair_system},
         {"role": "user", "content": repair_user},
-    ]);
+    ]));
     let repaired_raw = client
         .chat_json(&repair_messages, Some(false), Role::Gm.as_str())
         .await?;
