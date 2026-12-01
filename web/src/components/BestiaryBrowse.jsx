@@ -3,9 +3,10 @@ import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
 import { requireOk } from "../bestiaryImages.js";
 import Icon from "./Icon.jsx";
+import CreatureSizeField from "./CreatureSizeField.jsx";
 
 export const pageSize = 24;
-export const emptyFilters = { q: "", biome: "", faction: "", group: "", min_strength: "", max_strength: "", aggression: "" };
+export const emptyFilters = { q: "", biome: "", faction: "", group: "", min_strength: "", max_strength: "", aggression: "", size: "" };
 
 export function useCreatures(source, filters, offset, version) {
   const [result, setResult] = useState(null);
@@ -46,6 +47,7 @@ export function MemberFilters({ filters, onChange }) {
       <button className="btn" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="sliders" size={14} />{t("filters")}</button>
     </div>
     {open && <div className="book-filter-fields">
+      <CreatureSizeField filter value={filters.size} onChange={value => change("size", value)} />
       {["biome", "faction", "group", "min_strength", "max_strength"].map(key =>
         <label key={key}>{t(key)}<input type={key.includes("strength") ? "number" : "text"} min="1" max="10" value={filters[key]} onChange={e => change(key, e.target.value)} /></label>)}
       <label>{t("aggression")}<select value={filters.aggression} onChange={e => change("aggression", e.target.value)}>
@@ -66,7 +68,7 @@ export function CreatureCard({ card, selected, version, onToggle, onOpen }) {
     <button className="book-card-content" onClick={onOpen}>
       {card.image && <img loading="lazy" src={portraitUrl(card.image, version)} alt="" />}
       <div><h3>{card.name}</h3><p>{card.description}</p>
-        <span className="book-card-stats"><span>{t("strength")} {card.strength}</span><span>{t("temper." + card.aggression)}</span></span>
+        <span className="book-card-stats"><span>{t("sizes." + (card.size ?? "medium"))}</span><span>{t("strength")} {card.strength}</span><span>{t("temper." + card.aggression)}</span></span>
       </div>
     </button>
   </article>;
@@ -76,6 +78,7 @@ export function CreatureDetails({ card, version, busy, imageEnabled, prompt, pro
   onSavePrompt, onResetPrompt, onEdit, onDuplicate, onDraw, onUpload, onRemove }) {
   const { t } = useTranslation("bestiary");
   const rows = [
+    ["size", t("sizes." + (card.size ?? "medium"))],
     ["strength", card.strength + "/10"], ["aggression", t("temper." + card.aggression)], ["initiative", card.initiative + "/4"],
     ["speech", t(card.can_speak ? "yes" : "no")], ["behavior", card.behavior], ["intelligence", card.intelligence],
     ["biome", card.biomes?.join(", ")], ["faction", card.factions?.join(", ")], ["group", card.groups?.join(", ")],

@@ -29,6 +29,17 @@
   "loading": "Loading creatures…",
   "empty": "No creatures match these filters.",
   "strength": "Strength",
+  "size": "Size",
+  "anySize": "Any size",
+  "sizeHint": "Medium is about the size of an adult human.",
+  "sizes": {
+    "tiny": "Tiny",
+    "small": "Small",
+    "medium": "Medium",
+    "large": "Large",
+    "huge": "Huge",
+    "gargantuan": "Gargantuan"
+  },
   "initiative": "Readiness to act",
   "speech": "Can speak",
   "yes": "Yes",
@@ -100,7 +111,7 @@
   "settingBrief": "Setting and creature brief",
   "settingExample": "A cold coastal archipelago. Create creatures adapted to storms, including a peaceful scavenger and a territorial predator.",
   "imagePrompt": "Illustration prompt",
-  "imagePromptHint": "Describe the creature, pose and surroundings. This bestiary adds its illustration style when generating the picture.",
+  "imagePromptHint": "Describe the pose and surroundings. The generator uses the species’ size and this bestiary’s art style.",
   "savePrompt": "Save prompt",
   "resetPrompt": "Use species description"
 }

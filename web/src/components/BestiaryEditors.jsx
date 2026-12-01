@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import Icon from "./Icon.jsx";
+import CreatureSizeField from "./CreatureSizeField.jsx";
 import { creatureMetadata } from "../bestiaryImages.js";
 
 const abilities = ["str", "dex", "con", "int", "wis", "cha"];
@@ -36,11 +37,11 @@ export function CreatureForm({ creature, duplicate, busy, onSubmit }) {
   const { t } = useTranslation("bestiary");
   const [card, setCard] = useState(() => {
     if (creature) {
-      const rest = creatureMetadata(creature);
+      const rest = { ...creatureMetadata(creature), size: creature.size ?? "medium" };
       return duplicate ? { ...rest, id: "" } : rest;
     }
     return { id: "", name: "", description: "", behavior: "", intelligence: "", can_speak: false,
-      strength: 1, aggression: 0, initiative: 0, abilities: Object.fromEntries(abilities.map(key => [key, 10])),
+      size: "medium", strength: 1, aggression: 0, initiative: 0, abilities: Object.fromEntries(abilities.map(key => [key, 10])),
       biomes: [], factions: [], groups: [], facts: [], capabilities: [] };
   });
   const [skills, setSkills] = useState(() => Object.entries(card.skills || {}));
@@ -61,6 +62,7 @@ export function CreatureForm({ creature, duplicate, busy, onSubmit }) {
     {creature && <small>{t(duplicate ? "variantHint" : "sharedSpecies")}</small>}
     <div className="book-fields"><label>{t("name")}<input autoFocus required maxLength={160} value={card.name} onChange={e => set("name", e.target.value)} /></label>
       <label>{t("speciesId")}<input required readOnly={!!creature && !duplicate} maxLength={64} pattern="[a-z0-9_\-]+" placeholder="forest_spirit" value={card.id} onChange={e => set("id", e.target.value)} /></label></div>
+    <CreatureSizeField value={card.size} onChange={value => set("size", value)} />
     {[["description", 4000], ["behavior", 2000], ["intelligence", 240]].map(([key, max]) =>
       <label key={key}>{t(key)}<textarea required maxLength={max} value={card[key]} onChange={e => set(key, e.target.value)} /></label>)}
     <div className="book-fields book-scores">

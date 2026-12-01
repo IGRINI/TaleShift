@@ -4,9 +4,10 @@ import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
 import { downloadPack, drawCreature, imageData, requireOk } from "../bestiaryImages.js";
 import Modal from "./Modal.jsx";
+import CreatureSizeField from "./CreatureSizeField.jsx";
 import "./bestiary.css";
 
-const initialFilters = { q: "", biome: "", faction: "", group: "", min_strength: "", max_strength: "", aggression: "" };
+const initialFilters = { q: "", biome: "", faction: "", group: "", min_strength: "", max_strength: "", aggression: "", size: "" };
 
 export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClose }) {
   const { t } = useTranslation("bestiary");
@@ -57,6 +58,7 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
           <option value="">{t("allWorlds")}</option>{scopeOptions}
         </select></label>}
       <div className="bestiary-filters">
+        <CreatureSizeField filter value={filters.size} onChange={value => setFilter("size", value)} />
         {["q", "biome", "faction", "group"].map(key => <label key={key}>{t(key)}
           <input value={filters[key]} onChange={e => setFilter(key, e.target.value)} />
         </label>)}
@@ -105,7 +107,8 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
             setSelection(ids => e.target.checked ? [...ids, c.id] : ids.filter(id => id !== c.id))} />{c.name}</label>
           {c.image && <img loading="lazy" src={c.image.startsWith("/") ? c.image + (c.image.includes("?") ? "&" : "?")+"v="+version : c.image} alt={c.name} />}
           <p>{c.description}</p>
-          <dl><dt>{t("strength")}</dt><dd>{c.strength}/10</dd><dt>{t("aggression")}</dt><dd>{t("temper." + c.aggression)}</dd>
+          <dl><dt>{t("size")}</dt><dd>{t("sizes." + (c.size ?? "medium"))}</dd>
+            <dt>{t("strength")}</dt><dd>{c.strength}/10</dd><dt>{t("aggression")}</dt><dd>{t("temper." + c.aggression)}</dd>
             <dt>{t("initiative")}</dt><dd>{c.initiative}/4</dd><dt>{t("speech")}</dt><dd>{t(c.can_speak ? "yes" : "no")}</dd></dl>
           <details><summary>{t("profile")}</summary>
             <p>{c.behavior}</p><dl>{[["intelligence",c.intelligence],["biome",c.biomes?.join(", ")],["faction",c.factions?.join(", ")],["group",c.groups?.join(", ")],

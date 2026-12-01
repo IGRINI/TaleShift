@@ -39,7 +39,7 @@ export default function StoryCreatures({ worldId, scene, roster = [], onChange, 
       </div>)}
       <label className="world-field">{t("bestiary:q")}<input value={query} onChange={e=>setQuery(e.target.value)}/></label>
       <label className="world-field">{t("chooseSpecies")}<select value={selected} onChange={e=>setSelected(e.target.value)}>
-        {templates.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+        {templates.map(c=><option key={c.id} value={c.id}>{c.name}{c.size && " · " + t("bestiary:sizes." + c.size)}</option>)}
       </select></label>
       <button type="button" className="btn" disabled={!selected} onClick={add}>{t("placeCreature")}</button>
       {error && <p role="alert">{error}</p>}

@@ -3,15 +3,31 @@ import test from "node:test";
 import { api } from "../src/api.js";
 import { creatureMetadata, defaultCreaturePrompt, drawCreature } from "../src/bestiaryImages.js";
 
+test("world and collection lists filter by size independently of strength", async t => {
+  const queries = [];
+  t.mock.method(globalThis, "fetch", async path => {
+    queries.push(new URL(path, "http://localhost"));
+    return Response.json({ ok: true, creatures: [] });
+  });
+  await api.bestiary({ world_id: "valley", size: "huge", min_strength: 1 });
+  await api.bestiaryMembers("forest", { size: "tiny" });
+  await api.bestiaryMembers("forest", { size: "" });
+  assert.equal(queries[0].searchParams.get("size"), "huge");
+  assert.equal(queries[0].searchParams.get("min_strength"), "1");
+  assert.equal(queries[1].pathname, "/bestiaries/forest/creatures");
+  assert.equal(queries[1].searchParams.get("size"), "tiny");
+  assert.ok(!queries[2].searchParams.has("size"));
+});
+
 test("catalog copies, authoring and membership removal address the selected book", async (t) => {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, opts) => {
     calls.push([String(url), opts.method || "GET", opts.body && JSON.parse(opts.body)]);
     return Response.json({ ok: true });
   });
-  const card = { id: "blue_deer", name: "Blue deer" };
+  const card = { id: "blue_deer", name: "Blue deer", size: "huge" };
   await api.addBestiaryMembers("river", [card.id], "forest");
-  const expected = { ...card, name: "Deer" };
+  const expected = { ...card, name: "Deer", size: "small" };
   await api.updateBestiaryCreature("river", card.id, card, expected);
   await api.removeBestiaryCreature("river", card.id);
   await api.assignBestiaryMembers("forest", [card.id], "valley");
@@ -47,13 +63,20 @@ test("bestiary redraw uses its saved style scope and writes the image to the sam
   const binding = { connector_id: "xai", model_id: "grok-4.5" };
   await drawCreature(card, binding, key => key, "forest");
   await drawCreature(card, binding, key => key, undefined, "valley");
+  await drawCreature(card, binding, key => key);
   assert.equal(jobs[0].bestiary_id, "forest");
   assert.equal(jobs[0].bestiary_creature_id, "deer");
+  assert.equal(jobs[0].bestiary_world_id, undefined);
   assert.equal(jobs[0].model_id, "grok-4.5");
   assert.equal(jobs[0].prompt, defaultCreaturePrompt(card));
   assert.equal(jobs[0].apply_style, undefined);
   assert.equal(jobs[1].bestiary_id, undefined);
-  assert.deepEqual(written.map(([path]) => path), ["/bestiary/deer/image?bestiary_id=forest", "/bestiary/deer/image?world_id=valley"]);
+  assert.equal(jobs[1].bestiary_creature_id, "deer");
+  assert.equal(jobs[1].bestiary_world_id, "valley");
+  assert.equal(jobs[2].bestiary_creature_id, "deer");
+  assert.equal(jobs[2].bestiary_world_id, undefined);
+  assert.equal(jobs[2].bestiary_id, undefined);
+  assert.deepEqual(written.map(([path]) => path), ["/bestiary/deer/image?bestiary_id=forest", "/bestiary/deer/image?world_id=valley", "/bestiary/deer/image"]);
 });
 
 test("species edits omit collection art and a saved image prompt can be reset independently", async t => {
@@ -62,8 +85,8 @@ test("species edits omit collection art and a saved image prompt can be reset in
     calls.push([path, opts.method, JSON.parse(opts.body)]);
     return Response.json({ ok: true });
   });
-  const card = { id: "deer", name: "Deer", description: "Brown antlers", image: "/art", image_prompt: "Old prompt" };
-  assert.deepEqual(creatureMetadata(card), { id: "deer", name: "Deer", description: "Brown antlers" });
+  const card = { id: "deer", name: "Deer", size: "large", description: "Brown antlers", image: "/art", image_prompt: "Old prompt" };
+  assert.deepEqual(creatureMetadata(card), { id: "deer", name: "Deer", size: "large", description: "Brown antlers" });
   assert.equal(defaultCreaturePrompt(card), "Deer. Brown antlers");
   await api.setBestiaryImagePrompt("forest", card.id, "At a salt lick");
   await api.setBestiaryImagePrompt("forest", card.id, "");

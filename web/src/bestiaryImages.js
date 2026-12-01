@@ -46,7 +46,8 @@ export function creatureMetadata(card) {
 export async function drawCreature(card, binding, t, bestiaryId, worldId) {
   const result = requireOk(await api.generateImage({
     ...binding, prompt: defaultCreaturePrompt(card), width: 768, height: 768,
-    bestiary_id: bestiaryId, bestiary_creature_id: bestiaryId ? card.id : undefined,
+    bestiary_creature_id: card.id, bestiary_id: bestiaryId,
+    bestiary_world_id: !bestiaryId && worldId ? worldId : undefined,
   }));
   const raw = result.images?.[0]?.url;
   if (!raw) throw new Error(t("imageFailed"));
