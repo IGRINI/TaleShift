@@ -7,6 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::collections::BTreeSet;
 
 mod collections;
+pub mod portraits;
 
 const FILTERS: &str = "
     FROM bestiary_creatures c
@@ -61,6 +62,7 @@ pub(super) fn initialize(connection: &Connection) -> Result<(), StoreError> {
     )?;
     let tx = rusqlite::Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
     collections::initialize(&tx)?;
+    portraits::initialize(&tx)?;
     if tx.execute(
         "INSERT OR IGNORE INTO bestiary_migrations(name) VALUES ('creature_sizes_v1')",
         [],
@@ -140,13 +142,13 @@ fn save_creature(
     db: &Connection,
     creature: &CreatureTemplate,
     scope: &str,
-) -> Result<(), BestiaryError> {
+) -> Result<bool, BestiaryError> {
     let added = insert_or_match_creature(db, creature, true)?;
     if added {
         collections::attach_default(db, &creature.id)?;
     }
     attach_scope(db, &creature.id, scope)?;
-    Ok(())
+    Ok(added)
 }
 
 fn attach_scope(db: &Connection, creature_id: &str, scope: &str) -> rusqlite::Result<()> {
@@ -292,6 +294,18 @@ fn rows(
     Ok(result)
 }
 
+fn page(
+    db: &Connection,
+    query: &BestiaryQuery,
+) -> Result<(Vec<(CreatureTemplate, bool)>, bool), BestiaryError> {
+    let limit = query.limit.unwrap_or(50);
+    query.validate().map_err(BestiaryError::Invalid)?;
+    let mut result = rows(db, query, limit + 1)?;
+    let more = result.len() > limit;
+    result.truncate(limit);
+    Ok((result, more))
+}
+
 fn creature_by_id(
     db: &Connection,
     world_id: Option<&str>,
@@ -380,12 +394,35 @@ impl DialogStore {
         &self,
         query: &BestiaryQuery,
     ) -> Result<(Vec<(CreatureTemplate, bool)>, bool), BestiaryError> {
-        let limit = query.limit.unwrap_or(50);
-        query.validate().map_err(BestiaryError::Invalid)?;
-        let mut result = rows(&self.connect()?, query, limit + 1)?;
-        let more = result.len() > limit;
-        result.truncate(limit);
-        Ok((result, more))
+        page(&self.connect()?, query)
+    }
+
+    pub fn bestiary_display_page(
+        &self,
+        query: &BestiaryQuery,
+    ) -> Result<
+        (
+            Vec<(CreatureTemplate, bool)>,
+            bool,
+            std::collections::BTreeMap<String, String>,
+        ),
+        BestiaryError,
+    > {
+        let mut db = self.connect()?;
+        let tx = db.transaction()?;
+        let (cards, more) = page(&tx, query)?;
+        let ids = cards
+            .iter()
+            .filter(|(_, has_art)| !has_art)
+            .map(|(card, _)| card.id.as_str())
+            .collect::<Vec<_>>();
+        let statuses = portraits::statuses(
+            &tx,
+            &ids,
+            query.collection_id.as_deref(),
+            query.world_id.as_deref(),
+        )?;
+        Ok((cards, more, statuses))
     }
 
     pub fn import_bestiary(
@@ -393,11 +430,22 @@ impl DialogStore {
         world_id: Option<&str>,
         pack: &BestiaryPack,
     ) -> Result<(), BestiaryError> {
+        self.publish_bestiary(world_id, pack, None)
+    }
+
+    pub fn publish_bestiary(
+        &self,
+        world_id: Option<&str>,
+        pack: &BestiaryPack,
+        portrait_binding: Option<&gml_llm::ModelBinding>,
+    ) -> Result<(), BestiaryError> {
         pack.validate().map_err(BestiaryError::Invalid)?;
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for creature in &pack.creatures {
-            save_creature(&tx, creature, world_id.unwrap_or(""))?;
+            if save_creature(&tx, creature, world_id.unwrap_or(""))? {
+                portraits::enqueue(&tx, creature, None, portrait_binding)?;
+            }
         }
         tx.commit()?;
         Ok(())
@@ -495,6 +543,14 @@ impl BestiaryCatalog for DialogStore {
     }
     fn get(&self, world_id: Option<&str>, id: &str) -> Result<Option<CreatureTemplate>, String> {
         self.bestiary_creature(world_id, id)
+            .map_err(|e| e.to_string())
+    }
+    fn for_encounter(
+        &self,
+        world_id: &str,
+        id: &str,
+    ) -> Result<Option<(CreatureTemplate, bool)>, String> {
+        self.bestiary_for_encounter(world_id, id)
             .map_err(|e| e.to_string())
     }
 }

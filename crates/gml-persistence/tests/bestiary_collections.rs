@@ -1,5 +1,6 @@
 use gml_config::Config;
 use gml_mock::MockClient;
+use gml_persistence::bestiary::portraits::{NextPortrait, PortraitOutcome};
 use gml_persistence::{bestiary::BestiaryError, DialogStore};
 use gml_world::bestiary::{
     starter_pack, BestiaryCollection, BestiaryPack, BestiaryQuery, CreatureSize, CreatureTemplate,
@@ -26,6 +27,143 @@ fn book(id: &str, style: &str) -> BestiaryCollection {
         description: "Field sightings".into(),
         style_override: style.into(),
     }
+}
+
+#[test]
+fn automatic_portraits_recover_after_restart_without_replacing_manual_work() {
+    let tmp = tempfile::tempdir().unwrap();
+    let first = store(tmp.path());
+    first
+        .create_bestiary_collection(&book("ink", "ink"))
+        .unwrap();
+    let mut moth = new_card("ink_moth");
+    moth.name = "Ink moth".into();
+    first
+        .store_new_bestiary_members(
+            "ink",
+            None,
+            1,
+            std::slice::from_ref(&moth),
+            Some(&[]),
+            Some(first.default_binding()),
+        )
+        .unwrap();
+    let NextPortrait::Draw(original) = first.next_bestiary_portrait().unwrap() else {
+        panic!("missing job")
+    };
+    assert_eq!(&original.binding, first.default_binding());
+    drop(first);
+    let next = store(tmp.path());
+    assert!(matches!(
+        next.next_bestiary_portrait().unwrap(),
+        NextPortrait::Wait(_)
+    ));
+    Connection::open(next.db_path())
+        .unwrap()
+        .execute("UPDATE bestiary_portrait_jobs SET available_at=0", [])
+        .unwrap();
+    let NextPortrait::Draw(recovered) = next.next_bestiary_portrait().unwrap() else {
+        panic!("job was lost")
+    };
+    assert!(!next.renew_bestiary_portrait(&original).unwrap());
+    next.finish_bestiary_portrait(&original, PortraitOutcome::Drawn(PIXEL), false)
+        .unwrap();
+    next.set_bestiary_member_prompt("ink", "ink_moth", "A moth in the rain.")
+        .unwrap();
+    next.finish_bestiary_portrait(&recovered, PortraitOutcome::Drawn(PIXEL), false)
+        .unwrap();
+    assert!(next
+        .bestiary_member("ink", "ink_moth")
+        .unwrap()
+        .image
+        .is_empty());
+    let NextPortrait::Draw(revised) = next.next_bestiary_portrait().unwrap() else {
+        panic!("stale prompt should be redrawn")
+    };
+    assert_eq!(revised.brief.description, "A moth in the rain.");
+    let manual = "data:image/png;base64,iVBORw0KGgoC";
+    next.set_bestiary_member_image("ink", "ink_moth", manual)
+        .unwrap();
+    next.finish_bestiary_portrait(&revised, PortraitOutcome::Drawn(PIXEL), false)
+        .unwrap();
+    assert_eq!(
+        next.bestiary_member("ink", "ink_moth").unwrap().image,
+        manual
+    );
+    assert!(next
+        .bestiary_creature(None, "ink_moth")
+        .unwrap()
+        .unwrap()
+        .image
+        .is_empty());
+    assert!(matches!(
+        next.next_bestiary_portrait().unwrap(),
+        NextPortrait::Idle
+    ));
+}
+
+#[test]
+fn only_successful_new_ai_publications_queue_each_species_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = store(tmp.path());
+    let manual = BestiaryPack::new(vec![new_card("manual")]);
+    db.import_bestiary(None, &manual).unwrap();
+    db.publish_bestiary(None, &manual, Some(db.default_binding()))
+        .unwrap();
+    let disabled = BestiaryPack::new(vec![new_card("disabled")]);
+    db.publish_bestiary(None, &disabled, None).unwrap();
+    let mut conflict = new_card("manual");
+    conflict.name = "Different template".into();
+    let bad = BestiaryPack::new(vec![new_card("partial"), conflict]);
+    assert!(db
+        .publish_bestiary(None, &bad, Some(db.default_binding()))
+        .is_err());
+    assert!(db.bestiary_creature(None, "partial").unwrap().is_none());
+    assert!(matches!(
+        db.next_bestiary_portrait().unwrap(),
+        NextPortrait::Idle
+    ));
+    let pack = BestiaryPack::new(vec![new_card("night_fly"), new_card("day_fly")]);
+    for _ in 0..2 {
+        db.publish_bestiary(Some("garden"), &pack, Some(db.default_binding()))
+            .unwrap();
+    }
+    let NextPortrait::Draw(failing) = db.next_bestiary_portrait().unwrap() else {
+        panic!("missing first job")
+    };
+    db.finish_bestiary_portrait(
+        &failing,
+        PortraitOutcome::Failed { retryable: false },
+        false,
+    )
+    .unwrap();
+    let NextPortrait::Draw(working) = db.next_bestiary_portrait().unwrap() else {
+        panic!("missing other job")
+    };
+    assert_ne!(failing.species, working.species);
+    db.finish_bestiary_portrait(&working, PortraitOutcome::Drawn(PIXEL), false)
+        .unwrap();
+    assert!(matches!(
+        db.next_bestiary_portrait().unwrap(),
+        NextPortrait::Idle
+    ));
+    let (_, _, statuses) = db
+        .bestiary_display_page(&BestiaryQuery {
+            world_id: Some("garden".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        statuses.get(&failing.species).map(String::as_str),
+        Some("failed")
+    );
+    assert_eq!(
+        db.bestiary_creature(Some("garden"), &working.species)
+            .unwrap()
+            .unwrap()
+            .image,
+        PIXEL
+    );
 }
 
 fn cards(ids: &[&str]) -> Vec<String> {

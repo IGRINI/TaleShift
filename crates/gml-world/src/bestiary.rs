@@ -310,7 +310,17 @@ impl BestiaryQuery {
 pub trait BestiaryCatalog: Send + Sync {
     fn search(&self, query: &BestiaryQuery) -> Result<Vec<CreatureTemplate>, String>;
     fn import(&self, world_id: Option<&str>, pack: &BestiaryPack) -> Result<(), String>;
+    fn publish(&self, world_id: Option<&str>, pack: &BestiaryPack) -> Result<(), String> {
+        self.import(world_id, pack)
+    }
     fn get(&self, world_id: Option<&str>, id: &str) -> Result<Option<CreatureTemplate>, String>;
+    fn for_encounter(
+        &self,
+        world_id: &str,
+        id: &str,
+    ) -> Result<Option<(CreatureTemplate, bool)>, String> {
+        Ok(self.get(Some(world_id), id)?.map(|card| (card, false)))
+    }
 }
 
 pub fn starter_pack() -> BestiaryPack {

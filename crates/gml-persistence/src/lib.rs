@@ -1020,6 +1020,7 @@ impl DialogStore {
         )?;
         encounter_art::remember(&con, guest_id, &runtime.session.world)?;
         runtime.rewindable_turns = checkpoint_turns(&con, guest_id, chat_id)?;
+        self.resolve_first_portraits(&mut runtime)?;
         Ok(runtime)
     }
 
@@ -1855,9 +1856,11 @@ impl DialogStore {
     ) -> Result<Option<T>, StoreError> {
         self.ensure_cached(guest_id, chat_id)?;
         let mut cache = self.cache.lock().expect("cache mutex poisoned");
-        Ok(cache
-            .get_mut(&(guest_id.to_string(), chat_id.to_string()))
-            .map(f))
+        let Some(rt) = cache.get_mut(&(guest_id.to_string(), chat_id.to_string())) else {
+            return Ok(None);
+        };
+        self.resolve_first_portraits(rt)?;
+        Ok(Some(f(rt)))
     }
 
     fn new_chat_id(&self, guest_id: &str) -> Result<String, StoreError> {

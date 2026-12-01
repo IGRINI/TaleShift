@@ -99,7 +99,7 @@ impl DialogStore {
         expected_count: usize,
         cards: &[CreatureTemplate],
     ) -> Result<()> {
-        self.store_new_bestiary_members(collection, world, expected_count, cards, None)
+        self.store_new_bestiary_members(collection, world, expected_count, cards, None, None)
     }
 
     pub fn insert_reviewed_bestiary_members(
@@ -116,16 +116,18 @@ impl DialogStore {
             expected_count,
             cards,
             Some(expected_roster),
+            None,
         )
     }
 
-    fn store_new_bestiary_members(
+    pub fn store_new_bestiary_members(
         &self,
         collection: &str,
         world: Option<&str>,
         expected_count: usize,
         cards: &[CreatureTemplate],
         expected_roster: Option<&[BestiarySpeciesSummary]>,
+        portrait_binding: Option<&gml_llm::ModelBinding>,
     ) -> Result<()> {
         if expected_count == 0 || expected_count != cards.len() {
             return Err(BestiaryError::Invalid(format!(
@@ -145,7 +147,11 @@ impl DialogStore {
                 }
             }
             check_identities(db, collection, cards)?;
-            import_cards(db, collection, world, cards, false)
+            import_cards(db, collection, world, cards, false)?;
+            for card in cards {
+                super::super::portraits::enqueue(db, card, Some(collection), portrait_binding)?;
+            }
+            Ok(())
         })
     }
 }

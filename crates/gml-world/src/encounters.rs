@@ -25,6 +25,7 @@ pub struct CreatureInstance {
     pub active: bool,
     image_digest: Arc<str>,
     observed: bool,
+    awaiting_portrait: bool,
 }
 
 #[derive(Deserialize)]
@@ -132,6 +133,8 @@ struct SavedCreature {
     active: bool,
     #[serde(default)]
     observed: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    awaiting_portrait: bool,
 }
 
 #[derive(Deserialize)]
@@ -185,6 +188,7 @@ impl CreatureInstance {
             template,
             visible,
             observed: visible,
+            awaiting_portrait: false,
             active: true,
             condition: String::new(),
             image_digest,
@@ -234,18 +238,59 @@ impl CreatureInstance {
             "contact":approach,"capabilities":self.template.capabilities})
     }
 
-    fn public_view(&self) -> Value {
-        let image = if self.image_digest.is_empty() {
+    fn portrait_url(&self) -> String {
+        if self.image_digest.is_empty() {
             String::new()
         } else {
             format!("/encounter-art/{}", self.image_digest)
-        };
-        json!({"id":self.id,"template_id":self.template.id,"name":self.name,
-            "description":self.template.description,"size":self.template.size,"image":image,"condition":self.condition})
+        }
+    }
+
+    fn public_view(&self) -> Value {
+        let image = self.portrait_url();
+        let mut row = json!({"id":self.id,"template_id":self.template.id,"name":self.name,
+            "description":self.template.description,"size":self.template.size,"image":image,"condition":self.condition});
+        if self.awaiting_portrait {
+            row["image_pending"] = json!(true);
+        }
+        row
     }
 }
 
 impl World {
+    pub fn pending_creature_portraits(&self) -> impl Iterator<Item = &str> {
+        self.creatures
+            .values()
+            .filter(|c| c.awaiting_portrait)
+            .map(|c| c.template.id.as_str())
+    }
+
+    pub fn observed_creature_portrait(&self, id: &str, species: &str) -> Option<String> {
+        let creature = self.creatures.get(id)?;
+        (creature.observed && !creature.awaiting_portrait && creature.template.id == species)
+            .then(|| creature.portrait_url())
+    }
+
+    pub fn finish_creature_portrait(&mut self, species: &str, image: String) -> Result<(), String> {
+        let mut waiting = self
+            .creatures
+            .values_mut()
+            .filter(|c| c.awaiting_portrait && c.template.id == species);
+        let Some(first) = waiting.next() else {
+            return Ok(());
+        };
+        let mut template = (*first.template).clone();
+        template.image = image;
+        let digest = image_digest(&template)?;
+        let template = Arc::new(template);
+        for creature in std::iter::once(first).chain(waiting) {
+            creature.image_digest = digest.clone();
+            creature.template = template.clone();
+            creature.awaiting_portrait = false;
+        }
+        Ok(())
+    }
+
     fn occupied_encounter_id(&self, id: &str) -> bool {
         let canon = &self.world_canon;
         id == self.encounter_place_id()
@@ -376,7 +421,11 @@ impl World {
             .map(|c| {
                 (
                     c.template.id.clone(),
-                    (c.template.clone(), c.image_digest.clone()),
+                    (
+                        c.template.clone(),
+                        c.image_digest.clone(),
+                        c.awaiting_portrait,
+                    ),
                 )
             })
             .collect();
@@ -407,21 +456,24 @@ impl World {
                 }
                 continue;
             }
-            let (template, image_digest) = match templates.get(row.template_id.as_str()) {
-                Some(artwork) => artwork.clone(),
-                None => {
-                    let value = catalog.get(Some(scope), &row.template_id)?.ok_or_else(|| {
-                        format!(
-                            "Unknown creature template in this world: {}",
-                            row.template_id
-                        )
-                    })?;
-                    let hash = image_digest(&value)?;
-                    let entry = (Arc::new(value), hash);
-                    templates.insert(row.template_id.clone(), entry.clone());
-                    entry
-                }
-            };
+            let (template, image_digest, awaiting_portrait) =
+                match templates.get(row.template_id.as_str()) {
+                    Some(artwork) => artwork.clone(),
+                    None => {
+                        let (value, pending) = catalog
+                            .for_encounter(scope, &row.template_id)?
+                            .ok_or_else(|| {
+                                format!(
+                                    "Unknown creature template in this world: {}",
+                                    row.template_id
+                                )
+                            })?;
+                        let hash = image_digest(&value)?;
+                        let entry = (Arc::new(value), hash, pending);
+                        templates.insert(row.template_id.clone(), entry.clone());
+                        entry
+                    }
+                };
             let name = row
                 .name
                 .as_deref()
@@ -438,6 +490,7 @@ impl World {
                 image_digest,
             );
             creature.condition.clone_from(&row.condition);
+            creature.awaiting_portrait = awaiting_portrait;
             staged.insert(row.id.clone(), creature);
         }
         if let Some(fate) = self.fate.as_mut() {
@@ -538,6 +591,7 @@ impl World {
                 condition: creature.condition.clone(),
                 active: creature.active,
                 observed: Some(creature.observed),
+                awaiting_portrait: creature.awaiting_portrait,
             });
         }
         json!({"templates":templates,"instances":instances,"art_version":1,"template_version":1})
@@ -597,6 +651,8 @@ impl World {
                 image_digest,
             );
             creature.observed = row.observed.unwrap_or(row.visible);
+            creature.awaiting_portrait =
+                row.awaiting_portrait && creature.template.image.is_empty();
             creature.condition = row.condition;
             creature.active = row.active;
             instances.insert(row.id, creature);

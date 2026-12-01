@@ -1,4 +1,4 @@
-use crate::{DialogStore, StoreError};
+use crate::{DialogRuntime, DialogStore, StoreError};
 use gml_world::{bestiary::image_bytes, World};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
@@ -43,7 +43,12 @@ pub(super) fn migrate_transcript(value: &mut Value, world: &mut World) {
                         row["template_id"].as_str(),
                         row["image"].as_str(),
                     ) {
-                        if image.starts_with("data:image/") {
+                        if row["image_pending"] == true {
+                            if let Some(url) = world.observed_creature_portrait(id, species) {
+                                row.as_object_mut().unwrap().remove("image_pending");
+                                row["image"] = Value::String(url);
+                            }
+                        } else if image.starts_with("data:image/") {
                             row["image"] = Value::String(
                                 world
                                     .legacy_creature_image(id, species, image)
@@ -62,6 +67,36 @@ pub(super) fn migrate_transcript(value: &mut Value, world: &mut World) {
 }
 
 impl DialogStore {
+    pub(super) fn resolve_first_portraits(&self, rt: &mut DialogRuntime) -> Result<(), StoreError> {
+        let pending: std::collections::BTreeSet<String> = rt
+            .session
+            .world
+            .pending_creature_portraits()
+            .map(str::to_owned)
+            .collect();
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let db = self.connect()?;
+        let mut changed = false;
+        for id in pending {
+            if let Some(image) = crate::bestiary::portraits::first_image(&db, &id)? {
+                rt.session
+                    .world
+                    .finish_creature_portrait(&id, image)
+                    .map_err(StoreError::Payload)?;
+                changed = true;
+            }
+        }
+        if changed {
+            for row in &mut rt.transcript {
+                migrate_transcript(row, &mut rt.session.world);
+            }
+            remember(&db, &rt.guest_id, &rt.session.world)?;
+        }
+        Ok(())
+    }
+
     pub fn remember_encounter_images(&self, guest: &str, world: &World) -> Result<(), StoreError> {
         if world.creatures.is_empty() {
             return Ok(());
