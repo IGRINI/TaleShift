@@ -209,14 +209,33 @@ async fn list(
     check_scope(&app, query.world_id.as_deref())?;
     let collection = query.collection_id.clone();
     let world = query.world_id.clone();
-    let (page, has_more) = blocking(move || app.store.bestiary_page(&query)).await?;
+    let (page, has_more, prompts) = blocking(move || {
+        let (page, more) = app.store.bestiary_page(&query)?;
+        let prompts = match query.collection_id.as_deref() {
+            Some(book) if !page.is_empty() => {
+                let ids = page
+                    .iter()
+                    .map(|(card, _)| card.id.clone())
+                    .collect::<Vec<_>>();
+                app.store.bestiary_member_prompts(book, &ids)?
+            }
+            _ => Default::default(),
+        };
+        Ok((page, more, prompts))
+    })
+    .await?;
     let creatures: Vec<_> = page
         .into_iter()
         .map(|(mut entry, has_image)| {
             if has_image {
                 entry.image = portrait_url(&entry.id, collection.as_deref(), world.as_deref());
             }
-            entry
+            let prompt = prompts.get(&entry.id);
+            let mut card = json!(entry);
+            if let Some(prompt) = prompt {
+                card["image_prompt"] = json!(prompt);
+            }
+            card
         })
         .collect();
     Ok(ok_json(

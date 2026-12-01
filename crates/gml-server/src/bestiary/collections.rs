@@ -3,7 +3,7 @@ use crate::ok_json;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::Router;
 use bytes::Bytes;
 use gml_persistence::bestiary::BestiaryError;
@@ -37,6 +37,10 @@ pub(super) fn routes() -> Router<AppState> {
                 .layer(card_limit),
         )
         .route("/bestiaries/{id}/members", post(add_members))
+        .route(
+            "/bestiaries/{id}/creatures/{species}/image-prompt",
+            put(set_image_prompt),
+        )
         .route("/bestiaries/{id}/export", get(export))
         .route("/bestiaries/{id}/import", post(import).layer(archive_limit))
         .route("/bestiaries/{id}/assign", post(assign))
@@ -120,8 +124,23 @@ async fn member(
     State(app): State<AppState>,
     Path((id, species)): Path<(String, String)>,
 ) -> Result<Response, Error> {
-    let card = blocking(move || app.store.bestiary_member(&id, &species)).await?;
+    let card = blocking(move || {
+        let mut card = json!(app.store.bestiary_member(&id, &species)?);
+        let (_, prompt) = app.store.bestiary_member_image_settings(&id, &species)?;
+        if !prompt.is_empty() {
+            card["image_prompt"] = json!(prompt);
+        }
+        Ok(card)
+    })
+    .await?;
     Ok(ok_json(&json!({"ok":true,"creature":card})))
+}
+
+#[derive(Deserialize)]
+struct MemberCard {
+    image_prompt: Option<String>,
+    #[serde(flatten)]
+    creature: CreatureTemplate,
 }
 
 async fn create_member(
@@ -129,10 +148,14 @@ async fn create_member(
     Path(id): Path<String>,
     body: Bytes,
 ) -> Result<Response, Error> {
-    let card: CreatureTemplate = parse(&body)?;
+    let card: MemberCard = parse(&body)?;
     let species = blocking(move || {
-        app.store.create_bestiary_member(&id, &card)?;
-        Ok(card.id)
+        app.store.create_bestiary_member_with_prompt(
+            &id,
+            &card.creature,
+            card.image_prompt.as_deref().unwrap_or(""),
+        )?;
+        Ok(card.creature.id)
     })
     .await?;
     Ok(ok_json(&json!({"ok":true,"id":species})))
@@ -142,10 +165,10 @@ async fn create_member(
 #[serde(untagged, deny_unknown_fields)]
 enum MemberEdit {
     Compared {
-        creature: CreatureTemplate,
-        expected: Box<CreatureTemplate>,
+        creature: MemberCard,
+        expected: Box<MemberCard>,
     },
-    Legacy(CreatureTemplate),
+    Legacy(MemberCard),
 }
 
 async fn update_member(
@@ -154,19 +177,45 @@ async fn update_member(
     body: Bytes,
 ) -> Result<Response, Error> {
     let (mut card, expected) = match parse::<MemberEdit>(&body)? {
-        MemberEdit::Compared { creature, expected } => (creature, Some(expected)),
+        MemberEdit::Compared { creature, expected } => (creature, Some(expected.creature)),
         MemberEdit::Legacy(creature) => (creature, None),
     };
-    if card.id != species || expected.as_ref().is_some_and(|before| before.id != species) {
+    if card.creature.id != species || expected.as_ref().is_some_and(|before| before.id != species) {
         return Err(invalid("the creature id must match the addressed species"));
     }
-    card.image.clear();
+    card.creature.image.clear();
     blocking(move || {
-        app.store
-            .update_bestiary_member_if_current(&id, &card, expected.as_deref())
+        app.store.update_bestiary_member_if_current_with_prompt(
+            &id,
+            &card.creature,
+            expected.as_ref(),
+            card.image_prompt.as_deref(),
+        )
     })
     .await?;
     Ok(ok_json(&json!({"ok":true,"id":species})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImagePrompt {
+    prompt: String,
+}
+
+async fn set_image_prompt(
+    State(app): State<AppState>,
+    Path((id, species)): Path<(String, String)>,
+    body: Bytes,
+) -> Result<Response, Error> {
+    let change: ImagePrompt = parse(&body)?;
+    let prompt = change.prompt.trim().to_owned();
+    let prompt = blocking(move || {
+        app.store
+            .set_bestiary_member_prompt(&id, &species, &prompt)?;
+        Ok(prompt)
+    })
+    .await?;
+    Ok(ok_json(&json!({"ok":true,"image_prompt":prompt})))
 }
 
 async fn remove_member(
@@ -256,7 +305,7 @@ fn import_cards(
         Some(COLLECTION_FORMAT) => {
             let pack: CollectionPack = read_archive(body)?;
             pack.validate().map_err(BestiaryError::Invalid)?;
-            store.import_archived_bestiary_members(id, &pack.creatures)?;
+            store.import_bestiary_collection_pack(id, &pack)?;
             return Ok(pack.creatures.len());
         }
         Some(_) => {
@@ -284,8 +333,7 @@ async fn restore(State(app): State<AppState>, body: Bytes) -> Result<Response, E
         let mut pack: CollectionPack = read_archive(&body)?;
         pack.validate().map_err(BestiaryError::Invalid)?;
         pack.collection.id = Uuid::new_v4().simple().to_string();
-        app.store
-            .restore_bestiary_collection(&pack.collection, &pack.creatures)?;
+        app.store.restore_bestiary_collection_pack(&pack)?;
         Ok(pack.collection)
     })
     .await?;

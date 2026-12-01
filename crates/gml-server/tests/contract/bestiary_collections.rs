@@ -195,6 +195,69 @@ async fn scoped_portrait_round_trips_through_books_and_world_packages() {
 }
 
 #[tokio::test]
+async fn creature_image_briefs_follow_the_book_membership_and_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = mock_state(&dir);
+    let a = make_book(&app, "Northern", "woodcuts").await;
+    let b = make_book(&app, "Southern", "ink").await;
+    let card = format!("/bestiaries/{a}/creatures/deer");
+    let prompt = format!("{card}/image-prompt");
+    assert_eq!(
+        mutate(&app, "PUT", &prompt, json!({"prompt":"unknown"}))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    for book in [&a, &b] {
+        ok(post(
+            &app,
+            &format!("/bestiaries/{book}/members"),
+            json!({"ids":["deer"]}),
+        )
+        .await);
+    }
+    let description = "A solitary white stag among birches, seen from below.";
+    ok(mutate(&app, "PUT", &prompt, json!({"prompt":description})).await);
+    let detail = ok(get(&app, &card).await)["creature"].clone();
+    assert_eq!(detail["image_prompt"], description);
+    assert_eq!(
+        ok(get(&app, &format!("/bestiaries/{a}/creatures")).await)["creatures"][0]["image_prompt"],
+        description
+    );
+    assert!(
+        ok(get(&app, &format!("/bestiaries/{b}/creatures/deer")).await)["creature"]["image_prompt"]
+            .is_null()
+    );
+    let mut variant = detail.clone();
+    variant["id"] = json!("ivory_stag");
+    variant["name"] = json!("Ivory stag");
+    ok(post(&app, &format!("/bestiaries/{a}/creatures"), variant).await);
+    assert_eq!(
+        ok(get(&app, &format!("/bestiaries/{a}/creatures/ivory_stag")).await)["creature"]
+            ["image_prompt"],
+        description
+    );
+    let archive = ok(get(&app, &format!("/bestiaries/{a}/export")).await);
+    assert_eq!(archive["image_prompts"]["deer"], description);
+    ok(post(&app, &format!("/bestiaries/{b}/import"), archive.clone()).await);
+    assert_eq!(
+        ok(get(&app, &format!("/bestiaries/{b}/creatures/deer")).await)["creature"]["image_prompt"],
+        description
+    );
+    let restored = ok(post(&app, "/bestiaries/import", archive).await)["collection"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        ok(get(&app, &format!("/bestiaries/{restored}/creatures/deer")).await)["creature"]
+            ["image_prompt"],
+        description
+    );
+    ok(mutate(&app, "PUT", &prompt, json!({"prompt":" "})).await);
+    assert!(ok(get(&app, &card).await)["creature"]["image_prompt"].is_null());
+}
+
+#[tokio::test]
 async fn concurrent_species_edits_from_two_books_protect_the_other_edit() {
     let dir = tempfile::tempdir().unwrap();
     let app = mock_state(&dir);
