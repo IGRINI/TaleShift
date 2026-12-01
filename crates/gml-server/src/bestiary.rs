@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 mod collections;
+mod generation;
 
 impl From<BestiaryError> for crate::share::ShareError {
     fn from(error: BestiaryError) -> Self {
@@ -510,10 +511,6 @@ async fn generate(State(app): State<AppState>, body: Bytes) -> Result<Response, 
         .transpose()
         .map_err(|_| invalid("invalid collection_id"))?
         .flatten();
-    if let Some(id) = collection_id.clone() {
-        let store = app.store.clone();
-        blocking(move || store.bestiary_collection(&id)).await?;
-    }
     let mut world_context = Value::Null;
     let binding = if let Some(id) = world_id.as_deref() {
         let world = app
@@ -548,27 +545,30 @@ async fn generate(State(app): State<AppState>, body: Bytes) -> Result<Response, 
         .and_then(Value::as_str)
         .map(str::to_owned)
         .unwrap_or_else(|| app.settings.response_language(None));
-    let pack = gml_agents::bestiary_generator::generate(
-        client.as_ref(),
-        brief,
-        count,
-        &world_context,
-        &language,
-    )
-    .await
-    .map_err(|e| Error(StatusCode::BAD_GATEWAY, e))?;
-    let creatures = blocking(move || {
-        match collection_id {
-            Some(id) => app.store.import_generated_bestiary_members(
-                &id,
-                world_id.as_deref(),
-                &pack.creatures,
-            )?,
-            None => app.store.import_bestiary(world_id.as_deref(), &pack)?,
-        }
-        Ok(pack.creatures)
-    })
-    .await?;
+    let creatures = if let Some(id) = collection_id {
+        let job = gml_agents::bestiary_generator::Assignment {
+            brief,
+            count,
+            world: &world_context,
+            language: &language,
+        };
+        generation::populate(&app, client.as_ref(), job, &id, world_id.as_deref()).await?
+    } else {
+        let pack = gml_agents::bestiary_generator::generate(
+            client.as_ref(),
+            brief,
+            count,
+            &world_context,
+            &language,
+        )
+        .await
+        .map_err(|e| Error(StatusCode::BAD_GATEWAY, e))?;
+        blocking(move || {
+            app.store.import_bestiary(world_id.as_deref(), &pack)?;
+            Ok(pack.creatures)
+        })
+        .await?
+    };
     Ok(ok_json(
         &json!({"ok":true,"creatures":creatures,"model_binding":binding}),
     ))

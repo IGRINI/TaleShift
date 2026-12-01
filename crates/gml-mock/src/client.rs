@@ -179,6 +179,9 @@ impl MockClient {
         if system_text.contains("the TaleShift bestiary author") {
             return crate::bestiary::generate(messages);
         }
+        if system_text.contains("the TaleShift bestiary novelty reviewer") {
+            return crate::bestiary::review(messages);
+        }
 
         if let Some(reply) = crate::visuals::reply(system_text, messages) {
             return reply;
