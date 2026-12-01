@@ -88,6 +88,11 @@
 .image-debug-entry.is-ok .image-debug-status { color: var(--ok); }
 .image-debug-entry.is-error .image-debug-status, .image-debug-error { color: var(--danger); }
 .image-debug-meta { color: var(--text-3); margin: 4px 0; }
+.image-debug-entry.is-running .image-debug-status { color: var(--brand-text); }
+.image-debug-stages { padding: 0; margin: 6px 0; list-style: none; }
+.image-debug-stages li { display: flex; justify-content: space-between; gap: 12px; }
+.image-debug-stages time { color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.image-debug-reason { display: block; color: var(--text-3); }
 .image-debug-entry pre { white-space: pre-wrap; word-break: break-word; margin: 4px 0; max-height: 220px; overflow: auto; font-size: 11.5px; }
 .image-debug-images { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
 .image-debug-images img { display: block; max-height: 180px; border-radius: var(--r-sm); border: 1px solid var(--border-1); }

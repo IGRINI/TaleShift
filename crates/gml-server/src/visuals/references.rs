@@ -106,6 +106,9 @@ pub(super) async fn generate_picture(
     height: u32,
 ) -> Result<Value, ImageServiceError> {
     let mut references = Vec::new();
+    if !reference_urls.is_empty() {
+        crate::image_debug::stage("references");
+    }
     for url in reference_urls {
         references.push(reference_image(state, url).await.ok_or_else(|| {
             ImageServiceError::new(
@@ -114,8 +117,8 @@ pub(super) async fn generate_picture(
             )
         })?);
     }
-    let client = writer.client()?;
-    let mut prepared = english::compose(client, shot, prompt, setting).await?;
+    let mut prepared =
+        english::prepared_shot(state, writer, shot, prompt, setting, reference_urls).await?;
     let local = state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL;
     let retries = if local {
         state.settings.image_self_checks(None).max(0) as usize
@@ -125,6 +128,9 @@ pub(super) async fn generate_picture(
     let mut best: Option<(f64, Value)> = None;
     let critic = (retries > 0).then(|| writer.vision_client().ok()).flatten();
     for attempt in 0..=retries {
+        if attempt > 0 {
+            crate::image_debug::step("redraw", Some(attempt + 1));
+        }
         let directed = prepared.directed();
         let request = json!({
             "require_references": !references.is_empty(),
@@ -152,6 +158,7 @@ pub(super) async fn generate_picture(
         let Some(critic) = &critic else {
             return Ok(generated);
         };
+        crate::image_debug::step("image_check", Some(attempt + 1));
         let Some((bytes, media_type)) = generated_bytes(state, &generated).await else {
             return Ok(best.map_or(generated, |(_, picked)| picked));
         };
@@ -182,8 +189,11 @@ pub(super) async fn generate_picture(
         if score >= super::critic::GOOD_ENOUGH || attempt == retries {
             break;
         }
-        if !rating.prompt.is_empty() && prepared.revise(client, &rating.prompt).await.is_err() {
-            break;
+        if !rating.prompt.is_empty() {
+            let Ok(client) = writer.client() else { break };
+            if prepared.revise(client, &rating.prompt).await.is_err() {
+                break;
+            }
         }
     }
     best.map(|(_, picked)| picked).ok_or_else(|| {
@@ -302,7 +312,7 @@ pub(crate) async fn render_request(
     });
     let prompt = if let (Some(style), Some((_, _, size))) = (&style, &bestiary_settings) {
         crate::image_content::check_rating(style, state.settings.image_content_rating(None))?;
-        english::BestiaryText::Description { style }
+        english::PreparedText::Description { style }
             .prepare(state, prompt, || writer.client())
             .await?
             .with_creature_scale(*size)

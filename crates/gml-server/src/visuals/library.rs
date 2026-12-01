@@ -129,6 +129,22 @@ pub(crate) async fn draw_portrait(
     binding: &gml_llm::ModelBinding,
     setting: &str,
 ) -> Result<Value, ImageServiceError> {
+    crate::image_debug::track(
+        state,
+        "portrait",
+        id,
+        render_portrait(state, id, character, binding, setting),
+    )
+    .await
+}
+
+async fn render_portrait(
+    state: &AppState,
+    id: &str,
+    character: &Value,
+    binding: &gml_llm::ModelBinding,
+    setting: &str,
+) -> Result<Value, ImageServiceError> {
     let failed = |message: String| ImageServiceError::new(StatusCode::BAD_GATEWAY, message);
     let player = character
         .pointer("/payload/player_character")
@@ -139,6 +155,7 @@ pub(crate) async fn draw_portrait(
                 "the character needs a name before a portrait can be drawn",
             )
         })?;
+    crate::image_debug::stage("references");
     let (stored, expected_reference) = {
         let store = state
             .character_store
@@ -174,11 +191,13 @@ pub(crate) async fn draw_portrait(
     } else {
         setting
     };
-    let prompt = super::english::compose(
-        writer.client()?,
+    let prompt = super::english::prepared_shot(
+        state,
+        &writer,
         super::english::Shot::Neutral,
         &source.to_string(),
         setting,
+        &expected_reference,
     )
     .await?
     .directed();
@@ -196,6 +215,7 @@ pub(crate) async fn draw_portrait(
     )
     .await?;
     let asset = dialog_visual_asset(&generated).map_err(failed)?;
+    crate::image_debug::stage("save_portrait");
     let bytes = fetch_generated_image_bytes(state, &asset.url)
         .await
         .map_err(failed)?;

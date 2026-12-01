@@ -93,7 +93,7 @@ async fn drain(app: &AppState) -> Result<(), String> {
 async fn draw(app: &AppState, job: PortraitJob) -> Result<(), String> {
     let inherited_style = app.settings.image_style(None);
     let result = {
-        let rendering = render(app, &job);
+        let rendering = crate::image_debug::track(app, "bestiary", &job.species, render(app, &job));
         tokio::pin!(rendering);
         loop {
             tokio::select! {
@@ -144,6 +144,7 @@ async fn render(app: &AppState, job: &PortraitJob) -> Result<String, ImageServic
         .and_then(|v| v.as_str())
         .and_then(crate::sidecar_image_path)
         .ok_or_else(|| failed("image provider returned no saved illustration"))?;
+    crate::image_debug::stage("save_portrait");
     let bytes = crate::fetch_generated_image_bytes(app, &url)
         .await
         .map_err(failed)?;

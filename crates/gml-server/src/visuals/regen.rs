@@ -221,6 +221,7 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
     )
     .await?;
     let (key, variant) = (plan.key, plan.variant);
+    crate::image_debug::stage("save_visual");
     let saved = save(state, chat_id, move |runtime| {
         if !still_present(runtime, &plan.origin)
             || !super::scene::still_matches(&runtime.session.world, &key, &variant)
@@ -331,7 +332,9 @@ async fn portrait(
         let finished = plan.candidate.kind == requested;
         let writer = PromptModel::new(state, &binding);
         let (_, result) = dialog::draw(state, &writer, plan.candidate.clone(), &setting).await;
-        plan.publish(state, chat_id, result?).await?;
+        let asset = result?;
+        crate::image_debug::stage("save_portrait");
+        plan.publish(state, chat_id, asset).await?;
         if finished {
             return Ok(());
         }
@@ -388,6 +391,7 @@ async fn illustration(
         gml_orchestrator::session::PortraitReference::Current,
     )
     .await?;
+    crate::image_debug::stage("save_visual");
     save(state, chat_id, move |runtime| {
         if !still_present(runtime, &origin)
             || runtime
@@ -411,26 +415,31 @@ async fn illustration(
 pub(crate) async fn post_regenerate(State(state): State<AppState>, body: Bytes) -> Response {
     let data = parse_body(&body);
     let (kind, key) = (body_str(&data, "kind"), body_str(&data, "key"));
-    let chat_id = match active_chat(&state) {
+    crate::image_debug::track_http(&state, &kind, &key, regenerate_visual(&state, &kind, &key))
+        .await
+}
+
+async fn regenerate_visual(state: &AppState, kind: &str, key: &str) -> Response {
+    let chat_id = match active_chat(state) {
         Ok(chat_id) => chat_id,
         Err(response) => return response,
     };
-    let done = match kind.as_str() {
-        "location" => location(&state, &chat_id, &key).await.map(|()| None),
-        "portrait" => portrait(&state, &chat_id, &key, Kind::Character)
+    let done = match kind {
+        "location" => location(state, &chat_id, key).await.map(|()| None),
+        "portrait" => portrait(state, &chat_id, key, Kind::Character)
             .await
             .map(|()| None),
-        "portrait_base" => portrait(&state, &chat_id, &key, Kind::CharacterBase)
+        "portrait_base" => portrait(state, &chat_id, key, Kind::CharacterBase)
             .await
             .map(|()| None),
-        "illustration" => illustration(&state, &chat_id, &key).await.map(Some),
+        "illustration" => illustration(state, &chat_id, key).await.map(Some),
         _ => Err(ImageServiceError::new(
             StatusCode::BAD_REQUEST,
             "kind must be location, portrait, portrait_base or illustration",
         )),
     };
     match done {
-        Ok(picture) => match state_value(&state).await {
+        Ok(picture) => match state_value(state).await {
             Ok(value) => {
                 let mut answer = json!({"ok": true, "state": value});
                 if let Some(picture) = picture {
@@ -440,6 +449,11 @@ pub(crate) async fn post_regenerate(State(state): State<AppState>, body: Bytes) 
             }
             Err(response) => response,
         },
-        Err(error) => json_response(error.status, &json!({"ok": false, "error": error.message})),
+        Err(error) => {
+            crate::image_debug::fields(|f| {
+                f.insert("error".into(), json!(&error.message));
+            });
+            json_response(error.status, &json!({"ok": false, "error": error.message}))
+        }
     }
 }

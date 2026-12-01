@@ -9011,10 +9011,17 @@ impl ImageServiceError {
 
 async fn post_generate_image(State(state): State<AppState>, body: Bytes) -> Response {
     let mut data = parse_body(&body);
-    let result = match visuals::references::read_uploads(data.remove("references")) {
-        Ok(references) => visuals::references::from_request(&state, data, &references).await,
-        Err(error) => Err(error),
+    let subject = body_str(&data, "bestiary_creature_id");
+    let source = if subject.is_empty() {
+        "image"
+    } else {
+        "bestiary"
     };
+    let result = image_debug::track(&state, source, &subject, async {
+        let references = visuals::references::read_uploads(data.remove("references"))?;
+        visuals::references::from_request(&state, data, &references).await
+    })
+    .await;
     match result {
         Ok(value) => ok_json(&value),
         Err(error) => {
@@ -9062,13 +9069,14 @@ async fn generate_image_once(
         None
     } else {
         image_content::check_rating(&style, rating)?;
-        Some(if bestiary_style.is_some() {
-            visuals::english::BestiaryText::Style
-                .prepare(state, &style, || writer.client())
-                .await?
-        } else {
-            visuals::english::ensure(writer.client()?, &style).await?
-        })
+        Some(
+            image_debug::part("style", async {
+                visuals::english::PreparedText::Style
+                    .prepare(state, &style, || writer.client())
+                    .await
+            })
+            .await?,
+        )
     };
     let mut styled = data.clone();
     styled.remove("apply_style");
@@ -9084,7 +9092,6 @@ async fn generate_image_once(
         )),
     );
     let mut data = image_content::prepare_request(&styled, rating)?;
-    let _counting = (provider == IMAGE_PROVIDER_LOCAL).then(image_debug::Generating::start);
     if provider == IMAGE_PROVIDER_LOCAL {
         for (input, setting) in [
             ("model", "image_model"),
@@ -9113,20 +9120,12 @@ async fn generate_image_once(
             state.settings.image_resolution(Some(&settings)),
         );
     }
-    let logged = if state.settings.image_debug_enabled(Some(&settings)) {
-        image_debug::begin(&state.store, &provider, &data, references.len()).await
-    } else {
-        None
-    };
-    let result = if provider == IMAGE_PROVIDER_LOCAL {
+    image_debug::sent(&provider, &data, references.len());
+    let mut generated = if provider == IMAGE_PROVIDER_LOCAL {
         generate_local_image_value(state, &data, references).await
     } else {
         generate_remote_image_value(state, &data, &provider, references).await
-    };
-    if let Some(request) = logged {
-        request.finish(&result).await;
-    }
-    let mut generated = result?;
+    }?;
     if data.get("require_references") == Some(&Value::Bool(true))
         && generated.get("references_used").and_then(Value::as_u64) != Some(references.len() as u64)
     {
@@ -9138,6 +9137,7 @@ async fn generate_image_once(
     if let (Some(object), false) = (generated.as_object_mut(), style.is_empty()) {
         object.insert("style".to_string(), Value::String(style));
     }
+    image_debug::rendered(&generated);
     Ok(generated)
 }
 
@@ -9178,6 +9178,7 @@ async fn generate_local_image_value(
     data: &Map<String, Value>,
     references: &[gml_llm::ImageReference],
 ) -> Result<Value, ImageServiceError> {
+    image_debug::stage("sidecar");
     let Some(sidecar) = &state.sidecar else {
         return Err(ImageServiceError::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -9216,9 +9217,12 @@ async fn generate_local_image_value(
             ),
         );
     }
-    let response = state
-        .http
-        .post(url)
+    let mut request = state.http.post(url);
+    if image_debug::enabled() {
+        request = request.header("Accept", "application/x-ndjson");
+    }
+    image_debug::stage("local_request");
+    let response = request
         .timeout(timeout)
         .json(&body)
         .send()
@@ -9229,26 +9233,7 @@ async fn generate_local_image_value(
                 format!("image sidecar request failed: {error}"),
             )
         })?;
-    let status =
-        StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    let body = response.text().await.map_err(|error| {
-        ImageServiceError::new(
-            StatusCode::BAD_GATEWAY,
-            format!("image sidecar response read failed: {error}"),
-        )
-    })?;
-    let mut value: Value = serde_json::from_str(&body).map_err(|error| {
-        ImageServiceError::new(
-            StatusCode::BAD_GATEWAY,
-            format!("invalid image sidecar response: {error}"),
-        )
-    })?;
-    if !status.is_success() {
-        return Err(ImageServiceError::new(
-            status,
-            image_provider_message(&value, &body),
-        ));
-    }
+    let mut value = image_debug::sidecar_response(response).await?;
     let object = value.as_object_mut().ok_or_else(|| {
         ImageServiceError::new(StatusCode::BAD_GATEWAY, "invalid image sidecar response")
     })?;
@@ -9265,6 +9250,7 @@ async fn generate_remote_image_value(
     provider: &str,
     references: &[gml_llm::ImageReference],
 ) -> Result<Value, ImageServiceError> {
+    image_debug::stage("remote_render");
     let prompt = data
         .get("prompt")
         .and_then(Value::as_str)
@@ -9391,6 +9377,7 @@ async fn persist_generated_images(
     state: &AppState,
     generated: Vec<gml_llm::GeneratedImage>,
 ) -> Result<(String, Vec<Value>), String> {
+    image_debug::stage("save_file");
     if generated.is_empty() {
         return Err("image provider returned no images".to_string());
     }
@@ -9928,11 +9915,26 @@ async fn post_regenerate_character_portrait(
     let id = urlencoding::decode(&id)
         .map(|c| c.into_owned())
         .unwrap_or(id);
-    let _architect_guard = state.architect_lock("character", &id).lock_owned().await;
+    image_debug::track_http(
+        &state,
+        "portrait",
+        &id,
+        regenerate_character_portrait(&state, &id),
+    )
+    .await
+}
+
+async fn regenerate_character_portrait(state: &AppState, id: &str) -> Response {
+    image_debug::stage("character_lock");
+    let _architect_guard = state.architect_lock("character", id).lock_owned().await;
+    image_debug::stage("context");
     let respond = |error: ImageServiceError| {
+        image_debug::fields(|f| {
+            f.insert("error".into(), json!(&error.message));
+        });
         json_response(error.status, &json!({"ok": false, "error": error.message}))
     };
-    if !image_generation_enabled(&state) {
+    if !image_generation_enabled(state) {
         return respond(ImageServiceError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "image generation disabled",
@@ -9943,7 +9945,7 @@ async fn post_regenerate_character_portrait(
             .character_store
             .lock()
             .expect("character store lock poisoned");
-        store.get_character(&id)
+        store.get_character(id)
     };
     let character = match character {
         Ok(character) => character,
@@ -9960,7 +9962,7 @@ async fn post_regenerate_character_portrait(
             ))
         }
     };
-    let stored = match load_character_architect_state(&state, &id).await {
+    let stored = match load_character_architect_state(state, id).await {
         Ok(stored) => stored,
         Err(err) => {
             return respond(ImageServiceError::new(
@@ -9974,16 +9976,16 @@ async fn post_regenerate_character_portrait(
         .as_ref()
         .unwrap_or_else(|| state.store.default_binding());
     let base = match resolve_character_architect_base(
-        &state,
-        Some(&id),
+        state,
+        Some(id),
         None,
         None,
-        response_content_locale(&state),
+        response_content_locale(state),
     ) {
         Ok(base) => base,
         Err(response) => return response,
     };
-    match visuals::library::draw_portrait(&state, &id, &character, binding, &base.visual_setting)
+    match visuals::library::draw_portrait(state, id, &character, binding, &base.visual_setting)
         .await
     {
         Ok(mut saved) => {

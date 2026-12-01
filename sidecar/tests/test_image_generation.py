@@ -151,6 +151,25 @@ class ExternalComfyTests(unittest.TestCase):
             self.assertTrue(image.start()["image"]["up"])
         self.spawn.assert_not_called()
 
+    def test_comfy_progress_waits_for_this_prompt_to_run(self):
+        complete = {"job": {"status": {"status_str": "success"}, "outputs": {
+            "save": {"images": [{"filename": "result.png"}]}
+        }}}
+        history = iter([{}, {}, complete])
+        queue = iter([{"queue_running": [[1, "other"]]}, {"queue_running": [[2, "job"]]}])
+        def result(path, **_):
+            return next(queue) if path == "/queue" else next(history)
+
+        stages = []
+        with mock.patch.object(image, "_comfy_post", return_value={"prompt_id": "job"}), \
+                mock.patch.object(image, "_comfy_get_json", side_effect=result), \
+                mock.patch.object(image.time, "sleep"), \
+                mock.patch.object(image.time, "monotonic", side_effect=range(100)):
+            _, status, images, _ = image._submit_image_workflow({}, stages.append)
+        self.assertEqual(stages, ["comfy_queue", "rendering"])
+        self.assertEqual(status, "success")
+        self.assertEqual(images, [("result.png", "", "output")])
+
 
 def png_bytes(size=(64, 96), colour=(200, 40, 40, 255)):
     from PIL import Image

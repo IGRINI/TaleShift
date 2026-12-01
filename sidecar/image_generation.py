@@ -461,14 +461,18 @@ def _comfy_get_json(path: str, timeout: float | None = None) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _submit_image_workflow(graph: dict) -> tuple[float, str, list[tuple[str, str, str]], dict]:
+def _submit_image_workflow(graph: dict, progress=None) -> tuple[float, str, list[tuple[str, str, str]], dict]:
     response = _comfy_post("/prompt", {"prompt": graph})
     prompt_id = response.get("prompt_id")
     if not prompt_id:
         raise ImageRequestError(502, f"ComfyUI did not return prompt_id: {response}")
-    t0 = time.time()
+    t0 = time.monotonic()
+    if progress:
+        progress("comfy_queue")
+    next_queue_check = 0.0
+    running = False
     deadline = t0 + IMAGE_TIMEOUT_SECONDS
-    while time.time() < deadline:
+    while time.monotonic() < deadline:
         history = _comfy_get_json(f"/history/{prompt_id}", timeout=10)
         if prompt_id in history:
             item = history[prompt_id]
@@ -479,7 +483,19 @@ def _submit_image_workflow(graph: dict) -> tuple[float, str, list[tuple[str, str
                 for img in output.get("images", [])
                 if img.get("filename")
             ]
-            return time.time() - t0, status.get("status_str", ""), images, item
+            return time.monotonic() - t0, status.get("status_str", ""), images, item
+        if progress and not running and time.monotonic() >= next_queue_check:
+            next_queue_check = time.monotonic() + 0.75
+            try:
+                queue = _comfy_get_json("/queue", timeout=1.0)
+                running = isinstance(queue, dict) and any(
+                    isinstance(row, list) and len(row) > 1 and row[1] == prompt_id
+                    for row in queue.get("queue_running") or []
+                )
+            except (OSError, ValueError):
+                pass
+            if running:
+                progress("rendering")
         time.sleep(0.1)
     raise ImageRequestError(504, f"image generation timed out after {IMAGE_TIMEOUT_SECONDS:.0f}s")
 
@@ -578,7 +594,7 @@ def start(variant: str = "turbo") -> dict:
         return _warmup_image_model()
 
 
-def generate(req) -> dict:
+def generate(req, progress=None) -> dict:
     if not IMAGE_ENABLED:
         raise ImageRequestError(503, "image generation disabled")
     prompt = (req.prompt or "").strip()
@@ -590,6 +606,8 @@ def generate(req) -> dict:
     text_encoder = None
     auto_prompt = bool(getattr(req, "auto_prompt", False))
     variant = getattr(req, "workflow", "turbo")
+    if progress:
+        progress("models")
     if external:
         _ensure_image_server()
         try:
@@ -642,12 +660,18 @@ def generate(req) -> dict:
     if template and references and "VAELoader" not in template.nodes and "vae" not in template.inputs("TextEncodeQwenImage21"):
         raise ImageRequestError(400, "the selected workflow needs a VAE for reference images")
 
+    if progress:
+        progress("worker_queue")
     with _image_lock:
+        if progress:
+            progress("references" if references else "workflow")
         if not external:
             _ensure_image_server()
         reference_names = _upload_references(
             references, standard_edit=bool(template and template.standard and edit_picture)
         )
+        if progress and references:
+            progress("workflow")
         if template:
             graph = template.build(prompt=prompt, model=model, text_encoder=text_encoder,
                                    auto_prompt=auto_prompt, edit_picture=edit_picture, references=reference_names, steps=steps,
@@ -656,11 +680,15 @@ def generate(req) -> dict:
             graph = _build_checkpoint_workflow(model, prompt, steps, seed, width, height, batch, cfg, f"gmlab_{run_id}")
         else:
             graph = _build_flux_workflow(prompt, steps, seed, width, height, batch, cfg, model, f"gmlab_{run_id}", reference_names)
-        elapsed, job_status, images, full = _submit_image_workflow(graph)
+        if progress:
+            progress("comfy_submit")
+        elapsed, job_status, images, full = _submit_image_workflow(graph, progress)
         if job_status != "success" or not images:
             detail = full.get("status", {}) if isinstance(full, dict) else full
             raise ImageRequestError(502, f"ComfyUI generation failed: {detail}")
 
+        if progress:
+            progress("save_file")
         run_dir = IMAGE_OUTPUT_DIR / run_id
         run_dir.mkdir(parents=True, exist_ok=False)
         out = []
@@ -682,7 +710,7 @@ def generate(req) -> dict:
         STATE["image_warm"] = True
         STATE["image_error"] = ""
 
-    return {
+    result = {
         "ok": True,
         "run_id": run_id,
         "seed": seed,
@@ -700,6 +728,17 @@ def generate(req) -> dict:
         "elapsed_seconds": elapsed,
         "images": out,
     }
+    if progress:
+        timings = {}
+        for event in full.get("status", {}).get("messages") or []:
+            if isinstance(event, (list, tuple)) and len(event) == 2 and isinstance(event[1], dict):
+                name, detail = event
+                if name in ("execution_start", "execution_success"):
+                    timings[name] = detail.get("timestamp")
+        start, end = timings.get("execution_start"), timings.get("execution_success")
+        if isinstance(start, int) and isinstance(end, int) and end >= start:
+            result["comfy_execution_ms"] = end - start
+    return result
 
 
 def shutdown() -> None:

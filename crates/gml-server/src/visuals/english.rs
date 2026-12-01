@@ -4,14 +4,16 @@ use axum::http::StatusCode;
 use gml_llm::Backend;
 use gml_prompts::{render_prompt, PromptId};
 use gml_types::Role;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use whatlang::{detect, Lang};
 
 use super::prompts::NEUTRAL_VIEW;
 use crate::ImageServiceError;
 
-mod bestiary;
-pub(crate) use bestiary::BestiaryText;
+mod prepared;
+pub(crate) use prepared::PreparedText;
 
 const ATTEMPTS: usize = 3;
 const PROFILE: [(&str, &str); 5] = [
@@ -22,7 +24,7 @@ const PROFILE: [(&str, &str); 5] = [
     ("build", "Build"),
 ];
 
-#[derive(Debug)]
+#[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct English(String);
 
 impl English {
@@ -38,6 +40,7 @@ impl English {
     }
 }
 
+#[derive(Deserialize, Serialize)]
 pub(super) struct PicturePrompt {
     pub(super) direction: String,
     details: English,
@@ -55,7 +58,7 @@ impl PicturePrompt {
     ) -> Result<(), ImageServiceError> {
         let revised = ensure(client, suggestion).await?;
         let brief = json!({"shot":self.direction, "source":self.details.as_str()});
-        if let Some(reason) = rejection(client, revised.as_str(), Some(&brief)).await? {
+        if let Some(reason) = rejection(client, revised.as_str(), Some(&brief), None).await? {
             return Err(failed(reason));
         }
         self.details = revised;
@@ -71,6 +74,7 @@ async fn ask(
     client: &dyn Backend,
     messages: &[Value],
 ) -> Result<Map<String, Value>, ImageServiceError> {
+    crate::image_debug::model_input(messages);
     tokio::time::timeout(
         Duration::from_secs(120),
         client.chat_json_in_language(
@@ -101,6 +105,7 @@ async fn rejection(
     client: &dyn Backend,
     text: &str,
     brief: Option<&Value>,
+    attempt: Option<usize>,
 ) -> Result<Option<String>, ImageServiceError> {
     if !plain_script(text) {
         return Ok(Some(LANGUAGE_FEEDBACK.into()));
@@ -134,6 +139,7 @@ async fn rejection(
         Some(brief) => json!({"brief":brief,"candidate":text}).to_string(),
         None => text.to_owned(),
     };
+    crate::image_debug::step("prompt_check", attempt);
     let reply = ask(
         client,
         &[
@@ -256,14 +262,22 @@ async fn write(
         json!({"role":"user","content":input}),
     ];
     let mut reason = String::new();
-    for _ in 0..ATTEMPTS {
+    for attempt in 1..=ATTEMPTS {
+        crate::image_debug::step("prompt_write", Some(attempt));
         let reply = ask(client, &messages).await?;
         reason = match unpack(&reply, shot) {
             Ok((_, details)) if creature && has_scale_comparison(details) => {
                 "State the size directly and omit the comparison and its reference subject.".into()
             }
             Ok((fields, details)) => {
-                match rejection(client, &format!("{fields}\n{details}"), brief.as_ref()).await? {
+                match rejection(
+                    client,
+                    &format!("{fields}\n{details}"),
+                    brief.as_ref(),
+                    Some(attempt),
+                )
+                .await?
+                {
                     None => {
                         return Ok(PicturePrompt {
                             direction: shot
@@ -277,6 +291,7 @@ async fn write(
             }
             Err(reason) => reason,
         };
+        crate::image_debug::rejection(&reason);
         messages.push(json!({"role":"assistant","content":json!(reply).to_string()}));
         messages.push(json!({"role":"user","content":format!("Rejected. {reason} Regenerate the complete JSON from the original source.")}));
     }
@@ -292,6 +307,32 @@ pub(super) async fn compose(
     setting: &str,
 ) -> Result<PicturePrompt, ImageServiceError> {
     write(client, Some(shot), source, setting, false).await
+}
+
+pub(super) async fn prepared_shot(
+    state: &crate::AppState,
+    writer: &super::prompt_model::PromptModel<'_>,
+    shot: Shot,
+    source: &str,
+    setting: &str,
+    references: impl Serialize,
+) -> Result<PicturePrompt, ImageServiceError> {
+    let input = json!([
+        writer.binding(),
+        state.settings.role_settings("image_prompt", None).effort,
+        matches!(shot, Shot::Neutral),
+        shot.direction(),
+        source,
+        setting,
+        references
+    ]);
+    let key = format!("shot-v1/{:x}", Sha256::digest(input.to_string().as_bytes()));
+    let saved = prepared::cached(state, key, async {
+        let prepared = compose(writer.client()?, shot, source, setting).await?;
+        serde_json::to_string(&prepared).map_err(prepared::cache_error)
+    })
+    .await?;
+    serde_json::from_str(&saved).map_err(prepared::cache_error)
 }
 
 fn has_scale_comparison(text: &str) -> bool {
@@ -337,7 +378,7 @@ pub(super) async fn creature_prompt(
     style: &str,
 ) -> Result<English, ImageServiceError> {
     if !has_scale_comparison(text)
-        && rejection(client, text, Some(&creature_brief(text, style)))
+        && rejection(client, text, Some(&creature_brief(text, style)), None)
             .await?
             .is_none()
     {
@@ -353,7 +394,9 @@ pub(crate) async fn ensure(client: &dyn Backend, text: &str) -> Result<English, 
             "prompt is required",
         ));
     }
-    if text == gml_config::DEFAULT_IMAGE_STYLE || rejection(client, text, None).await?.is_none() {
+    if text == gml_config::DEFAULT_IMAGE_STYLE
+        || rejection(client, text, None, None).await?.is_none()
+    {
         return Ok(English(text.to_owned()));
     }
     Ok(write(client, None, text, "", false).await?.details)

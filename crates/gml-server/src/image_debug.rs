@@ -1,19 +1,24 @@
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Query, State};
 use axum::response::Response;
 use gml_persistence::{DialogStore, StoreError};
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::json;
 
-use crate::{join_json, AppState, ImageServiceError};
+use crate::{join_json, AppState};
+
+mod progress;
+mod sidecar;
+pub(crate) use progress::{
+    enabled, fields, model_input, part, rejection, rendered, sent, stage, step, track, track_http,
+};
+pub(crate) use sidecar::sidecar_response;
 
 const PAGE_SIZE: usize = 40;
 static GENERATING: AtomicUsize = AtomicUsize::new(0);
-static ACTIVE_REQUESTS: LazyLock<Mutex<HashSet<(String, i64)>>> = LazyLock::new(Mutex::default);
 
 pub(crate) struct Generating;
 
@@ -54,82 +59,6 @@ async fn write<T: Send + 'static>(
     None
 }
 
-pub(super) struct LoggedRequest {
-    store: Arc<DialogStore>,
-    id: i64,
-    started: Instant,
-}
-
-pub(super) async fn begin(
-    store: &Arc<DialogStore>,
-    provider: &str,
-    request: &Map<String, Value>,
-    references: usize,
-) -> Option<LoggedRequest> {
-    let started = Instant::now();
-    let text = |key: &str| request.get(key).and_then(Value::as_str).unwrap_or_default();
-    let number = |key: &str| request.get(key).and_then(Value::as_u64);
-    let entry = json!({
-        "at": now_ms(),
-        "provider": provider,
-        "model": text("model"),
-        "width": number("width"),
-        "height": number("height"),
-        "references": references,
-        "prompt": text("prompt"),
-        "text_encoder": text("text_encoder"),
-        "auto_prompt": request.get("auto_prompt").and_then(Value::as_bool).unwrap_or(false),
-        "status": "sent",
-    });
-    let id = write(store, move |store| store.append_image_log_entry(&entry)).await?;
-    ACTIVE_REQUESTS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert((store.db_path().to_owned(), id));
-    Some(LoggedRequest {
-        store: store.clone(),
-        id,
-        started,
-    })
-}
-
-impl LoggedRequest {
-    pub(super) async fn finish(self, result: &Result<Value, ImageServiceError>) {
-        let mut outcome = match result {
-            Ok(value) => {
-                let urls: Vec<_> = value
-                    .get("images")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|image| image.get("url").and_then(Value::as_str))
-                    .collect();
-                json!({ "status": "ok", "images": urls.len(), "image_urls": urls })
-            }
-            Err(error) => json!({
-                "status": "error",
-                "http_status": error.status.as_u16(),
-                "error": error.message,
-            }),
-        };
-        outcome["elapsed_ms"] = json!(self.started.elapsed().as_millis() as u64);
-        let id = self.id;
-        write(&self.store, move |store| {
-            store.finish_image_log_entry(id, &outcome)
-        })
-        .await;
-    }
-}
-
-impl Drop for LoggedRequest {
-    fn drop(&mut self) {
-        ACTIVE_REQUESTS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&(self.store.db_path().to_owned(), self.id));
-    }
-}
-
 pub(super) async fn record_check(
     store: &Arc<DialogStore>,
     score: f64,
@@ -144,14 +73,22 @@ pub(super) async fn record_check(
         "prompt": prompt,
     });
     write(store, move |store| store.append_image_log_entry(&entry)).await;
+    progress::changed();
 }
 
 #[derive(Deserialize)]
 pub(super) struct LogQuery {
     before: Option<i64>,
+    revision: Option<u64>,
 }
 
 pub(super) async fn list(State(state): State<AppState>, Query(query): Query<LogQuery>) -> Response {
+    let mut changes = progress::changes();
+    let seen = *changes.borrow_and_update();
+    if query.revision == Some(seen) {
+        let _ = tokio::time::timeout(Duration::from_secs(20), changes.changed()).await;
+    }
+    let revision = *changes.borrow_and_update();
     join_json(
         tokio::task::spawn_blocking(move || {
             let mut entries = state.store.image_log_entries(query.before, PAGE_SIZE + 1)?;
@@ -161,23 +98,12 @@ pub(super) async fn list(State(state): State<AppState>, Query(query): Query<LogQ
             } else {
                 None
             };
-            let active = ACTIVE_REQUESTS
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            for entry in &mut entries {
-                if entry["status"] == "sent"
-                    && entry["id"]
-                        .as_i64()
-                        .is_some_and(|id| active.contains(&(state.store.db_path().to_owned(), id)))
-                {
-                    entry["status"] = json!("running");
-                }
-            }
-            drop(active);
+            progress::overlay(state.store.db_path(), &mut entries);
             Ok(json!({
                 "ok": true,
                 "enabled": state.settings.image_debug_enabled(None),
                 "entries": entries,
+                "revision": revision,
                 "next_before": next_before,
             }))
         })
@@ -189,6 +115,7 @@ pub(super) async fn clear(State(state): State<AppState>) -> Response {
     join_json(
         tokio::task::spawn_blocking(move || {
             state.store.clear_image_log()?;
+            progress::changed();
             Ok(json!({ "ok": true }))
         })
         .await,

@@ -47,7 +47,9 @@ INTEGRATION STATUS (see sidecar/README.md for the full doc) — all components W
 """
 from __future__ import annotations
 
+import asyncio
 import base64
+import json
 import io
 import os
 import threading
@@ -728,8 +730,40 @@ def speak_stream(req: SpeakReq):
     return StreamingResponse(gen(), media_type="audio/pcm", headers={"X-Sample-Rate": str(sr)})
 
 
+async def image_events(req: ImageGenerateReq):
+    queue = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+    closed = threading.Event()
+
+    def publish(event):
+        if not closed.is_set():
+            loop.call_soon_threadsafe(queue.put_nowait, event)
+
+    def run():
+        try:
+            result = image.generate(req, lambda name: publish({"type": "stage", "name": name}))
+            publish({"type": "result", "result": result})
+        except image.ImageRequestError as e:
+            publish({"type": "error", "status": e.status_code, "error": e.message})
+        except Exception as e:
+            publish({"type": "error", "status": 500, "error": str(e)})
+
+    worker = asyncio.create_task(run_in_threadpool(run))
+    try:
+        while True:
+            event = await queue.get()
+            yield json.dumps(event) + "\n"
+            if event["type"] != "stage":
+                break
+    finally:
+        closed.set()
+        await worker
+
+
 @app.post("/images/generate")
-async def images_generate(req: ImageGenerateReq):
+async def images_generate(req: ImageGenerateReq, request: Request):
+    if "application/x-ndjson" in request.headers.get("accept", ""):
+        return StreamingResponse(image_events(req), media_type="application/x-ndjson")
     try:
         return await run_in_threadpool(image.generate, req)
     except image.ImageRequestError as e:

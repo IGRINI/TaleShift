@@ -107,6 +107,7 @@ pub(crate) async fn compose_scene_art(
     input: &SceneArtInput,
     setting: &str,
 ) -> Option<SceneArt> {
+    crate::image_debug::stage("scene_prompt");
     let system = render_prompt(
         PromptId::VisualSceneArtistSystem,
         json!({"guide": input.guide}),

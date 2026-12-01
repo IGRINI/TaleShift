@@ -353,7 +353,13 @@ fn prepare_jobs(runtime: &DialogRuntime) -> Vec<VisualJob> {
 
 async fn render_job(state: AppState, mut job: VisualJob) -> Rendered {
     let writer = PromptModel::new(&state, &job.binding);
-    let result = render(&state, &writer, &mut job.work, &job.setting).await;
+    let result = crate::image_debug::track(
+        &state,
+        "background",
+        &job.key,
+        render(&state, &writer, &mut job.work, &job.setting),
+    )
+    .await;
     (job, result)
 }
 

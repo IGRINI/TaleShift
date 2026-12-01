@@ -7,6 +7,12 @@ pub(super) struct Artist {
     pub replies: Mutex<VecDeque<Value>>,
     pub requests: Mutex<Vec<Value>>,
     pub prompt_calls: Mutex<Vec<(String, String, Option<bool>)>>,
+    pub hold_write: Mutex<
+        Option<(
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        )>,
+    >,
 }
 
 pub(super) struct ArtistConnector(pub Arc<Artist>);
@@ -80,6 +86,11 @@ impl Backend for ArtistBackend {
             json!({"english_only": !candidate.contains("cheveux") && !candidate.contains("mujer"),
                 "fits_shot":!candidate.contains("hidden antlers"), "correction":"Omit hidden antlers from the ordinary form."})
         } else if system.starts_with("Write the English text") {
+            let gate = self.artist.hold_write.lock().unwrap().take();
+            if let Some((started, release)) = gate {
+                let _ = started.send(());
+                let _ = release.await;
+            }
             self.artist.requests.lock().unwrap().push(messages.clone());
             self.artist
                 .replies

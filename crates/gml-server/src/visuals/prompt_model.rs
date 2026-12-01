@@ -50,9 +50,30 @@ impl<'a> PromptModel<'a> {
             .map_err(|error| error.to_string())
     }
 
+    pub(super) fn binding(&self) -> &ModelBinding {
+        self.selected.as_ref().unwrap_or(self.fallback)
+    }
+
     pub(crate) fn client(&self) -> Result<&dyn Backend, ImageServiceError> {
+        let binding = self.binding();
+        crate::image_debug::fields(|f| {
+            f.insert("prompt_model".into(), serde_json::json!(binding.model_id()));
+            f.insert(
+                "prompt_connector".into(),
+                serde_json::json!(binding.connector_id().as_str()),
+            );
+            f.insert(
+                "prompt_effort".into(),
+                serde_json::json!(
+                    self.state
+                        .settings
+                        .role_settings("image_prompt", None)
+                        .effort
+                ),
+            );
+        });
         self.client
-            .get_or_init(|| self.open(self.selected.as_ref().unwrap_or(self.fallback)))
+            .get_or_init(|| self.open(binding))
             .as_deref()
             .map_err(|why| ImageServiceError::new(StatusCode::BAD_GATEWAY, why.clone()))
     }
