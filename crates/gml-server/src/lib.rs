@@ -660,6 +660,10 @@ impl Drop for ChatDeleteGuard {
 }
 
 impl AppState {
+    pub fn resume_bestiary_illustrations(&self) {
+        bestiary::portraits::schedule(self);
+    }
+
     fn resource_lock(&self, key: String) -> Arc<Mutex<()>> {
         const STALE_LOCK_CLEANUP_INTERVAL: usize = 64;
 
@@ -2664,12 +2668,12 @@ struct ArchitectStreamSink {
 impl ArchitectStreamSink {
     fn for_world(
         tx: &tokio::sync::mpsc::UnboundedSender<Value>, app: &AppState, world_id: &str,
-        child: gml_orchestrator::ClientFactory, lore: Value,
+        child: gml_orchestrator::ClientFactory, lore: Value, binding: &ModelBinding,
     ) -> Self {
         Self {
             tx: tx.clone(),
             bestiary: Some(gml_agents::bestiary_tools::ArchitectBestiary {
-                catalog: app.store.clone(),
+                catalog: bestiary::portraits::author_catalog(app, binding),
                 world_id: world_id.to_owned(),
                 child,
                 language: app.settings.response_language(None),
@@ -3014,7 +3018,7 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
             }
         };
         client.set_session_identity(cache_session_id.as_deref(), cache_thread_id.as_deref());
-        let mut sink = ArchitectStreamSink::for_world(&tx, &app, &persisted_world_id, child, Value::Null);
+        let mut sink = ArchitectStreamSink::for_world(&tx, &app, &persisted_world_id, child, Value::Null, &binding);
         let settings = app.settings.get();
         let architect_options = gml_agents::WorldArchitectOptions {
             image_prompts: app.config.image_enabled && app.settings.image_enabled(Some(&settings)),
@@ -3410,7 +3414,7 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
         client.set_session_identity(cache_session_id.as_deref(), cache_thread_id.as_deref());
         let lore = package_rules::world(&app, &resolved.world_id)
             .and_then(|row| row.get("world_lore").cloned()).unwrap_or(Value::Null);
-        let mut sink = ArchitectStreamSink::for_world(&tx, &app, &resolved.world_id, child, lore);
+        let mut sink = ArchitectStreamSink::for_world(&tx, &app, &resolved.world_id, child, lore, &binding);
         let architect_options = gml_agents::StoryArchitectOptions {
             creative_mode: app.settings.creative_mode_enabled(None),
         };
@@ -7290,10 +7294,14 @@ async fn post_settings(State(state): State<AppState>, body: Bytes) -> Response {
     };
     let tts_was_enabled = state.settings.tts_enabled(None) && local_tts_available(&state);
     let local_image_was_enabled = local_image_generation_enabled(&state, None);
+    let images_were_enabled = image_generation_enabled(&state);
     let settings_map = state.settings.update(update.as_ref());
     let tts_now_enabled =
         state.settings.tts_enabled(Some(&settings_map)) && local_tts_available(&state);
     let local_image_now_enabled = local_image_generation_enabled(&state, Some(&settings_map));
+    if !images_were_enabled && image_generation_enabled(&state) {
+        state.resume_bestiary_illustrations();
+    }
     if tts_was_enabled != tts_now_enabled || local_image_was_enabled != local_image_now_enabled {
         restart_sidecar_in_background(
             &state,
@@ -8271,7 +8279,7 @@ async fn execute_turn(
     let placeholder_locale = rt.session.world.world_canon.content_locale;
     let placeholder = placeholder_session(&fallback_factory, &fallback_binding, placeholder_locale);
     let mut session = std::mem::replace(&mut rt.session, placeholder);
-    session.bestiary = Some(state.store.clone());
+    session.bestiary = Some(bestiary::portraits::author_catalog(&state, &fallback_binding));
     let art_store = state.store.clone();
     let art_scope = scope.clone();
     session.publish_encounter_art = Some(Arc::new(move |world| {
@@ -8364,6 +8372,8 @@ async fn execute_turn(
         return TurnDone::failed(request_id, outcome.retryable());
     }
     rt.session = session;
+    rt.session.bestiary = None;
+    rt.session.publish_encounter_art = None;
 
     let has_visual_work = visuals::deferred::stage(&state, &mut rt, &request_id);
     visuals::dialog::stamp_portraits(&mut rt, turn_no);

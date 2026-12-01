@@ -19,6 +19,7 @@ use serde_json::{json, Map, Value};
 
 mod collections;
 mod generation;
+pub(crate) mod portraits;
 
 impl From<BestiaryError> for crate::share::ShareError {
     fn from(error: BestiaryError) -> Self {
@@ -210,21 +211,25 @@ async fn list(
     check_scope(&app, query.world_id.as_deref())?;
     let collection = query.collection_id.clone();
     let world = query.world_id.clone();
-    let (page, has_more, prompts) = blocking(move || {
-        let (page, more) = app.store.bestiary_page(&query)?;
+    let store = app.store.clone();
+    let (page, has_more, prompts, statuses) = blocking(move || {
+        let (page, more, statuses) = store.bestiary_display_page(&query)?;
         let prompts = match query.collection_id.as_deref() {
             Some(book) if !page.is_empty() => {
                 let ids = page
                     .iter()
                     .map(|(card, _)| card.id.clone())
                     .collect::<Vec<_>>();
-                app.store.bestiary_member_prompts(book, &ids)?
+                store.bestiary_member_prompts(book, &ids)?
             }
             _ => Default::default(),
         };
-        Ok((page, more, prompts))
+        Ok((page, more, prompts, statuses))
     })
     .await?;
+    if statuses.values().any(|status| status == "pending") {
+        portraits::schedule(&app);
+    }
     let creatures: Vec<_> = page
         .into_iter()
         .map(|(mut entry, has_image)| {
@@ -233,6 +238,9 @@ async fn list(
             }
             let prompt = prompts.get(&entry.id);
             let mut card = json!(entry);
+            if let Some(status) = statuses.get(&entry.id) {
+                card["image_status"] = json!(status);
+            }
             if let Some(prompt) = prompt {
                 card["image_prompt"] = json!(prompt);
             }
@@ -552,7 +560,15 @@ async fn generate(State(app): State<AppState>, body: Bytes) -> Result<Response, 
             world: &world_context,
             language: &language,
         };
-        generation::populate(&app, client.as_ref(), job, &id, world_id.as_deref()).await?
+        generation::populate(
+            &app,
+            client.as_ref(),
+            job,
+            &id,
+            world_id.as_deref(),
+            &binding,
+        )
+        .await?
     } else {
         let pack = gml_agents::bestiary_generator::generate(
             client.as_ref(),
@@ -563,12 +579,15 @@ async fn generate(State(app): State<AppState>, body: Bytes) -> Result<Response, 
         )
         .await
         .map_err(|e| Error(StatusCode::BAD_GATEWAY, e))?;
+        let store = app.store.clone();
+        let art_binding = crate::image_generation_enabled(&app).then(|| binding.clone());
         blocking(move || {
-            app.store.import_bestiary(world_id.as_deref(), &pack)?;
+            store.publish_bestiary(world_id.as_deref(), &pack, art_binding.as_ref())?;
             Ok(pack.creatures)
         })
         .await?
     };
+    portraits::schedule(&app);
     Ok(ok_json(
         &json!({"ok":true,"creatures":creatures,"model_binding":binding}),
     ))

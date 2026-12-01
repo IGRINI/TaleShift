@@ -55,6 +55,7 @@ whatlang = "0.18"
 # Phase 5 share UX: open OS file manager, zip export/import of packages.
 open = { workspace = true }
 zip = { workspace = true }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 
 [dev-dependencies]
 gml-mock = { workspace = true }

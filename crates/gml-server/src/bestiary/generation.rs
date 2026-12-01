@@ -11,6 +11,7 @@ pub(super) async fn populate(
     job: Assignment<'_>,
     collection: &str,
     world: Option<&str>,
+    binding: &gml_llm::ModelBinding,
 ) -> Result<Vec<CreatureTemplate>, Error> {
     let mut feedback = Vec::new();
     let mut status = StatusCode::BAD_GATEWAY;
@@ -49,13 +50,15 @@ pub(super) async fn populate(
         let id = collection.to_owned();
         let world = world.map(str::to_owned);
         let count = job.count;
+        let art_binding = crate::image_generation_enabled(app).then(|| binding.clone());
         match blocking(move || {
-            store.insert_reviewed_bestiary_members(
+            store.store_new_bestiary_members(
                 &id,
                 world.as_deref(),
                 count,
                 &pack.creatures,
-                &roster,
+                Some(&roster),
+                art_binding.as_ref(),
             )?;
             Ok(pack.creatures)
         })

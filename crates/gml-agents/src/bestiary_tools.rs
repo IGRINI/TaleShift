@@ -86,7 +86,7 @@ pub async fn generate(
         language,
     )
     .await?;
-    catalog.import(world, &pack)?;
+    catalog.publish(world, &pack)?;
     Ok(
         json!({"published":pack.creatures.iter().map(|t|json!({"id":t.id,"name":t.name})).collect::<Vec<_>>()}),
     )
@@ -157,7 +157,7 @@ pub fn catalog_action(
             let templates = crate::bestiary_generator::authored_templates(rows)?;
             let pack = BestiaryPack::new(templates);
             pack.validate()?;
-            catalog.import(world_id, &pack)?;
+            catalog.publish(world_id, &pack)?;
             Ok(json!({"published":pack.creatures.iter().map(|t|&t.id).collect::<Vec<_>>()}))
         }
         Some("attach") if architect => {

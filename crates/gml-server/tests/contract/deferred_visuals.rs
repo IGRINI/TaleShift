@@ -36,6 +36,10 @@ impl ModelConnector for GatedImages {
         req: &ImageGenerationRequest,
     ) -> Result<ImageGenerationResult, ConnectorError> {
         self.prompts.lock().unwrap().push(req.prompt.clone());
+        if req.prompt.contains("paper menagerie") {
+            self.started.add_permits(1);
+            self.release.acquire().await.unwrap().forget();
+        }
         if req.prompt.contains("One full-body character reference")
             && req.prompt.contains("indigo scarf")
         {
@@ -94,6 +98,128 @@ fn image_state_with_binding(
         .settings
         .update(json!({"image_provider": "grok", "image_enabled": true}).as_object());
     (state, images)
+}
+
+#[tokio::test]
+async fn ai_bestiary_creation_returns_before_drawing_every_card_and_fills_a_waiting_encounter() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    let (status, response) = post(
+        &state,
+        "/bestiaries",
+        json!({"name":"Menagerie","style_override":"paper menagerie"}),
+    )
+    .await;
+    assert!(status.is_success());
+    let book = serde_json::from_slice::<Value>(&response).unwrap()["collection"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, response)=timeout(Duration::from_secs(5),post(&state,"/bestiary/generate",json!({
+        "brief":"A marsh populated by curious animals","count":2,"collection_id":book,"connector_id":"artist","model_id":"artist"
+    }))).await.expect("card creation must not wait for the image provider");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    let created: Value = serde_json::from_slice(&response).unwrap();
+    let species = created["creatures"][0]["id"].as_str().unwrap();
+    let other = created["creatures"][1]["id"].as_str().unwrap();
+    timeout(Duration::from_secs(5), images.started.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    let list = format!("/bestiaries/{book}/creatures");
+    let cards = image_log(&state, &list).await;
+    assert_eq!(cards["creatures"].as_array().unwrap().len(), 2);
+    assert!(cards["creatures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["image_status"] == "pending"));
+
+    let (_,response)=post(&state,"/chats",json!({"ruleset_id":"narrative_v1","story_id":"narrative-ferry","activate":true,"connector_id":"artist","model_id":"artist"})).await;
+    let chat = serde_json::from_slice::<Value>(&response).unwrap()["chat"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let scope = gml_server::chat_scope_id();
+    let mut rt = state.store.load_chat(&scope, &chat).unwrap();
+    rt.session.world.spawn_creatures(&json!([
+        {"id":"first","template_id":species},{"id":"hidden","template_id":other,"visible":false}
+    ]),state.store.as_ref()).unwrap();
+    state.store.save_owned(rt).unwrap();
+    let visible_first = |v: &Value| {
+        v["scene"]["creatures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "first")
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        visible_first(&image_log(&state, "/state").await)["image_pending"],
+        true
+    );
+    state.resume_bestiary_illustrations();
+    images.release.add_permits(2);
+    timeout(Duration::from_secs(8), async {
+        loop {
+            let rows = image_log(&state, &list).await;
+            if rows["creatures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|c| c["image"].is_string() && c["image_status"].is_null())
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let finished = image_log(&state, "/state").await;
+    assert!(!finished["scene"]["creatures"].to_string().contains(other));
+    let first = visible_first(&finished);
+    assert!(first["image_pending"].is_null());
+    let url = first["image"].as_str().unwrap();
+    assert!(url.starts_with("/encounter-art/"));
+    assert_eq!(get(&state, url).await.1, STUB_PNG);
+    let archive = image_log(&state, &format!("/bestiaries/{book}/export")).await;
+    assert!(archive["creatures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["image"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("data:image/"))));
+    assert_eq!(
+        images
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| s.contains("paper menagerie") && s.contains("Physical scale"))
+            .count(),
+        2
+    );
+    state.store.set_bestiary_image(species, "").unwrap();
+    let loaded = state.store.load_chat(&scope, &chat).unwrap();
+    assert_eq!(
+        loaded
+            .session
+            .world
+            .local_creatures(true)
+            .iter()
+            .find(|c| c["id"] == "first")
+            .unwrap()["image"],
+        url
+    );
 }
 
 #[tokio::test]

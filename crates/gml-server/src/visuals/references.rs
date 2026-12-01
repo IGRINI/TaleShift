@@ -274,9 +274,19 @@ pub(crate) async fn from_request(
         .map_err(|why| ImageServiceError::new(StatusCode::BAD_REQUEST, why))?;
     data.remove("model_id");
     data.remove("connector_id");
+    render_request(state, data, references, &binding, bestiary_settings).await
+}
+
+pub(crate) async fn render_request(
+    state: &AppState,
+    mut data: Map<String, Value>,
+    references: &[gml_llm::ImageReference],
+    binding: &gml_llm::ModelBinding,
+    bestiary_settings: Option<(String, String, CreatureSize)>,
+) -> Result<Value, ImageServiceError> {
     let (client, _, _) = state
         .store
-        .clients_for_binding(&binding)
+        .clients_for_binding(binding)
         .map_err(|err| ImageServiceError::new(StatusCode::BAD_GATEWAY, err.to_string()))?;
     let submitted_prompt = crate::body_str(&data, "prompt");
     let prompt = bestiary_settings

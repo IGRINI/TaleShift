@@ -536,6 +536,7 @@ async fn build_app() -> Result<App, String> {
     }
     let sidecar = Arc::new(Sidecar::new(sidecar_cfg));
     state.sidecar = Some(sidecar.clone());
+    state.resume_bestiary_illustrations();
 
     Ok(App { state, sidecar })
 }
