@@ -130,6 +130,29 @@ pub(super) fn review(messages: &Value) -> Map<String, Value> {
     ])
 }
 
+pub(super) fn revise(messages: &Value) -> Map<String, Value> {
+    let request = request(messages);
+    let edits = request["creatures"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|card| {
+            let mut changes = Map::new();
+            for (field, fallback) in [
+                ("creature_type", "beast"),
+                ("loot_type", "natural_trophy"),
+                ("loot_quality", "common"),
+            ] {
+                if card[field].is_null() {
+                    changes.insert(field.into(), json!(fallback));
+                }
+            }
+            json!({"id":card["id"], "changes":changes})
+        })
+        .collect();
+    Map::from_iter([("edits".into(), Value::Array(edits))])
+}
+
 pub(super) fn generate(messages: &Value) -> Map<String, Value> {
     let request = request(messages);
     let count = request["count"].as_u64().unwrap_or(1).clamp(1, 20);
@@ -146,6 +169,7 @@ pub(super) fn generate(messages: &Value) -> Map<String, Value> {
         json!({
         "id":format!("{prefix}_{}",index+1),"name":format!("{name} marsh grazer"),"description":description,"size":size,
         "groups":["wetland fauna"],"biomes":["marsh"],"factions":[],"strength":2,"aggression":0,"initiative":1,
+        "creature_type":"beast","loot_type":"natural_trophy","loot_quality":"common",
         "intelligence":"Recognizes familiar paths and scents.","can_speak":false,"behavior":"Freezes at unfamiliar sounds, then flees towards reeds.",
         "abilities":{"str":10,"dex":15,"con":12,"int":3,"wis":14,"cha":8},"skills":{"running":4},"facts":["A sensitive nose"]
     })}).collect();

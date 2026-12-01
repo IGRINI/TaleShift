@@ -8,6 +8,9 @@ use tower::ServiceExt;
 #[path = "bestiary_generation.rs"]
 mod generation;
 
+#[path = "bestiary_revisions.rs"]
+mod revisions;
+
 const PIXEL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
 
 fn ok((status, body): (StatusCode, Vec<u8>)) -> Value {

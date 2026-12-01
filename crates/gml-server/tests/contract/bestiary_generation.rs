@@ -257,7 +257,7 @@ async fn a_duplicate_is_replaced_without_redrafting_an_already_published_species
     let mut app = mock_state(&dir);
     let book = make_book(&app, "Floodplain", "").await;
     let base = ok(get(&app, "/bestiary/deer").await)["creature"].clone();
-    let hound = species(
+    let mut hound = species(
         &base,
         "marsh_hound",
         "Marsh hound",
@@ -269,7 +269,7 @@ async fn a_duplicate_is_replaced_without_redrafting_an_already_published_species
         "Mire dog",
         "The swamp pack runs its quarry down through deep water.",
     );
-    let moth = species(
+    let mut moth = species(
         &base,
         "silk_moth",
         "Silk moth",
@@ -281,6 +281,8 @@ async fn a_duplicate_is_replaced_without_redrafting_an_already_published_species
         "Bog skate",
         "A broad floating ray filters algae with feathery gills.",
     );
+    hound["creature_type"] = json!("peat_spirit");
+    moth["creature_type"] = json!("silk_elemental");
     ok(post(&app, &format!("/bestiaries/{book}/creatures"), hound).await);
     let provider = script(
         &mut app,
@@ -313,6 +315,14 @@ async fn a_duplicate_is_replaced_without_redrafting_an_already_published_species
     );
     let requests = provider.requests.lock().unwrap();
     assert_eq!(requests.len(), 6);
+    assert!(requests[0]["creature_types"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("peat_spirit")));
+    assert!(requests[2]["creature_types"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("silk_elemental")));
     assert_eq!(
         requests[0]["collection"]["roster"]["examples"][0]["id"],
         "marsh_hound"

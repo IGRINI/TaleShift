@@ -82,9 +82,12 @@ pub async fn generate(
         brief,
         count,
         world: &Value::Object(context),
+        creature_types: catalog.creature_types()?,
         language,
     };
-    let pack = job.generate_and_publish(client, |pack| catalog.publish(world, pack)).await?;
+    let pack = job
+        .generate_and_publish(client, |pack| catalog.publish(world, pack))
+        .await?;
     Ok(
         json!({"published":pack.creatures.iter().map(|t|json!({"id":t.id,"name":t.name})).collect::<Vec<_>>()}),
     )

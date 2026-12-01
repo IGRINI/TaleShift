@@ -27,6 +27,7 @@
 
 pub mod architect_runner;
 pub mod bestiary_generator;
+pub mod bestiary_revision;
 pub mod bestiary_tools;
 mod quests;
 pub mod fate_architect;

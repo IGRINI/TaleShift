@@ -182,6 +182,9 @@ impl MockClient {
         if system_text.contains("the TaleShift bestiary novelty reviewer") {
             return crate::bestiary::review(messages);
         }
+        if system_text.contains("the TaleShift bestiary editor") {
+            return crate::bestiary::revise(messages);
+        }
 
         if let Some(reply) = crate::visuals::reply(system_text, messages) {
             return reply;

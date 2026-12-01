@@ -1,6 +1,5 @@
 use crate::{
-    architect_state_parts, json_response, load_world_architect_state, ok_json,
-    resolve_architect_binding, validate_world_id_segment, AppState,
+    json_response, ok_json, resolve_architect_binding, validate_world_id_segment, AppState,
 };
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -21,6 +20,7 @@ pub(crate) mod activity;
 mod collections;
 mod generation;
 pub(crate) mod portraits;
+mod revisions;
 
 impl From<BestiaryError> for crate::share::ShareError {
     fn from(error: BestiaryError) -> Self {
@@ -59,6 +59,7 @@ pub(super) fn take_world_assignment(
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .merge(collections::routes())
+        .merge(revisions::routes())
         .route("/bestiary", get(list))
         .route(
             "/bestiary/import",
@@ -563,25 +564,7 @@ async fn generate_cards(
         .flatten();
     let mut run = app.bestiary_generations.begin();
     activity::report(|| json!({"stage":"context","total":count,"job":run.id.to_string()}));
-    let mut world_context = Value::Null;
-    let stored = if let Some(id) = world_id.as_deref() {
-        let world = app
-            .world_store
-            .get_world(id)
-            .map_err(|e| Error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        world_context = json!({"name":world["title"],"public_premise":world["public_premise"],"lore":world["world_lore"]});
-        if let Some(lore) = world_context.get_mut("lore").and_then(Value::as_object_mut) {
-            lore.remove("world_image_url");
-            lore.remove("world_map_url");
-            lore.remove("world_image_prompt_en");
-            lore.remove("world_map_prompt_en");
-        }
-        load_world_architect_state(&app, id)
-            .await
-            .map_err(|e| Error(StatusCode::INTERNAL_SERVER_ERROR, e))?
-    } else {
-        architect_state_parts(None).map_err(invalid)?
-    };
+    let (world_context, stored) = revisions::architect_context(&app, world_id.as_deref()).await?;
     let Some(binding) = run
         .until_cancelled(resolve_architect_binding(&app, &data, &stored))
         .await
@@ -602,6 +585,10 @@ async fn generate_cards(
         brief,
         count,
         world: &world_context,
+        creature_types: {
+            let store = app.store.clone();
+            blocking(move || store.bestiary_creature_types()).await?
+        },
         language: &language,
     };
     generation::populate(

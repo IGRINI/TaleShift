@@ -1,7 +1,10 @@
 use gml_llm::{channel, Backend, BackendError};
 use gml_prompts::{render_prompt, PromptId};
-use gml_world::bestiary::{creature_schema, BestiaryPack, CreatureTemplate};
+use gml_world::bestiary::{
+    creature_schema, BestiaryPack, CreatureTemplate, STANDARD_CREATURE_TYPES,
+};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 mod novelty;
@@ -16,11 +19,13 @@ pub(crate) fn authored_templates(rows: &[Value]) -> Result<Vec<CreatureTemplate>
     rows.iter()
         .enumerate()
         .map(|(index, row)| {
-            if row.get("size").is_none() {
-                return Err(format!(
-                    "Choose an explicit physical size for {}",
-                    row["id"].as_str().unwrap_or("each creature")
-                ));
+            for key in ["size", "creature_type", "loot_type", "loot_quality"] {
+                if row[key].is_null() {
+                    return Err(format!(
+                        "Choose an explicit {key} for {}",
+                        row["id"].as_str().unwrap_or("each creature")
+                    ));
+                }
             }
             serde_json::from_value(row.clone()).map_err(|error| {
                 let id = row["id"]
@@ -39,6 +44,7 @@ pub struct Assignment<'a> {
     pub brief: &'a str,
     pub count: usize,
     pub world: &'a Value,
+    pub creature_types: Vec<String>,
     pub language: &'a str,
 }
 
@@ -66,7 +72,16 @@ impl Assignment<'_> {
         self.validate().map_err(ProposalError::Invalid)?;
         let system = render_prompt(PromptId::BestiaryGenerator, Value::Null)
             .map_err(|e| ProposalError::Backend(e.to_string()))?;
-        let mut request = json!({"brief":self.brief.trim(),"count":1,"world":self.world,"schema":creature_schema()});
+        let types = self
+            .creature_types
+            .iter()
+            .chain(
+                published
+                    .iter()
+                    .filter_map(|card| card.creature_type.as_ref()),
+            )
+            .collect::<BTreeSet<_>>();
+        let mut request = json!({"brief":self.brief.trim(),"count":1,"world":self.world,"schema":creature_schema(),"creature_types":types});
         if self.count > 1 {
             let previous: Vec<_> = published.iter().map(|card| json!({
                 "id": card.id, "name": card.name, "description": card.description.chars().take(240).collect::<String>(),
@@ -194,6 +209,10 @@ pub async fn generate(
         brief,
         count,
         world: world_context,
+        creature_types: STANDARD_CREATURE_TYPES
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         language,
     };
     job.generate_and_publish(client, |_| Ok(())).await
@@ -203,6 +222,16 @@ pub async fn generate(
 mod tests {
     use super::*;
     use gml_world::bestiary::{starter_pack, CreatureSize};
+
+    #[test]
+    fn newly_authored_species_require_an_explicit_loot_profile_and_type() {
+        let creature = json!(starter_pack().creatures.remove(0));
+        for field in ["creature_type", "loot_type", "loot_quality"] {
+            let mut card = creature.clone();
+            card.as_object_mut().unwrap().remove(field);
+            assert!(authored_templates(&[card]).unwrap_err().contains(field));
+        }
+    }
 
     #[test]
     fn authors_choose_a_size_even_when_a_legacy_reader_can_supply_one() {

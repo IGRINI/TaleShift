@@ -22,6 +22,10 @@ pub(crate) fn author_catalog(app: &AppState, binding: &ModelBinding) -> Arc<dyn 
 }
 
 impl BestiaryCatalog for AuthorCatalog {
+    fn creature_types(&self) -> Result<Vec<String>, String> {
+        self.app.store.creature_types()
+    }
+
     fn get(&self, world: Option<&str>, id: &str) -> Result<Option<CreatureTemplate>, String> {
         BestiaryCatalog::get(self.app.store.as_ref(), world, id)
     }
