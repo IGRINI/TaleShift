@@ -91,7 +91,7 @@ pub(super) fn initialize(connection: &Connection) -> Result<(), StoreError> {
 
 fn template_metadata(creature: &CreatureTemplate) -> Result<String, serde_json::Error> {
     let mut metadata = serde_json::to_value(creature)?;
-    metadata.as_object_mut().unwrap().remove("image");
+    metadata.as_object_mut().unwrap().shift_remove("image");
     serde_json::to_string(&metadata)
 }
 
@@ -139,8 +139,10 @@ fn save_creature(
         )?;
         if stored != payload {
             let mut previous: CreatureTemplate = serde_json::from_str(&stored)?;
-            previous.capabilities.clear();
-            if !creature.capabilities.is_empty() || template_metadata(&previous)? != payload {
+            if creature.capabilities.is_empty() {
+                previous.capabilities.clear();
+            }
+            if template_metadata(&previous)? != payload {
                 return Err(BestiaryError::Conflict(creature.id.clone()));
             }
         }
@@ -440,9 +442,13 @@ mod tests {
         .unwrap();
         initialize(&db).unwrap();
         save_creature(&db, &dragon, "isles").unwrap();
+        let mut unillustrated = dragon.clone();
+        unillustrated.image.clear();
+        save_creature(&db, &unillustrated, "forest").unwrap();
         let imported = creature_by_id(&db, Some("isles"), "dragon")
             .unwrap()
             .unwrap();
+        assert_eq!(imported.image, dragon.image);
         assert!(imported
             .capabilities
             .iter()
