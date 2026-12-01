@@ -747,6 +747,9 @@ fn rng_state_from_payload(v: Option<&Value>) -> Option<RngState> {
 
 fn world_to_payload(world: &World) -> Value {
     let mut m = Map::new();
+    if !world.creatures.is_empty() {
+        m.insert("encounter_creatures".into(), world.saved_creatures());
+    }
     if let Some(fate) = &world.fate {
         m.insert("ruleset_id".into(), json!(world.ruleset_id()));
         m.insert("fate".into(), json!(fate));
@@ -1086,6 +1089,9 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
     // saves (empty canon), where the loaded legacy scene is kept as-is.
     world.refresh_scene_from_canon();
 
+    if let Some(creatures) = data.get("encounter_creatures") {
+        world.restore_creatures(creatures)?;
+    }
     Ok(world)
 }
 

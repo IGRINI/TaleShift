@@ -18,6 +18,7 @@ pub mod dice;
 pub mod dnd;
 pub mod fate;
 pub mod helpers;
+pub mod encounters;
 pub mod model;
 mod public_state;
 pub mod rng;

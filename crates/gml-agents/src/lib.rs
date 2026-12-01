@@ -27,6 +27,7 @@
 
 pub mod architect_runner;
 pub mod bestiary_generator;
+pub mod bestiary_tools;
 pub mod fate_architect;
 pub mod character;
 pub mod character_architect;
@@ -158,13 +159,17 @@ pub async fn gm_turn_stream(
     sink: &mut (dyn DeltaSink + Send),
 ) -> Result<ChatStreamOutput, BackendError> {
     let messages = gm::gm_policy_request_messages(world, gm_messages, summary, policy);
-    let tools = Value::Array(rules::tools(
+    let mut tools = rules::tools(
         world.ruleset(),
         client.supports_native_tool_search(),
         loaded_tool_names,
         include_player_options_tool,
         policy.pictures,
-    ));
+    );
+    if policy.bestiary {
+        tools.push(bestiary_tools::schema(false));
+    }
+    let tools = Value::Array(tools);
     let messages = client.narrative_messages(messages);
     client
         .chat_stream(&messages, Some(&tools), Some(true), Role::Gm.as_str(), sink)

@@ -38,6 +38,9 @@ pub const MAX_ARCHITECT_HOPS: usize = 6;
 /// tagged with a `sid` (one per agent hop) so the UI groups deltas into separate
 /// reasoning spoilers and reply bubbles, exactly like the main GM turn.
 pub trait ArchitectStream {
+    fn bestiary(&self) -> Option<&crate::bestiary_tools::ArchitectBestiary> {
+        None
+    }
     /// A content/thinking delta for the current hop. `channel` is
     /// [`gml_llm::channel::THINKING`] or [`gml_llm::channel::CONTENT`].
     fn delta(&mut self, channel: &str, text: &str, sid: &str);
@@ -234,7 +237,11 @@ pub async fn architect_turn(
         user_msg.clone(),
     );
     let mut request_messages = Value::Null;
-    let tools = Value::Array(config.tools());
+    let mut tools = config.tools();
+    if stream.bestiary().is_some() {
+        tools.push(crate::bestiary_tools::schema(true));
+    }
+    let tools = Value::Array(tools);
 
     let mut visible_segments: Vec<Value> = Vec::new();
     let mut all_calls: Vec<Value> = Vec::new();
@@ -310,7 +317,23 @@ pub async fn architect_turn(
         for (name, args, id) in &normalized {
             // The domain config folds the call into the working draft and returns
             // the args to show in the card/event plus the model-facing result.
-            let applied = config.apply_tool(name, args, &mut working_draft);
+            let applied = if name == "bestiary" {
+                let arguments = Value::Object(args.clone());
+                let result = match stream.bestiary() {
+                    Some(context) => crate::bestiary_tools::architect_action(context, &arguments, &working_draft).await,
+                    None => Err("Bestiary unavailable".into()),
+                };
+                ToolApplication {
+                    args: arguments,
+                    changed: false,
+                    result: match result {
+                        Ok(value) => value.to_string(),
+                        Err(error) => format!("Bestiary error: {error}"),
+                    },
+                }
+            } else {
+                config.apply_tool(name, args, &mut working_draft)
+            };
             if applied.changed {
                 draft_changed = true;
             }

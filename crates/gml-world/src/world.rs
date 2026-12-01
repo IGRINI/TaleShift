@@ -429,6 +429,7 @@ const DEBUG_NPC_CHARACTER_FIELDS: &[&str] = &[
 /// - [`World::empty_with_rng`] reproduces the `World.__new__` bypass the dice
 ///   fixture uses (no seed loaded, RNG pinned).
 pub struct World {
+    pub creatures: BTreeMap<String, crate::encounters::CreatureInstance>,
     pub fate: Option<crate::fate::FateState>,
     pub dice_seed: u128,
     rng: MersenneTwister,
@@ -572,6 +573,7 @@ impl World {
     /// builds the World this way (`World.__new__` + `random.Random(424242)`).
     pub fn empty_with_rng(rng: MersenneTwister) -> Self {
         World {
+            creatures: BTreeMap::new(),
             fate: None,
             dice_seed: 0,
             rng,
@@ -1063,6 +1065,7 @@ impl World {
     }
 
     pub fn fate_action(&mut self, player: bool, op: &str, args: &Value) -> Result<Value, String> {
+        self.check_creature_participants(op,args)?;
         if self.fate.is_some() && !player { self.check_fate_route_facts(op,args)?; }
         let state = self.fate.as_mut().ok_or("This campaign does not use Fate")?;
         let result = if player {
@@ -4665,6 +4668,10 @@ impl World {
             "tension": self.scene.tension,
             "npc_whereabouts": whereabouts,
         });
+        let creatures = self.local_creatures(true);
+        if !creatures.is_empty() {
+            scene["creatures"] = json!(creatures);
+        }
         if self.fate.is_some() {
             let place = if self.world_canon.player_place_id.is_empty() { &self.scene.location_id } else { &self.world_canon.player_place_id };
             scene["description"] = json!(self.observed_place_description(place, &self.scene.description));

@@ -808,6 +808,7 @@ pub struct AppearanceMark {
 
 /// `class Session`.
 pub struct Session {
+    pub bestiary: Option<Arc<dyn gml_world::bestiary::BestiaryCatalog>>,
     pub client: Arc<dyn Backend>,
     /// Factory for per-NPC clients (Python `make_client`). Not persisted.
     pub npc_client_factory: ClientFactory,
@@ -963,6 +964,7 @@ impl Session {
         model_binding: ModelBinding,
     ) -> Self {
         Session {
+            bestiary: None,
             client,
             npc_client_factory,
             model_binding,

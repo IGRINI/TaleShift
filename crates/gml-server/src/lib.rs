@@ -2645,9 +2645,31 @@ async fn post_save_character(
 /// spoilers and reply bubbles, interleaved with the tool cards.
 struct ArchitectStreamSink {
     tx: tokio::sync::mpsc::UnboundedSender<Value>,
+    bestiary: Option<gml_agents::bestiary_tools::ArchitectBestiary>,
+}
+
+impl ArchitectStreamSink {
+    fn for_world(
+        tx: &tokio::sync::mpsc::UnboundedSender<Value>, app: &AppState, world_id: &str,
+        child: gml_orchestrator::ClientFactory, lore: Value,
+    ) -> Self {
+        Self {
+            tx: tx.clone(),
+            bestiary: Some(gml_agents::bestiary_tools::ArchitectBestiary {
+                catalog: app.store.clone(),
+                world_id: world_id.to_owned(),
+                child,
+                language: app.settings.response_language(None),
+                lore,
+            }),
+        }
+    }
 }
 
 impl gml_agents::ArchitectStream for ArchitectStreamSink {
+    fn bestiary(&self) -> Option<&gml_agents::bestiary_tools::ArchitectBestiary> {
+        self.bestiary.as_ref()
+    }
     fn delta(&mut self, channel: &str, text: &str, sid: &str) {
         if text.is_empty() {
             return;
@@ -2960,7 +2982,7 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
         // carries the payload fields flattened — exactly the architect draft shape).
         let draft = world.clone();
 
-        let (client, _, _) = match app.store.clients_for_binding(&binding) {
+        let (client, child, _) = match app.store.clients_for_binding(&binding) {
             Ok(bundle) => bundle,
             Err(error) => {
                 let _ = tx.send(json!({
@@ -2975,7 +2997,7 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
             }
         };
         client.set_session_identity(cache_session_id.as_deref(), cache_thread_id.as_deref());
-        let mut sink = ArchitectStreamSink { tx: tx.clone() };
+        let mut sink = ArchitectStreamSink::for_world(&tx, &app, &persisted_world_id, child, Value::Null);
         let settings = app.settings.get();
         let architect_options = gml_agents::WorldArchitectOptions {
             image_prompts: app.config.image_enabled && app.settings.image_enabled(Some(&settings)),
@@ -3354,7 +3376,7 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
             .cloned()
             .unwrap_or(Value::Object(Map::new()));
 
-        let (client, _, _) = match app.store.clients_for_binding(&binding) {
+        let (client, child, _) = match app.store.clients_for_binding(&binding) {
             Ok(bundle) => bundle,
             Err(error) => {
                 let _ = tx.send(json!({
@@ -3369,7 +3391,9 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
             }
         };
         client.set_session_identity(cache_session_id.as_deref(), cache_thread_id.as_deref());
-        let mut sink = ArchitectStreamSink { tx: tx.clone() };
+        let lore = package_rules::world(&app, &resolved.world_id)
+            .and_then(|row| row.get("world_lore").cloned()).unwrap_or(Value::Null);
+        let mut sink = ArchitectStreamSink::for_world(&tx, &app, &resolved.world_id, child, lore);
         let architect_options = gml_agents::StoryArchitectOptions {
             creative_mode: app.settings.creative_mode_enabled(None),
         };
@@ -4238,7 +4262,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
             }
         };
         client.set_session_identity(cache_session_id.as_deref(), cache_thread_id.as_deref());
-        let mut sink = ArchitectStreamSink { tx: tx.clone() };
+        let mut sink = ArchitectStreamSink { tx: tx.clone(), bestiary: None };
         let architect_options = gml_agents::CharacterArchitectOptions {
             creative_mode: app.settings.creative_mode_enabled(None),
         };
@@ -8219,6 +8243,7 @@ async fn execute_turn(
     let placeholder_locale = rt.session.world.world_canon.content_locale;
     let placeholder = placeholder_session(&fallback_factory, &fallback_binding, placeholder_locale);
     let mut session = std::mem::replace(&mut rt.session, placeholder);
+    session.bestiary = Some(state.store.clone());
     let turn_handle = tokio::spawn(async move {
         let outcome = match player_event_index {
             Some(player_event_index) => {

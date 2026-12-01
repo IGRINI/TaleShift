@@ -197,6 +197,7 @@ pub fn gm_request_messages(world: &World, gm_messages: &[Value], summary: &str) 
 /// `GM_SYSTEM` prefix never changes; a default policy adds only the rating.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct GmRequestPolicy {
+    pub bestiary: bool,
     pub content_rating: ContentRating,
     pub creative_mode: bool,
     /// Image generation is on: the GM may show a picture of a character on

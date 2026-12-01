@@ -1,0 +1,377 @@
+use crate::bestiary::{BestiaryCatalog, CreatureTemplate};
+use crate::World;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+#[derive(Clone, Debug)]
+pub struct CreatureInstance {
+    pub id: String,
+    pub name: String,
+    pub template: Arc<CreatureTemplate>,
+    pub place_id: String,
+    pub visible: bool,
+    pub condition: String,
+    pub active: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Spawn {
+    id: String,
+    template_id: String,
+    name: Option<String>,
+    #[serde(default)]
+    condition: String,
+    visible: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Change {
+    id: String,
+    condition: Option<String>,
+    visible: Option<bool>,
+    active: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedCreature {
+    id: String,
+    name: String,
+    template_id: String,
+    place_id: String,
+    visible: bool,
+    condition: String,
+    active: bool,
+}
+
+#[derive(Deserialize)]
+struct Archive {
+    templates: BTreeMap<String, CreatureTemplate>,
+    instances: Vec<SavedCreature>,
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 96
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        && !matches!(id, "player" | "scene" | "world" | "gm" | "public")
+}
+
+fn validate_text(value: &str, max: usize) -> Result<(), String> {
+    if value.chars().count() > max || value.contains('\0') {
+        return Err("Invalid creature text".into());
+    }
+    Ok(())
+}
+
+impl CreatureInstance {
+    fn fate_sheet(&self) -> Value {
+        let mut skills = BTreeMap::<String, u8>::new();
+        for (skill, ability) in [
+            ("Physique", "str"),
+            ("Athletics", "dex"),
+            ("Notice", "wis"),
+            ("Will", "cha"),
+        ] {
+            let score = self.template.abilities[ability]
+                .saturating_sub(10)
+                .div_ceil(2)
+                .min(8);
+            skills.insert(skill.to_owned(), score);
+        }
+        for (name, rank) in &self.template.skills {
+            let key = skills
+                .keys()
+                .find(|existing| existing.eq_ignore_ascii_case(name))
+                .cloned()
+                .unwrap_or_else(|| name.clone());
+            skills
+                .entry(key)
+                .and_modify(|score| *score = (*score).max((*rank).min(8)))
+                .or_insert((*rank).min(8));
+        }
+        json!({"name":self.name,"skills":skills,"aspects":[],"minor":self.template.strength<=3})
+    }
+
+    fn summary(&self) -> Value {
+        let approach = match (self.template.aggression, self.template.initiative) {
+            (3.., 3..) => "initiates hostilities when the template's trigger is met",
+            (0..=1, _) => "avoids a fight; follow its stated behavior",
+            (_, 3..) => "acts first on noticing contact according to its behavior",
+            _ => "responds according to its behavior",
+        };
+        json!({"id":self.id,"template_id":self.template.id,"name":self.name,
+            "condition":self.condition,"visible":self.visible,"can_speak":self.template.can_speak,
+            "intelligence":self.template.intelligence,"aggression":self.template.aggression,
+            "initiative":self.template.initiative,"behavior":self.template.behavior,"strength":self.template.strength,
+            "contact":approach})
+    }
+
+    fn public_view(&self) -> Value {
+        json!({"id":self.id,"template_id":self.template.id,"name":self.name,
+            "description":self.template.description,"image":self.template.image,"condition":self.condition})
+    }
+}
+
+impl World {
+    pub fn encounter_place_id(&self) -> &str {
+        if self.world_canon.player_place_id.is_empty() {
+            &self.scene.location_id
+        } else {
+            &self.world_canon.player_place_id
+        }
+    }
+
+    pub fn present_creature(&self, id: &str) -> Option<&CreatureInstance> {
+        self.creatures
+            .get(id)
+            .filter(|c| c.active && c.place_id == self.encounter_place_id())
+    }
+
+    pub fn local_creatures(&self, public: bool) -> Vec<Value> {
+        self.creatures
+            .values()
+            .filter(|c| {
+                c.active && c.place_id == self.encounter_place_id() && (!public || c.visible)
+            })
+            .map(|c| if public { c.public_view() } else { c.summary() })
+            .collect()
+    }
+
+    pub fn encounter_context(&self) -> String {
+        format!("CURRENT ENCOUNTER at {} (GM only; inspect individual instances with bestiary encounter): {}",
+            self.encounter_place_id(), json!(self.local_creatures(false)))
+    }
+
+    pub fn seed_creatures(
+        &mut self,
+        seed: &Value,
+        catalog: &dyn BestiaryCatalog,
+    ) -> Result<(), String> {
+        if let Some(rows) = seed.pointer("/scene/creatures") {
+            self.spawn_creatures(rows, catalog)?;
+        }
+        Ok(())
+    }
+
+    pub fn spawn_creatures(
+        &mut self,
+        rows: &Value,
+        catalog: &dyn BestiaryCatalog,
+    ) -> Result<Vec<String>, String> {
+        let rows: Vec<Spawn> = serde_json::from_value(rows.clone()).map_err(|e| e.to_string())?;
+        let place = self.encounter_place_id();
+        if place.is_empty() && !rows.is_empty() {
+            return Err("Creatures need a current location".into());
+        }
+        let scope = self
+            .world_ref
+            .as_ref()
+            .map_or("", |world| world.id.as_str());
+        let mut staged = BTreeMap::new();
+        let mut ids = BTreeSet::new();
+        let mut templates: BTreeMap<_, _> = self
+            .creatures
+            .values()
+            .map(|c| (c.template.id.clone(), c.template.clone()))
+            .collect();
+        for row in &rows {
+            if !valid_id(&row.id)
+                || !crate::bestiary::valid_id(&row.template_id)
+                || self.npcs.contains_key(&row.id)
+                || self.world_canon.actors.contains_key(&row.id)
+                || !ids.insert(&row.id)
+            {
+                return Err(format!(
+                    "Invalid or duplicate encounter creature id: {}",
+                    row.id
+                ));
+            }
+            validate_text(&row.condition, 1024)?;
+            if let Some(name) = &row.name {
+                validate_text(name, 180)?;
+            }
+            if let Some(existing) = self.creatures.get(&row.id) {
+                if existing.place_id != place
+                    || existing.template.id != row.template_id
+                    || !existing.active
+                {
+                    return Err(format!(
+                        "Creature id {} already belongs to an encounter",
+                        row.id
+                    ));
+                }
+                continue;
+            }
+            let template = match templates.get(row.template_id.as_str()) {
+                Some(template) => Arc::clone(template),
+                None => {
+                    let value = catalog.get(Some(scope), &row.template_id)?.ok_or_else(|| {
+                        format!(
+                            "Unknown creature template in this world: {}",
+                            row.template_id
+                        )
+                    })?;
+                    let value = Arc::new(value);
+                    templates.insert(row.template_id.clone(), value.clone());
+                    value
+                }
+            };
+            let name = row
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&template.name)
+                .to_owned();
+            staged.insert(
+                row.id.clone(),
+                CreatureInstance {
+                    id: row.id.clone(),
+                    name,
+                    template,
+                    place_id: place.into(),
+                    visible: row.visible.unwrap_or(true),
+                    condition: row.condition.clone(),
+                    active: true,
+                },
+            );
+        }
+        if let Some(fate) = self.fate.as_mut() {
+            fate.add_encounter_actors(
+                staged
+                    .values()
+                    .map(|creature| (creature.id.as_str(), creature.fate_sheet())),
+            )?;
+        }
+        self.creatures.extend(staged);
+        Ok(rows.into_iter().map(|row| row.id).collect())
+    }
+
+    pub fn change_creatures(&mut self, rows: &Value) -> Result<Vec<String>, String> {
+        let changes: Vec<Change> =
+            serde_json::from_value(rows.clone()).map_err(|e| e.to_string())?;
+        let mut ids = BTreeSet::new();
+        for change in &changes {
+            if !ids.insert(&change.id)
+                || !self.creatures.get(&change.id).is_some_and(|c| {
+                    c.place_id == self.encounter_place_id()
+                        && (c.active || change.active == Some(true))
+                })
+            {
+                return Err(format!(
+                    "Creature is repeated or absent from the current encounter: {}",
+                    change.id
+                ));
+            }
+            if let Some(condition) = &change.condition {
+                validate_text(condition, 1024)?;
+            }
+        }
+        for change in &changes {
+            let creature = self
+                .creatures
+                .get_mut(&change.id)
+                .expect("validated encounter creature");
+            if let Some(condition) = &change.condition {
+                creature.condition.clone_from(condition);
+            }
+            if let Some(visible) = change.visible {
+                creature.visible = visible;
+            }
+            if let Some(active) = change.active {
+                creature.active = active;
+            }
+        }
+        Ok(changes.into_iter().map(|change| change.id).collect())
+    }
+
+    pub(crate) fn check_creature_participants(&self, op: &str, args: &Value) -> Result<(), String> {
+        if self.creatures.is_empty()
+            || !matches!(op, "open" | "open_zone" | "begin_conflict" | "move_zone")
+        {
+            return Ok(());
+        }
+        let solo = ["actor", "opponent", "first"]
+            .into_iter()
+            .filter_map(|key| args[key].as_str());
+        let groups = ["participants", "targets", "helpers"]
+            .into_iter()
+            .filter_map(|key| args[key].as_array())
+            .flatten()
+            .filter_map(|entry| entry.as_str().or_else(|| entry["id"].as_str()));
+        for id in solo.chain(groups) {
+            if self.creatures.contains_key(id)
+                && !self.present_creature(id).is_some_and(|c| c.visible)
+            {
+                return Err("bestiary_opponent_not_present_or_visible".to_string());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn saved_creatures(&self) -> Value {
+        let mut templates = BTreeMap::new();
+        let mut instances = Vec::new();
+        for creature in self.creatures.values() {
+            templates.insert(&creature.template.id, creature.template.as_ref());
+            instances.push(SavedCreature {
+                id: creature.id.clone(),
+                name: creature.name.clone(),
+                template_id: creature.template.id.clone(),
+                place_id: creature.place_id.clone(),
+                visible: creature.visible,
+                condition: creature.condition.clone(),
+                active: creature.active,
+            });
+        }
+        json!({"templates":templates,"instances":instances})
+    }
+
+    pub fn restore_creatures(&mut self, saved: &Value) -> Result<(), String> {
+        let archive: Archive = serde_json::from_value(saved.clone()).map_err(|e| e.to_string())?;
+        let mut templates = BTreeMap::new();
+        for (id, template) in archive.templates {
+            if id != template.id {
+                return Err("Invalid saved creature template".into());
+            }
+            template.validate()?;
+            templates.insert(id, Arc::new(template));
+        }
+        let mut instances = BTreeMap::new();
+        for row in archive.instances {
+            if !valid_id(&row.id)
+                || row.place_id.trim().is_empty()
+                || instances.contains_key(&row.id)
+                || self.npcs.contains_key(&row.id)
+            {
+                return Err("Invalid saved encounter creature".into());
+            }
+            validate_text(&row.name, 180)?;
+            validate_text(&row.condition, 1024)?;
+            let template = templates
+                .get(&row.template_id)
+                .ok_or("Missing saved creature template")?
+                .clone();
+            instances.insert(
+                row.id.clone(),
+                CreatureInstance {
+                    id: row.id,
+                    name: row.name,
+                    template,
+                    place_id: row.place_id,
+                    visible: row.visible,
+                    condition: row.condition,
+                    active: row.active,
+                },
+            );
+        }
+        self.creatures = instances;
+        Ok(())
+    }
+}

@@ -8,6 +8,7 @@
 
 mod dnd;
 mod air_routes;
+mod bestiary;
 
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -315,6 +316,7 @@ async fn drive(
     let stream_gm_content = settings.stream_gm_content_enabled(None);
     let gm_content_rating = settings.gm_content_rating(None);
     let gm_policy = gml_agents::GmRequestPolicy {
+        bestiary: session.bestiary.is_some(),
         content_rating: gm_content_rating,
         creative_mode: settings.creative_mode_enabled(None),
         pictures: settings.image_enabled(None),
@@ -353,9 +355,10 @@ async fn drive(
                     ));
                 session.snapshot_options_state = Some(include_player_options_tool);
             }
-            session
-                .gm_messages
-                .push(gml_agents::gm_user_message(player_text));
+            if !session.world.creatures.is_empty() {
+                session.gm_messages.push(json!({"role":"user","content":session.world.encounter_context()}));
+            }
+            session.gm_messages.push(gml_agents::gm_user_message(player_text));
             if let Some((_, result)) = &decision {
                 session.gm_messages.push(json!({"role":"user","content":format!("Confirmed Fate decision: {result}")}));
             }
@@ -533,7 +536,8 @@ async fn drive(
             let name = call.name.clone();
             let args = Value::Object(call.arguments.clone());
             let tool_sink = sink.for_call(&call.id);
-            let show_tool_event = name != "ask_player" && session.world.fate.is_none();
+            let show_tool_event = name != "ask_player" && !call_targets_tool(call,"bestiary")
+                && session.world.ruleset() == gml_types::Ruleset::DndLegacy;
             if show_tool_event {
                 tool_sink.emit(ev(
                     event_kind::GM_TOOL_CALL,
@@ -701,6 +705,7 @@ async fn generate_pre_tool_prelude(
     let sid = session.next_sid();
     let calls_value: Vec<Value> = calls
         .iter()
+        .filter(|call| !call_targets_tool(call,"bestiary"))
         .map(|c| json!({"name": c.name, "arguments": Value::Object(c.arguments.clone())}))
         .collect();
     let client = session.client.clone();
@@ -1085,11 +1090,15 @@ async fn run_tool(
         Value::Object(Map::new())
     };
 
-    let result = if name == "invoke_loaded_tool" {
+    let prior_place = session.world.encounter_place_id().to_owned();
+    let mut result = if name == "invoke_loaded_tool" {
         run_invoke_loaded_tool(session, &args, metas, sink, turn_tool_state).await
     } else {
         run_executable_tool(session, name, &args, metas, sink, turn_tool_state).await
     };
+    if prior_place != session.world.encounter_place_id() && !session.world.creatures.is_empty() {
+        result = with_model_reminder(result, &session.world.encounter_context());
+    }
     emit_state_sync_if_changed(session, sink, turn_tool_state);
     crate::appearance::with_reminder(result, crate::appearance::due_reminder(session))
 }
@@ -1124,6 +1133,7 @@ async fn run_executable_tool(
         }
     }
     match name {
+        "bestiary" => bestiary::execute(session,args).await,
         "fate_action" => {
             let op = arg_str(args, "op");
             let mut input = args.get("args").cloned().unwrap_or_else(|| json!({}));
@@ -5334,7 +5344,7 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
     let base_id = ids::stable_id(&world_seed, &actor_place_id, "actor", &npc_id_slug(&name));
     let npc_id = {
         let taken = |id: &str| {
-            session.world.world_canon.actors.contains_key(id) || session.world.npcs.contains_key(id)
+            session.world.world_canon.actors.contains_key(id) || session.world.npcs.contains_key(id) || session.world.creatures.contains_key(id)
         };
         if !taken(&base_id) {
             base_id
@@ -5830,6 +5840,14 @@ async fn ask_npc(
     metas: &mut Vec<Value>,
     sink: &Sink,
 ) -> ToolExecutionResult {
+    if let Some(creature) = session.world.present_creature(npc_id) {
+        let detail = if creature.template.can_speak {
+            "Narrate this creature's speech directly, using its current intellect, behavior and what it could know."
+        } else {
+            "This creature cannot speak; describe its observable behavior on this encounter."
+        };
+        return tool_error("ask_npc", detail, None, "bestiary_creature", &[]);
+    }
     let correction = correction
         .map(|c| c.trim().to_string())
         .filter(|c| !c.is_empty());

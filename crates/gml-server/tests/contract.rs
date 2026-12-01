@@ -15,6 +15,8 @@
 mod fate_decisions;
 #[path = "contract/deferred_visuals.rs"]
 mod deferred_visuals;
+#[path = "contract/bestiary_encounters.rs"]
+mod bestiary_encounters;
 #[path = "contract/visual_artist.rs"]
 mod visual_artist;
 #[path = "contract/bestiary_library.rs"]

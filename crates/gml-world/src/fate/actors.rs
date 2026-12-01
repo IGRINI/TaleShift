@@ -146,15 +146,26 @@ pub(super) fn courier() -> Value {
 
 impl FateState {
     pub fn add_npc(&mut self, id: &str, sheet: &Value) -> FateResult<()> {
-        if id.trim().is_empty()
-            || matches!(id, "gm" | "player" | "public" | "scene")
-            || self.actors.contains_key(id)
-        {
-            return Err("duplicate_or_reserved_actor_id".into());
+        self.add_encounter_actors(std::iter::once((id, sheet.clone())))
+    }
+
+    pub(crate) fn add_encounter_actors<'a>(
+        &mut self,
+        actors: impl Iterator<Item = (&'a str, Value)>,
+    ) -> FateResult<()> {
+        let mut actors = actors.peekable();
+        if actors.peek().is_none() {
+            return Ok(());
         }
         let mut staged = self.clone();
         staged.revision = staged.revision.checked_add(1).ok_or("revision_overflow")?;
-        staged.add_actor(id, sheet)?;
+        for (id, sheet) in actors {
+            if id.trim().is_empty() || matches!(id, "gm" | "player" | "public" | "scene")
+                || staged.actors.contains_key(id) {
+                return Err("duplicate_or_reserved_actor_id".into());
+            }
+            staged.add_actor(id, &sheet)?;
+        }
         *self = staged;
         Ok(())
     }

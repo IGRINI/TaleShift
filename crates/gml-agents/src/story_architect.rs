@@ -193,6 +193,7 @@ pub(crate) fn opening_scene_schema() -> Value {
             "description": {"type": "string", "description": "What the player can observe on arrival."},
             "location_id": {"type": "string", "description": "Stable ascii snake_case id (a-z, 0-9, _ only) for this place (honored verbatim in canon)."},
             "present_npcs": str_arr("Ids of NPCs present in the scene at the start (must match npcs[].id)."),
+            "creatures": crate::bestiary_tools::instances_schema(),
             "exits": exit_arr,
             "items": item_arr,
             "constraints": str_arr("Hard limits on the scene (what is impossible or forbidden here)."),

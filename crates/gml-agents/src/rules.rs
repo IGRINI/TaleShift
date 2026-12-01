@@ -29,6 +29,7 @@ const SHARED_TOOLS: &[&str] = &[
 ];
 
 pub fn permits(ruleset: Ruleset, name: &str) -> bool {
+    if name == "bestiary" { return true; }
     match ruleset {
         Ruleset::DndLegacy => name != "fate_action",
         Ruleset::FateCondensed => name == "fate_action" || SHARED_TOOLS.contains(&name),
