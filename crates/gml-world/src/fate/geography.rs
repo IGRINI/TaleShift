@@ -49,6 +49,9 @@ impl FateState {
 
 impl World {
     pub fn visual_appearance(&self, id: &str, baseline: &str) -> String {
+        if let Some(narrative)=&self.narrative {
+            return narrative.appearance(id).unwrap_or(baseline).to_owned();
+        }
         self.fate
             .as_ref()
             .and_then(|fate| {

@@ -7,6 +7,7 @@
 //! [`run_turn`], which returns a [`Vec<Event>`] (tests) and can also stream.
 
 mod dnd;
+mod narrative;
 mod air_routes;
 mod bestiary;
 
@@ -313,7 +314,7 @@ async fn drive(
             .snapshot_options_state
             .unwrap_or(configured_player_options),
     };
-    let stream_gm_content = settings.stream_gm_content_enabled(None);
+    let stream_gm_content = settings.stream_gm_content_enabled(None) && session.world.narrative.is_none();
     let gm_content_rating = settings.gm_content_rating(None);
     let gm_policy = gml_agents::GmRequestPolicy {
         bestiary: session.bestiary.is_some(),
@@ -358,6 +359,7 @@ async fn drive(
             if !session.world.creatures.is_empty() {
                 session.gm_messages.push(json!({"role":"user","content":session.world.encounter_context()}));
             }
+            narrative::note_conditions(session);
             session.gm_messages.push(gml_agents::gm_user_message(player_text));
             if let Some((_, result)) = &decision {
                 session.gm_messages.push(json!({"role":"user","content":format!("Confirmed Fate decision: {result}")}));
@@ -487,8 +489,12 @@ async fn drive(
             .any(|call| call_targets_tool(call, "travel_to"));
         let mut assistant_msg = assistant_with_tool_calls(assistant_msg, &calls);
         let mut prelude_text = content.trim().to_string();
+        if session.world.narrative.is_some() && calls.iter().any(|c| call_targets_tool(c,"narrative_action")) {
+            prelude_text.clear();
+            assistant_msg["content"] = json!("");
+        }
         let mut prelude_generated = false;
-        if session.world.fate.is_none() && prelude_text.is_empty()
+        if session.world.ruleset() == gml_types::Ruleset::DndLegacy && prelude_text.is_empty()
             && !turn_visible_output_seen
             && should_generate_tool_prelude(&calls)
         {
@@ -1134,6 +1140,7 @@ async fn run_executable_tool(
     }
     match name {
         "bestiary" => bestiary::execute(session,args).await,
+        "narrative_action" => narrative::execute(session, &args, sink),
         "fate_action" => {
             let op = arg_str(args, "op");
             let mut input = args.get("args").cloned().unwrap_or_else(|| json!({}));
@@ -1734,12 +1741,17 @@ fn run_read_state(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecu
             "player" => format!("## PLAYER\n{}", world.player_character_context()),
             "roster" => format!("## ROSTER (full)\n{}", world.full_roster_context()),
             "facts" => {
-                let facts: Vec<String> = world
+                let mut facts: Vec<String> = world
                     .fact_records
                     .iter()
                     .filter(|r| r.kind == "public")
                     .map(|r| format!("- {}", r.text))
                     .collect();
+                if let Some(state)=&world.narrative {
+                    for fact in state.scene_facts(world,"player") {
+                        facts.push(format!("- {} [{} / {}]",fact["text"],fact["subject"],fact["key"]));
+                    }
+                }
                 let body = if facts.is_empty() {
                     "(none)".to_string()
                 } else {
@@ -3229,7 +3241,7 @@ async fn run_create_passage(
         "location_generator",
         &reason,
     );
-    let guarded = session.world.fate.is_some() && args.get("requires_flight").and_then(Value::as_bool) == Some(true);
+    let guarded = session.world.ruleset()!=gml_types::Ruleset::DndLegacy && args.get("requires_flight").and_then(Value::as_bool) == Some(true);
     let events = match air_routes::create(session,&proposed,guarded,&forward_transition_id,&reverse_transition_id) {
         Ok(events) => events,
         Err(rejection) => {
@@ -5429,6 +5441,12 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
         actor.agenda = agenda.clone();
         actor.home_place_id = home_place_id.clone();
     }
+    if let Some(state) = &mut session.world.narrative {
+        let mut sheet = generated.get("narrative").cloned().unwrap_or_else(||json!({}));
+        if !sheet.is_object() {return json!({"ok":false,"committed":false,"reason":"invalid Narrative NPC sheet"});}
+        sheet["name"]=json!(name);
+        if let Err(reason)=state.add_npc(&npc_id,&sheet) {return json!({"ok":false,"committed":false,"reason":reason});}
+    }
     if let Some(fate) = &mut session.world.fate {
         let mut sheet = generated.get("fate").cloned().unwrap_or_else(|| json!({}));
         if !sheet.is_object() {
@@ -5957,6 +5975,9 @@ only absence, travel/search, or generic scene response."
     let mut scene_slice = session.world.npc_scene_slice(&resolved);
     if let Some(fate) = &session.world.fate {
         scene_slice.push_str(&format!("\nFate: {}", fate.npc_view(&resolved)));
+    }
+    if let Some(narrative) = &session.world.narrative {
+        scene_slice.push_str(&format!("\nNarrative: {}", narrative.npc_context(&session.world,&resolved)));
     }
     let history = session
         .npc_messages

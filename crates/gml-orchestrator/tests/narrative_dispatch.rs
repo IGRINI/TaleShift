@@ -1,0 +1,351 @@
+use std::sync::Arc;
+
+use gml_llm::Backend;
+use gml_mock::MockClient;
+use gml_orchestrator::{run_tool_collect, ClientFactory, Session};
+use gml_types::Ruleset;
+use gml_world::{bestiary::starter_pack, encounters::CreatureInstance, World, WorldSpec};
+use serde_json::{json, Value};
+
+fn client() -> Arc<dyn Backend> {
+    Arc::new(MockClient::new())
+}
+fn factory() -> ClientFactory {
+    Arc::new(client)
+}
+
+fn session() -> Session {
+    let mut world = World::from_worldgen_with_dice_seed(&WorldSpec::from_seed("1234"), 1234);
+    world.activate_narrative(&json!({"player_character":{"name":"Ferrymaster","abilities":{"STR":8,"dex":12},
+        "skills":{"ferrying":6},"facts":[{"key":"family","text":"Protects the passengers","readers":["player"]}]}})).unwrap();
+    let mut orc = starter_pack()
+        .creatures
+        .into_iter()
+        .find(|c| c.id == "orc_sentry")
+        .unwrap();
+    orc.skills.insert("ferrying".into(), 0);
+    let place = world.encounter_place_id().to_owned();
+    world.creatures.insert(
+        "guard".into(),
+        CreatureInstance {
+            id: "guard".into(),
+            name: "Gatekeeper".into(),
+            template: Arc::new(orc),
+            place_id: place,
+            visible: true,
+            condition: String::new(),
+            active: true,
+        },
+    );
+    Session::with_world(client(), world, factory())
+}
+
+async fn action(session: &mut Session, op: &str, mut args: Value, id: &str) -> Value {
+    args["request_id"] = json!(id);
+    let (_, result) =
+        run_tool_collect(session, "narrative_action", &json!({"op":op,"args":args})).await;
+    serde_json::from_str(&result.model).unwrap_or_else(|_| panic!("{}", result.model))
+}
+
+#[tokio::test]
+async fn opposed_checks_use_local_signed_sheets_and_persist_without_randomness() {
+    let mut s = session();
+    let rng = s.world.rng_state();
+    let fight = json!({"actor":"player","intent":"Push the guard aside","approach":"Push against his shield",
+        "ability":"STR","skill":"brawling","opponent":"guard","opposition_ability":"str","opposition_skill":"shield",
+        "stakes":{"failure":[{"subject":"player","key":"injury.shoulder","text":"Bruised shoulder","edge":-1,"applies_to":["str"],"readers":["player"]}]}});
+    let outcome = action(&mut s, "resolve", fight.clone(), "first").await;
+    assert_eq!(outcome["outcome"], "failure", "{outcome}");
+    assert_eq!(
+        outcome.pointer("/assessment/opposition/training"),
+        Some(&json!(5))
+    );
+    assert_eq!(
+        outcome.pointer("/assessment/actor/ability_score"),
+        Some(&json!(8))
+    );
+    assert_eq!(outcome, action(&mut s, "resolve", fight, "first").await);
+    assert_eq!(s.world.rng_state(), rng);
+    let boat = json!({"intent":"Get the passengers to safety","approach":"Cast off using the practiced ferry maneuver",
+        "ability":"dex","skill":"ferrying","opponent":"guard","opposition_ability":"dex","opposition_skill":"ferrying"});
+    assert_eq!(
+        action(&mut s, "resolve", boat.clone(), "boat").await["outcome"],
+        "success"
+    );
+    let mut forged = boat.clone();
+    forged["training"] = json!(10);
+    forged["request_id"] = json!("forged");
+    let (_, err) = run_tool_collect(
+        &mut s,
+        "narrative_action",
+        &json!({"op":"resolve","args":forged}),
+    )
+    .await;
+    assert!(err.model.contains("invalid_narrative_action") && err.full.contains("training"));
+    let (events, result) = run_tool_collect(&mut s, "roll_dice", &json!({"notation":"1d20"})).await;
+    assert!(result.model.contains("wrong_ruleset") && !events.iter().any(|e| e.kind == "dice"));
+    let view = s.world.player_state_export();
+    assert!(view["narrative"].to_string().contains("Bruised shoulder"));
+    assert_eq!(
+        view.pointer("/narrative/history/0/assessment/opposition/score"),
+        None
+    );
+    let mut restored = Session::from_payload(&s.to_payload(), client(), factory()).unwrap();
+    assert_eq!(restored.world.ruleset(), Ruleset::Narrative);
+    assert_eq!(
+        view["narrative"],
+        restored.world.player_state_export()["narrative"]
+    );
+    restored.world.creatures.get_mut("guard").unwrap().place_id = "elsewhere".into();
+    assert!(restored
+        .world
+        .narrative_action("resolve", "after", &boat, 2)
+        .unwrap_err()
+        .contains("absent"));
+    assert_eq!(restored.world.rng_state(), rng);
+}
+
+#[test]
+fn scoped_facts_and_conditions_change_a_repeatable_exchange_and_hide_private_sources() {
+    let mut s = session();
+    let w = &mut s.world;
+    let c = json!({"intent":"Pick out a landmark","approach":"Watch the bank","ability":"wis",
+        "difficulty":"tricky","obstacle":"Mist obscures the bank"});
+    let first = w.narrative_action("resolve", "watch", &c, 1).unwrap();
+    assert_eq!(first["outcome"], "setback");
+    for (id, key, n, readers) in [
+        ("reed", "high_ground", 2, json!(["public"])),
+        ("mist", "curse", -1, json!([])),
+    ] {
+        w.narrative_action("record_fact",id,&json!({"reason":"Changed footing and visibility","fact":{
+            "subject":"scene","key":key,"text":key,"applies_to":["wis"],"edge":n,"readers":readers}}),1).unwrap();
+    }
+    let next = w.narrative_action("resolve", "watch-again", &c, 2).unwrap();
+    assert_eq!(next["outcome"], "stalemate");
+    let view = w.player_state_export()["narrative"].clone();
+    assert!(!view.to_string().contains("curse"));
+    assert!(view["history"][1]
+        .pointer("/assessment/actor/score")
+        .is_none());
+    w.narrative_action(
+        "close_fact",
+        "clear",
+        &json!({"subject":"scene","key":"curse","reason":"The mist lifts"}),
+        2,
+    )
+    .unwrap();
+    assert_eq!(
+        w.narrative_action("resolve", "third", &c, 3).unwrap()["outcome"],
+        "partial"
+    );
+}
+
+#[test]
+fn narrative_school_advances_after_distinct_turns_and_synonyms_share_a_technique() {
+    let mut s = session();
+    let w = &mut s.world;
+    let c = json!({"intent":"Cross against the current","approach":"Use ferrying expertise","skill":"ferrying","ability":"dex","obstacle":"Turbulent river","difficulty":"demanding"});
+    let upgrade = json!({"skill":"ferrying","title":"Master of the Rapids","reason":"Recovered three difficult crossings"});
+    for i in 0..3 {
+        w.narrative_action("resolve", &format!("attempt{i}"), &c, 1)
+            .unwrap();
+    }
+    assert!(w.narrative_action("evolve", "early", &upgrade, 1).is_err());
+    for i in 2..4 {
+        w.narrative_action("resolve", &format!("advance{i}"), &c, i)
+            .unwrap();
+    }
+    assert!(w.narrative_action("evolve", "repeat", &upgrade, 3).is_err());
+    for (turn, difficulty) in [(4, "formidable"), (5, "legendary")] {
+        let mut fresh = c.clone();
+        fresh["difficulty"] = json!(difficulty);
+        w.narrative_action("resolve", &format!("new{turn}"), &fresh, turn)
+            .unwrap();
+    }
+    let done = w.narrative_action("evolve", "master", &upgrade, 5).unwrap();
+    assert_eq!(done["rank"], 7);
+    for name in ["Eddy turn", "Water hook"] {
+        w.narrative_action(
+            "learn_technique",
+            name,
+            &json!({"reason":"Learned a maneuver",
+            "technique":{"name":name,"school":"ferrying","effect":"Turn inside a strong current"}}),
+            4,
+        )
+        .unwrap();
+    }
+    let hero = w.narrative_character_export();
+    assert_eq!(hero["techniques"].as_array().unwrap().len(), 1);
+    assert_eq!(hero["techniques"][0]["aliases"][0], "Water hook");
+    assert_eq!(hero["specialties"]["ferrying"], "Master of the Rapids");
+    assert!(hero.get("hp").is_none() && hero.get("aspects").is_none());
+}
+
+#[test]
+fn flight_and_location_changes_use_current_facts_and_recovery() {
+    let mut s = session();
+    let w = &mut s.world;
+    let location = w.encounter_place_id().to_owned();
+    let route = w.world_canon.exits_from(&location)[0].transition_id.clone();
+    for (id, subject, key, text) in [
+        (
+            "passage",
+            route.as_str(),
+            "route.flight",
+            "Only air connects the ledges",
+        ),
+        ("ritual", "player", "nature", "Demon"),
+        (
+            "wings",
+            "player",
+            "ability.flight.wings",
+            "Wings grew in the ritual",
+        ),
+        ("biome", "scene", "biome", "Cursed marsh"),
+    ] {
+        w.narrative_action(
+            "record_fact",
+            id,
+            &json!({"reason":"Changed in the scene","fact":{
+            "subject":subject,"key":key,"text":text,"readers":["public"]}}),
+            1,
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        w.fate_flight_access(&route, None).unwrap().unwrap().0,
+        "wings"
+    );
+    let old = w.narrative_character_export()["current_appearance"].clone();
+    assert!(old.as_str().unwrap_or("").is_empty());
+    w.narrative_action("record_fact","wet-wings",&json!({"reason":"Soaked wings",
+        "fact":{"subject":"player","key":"restriction.flight.wings","text":"Waterlogged","readers":["public"]}}),1).unwrap();
+    assert!(w.fate_flight_access(&route, None).is_err());
+    let fatigue = json!({"reason":"Held the fire curtain against a storm",
+        "fact":{"subject":"player","key":"magic_fatigue","text":"Cannot maintain precise flame","applies_to":["fire"],"edge":-2,"readers":["player"]}});
+    assert!(w
+        .narrative_action("record_fact", "price", &fatigue, 1)
+        .is_err());
+    let mut with_recovery = fatigue;
+    with_recovery["fact"]["recovery"] = json!("Rest quietly by the hearth");
+    w.narrative_action("record_fact", "price", &with_recovery, 1)
+        .unwrap();
+    assert_eq!(
+        w.player_state_export()
+            .pointer("/scene/narrative_environment/biome"),
+        Some(&json!("Cursed marsh"))
+    );
+    w.narrative_action(
+        "close_fact",
+        "rest",
+        &json!({"subject":"player","key":"magic_fatigue","reason":"Rested at the hearth"}),
+        2,
+    )
+    .unwrap();
+    assert!(!w
+        .narrative_character_export()
+        .to_string()
+        .contains("magic_fatigue"));
+}
+
+#[test]
+fn opening_alias_is_place_bound_and_hidden_actor_never_appears_in_player_audit() {
+    let mut s = session();
+    let w = &mut s.world;
+    let home = w.encounter_place_id().to_string();
+    w.activate_narrative(&json!({"player_character":{"name":"Seeker"},"narrative":{"facts":[{
+        "subject":"scene","key":"cloud","text":"Cloud shadow","readers":["public"],"applies_to":["dex"],"edge":-1
+    }]}})).unwrap();
+    let secret = "Unseen watcher behind the reeds";
+    w.creatures.get_mut("guard").unwrap().visible = false;
+    let args = json!({"intent":secret,"approach":secret,"ability":"dex","opponent":"guard","opposition_ability":"dex"});
+    let result = w
+        .narrative_action("resolve", "private_sentry", &args, 1)
+        .unwrap();
+    assert_eq!(result["assessment"]["actor"]["score"], -1);
+    let public = w.player_state_export()["narrative"].clone();
+    assert!(public["history"].as_array().unwrap().is_empty());
+    assert!(!public.to_string().contains(secret));
+    assert_eq!(public["facts"][0]["subject"], home);
+    w.world_canon.player_place_id = "other_bank".into();
+    let with_stakes = json!({"intent":"Watch the bank","approach":"Stand still","ability":"dex",
+        "difficulty":"routine","obstacle":"Fog","stakes":{"partial":[{"subject":"scene","key":"wet","text":"Wet bank","readers":["public"]}]}});
+    let next = w
+        .narrative_action("resolve", "look", &with_stakes, 2)
+        .unwrap();
+    assert_eq!(next["assessment"]["actor"]["score"], 0);
+    assert_eq!(next["consequences"][0]["subject"], "other_bank");
+    let public = w.player_state_export()["narrative"].clone();
+    assert!(!public["facts"].to_string().contains("Cloud shadow"));
+    assert!(public["facts"].to_string().contains("Wet bank"));
+}
+
+#[test]
+fn encounter_capability_checks_use_the_template_and_live_instance_restrictions() {
+    let mut s = session();
+    let w = &mut s.world;
+    let dragon = starter_pack()
+        .creatures
+        .into_iter()
+        .find(|c| c.id == "dragon")
+        .unwrap();
+    let place = w.encounter_place_id().to_owned();
+    w.creatures.insert(
+        "ember".into(),
+        CreatureInstance {
+            id: "ember".into(),
+            name: "Ember".into(),
+            template: Arc::new(dragon),
+            place_id: place,
+            visible: true,
+            condition: String::new(),
+            active: true,
+        },
+    );
+    let flight = json!({"actor":"ember","intent":"Cross the ravine","approach":"Use the updraft",
+        "requires":"ability.flight.wings","ability":"dex","skill":"flight","difficulty":"demanding","obstacle":"Crosswind"});
+    assert_eq!(
+        w.narrative_action("resolve", "soar", &flight, 1).unwrap()["outcome"],
+        "success"
+    );
+    w.narrative_action("record_fact","wet",&json!({"reason":"Soaked wings",
+        "fact":{"subject":"ember","key":"restriction.flight.wings","text":"Cannot fly until dry","readers":["public"]}}),2).unwrap();
+    assert!(w
+        .narrative_action("resolve", "grounded", &flight, 2)
+        .unwrap_err()
+        .contains("capability"));
+    let mut impossible = flight;
+    impossible["actor"] = json!("guard");
+    assert!(w
+        .narrative_action("resolve", "orc-fly", &impossible, 2)
+        .is_err());
+}
+
+#[test]
+fn decisive_opposed_results_can_remove_a_participant_and_reject_post_hoc_victory() {
+    let mut s = session();
+    let w = &mut s.world;
+    let harm = json!({"subject":"player","key":"taken_out","text":"Pinned and unable to continue","readers":["player"]});
+    assert!(w
+        .narrative_action(
+            "record_fact",
+            "arbitrary",
+            &json!({"fact":harm,"reason":"GM chose a winner"}),
+            1
+        )
+        .is_err());
+    let mut exchange = json!({"intent":"Dislodge the sentry","approach":"Lean into the shield","ability":"str",
+        "opponent":"guard","opposition_ability":"str","opposition_skill":"shield","stakes":{"stalemate":[harm.clone()]}});
+    assert!(w
+        .narrative_action("resolve", "wrong-branch", &exchange, 1)
+        .is_err());
+    exchange["stakes"] = json!({"failure":[harm]});
+    let result = w
+        .narrative_action("resolve", "pinned", &exchange, 1)
+        .unwrap();
+    assert_eq!(result["outcome"], "failure");
+    assert!(w.narrative.as_ref().unwrap().is_taken_out("player"));
+    assert!(w
+        .narrative_action("resolve", "retry-pinned", &exchange, 2)
+        .is_err());
+}

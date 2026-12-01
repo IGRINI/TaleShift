@@ -750,6 +750,10 @@ fn world_to_payload(world: &World) -> Value {
     if !world.creatures.is_empty() {
         m.insert("encounter_creatures".into(), world.saved_creatures());
     }
+    if let Some(narrative) = &world.narrative {
+        m.insert("ruleset_id".into(), json!(world.ruleset_id()));
+        m.insert("narrative".into(), json!(narrative));
+    }
     if let Some(fate) = &world.fate {
         m.insert("ruleset_id".into(), json!(world.ruleset_id()));
         m.insert("fate".into(), json!(fate));
@@ -787,7 +791,7 @@ fn world_to_payload(world: &World) -> Value {
     m.insert("time".into(), time_to_payload(&world.time));
     m.insert(
         "player_character".into(),
-        if world.fate.is_some() {
+        if world.fate.is_some() || world.narrative.is_some() {
             let mut identity = world.fate_character_baseline();
             identity["gm_notes"] = json!(world.player_character.gm_notes);
             identity
@@ -942,11 +946,14 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
     mt.setstate(&rng_state)
         .map_err(|e| format!("unsupported world payload: rng_state invalid: {e}"))?;
     let mut world = World::empty_with_rng(mt);
-    match (data.get("ruleset_id"), data.get("fate")) {
-        (None, None) => {}
-        (Some(id), None) if id == "dnd_legacy" => {}
-        (Some(id), Some(fate)) if id == "fate_condensed_v1" => {
+    match (data.get("ruleset_id"), data.get("fate"), data.get("narrative")) {
+        (None, None, None) => {}
+        (Some(id), None, None) if id == "dnd_legacy" => {}
+        (Some(id), Some(fate), None) if id == "fate_condensed_v1" => {
             world.fate = Some(gml_world::fate::FateState::from_payload(fate.clone())?);
+        }
+        (Some(id), None, Some(value)) if id == "narrative_v1" => {
+            world.narrative = Some(gml_world::narrative::NarrativeState::from_payload(value.clone())?);
         }
         _ => return Err("unsupported or inconsistent ruleset in world snapshot".into()),
     }
@@ -1043,7 +1050,7 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
     world.forced_die_all = int_or_none(data.get("forced_die_all"));
     world.world_ref = package_ref_from_payload(data.get("world_ref"));
     world.story_ref = package_ref_from_payload(data.get("story_ref"));
-    if let Some(story) = world.story_ref.as_ref().filter(|_| world.fate.is_some()) {
+    if let Some(story) = world.story_ref.as_ref().filter(|_| world.fate.is_some() || world.narrative.is_some()) {
         world.story_id.clone_from(&story.id);
     }
     world.world_ref_authored_version = data

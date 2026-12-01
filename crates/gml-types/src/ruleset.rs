@@ -7,6 +7,8 @@ pub enum Ruleset {
     DndLegacy,
     #[serde(rename = "fate_condensed_v1")]
     FateCondensed,
+    #[serde(rename = "narrative_v1")]
+    Narrative,
 }
 
 impl Ruleset {
@@ -14,6 +16,7 @@ impl Ruleset {
         match self {
             Self::DndLegacy => "dnd_legacy",
             Self::FateCondensed => "fate_condensed_v1",
+            Self::Narrative => "narrative_v1",
         }
     }
 
@@ -21,6 +24,7 @@ impl Ruleset {
         match id {
             "dnd_legacy" => Ok(Self::DndLegacy),
             "fate_condensed_v1" => Ok(Self::FateCondensed),
+            "narrative_v1" => Ok(Self::Narrative),
             _ => Err(format!("Unsupported ruleset: {id}")),
         }
     }

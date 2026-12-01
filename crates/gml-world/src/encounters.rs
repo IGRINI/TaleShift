@@ -139,7 +139,14 @@ impl World {
             .filter(|c| {
                 c.active && c.place_id == self.encounter_place_id() && (!public || c.visible)
             })
-            .map(|c| if public { c.public_view() } else { c.summary() })
+            .map(|c| {
+                let mut row=if public { c.public_view() } else { c.summary() };
+                if let Some(state)=&self.narrative {
+                    let conditions=state.conditions(&c.id,if public {"player"} else {"gm"});
+                    if !conditions.is_empty(){row["conditions"]=json!(conditions);}
+                }
+                row
+            })
             .collect()
     }
 

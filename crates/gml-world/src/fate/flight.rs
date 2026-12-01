@@ -52,7 +52,7 @@ impl FateState {
 
 impl World {
     pub fn fate_air_route(&self, id: &str) -> bool {
-        self.fate.as_ref().is_some_and(|f| f.active_route(id))
+        self.fate.as_ref().is_some_and(|f| f.active_route(id)) || self.narrative.as_ref().is_some_and(|n|n.air_route(id))
     }
 
     pub fn fate_flight_access(
@@ -60,6 +60,9 @@ impl World {
         id: &str,
         method: Option<&str>,
     ) -> Result<Option<(&'static str, &str)>, String> {
+        if let Some(narrative)=&self.narrative {
+            return if narrative.air_route(id) {narrative.flight_source(method).map(Some)} else {Ok(None)};
+        }
         let Some(fate) = &self.fate else {
             return Ok(None);
         };
@@ -86,7 +89,7 @@ impl World {
     }
 
     pub fn direct_fate_air_route(&self, destination: &str) -> bool {
-        self.fate.is_some()
+        (self.fate.is_some() || self.narrative.is_some())
             && self
                 .world_canon
                 .exits_from(&self.world_canon.player_place_id)
@@ -99,6 +102,7 @@ impl World {
     }
 
     pub fn fate_relocation_basis(&self, destination: &str, fact_id: &str) -> bool {
+        if let Some(state)=&self.narrative {return state.relocation_basis(destination,fact_id);}
         self.fate
             .as_ref()
             .and_then(|state| state.facts.get(fact_id))
@@ -168,6 +172,12 @@ impl World {
     }
 
     fn show_fate_air_edge(&self, row: &mut Value, id: &str) {
+        if let Some(narrative)=&self.narrative {
+            if self.world_canon.transition(id).is_some_and(|e|e.from_place==self.world_canon.player_place_id) {
+                narrative.show_air_edge(row,id);
+            }
+            return;
+        }
         let Some(fate) = &self.fate else { return };
         let Some(edge) = self.world_canon.transition(id) else {
             return;

@@ -88,7 +88,9 @@ pub fn character_generator_messages(
         &recent,
         &request_json,
     );
-    let system = if world.fate.is_some() {
+    let system = if world.narrative.is_some() {
+        render_prompt(PromptId::NarrativeNpcGenerator,json!({})).expect("embedded Narrative generator")
+    } else if world.fate.is_some() {
         render_prompt(PromptId::FateNpcGenerator, json!({})).expect("embedded Fate generator")
     } else {
         render_character_generator_system()

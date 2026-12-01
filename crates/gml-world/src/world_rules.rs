@@ -5,7 +5,10 @@ use crate::{fate::FateState, PlayerCharacter, World};
 
 impl World {
     pub fn allows_character_fields(&self, value: &Value) -> bool {
-        self.fate.is_none()
+        if self.narrative.is_some() && ["condition","life_status","life_status_note"].iter().any(|key|value.get(*key).is_some()){
+            return false;
+        }
+        self.ruleset() == Ruleset::DndLegacy
             || value.as_object().is_some_and(|fields| {
                 fields.keys().all(|field| {
                     matches!(
@@ -36,7 +39,9 @@ impl World {
     }
 
     pub fn ruleset(&self) -> Ruleset {
-        if self.fate.is_some() {
+        if self.narrative.is_some() {
+            Ruleset::Narrative
+        } else if self.fate.is_some() {
             Ruleset::FateCondensed
         } else {
             Ruleset::DndLegacy
@@ -58,6 +63,13 @@ impl World {
             .get("player_character")
             .or_else(|| seed.get("player"))
             .unwrap_or(&Value::Null);
+        self.set_native_identity(sheet, view["player_character"]["name"].as_str().unwrap_or_default());
+        self.narrative = None;
+        self.fate = Some(fate);
+        Ok(())
+    }
+
+    pub(crate) fn set_native_identity(&mut self, sheet: &Value, name: &str) {
         let text = |key: &str| sheet[key].as_str().unwrap_or_default().to_owned();
         let list = |key: &str| {
             sheet[key]
@@ -69,10 +81,7 @@ impl World {
                 .collect()
         };
         self.player_character = PlayerCharacter {
-            name: view["player_character"]["name"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
+            name: name.to_owned(),
             pronouns: sheet["pronouns"].as_str().unwrap_or("OTHER").to_owned(),
             background: text("background"),
             age: text("age"),
@@ -105,8 +114,6 @@ impl World {
             spell_slots_max: Default::default(),
             concentration: String::new(),
         };
-        self.fate = Some(fate);
-        Ok(())
     }
 
     pub fn fate_character_export(&self) -> Value {

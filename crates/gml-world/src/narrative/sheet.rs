@@ -1,0 +1,215 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::{Fact, Result};
+
+pub const ABILITIES: [&str; 6] = ["str", "dex", "con", "int", "wis", "cha"];
+
+pub(super) fn token(value: &str) -> bool {
+    !value.trim().is_empty() && value.chars().count() <= 180 && !value.chars().any(char::is_control)
+}
+
+pub(super) fn skill_name(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.chars().count() <= 180
+        && !value
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+}
+
+pub(super) fn prose(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= 2400
+}
+
+pub(super) fn normalized(value: &str) -> String {
+    value.trim().to_lowercase()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Technique {
+    pub name: String,
+    pub school: String,
+    pub effect: String,
+    #[serde(default)]
+    pub aliases: BTreeSet<String>,
+}
+
+impl Technique {
+    pub(super) fn validate(&self) -> Result<()> {
+        let names: BTreeSet<_> = std::iter::once(&self.name)
+            .chain(&self.aliases)
+            .map(|name| normalized(name))
+            .collect();
+        if !token(&self.name)
+            || !token(&self.school)
+            || !prose(&self.effect)
+            || self.aliases.len() > 32
+            || self.aliases.iter().any(|a| !token(a))
+            || names.len() != self.aliases.len() + 1
+        {
+            return Err("invalid technique: name, school and effect are required".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn has_name(&self, name: &str) -> bool {
+        normalized(&self.name) == normalized(name)
+            || self
+                .aliases
+                .iter()
+                .any(|alias| normalized(alias) == normalized(name))
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Sheet {
+    pub name: String,
+    #[serde(default)]
+    pub abilities: BTreeMap<String, u8>,
+    #[serde(default)]
+    pub skills: BTreeMap<String, u8>,
+    #[serde(default)]
+    pub specialties: BTreeMap<String, String>,
+    #[serde(default)]
+    pub techniques: Vec<Technique>,
+}
+
+impl Sheet {
+    pub(super) fn read(value: &Value) -> Result<Self> {
+        if value
+            .get("ruleset_id")
+            .is_some_and(|id| id != "narrative_v1")
+            || [
+                "aspects",
+                "stunts",
+                "refresh",
+                "points",
+                "spell_slots",
+                "spell_slots_max",
+                "mana",
+                "hp",
+                "ac",
+                "level",
+                "class_role",
+                "saving_throws",
+                "concentration",
+            ]
+            .iter()
+            .any(|key| value.get(key).is_some())
+        {
+            return Err("incompatible narrative character fields".into());
+        }
+        let mut sheet: Self = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        if !token(&sheet.name) {
+            return Err("character name required".into());
+        }
+        sheet.abilities = ratings(sheet.abilities, true)?;
+        sheet.skills = ratings(sheet.skills, false)?;
+        for key in ABILITIES {
+            sheet.abilities.entry(key.to_string()).or_insert(10);
+        }
+        if sheet
+            .specialties
+            .iter()
+            .any(|(s, t)| !sheet.skills.contains_key(s) || !token(t))
+        {
+            return Err("invalid specialty".into());
+        }
+        let mut known = BTreeSet::new();
+        for technique in &sheet.techniques {
+            technique.validate()?;
+            for name in std::iter::once(&technique.name).chain(&technique.aliases) {
+                if !known.insert(normalized(name)) {
+                    return Err("duplicate technique name".into());
+                }
+            }
+        }
+        Ok(sheet)
+    }
+
+    pub(super) fn learn(&mut self, mut new: Technique) -> Result<()> {
+        new.validate()?;
+        let existing = self.techniques.iter().position(|t| {
+            normalized(&t.effect) == normalized(&new.effect)
+                && normalized(&t.school) == normalized(&new.school)
+        });
+        for (index, t) in self.techniques.iter().enumerate() {
+            if Some(index) != existing
+                && std::iter::once(&new.name)
+                    .chain(&new.aliases)
+                    .any(|n| t.has_name(n))
+            {
+                return Err("technique name already refers to another effect".into());
+            }
+        }
+        if let Some(index) = existing {
+            let mut current = self.techniques[index].clone();
+            new.aliases.insert(new.name);
+            for alias in new.aliases {
+                if !current.has_name(&alias) {
+                    current.aliases.insert(alias);
+                }
+            }
+            current.validate()?;
+            self.techniques[index] = current;
+        } else {
+            if self.techniques.len() >= 128 {
+                return Err("technique limit reached".into());
+            }
+            new.aliases
+                .retain(|a| normalized(a) != normalized(&new.name));
+            self.techniques.push(new);
+        }
+        Ok(())
+    }
+}
+
+fn ratings(input: BTreeMap<String, u8>, abilities: bool) -> Result<BTreeMap<String, u8>> {
+    let mut out = BTreeMap::new();
+    for (name, value) in input {
+        let name = normalized(&name);
+        let valid = if abilities {
+            ABILITIES.contains(&name.as_str()) && (1..=30).contains(&value)
+        } else {
+            skill_name(&name) && value <= 10
+        };
+        if !valid || out.insert(name, value).is_some() {
+            return Err("invalid or duplicate rating".into());
+        }
+    }
+    Ok(out)
+}
+
+pub(super) fn sheet_facts(sheet: &Value, id: &str) -> Result<Vec<Fact>> {
+    let Some(rows) = sheet.get("facts") else {
+        return Ok(Vec::new());
+    };
+    let mut keys = BTreeSet::new();
+    rows.as_array()
+        .ok_or("facts must be an array")?
+        .iter()
+        .map(|value| {
+            let mut value = value.clone();
+            let fields = value
+                .as_object_mut()
+                .ok_or("expected fact with key and text")?;
+            fields.insert("subject".into(), json!(id));
+            fields.entry("readers").or_insert_with(|| json!([id]));
+            let fact: Fact = serde_json::from_value(value).map_err(|e| e.to_string())?;
+            fact.validate()?;
+            if !keys.insert(fact.key.clone()) {
+                return Err("duplicate fact key on sheet".into());
+            }
+            Ok(fact)
+        })
+        .collect()
+}
+
+pub fn validate_sheet(sheet: &Value) -> Result<()> {
+    Sheet::read(sheet)?;
+    sheet_facts(sheet, "player")?;
+    Ok(())
+}

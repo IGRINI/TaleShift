@@ -430,6 +430,7 @@ const DEBUG_NPC_CHARACTER_FIELDS: &[&str] = &[
 ///   fixture uses (no seed loaded, RNG pinned).
 pub struct World {
     pub creatures: BTreeMap<String, crate::encounters::CreatureInstance>,
+    pub narrative: Option<crate::narrative::NarrativeState>,
     pub fate: Option<crate::fate::FateState>,
     pub dice_seed: u128,
     rng: MersenneTwister,
@@ -575,6 +576,7 @@ impl World {
         World {
             creatures: BTreeMap::new(),
             fate: None,
+            narrative: None,
             dice_seed: 0,
             rng,
             forced_die_next: None,
@@ -4672,7 +4674,12 @@ impl World {
         if !creatures.is_empty() {
             scene["creatures"] = json!(creatures);
         }
-        if self.fate.is_some() {
+        if self.narrative.is_some() {
+            let features = self.narrative_environment();
+            if let Some(description) = features.get("description") {scene["description"]=json!(description);}
+            if !features.is_empty() {scene["narrative_environment"]=json!(features);}
+            self.show_fate_air_exits(&mut scene,self.encounter_place_id(),false);
+        } else if self.fate.is_some() {
             let place = if self.world_canon.player_place_id.is_empty() { &self.scene.location_id } else { &self.world_canon.player_place_id };
             scene["description"] = json!(self.observed_place_description(place, &self.scene.description));
             scene["fate_environment"] = json!(self.fate_environment(place));
@@ -5914,6 +5921,9 @@ impl World {
     }
 
     pub fn player_character_export(&self, public: bool) -> Value {
+        if self.narrative.is_some() {
+            return self.narrative_character_export();
+        }
         if self.fate.is_some() {
             return self.fate_character_export();
         }
@@ -5980,6 +5990,9 @@ impl World {
     }
 
     pub fn player_character_context(&self) -> String {
+        if let Some(state) = &self.narrative {
+            return state.scene_context(self).to_string();
+        }
         if let Some(fate) = &self.fate {
             return fate.player_view().to_string();
         }

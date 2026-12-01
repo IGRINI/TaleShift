@@ -20,6 +20,7 @@ pub mod fate;
 pub mod helpers;
 pub mod encounters;
 pub mod model;
+pub mod narrative;
 mod public_state;
 pub mod rng;
 pub mod seed;

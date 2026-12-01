@@ -28,6 +28,8 @@ pub enum PromptId {
     GmSystem,
     FateGmSystem,
     FateNpcGenerator,
+    NarrativeGmSystem,
+    NarrativeNpcGenerator,
     GmCompactSystem,
     GmProperNounsRule,
     NpcSystem,
@@ -117,6 +119,8 @@ impl PromptId {
         Self::GmSystem,
         Self::FateGmSystem,
         Self::FateNpcGenerator,
+        Self::NarrativeGmSystem,
+        Self::NarrativeNpcGenerator,
         Self::GmCompactSystem,
         Self::GmProperNounsRule,
         Self::NpcSystem,
@@ -206,6 +210,8 @@ impl PromptId {
             Self::GmSystem => "gm/system.prompt.md",
             Self::FateGmSystem => "rulesets/fate/gm.prompt.md",
             Self::FateNpcGenerator => "rulesets/fate/generator.prompt.md",
+            Self::NarrativeGmSystem => "rulesets/narrative/gm.prompt.md",
+            Self::NarrativeNpcGenerator => "rulesets/narrative/generator.prompt.md",
             Self::GmCompactSystem => "gm/compact_system.prompt.md",
             Self::GmProperNounsRule => "gm/proper_nouns_rule.prompt.md",
             Self::NpcSystem => "npc/system.prompt.md",
@@ -370,6 +376,7 @@ pub fn response_language_instruction(language_tag: &str) -> String {
 /// at import from `tool_guidance.*` static constants — a faithful constant.
 pub const GM_SYSTEM: &str = include_str!("../prompts/gm/system.prompt.md");
 pub const FATE_GM_SYSTEM: &str = include_str!("../prompts/rulesets/fate/gm.prompt.md");
+pub const NARRATIVE_GM_SYSTEM: &str = include_str!("../prompts/rulesets/narrative/gm.prompt.md");
 
 /// Static NPC sub-agent system prompt.
 pub const NPC_SYSTEM_STATIC: &str = include_str!("../prompts/npc/system.prompt.md");

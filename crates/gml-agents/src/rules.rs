@@ -31,8 +31,9 @@ const SHARED_TOOLS: &[&str] = &[
 pub fn permits(ruleset: Ruleset, name: &str) -> bool {
     if name == "bestiary" { return true; }
     match ruleset {
-        Ruleset::DndLegacy => name != "fate_action",
+        Ruleset::DndLegacy => !matches!(name, "fate_action" | "narrative_action"),
         Ruleset::FateCondensed => name == "fate_action" || SHARED_TOOLS.contains(&name),
+        Ruleset::Narrative => name == "narrative_action" || SHARED_TOOLS.contains(&name),
     }
 }
 
@@ -40,6 +41,7 @@ pub fn system(ruleset: Ruleset) -> &'static str {
     match ruleset {
         Ruleset::DndLegacy => crate::gm_system(),
         Ruleset::FateCondensed => gml_prompts::FATE_GM_SYSTEM,
+        Ruleset::Narrative => gml_prompts::NARRATIVE_GM_SYSTEM,
     }
 }
 
@@ -63,13 +65,18 @@ pub fn tools(
                 _ => {}
             }
             if name == "update_character" {
-                schema["function"]["description"] = json!("Update visible appearance or biographical details only. Use fate_action for aspects, rolls and mechanics.");
+                schema["function"]["description"] = json!(if ruleset == Ruleset::Narrative {
+                    "Update visible biographical details. Use narrative_action for mechanical sheet, actions and facts."
+                } else {"Update visible appearance or biographical details only. Use fate_action for aspects, rolls and mechanics."});
                 if let Some(fields) = schema.pointer_mut("/function/parameters/properties/fields") {
                     *fields = json!({"type":"object","description":"Visible or biographical fields such as current_appearance, distinctive_features, physical_type, condition and persona."});
                 }
             }
             schema
         }).collect();
+    if ruleset == Ruleset::Narrative {
+        list.push(narrative_tool());
+    } else {
     list.push(json!({"type":"function","function":{
         "name":"fate_action",
         "description":"Inspect or change the Fate module. Use a unique request_id per change, reuse it only to retry the same operation. The player controls their own invocations, consequences and acceptance of compels.",
@@ -78,8 +85,37 @@ pub fn tools(
             "args":{"type":"object","additionalProperties":true,"description":"Operation fields. For open: actor, action, skill, intent and difficulty or opponent + opposition_skill. For inspect: subject or query. For mutations include request_id."}
         },"required":["op","args"]}
     }}));
+    }
     if pictures {
         list.extend(crate::pictures::build_picture_gm_tools());
     }
     list
+}
+
+fn narrative_tool() -> Value {
+    let text = json!({"type":"string"});
+    let strings = json!({"type":"array","items":text});
+    let ability = json!({"type":"string","enum":["str","dex","con","int","wis","cha"]});
+    let fact = json!({"type":"object","required":["subject","key","text","readers"],"additionalProperties":false,
+        "properties":{"subject":text,"key":text,"text":text,"readers":strings,"applies_to":strings,
+            "edge":{"type":"integer","minimum":-2,"maximum":2},"recovery":text}});
+    let consequences = json!({"type":"array","maxItems":3,"items":fact});
+    json!({"type":"function","function":{"name":"narrative_action","strict":false,
+        "description":"Inspect narrative facts, resolve a diceless exchange against stored comparable stats, or persist established changes. Supply request_id per change for retries. Read actual ids with inspect.",
+        "parameters":{"type":"object","additionalProperties":false,"required":["op","args"],"properties":{
+            "op":{"type":"string","enum":["inspect","resolve","record_fact","close_fact","learn_technique","evolve"]},
+            "args":{"type":"object","additionalProperties":false,"properties":{
+                "request_id":text,"actor":text,"subject":text,"intent":text,"approach":text,"ability":ability,"skill":text,
+                "opponent":text,"opposition_ability":ability,"opposition_skill":text,"obstacle":text,
+                "difficulty":{"type":"string","enum":["routine","tricky","demanding","formidable","legendary"]},
+                "requires":{"type":"string","description":"Optional exact capability fact key required on the actor."},
+                "technique":{"anyOf":[text,{"type":"object","required":["name","school","effect"],"properties":{
+                        "name":text,"school":text,"effect":text,"aliases":strings}}]},
+                "stakes":{"type":"object","properties":{"success":consequences,"partial":consequences,
+                        "stalemate":consequences,"setback":consequences,"failure":consequences},"additionalProperties":false},
+                "fact":fact,"replaces":{"type":"string","description":"Exact previous fact text if replacing."},
+                "key":text,"title":text,"reason":text
+            }}
+        }}
+    }})
 }

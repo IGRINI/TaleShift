@@ -12,6 +12,11 @@ pub(super) fn create(
     if !guarded {
         return engine::apply(&mut session.world.world_canon, action, session.turn);
     }
+    if let Some(state)=&mut session.world.narrative {
+        let events=engine::apply(&mut session.world.world_canon,action,session.turn)?;
+        state.record_air_routes(forward,reverse,&action.reason);
+        return Ok(events);
+    }
     let changes = [forward,reverse].into_iter().filter(|id|!id.is_empty()).map(|id|
         json!({"op":"record_fact","subject":id,"key":"route.flight","text":action.reason,"readers":["player"]})
     ).collect::<Vec<_>>();
@@ -37,6 +42,11 @@ pub(super) fn relocate(
     if !session.world.fate_relocation_basis(destination, basis) {
         return Err(Rejection{code:"use_air_transition".into(),reason:
             "Use move_player on the actual passage. For a separate rescue, portal or abduction, establish a relocation.player fact on this destination and pass its ID as cause_fact_id.".into()});
+    }
+    if let Some(state)=&mut session.world.narrative {
+        let events=engine::apply(&mut session.world.world_canon,action,session.turn)?;
+        state.consume_relocation(destination,basis);
+        return Ok(events);
     }
     commit_with_fiction(
         session,

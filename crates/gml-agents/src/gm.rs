@@ -217,6 +217,8 @@ pub fn gm_policy_request_messages(
     if world.fate.is_some() && policy.creative_mode {
         messages.splice(1..1, [gm_content_rating_message(policy.content_rating),
             json!({"role":"system","content":"Collaborate with the player's proposed world details. Use Fate's normal rules for compels, paid invocations and the player's decisions."})]);
+    } else if world.narrative.is_some() && policy.creative_mode {
+        messages.splice(1..1,[gm_content_rating_message(policy.content_rating),json!({"role":"system","content":"Collaborate with the player's worldbuilding. Apply established Narrative facts consistently to contested actions."})]);
     } else {
         messages.splice(1..1, gm_policy_messages(policy));
     }

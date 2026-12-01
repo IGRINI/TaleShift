@@ -269,6 +269,7 @@ impl World {
         let scene = self.scene_export();
         let mut location_graph = player_location_graph(&self.world_canon, &scene);
         if self.fate.is_some() { self.apply_fate_map(&mut location_graph); }
+        if self.narrative.is_some() { self.show_fate_air_edges(&mut location_graph); }
         let entities = self.entity_refs();
         let player_character = self.player_character_export(true);
         let time = self.time_export();
@@ -307,6 +308,10 @@ impl World {
         if let Some(fate) = &self.fate {
             state["ruleset_id"] = json!(self.ruleset_id());
             state["fate"] = fate.player_view();
+        }
+        if let Some(narrative) = &self.narrative {
+            state["ruleset_id"] = json!(self.ruleset_id());
+            state["narrative"] = narrative.player_view(self);
         }
         state
     }
