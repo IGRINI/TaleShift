@@ -199,6 +199,22 @@ pub trait Backend: Send + Sync {
         reasoning_role: &str,
     ) -> Result<Map<String, Value>, BackendError>;
 
+    /// Request JSON in a fixed output language independently of the conversation locale.
+    async fn chat_json_in_language(
+        &self,
+        messages: &Value,
+        think: Option<bool>,
+        reasoning_role: &str,
+        language: &str,
+    ) -> Result<Map<String, Value>, BackendError> {
+        self.chat_json(
+            &crate::messages_with_response_language(messages, language),
+            think,
+            reasoning_role,
+        )
+        .await
+    }
+
     /// `summarize(text, proper_nouns)` -> summary string.
     async fn summarize(&self, text: &str, proper_nouns: &[String]) -> Result<String, BackendError>;
 

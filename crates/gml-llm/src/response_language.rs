@@ -147,6 +147,18 @@ impl Backend for ResponseLanguageBackend {
         self.inner.summarize(text, proper_nouns).await
     }
 
+    async fn chat_json_in_language(
+        &self,
+        messages: &Value,
+        think: Option<bool>,
+        reasoning_role: &str,
+        language: &str,
+    ) -> Result<Map<String, Value>, BackendError> {
+        self.inner
+            .chat_json_in_language(messages, think, reasoning_role, language)
+            .await
+    }
+
     async fn chat_stream(
         &self,
         messages: &Value,

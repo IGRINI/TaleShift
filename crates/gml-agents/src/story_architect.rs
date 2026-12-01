@@ -216,6 +216,8 @@ fn draft_story_plot_schema() -> Value {
             "pronouns": {"type": "string", "enum": ["M", "F", "N", "PL", "OTHER"], "description": "Grammatical gender code: M (he), F (she), N (it), PL (they), OTHER. Codes only — never free-form pronoun text."},
             "class_role": {"type": "string", "description": "Role/archetype (e.g. freelance investigator, harbor inspector)."},
             "background": {"type": "string", "description": "One-line background that ties the hero to this story."},
+            "age": {"type":"string","description":"Apparent age or age range."},
+            "physical_type": {"type":"string","description":"Sex, visible race or species, height and build of the ordinary form."},
             "current_appearance": {"type": "string", "description": "Complete current visual snapshot: body presentation, hairstyle, ordinary clothing, grooming, and visible condition. This is not an inventory; exclude discrete possessions and usable gear, and never duplicate inventory/equipment entries here."},
             "inventory": str_arr("Discrete possessions carried or stowed but not worn, wielded, or readied as gear."),
             "equipment": str_arr("Weapons, armor, shields, tools, and other gear currently worn, wielded, or readied.")
@@ -229,6 +231,8 @@ fn draft_story_plot_schema() -> Value {
             "id": {"type": "string", "description": "Stable ascii snake_case id (a-z, 0-9, _ only; referenced by scene.present_npcs)."},
             "name": {"type": "string", "description": "NPC name; preserve supplied proper nouns exactly."},
             "role": {"type": "string", "description": "Their function in the scene (e.g. village elder, guard)."},
+            "age": {"type":"string","description":"Apparent age or age range."},
+            "physical_type": {"type":"string","description":"Sex, visible race or species, height and build of the ordinary form."},
             "persona": {"type": "string", "description": "How they present — manner, mood, and surface."},
             "secret": {"type": "string", "description": "GM-only secret; must not leak to the player directly."}
         }

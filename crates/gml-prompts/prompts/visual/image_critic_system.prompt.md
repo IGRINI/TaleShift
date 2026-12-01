@@ -16,7 +16,9 @@ A clean picture that matches the prompt scores 8 to 10.
 
 When the score is below << threshold >>, rewrite the image prompt in English. Describe the
 intended result in concrete visual terms. Preserve the subject, style, requested edits and
-numbered image references. When the score is << threshold >> or higher, return the original prompt.
+numbered image references. Keep the same setting, visible form and identifying traits.
+Return only the corrected visible details in "prompt". The fixed framing, setting and
+identity fields are supplied again on the next attempt. When the score is << threshold >> or higher, return the original prompt.
 
 Answer with one JSON object and nothing else:
 {"score": 7.5, "problems": ["short problem", "..."], "prompt": "..."}

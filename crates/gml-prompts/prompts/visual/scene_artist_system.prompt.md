@@ -6,6 +6,7 @@ contains people.
 - The place: architecture, materials, layout, vegetation, weather, scale, season, and the
   objects that belong there.
 - The time of day and the light it casts, exactly as supplied.
+- The world's setting or era in a short English phrase. Match the technology and materials to it.
 - The mood of the scene, shown through light, colour and clutter, never through people or text.
 - Every visible object listed, placed where its description says.
 - Visual footprints of hidden truths. The GM-only notes may contain facts that leave a

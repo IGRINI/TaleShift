@@ -7,6 +7,8 @@ struct GatedImages {
     started: Arc<Semaphore>,
     release: Arc<Semaphore>,
     bases: AtomicUsize,
+    artist: Arc<visual_artist::Artist>,
+    prompts: std::sync::Mutex<Vec<String>>,
 }
 
 #[async_trait::async_trait]
@@ -33,6 +35,7 @@ impl ModelConnector for GatedImages {
         &self,
         req: &ImageGenerationRequest,
     ) -> Result<ImageGenerationResult, ConnectorError> {
+        self.prompts.lock().unwrap().push(req.prompt.clone());
         if req.prompt.contains("One full-body character reference")
             && req.prompt.contains("indigo scarf")
         {
@@ -54,20 +57,35 @@ impl ModelConnector for GatedImages {
 }
 
 fn image_state(tmp: &tempfile::TempDir) -> (AppState, Arc<GatedImages>) {
+    image_state_with_binding(tmp, "artist")
+}
+
+fn image_state_with_binding(
+    tmp: &tempfile::TempDir,
+    connector: &str,
+) -> (AppState, Arc<GatedImages>) {
     let mut state = mock_state(tmp);
-    let registry = Arc::new(ConnectorRegistry::new());
+    let registry = Arc::new(ConnectorRegistry::with_response_language_source(|| {
+        "ru".into()
+    }));
     let images = Arc::new(GatedImages {
         started: Arc::new(Semaphore::new(0)),
         release: Arc::new(Semaphore::new(0)),
         bases: AtomicUsize::new(0),
+        artist: Arc::default(),
+        prompts: Default::default(),
     });
-    registry.register(Arc::new(SpeechMockConnector)).unwrap();
+    registry
+        .register(Arc::new(visual_artist::ArtistConnector(
+            images.artist.clone(),
+        )))
+        .unwrap();
     registry.register(images.clone()).unwrap();
     state.store = Arc::new(
         DialogStore::with_connectors(
             state.store.db_path().to_owned(),
             registry,
-            ModelBinding::new(ConnectorId::new("mock").unwrap(), "mock").unwrap(),
+            ModelBinding::new(ConnectorId::new(connector).unwrap(), "test").unwrap(),
             state.config.clone(),
         )
         .unwrap(),
@@ -76,6 +94,144 @@ fn image_state(tmp: &tempfile::TempDir) -> (AppState, Arc<GatedImages>) {
         .settings
         .update(json!({"image_provider": "grok", "image_enabled": true}).as_object());
     (state, images)
+}
+
+#[tokio::test]
+async fn architect_portrait_rewrites_the_complete_card_before_calling_the_image_provider() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state_with_binding(&tmp, "xai");
+    let world = state
+        .world_store
+        .create_world(json!({"title":"Арка", "world_lore":{"genre":"киберпанк"}}))
+        .unwrap();
+    let world_id = world["id"].as_str().unwrap();
+    let character = state.character_store.lock().unwrap().create_character("Ива", json!({
+        "player_character":{"name":"Ива","pronouns":"F","age":"взрослая","physical_type":"высокая стройная эльфийка",
+            "distinctive_features":"Её голос завораживает прохожих.",
+            "current_appearance":format!("{}Серебряная заколка. В другой форме вырастают рога.", "Сложное описание. ".repeat(120))}
+    }), Some(gml_persistence::CharacterBaseRef {id:world_id.into(), version:1}), None).unwrap();
+    let id = character["id"].as_str().unwrap();
+    state
+        .store
+        .set_architect_chat(
+            "character",
+            id,
+            &json!({"model_binding":{"connector_id":"artist","model_id":"artist"}}),
+        )
+        .unwrap();
+    state
+        .settings
+        .update(json!({"image_style":"рисунок тушью"}).as_object());
+    let mut missing_height = visual_artist::profile("A silver hairpin.");
+    missing_height.as_object_mut().unwrap().remove("height");
+    images.artist.replies.lock().unwrap().extend([
+        missing_height,
+        visual_artist::profile("Silver hairpin, серые глаза."),
+        visual_artist::profile("A silver hairpin holds back straight black hair."),
+        json!({"prompt":"ink drawing"}),
+    ]);
+
+    let (status, body) = post(
+        &state,
+        &format!("/characters/{id}/portrait/regenerate"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let sent = images.prompts.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    for expected in [
+        "ink drawing",
+        "pure white background",
+        "Setting: cyberpunk",
+        "Gender: female",
+        "Visible species: elf",
+        "Apparent age: adult",
+        "Height: tall",
+        "Build: slender",
+        "silver hairpin",
+    ] {
+        assert!(sent[0].contains(expected), "{expected} in {}", sent[0]);
+    }
+    assert!(sent[0].is_ascii());
+    let attempts = images.artist.requests.lock().unwrap();
+    assert_eq!(attempts.len(), 4);
+    let source = attempts[0].to_string();
+    assert!(source.contains("Серебряная заколка") && source.contains("киберпанк"));
+    assert!(source.contains("code=\\\"en\\\"") && !source.contains("code=\\\"ru\\\""));
+    assert!(attempts[1].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .contains("height"));
+    assert!(attempts[2].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .contains("non-English"));
+}
+
+#[tokio::test]
+async fn untranslated_legacy_prompts_never_reach_the_provider_after_exhausting_retries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    images.artist.replies.lock().unwrap().extend([
+        json!({"prompt":"painted hall, 灯笼"}),
+        json!({"prompt":"Город ночью"}),
+        json!({"prompt":"tall elf, cheveux rouges"}),
+    ]);
+    let (status, body) = post(
+        &state,
+        "/images/generate",
+        json!({"prompt":"Город","apply_style":false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(String::from_utf8_lossy(&body).contains("3 attempts"));
+    assert_eq!(images.artist.requests.lock().unwrap().len(), 3);
+    assert!(images.prompts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_demo_connector_can_prepare_a_first_reference() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state_with_binding(&tmp, "xai");
+    let card = state
+        .character_store
+        .lock()
+        .unwrap()
+        .create_character(
+            "Borin",
+            json!({"player_character":{"name":"Borin","background":"a fantasy tavern"}}),
+            None,
+            None,
+        )
+        .unwrap();
+    let route = format!(
+        "/characters/{}/portrait/regenerate",
+        card["id"].as_str().unwrap()
+    );
+    let (status, body) = post(&state, &route, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let sent = images.prompts.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("Setting: medieval fantasy") && sent[0].contains("Build: stocky"));
+}
+
+#[tokio::test]
+async fn a_world_map_rejects_nonvisual_english_and_has_a_setting_without_character_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    images.artist.replies.lock().unwrap().extend([
+        json!({"setting":"steampunk","prompt":"A port whose legend speaks of hidden antlers."}),
+        json!({"setting":"steampunk","prompt":"A brass map with rail lines across the port."}),
+    ]);
+    let (status, body) = post(&state, "/images/generate", json!({
+        "world_visual":"map", "setting_context":"Паровые машины", "prompt":"A map of the port", "apply_style":false,
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let sent = images.prompts.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("Setting: steampunk") && sent[0].contains("rail lines"));
+    assert!(!sent[0].contains("antlers") && !sent[0].contains("Gender:"));
 }
 
 async fn image_log(state: &AppState, url: &str) -> Value {

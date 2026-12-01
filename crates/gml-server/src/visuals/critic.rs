@@ -19,10 +19,6 @@ pub(crate) struct Rating {
     pub prompt: String,
 }
 
-fn has_cyrillic(text: &str) -> bool {
-    text.chars().any(|c| matches!(c as u32, 0x0400..=0x052f))
-}
-
 /// The rating out of the checker's JSON answer, or `None` when it holds no score.
 pub(crate) fn parse(reply: &serde_json::Map<String, Value>) -> Option<Rating> {
     let score = match reply.get("score")? {
@@ -35,7 +31,6 @@ pub(crate) fn parse(reply: &serde_json::Map<String, Value>) -> Option<Rating> {
             .get(key)
             .and_then(Value::as_str)
             .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
-            .filter(|value| !has_cyrillic(value))
             .unwrap_or_default()
     };
     let problems = reply
@@ -89,7 +84,7 @@ pub(crate) async fn rate(
     ]);
     let reply = tokio::time::timeout(
         TIMEOUT,
-        client.chat_json(&messages, Some(false), Role::Compact.as_str()),
+        client.chat_json_in_language(&messages, Some(false), Role::Compact.as_str(), "en"),
     )
     .await
     .map_err(|_| tracing::warn!("picture check timed out"))
@@ -129,12 +124,12 @@ mod tests {
     }
 
     #[test]
-    fn rewritten_prompts_in_another_language_are_dropped() {
+    fn a_rewrite_is_preserved_for_the_shared_language_check() {
         let rating = parse(&object(json!({
             "score": 3,
             "prompt": "портрет рыцаря",
         })))
         .unwrap();
-        assert_eq!(rating.prompt, "");
+        assert_eq!(rating.prompt, "портрет рыцаря");
     }
 }

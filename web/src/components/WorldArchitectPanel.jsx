@@ -455,6 +455,11 @@ export default function WorldArchitectPanel({
     setImageJobs((current) => ({ ...current, [field]: { ...(current[field] || {}), ...patch } }));
   }, []);
 
+  const visualSetting = [
+    worldDraft.worldLore?.genre || worldDraft.genre,
+    worldDraft.worldLore?.public_premise || worldDraft.publicPremise,
+  ].filter(Boolean).join("\n");
+
   const runVisualGeneration = useCallback(async (promptField, outputField, prompt, scope) => {
     const isCurrentScope = () => scope === imageScopeRef.current;
     const setScopedImageJob = (patch) => {
@@ -476,6 +481,10 @@ export default function WorldArchitectPanel({
       const isMap = outputField === "world_map_url";
       const data = await onGenerateImage({
         prompt,
+        world_visual: isMap ? "map" : "cover",
+        setting_context: visualSetting,
+        connector_id: modelBinding?.connector_id,
+        model_id: modelBinding?.model_id,
         width: isMap ? 1536 : 1024,
         height: 1024,
       });
@@ -497,7 +506,7 @@ export default function WorldArchitectPanel({
         error: error?.message || t("world.errors.imageFailed"),
       });
     }
-  }, [onGenerateImage, setImageJob, t, updateWorldLore]);
+  }, [onGenerateImage, setImageJob, t, updateWorldLore, visualSetting, modelBinding]);
 
   // "Generate again" for one picture: the same prompt, a new seed. Runs straight
   // away (a picture already being drawn is left alone); the new URL joins the

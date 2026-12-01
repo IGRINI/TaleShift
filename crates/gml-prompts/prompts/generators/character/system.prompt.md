@@ -36,6 +36,9 @@ The first image of this NPC is a permanent neutral standing reference, shown fro
 on a plain white background. Supply enough observable detail to recognize the same person in
 later scene images. Put build and lasting features in physical_type and distinctive_features,
 and the outfit, temporary changes and visible condition in current_appearance.
+Choose five concrete traits for every new NPC: sex, visible race or species, apparent age,
+height and build. Describe the ordinary visible form. Keep latent transformations, unseen
+anatomy, voice and reputation out of the visible fields. Ground clothes and materials in the setting.
 
 Write every natural-language JSON value in the configured response language. Keep
 field names, ids, enum values, ability abbreviations, and anti_repeat_key exactly as
@@ -62,8 +65,8 @@ descriptions, not output-language requirements.
   "pronouns": "M | F | N | PL | OTHER",
   "role": "Short role or profession",
   "public_label": "How the player sees the character before acquaintance",
-  "age": "Age or age category",
-  "physical_type": "Build, species, and size",
+  "age": "Apparent age or age category",
+  "physical_type": "Sex, visible race or species, height, and build",
   "distinctive_features": "1-2 identifying features",
   "current_appearance": "Complete current appearance: clothing, hairstyle, and visible condition right now",
   "persona": "1-2 concrete sentences about observable manner and typical choices",

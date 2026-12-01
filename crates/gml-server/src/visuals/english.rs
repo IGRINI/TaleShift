@@ -1,79 +1,288 @@
-//! Image models are prompted in English only. The world, its characters and the
-//! GM write in the story's language, so a prompt built from them is put into
-//! English by the chat's own model before it leaves the application. Prompts that
-//! are English already are untouched; the same text is translated once.
-
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
+use axum::http::StatusCode;
 use gml_llm::Backend;
+use gml_prompts::{render_prompt, PromptId};
 use gml_types::Role;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use whatlang::{detect, Lang};
 
-const TIMEOUT: Duration = Duration::from_secs(120);
-const SYSTEM: &str = "You translate text-to-image prompts into English. The prompt is a list of \
-labelled fields written for an image model. Translate every value into plain, concrete English \
-and keep the structure, the labels, the order and every numbered image reference exactly as written. \
-Write names in Latin letters (transliterate them). Do not add, drop or explain anything. \
-Answer with one JSON object: {\"prompt\": \"...\"}.";
+use super::prompts::NEUTRAL_VIEW;
+use crate::ImageServiceError;
 
-static CACHE: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::default);
+const ATTEMPTS: usize = 3;
+const PROFILE: [(&str, &str); 5] = [
+    ("sex", "Gender"),
+    ("species", "Visible species"),
+    ("age", "Apparent age"),
+    ("height", "Height"),
+    ("build", "Build"),
+];
 
-fn has_cyrillic(text: &str) -> bool {
-    text.chars()
-        .any(|c| matches!(c as u32, 0x0400..=0x052f | 0x2de0..=0x2dff | 0xa640..=0xa69f))
+#[derive(Debug)]
+pub(crate) struct English(String);
+
+impl English {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
-/// The prompt in English, or `None` when the model could not provide it. A
-/// prompt without Cyrillic text is returned as it is.
-pub(crate) async fn in_english(client: &dyn Backend, prompt: &str) -> Option<String> {
-    if !has_cyrillic(prompt) {
-        return Some(prompt.to_string());
+pub(super) struct PicturePrompt {
+    pub(super) direction: String,
+    details: English,
+}
+
+impl PicturePrompt {
+    pub(super) fn directed(&self) -> English {
+        English(format!("{}\n{}", self.direction, self.details.as_str()))
     }
-    if let Some(done) = CACHE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(prompt)
-    {
-        return Some(done.clone());
+
+    pub(super) async fn revise(
+        &mut self,
+        client: &dyn Backend,
+        suggestion: &str,
+    ) -> Result<(), ImageServiceError> {
+        let revised = ensure(client, suggestion).await?;
+        let brief = json!({"shot":self.direction, "source":self.details.as_str()});
+        if let Some(reason) = rejection(client, revised.as_str(), Some(&brief)).await? {
+            return Err(failed(reason));
+        }
+        self.details = revised;
+        Ok(())
     }
-    let messages = json!([
-        {"role": "system", "content": SYSTEM},
-        {"role": "user", "content": prompt},
-    ]);
-    let reply = tokio::time::timeout(
-        TIMEOUT,
-        client.chat_json(&messages, Some(false), Role::Compact.as_str()),
+}
+
+fn failed(message: impl Into<String>) -> ImageServiceError {
+    ImageServiceError::new(StatusCode::BAD_GATEWAY, message)
+}
+
+async fn ask(
+    client: &dyn Backend,
+    messages: &[Value],
+) -> Result<Map<String, Value>, ImageServiceError> {
+    tokio::time::timeout(
+        Duration::from_secs(120),
+        client.chat_json_in_language(&json!(messages), Some(false), Role::Compact.as_str(), "en"),
     )
     .await
-    .map_err(|_| tracing::warn!("prompt translation timed out"))
-    .ok()?
-    .map_err(|error| tracing::warn!(%error, "prompt translation failed"))
-    .ok()?;
-    let translated = reply
-        .get("prompt")
-        .and_then(Value::as_str)?
-        .trim()
-        .to_string();
-    if translated.is_empty() || has_cyrillic(&translated) {
-        tracing::warn!("prompt translation still contains Cyrillic text");
-        return None;
-    }
-    CACHE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(prompt.to_string(), translated.clone());
-    Some(translated)
+    .map_err(|_| failed("image prompt preparation timed out"))?
+    .map_err(|err| failed(format!("image prompt preparation failed: {err}")))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+fn plain_script(text: &str) -> bool {
+    text.bytes().any(|b| b.is_ascii_alphabetic())
+        && text.chars().all(|c| {
+            c.is_ascii_graphic()
+                || c.is_whitespace()
+                || matches!(c, '‘' | '’' | '“' | '”' | '–' | '—' | '…' | '×' | '°')
+        })
+}
 
-    #[test]
-    fn only_cyrillic_text_needs_translating() {
-        assert!(has_cyrillic("Имя: Борин."));
-        assert!(!has_cyrillic("Name: Borin — a smith, café “x”."));
+const LANGUAGE_FEEDBACK: &str =
+    "Rewrite every non-English word or phrase in English, including tags and setting.";
+
+async fn rejection(
+    client: &dyn Backend,
+    text: &str,
+    brief: Option<&Value>,
+) -> Result<Option<String>, ImageServiceError> {
+    if !plain_script(text) {
+        return Ok(Some(LANGUAGE_FEEDBACK.into()));
     }
+    let mut needs_review = false;
+    for clause in text.split(['.', ',', ':', ';', '!', '?', '\n']) {
+        let words: Vec<_> = clause.split_whitespace().collect();
+        for part in words.chunks(6) {
+            let sample = part.join(" ");
+            if !sample.bytes().any(|b| b.is_ascii_alphabetic()) {
+                continue;
+            }
+            match detect(&sample) {
+                Some(info) if info.is_reliable() && info.lang() == Lang::Eng => {}
+                Some(info) if part.len() >= 4 && info.is_reliable() => {
+                    return Ok(Some(LANGUAGE_FEEDBACK.into()))
+                }
+                _ => needs_review = true,
+            }
+        }
+    }
+    if !needs_review && brief.is_none() {
+        return Ok(None);
+    }
+    let system = render_prompt(
+        PromptId::VisualLanguageCheck,
+        json!({"visual":brief.is_some()}),
+    )
+    .expect("embedded image language check");
+    let input = match brief {
+        Some(brief) => json!({"brief":brief,"candidate":text}).to_string(),
+        None => text.to_owned(),
+    };
+    let reply = ask(
+        client,
+        &[
+            json!({"role":"system","content":system}),
+            json!({"role":"user","content":input}),
+        ],
+    )
+    .await?;
+    if reply.get("english_only").and_then(Value::as_bool) != Some(true) {
+        return Ok(Some(LANGUAGE_FEEDBACK.into()));
+    }
+    if brief.is_some() && reply.get("fits_shot").and_then(Value::as_bool) != Some(true) {
+        return Ok(Some(
+            reply
+                .get("correction")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Use only details visible in the requested form and setting.")
+                .to_owned(),
+        ));
+    }
+    Ok(None)
+}
+
+fn value<'a>(reply: &'a Map<String, Value>, key: &str) -> Result<&'a str, String> {
+    reply
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("Supply a nonempty English string for {key}."))
+}
+
+fn trait_value<'a>(reply: &'a Map<String, Value>, key: &str) -> Result<&'a str, String> {
+    let text = value(reply, key)?;
+    if !text.chars().any(|c| c.is_alphanumeric())
+        || text.split_whitespace().count() > 12
+        || matches!(
+            text.to_ascii_lowercase().as_str(),
+            "unknown"
+                | "unspecified"
+                | "not specified"
+                | "not given"
+                | "n/a"
+                | "none"
+                | "tbd"
+                | "not applicable"
+        )
+    {
+        return Err(format!("Give a concrete, short value for {key}."));
+    }
+    Ok(text)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Shot {
+    Neutral,
+    Scene(&'static str),
+}
+
+impl Shot {
+    fn direction(self) -> &'static str {
+        match self {
+            Self::Neutral => NEUTRAL_VIEW,
+            Self::Scene(direction) => direction,
+        }
+    }
+}
+
+fn unpack(reply: &Map<String, Value>, shot: Option<Shot>) -> Result<(String, &str), String> {
+    let details = value(reply, "prompt")?;
+    let mut direction = String::new();
+    if let Some(shot) = shot {
+        if details.chars().count() > 1_000 {
+            return Err("Condense the visible description to at most 1,000 characters.".into());
+        }
+        let setting = trait_value(reply, "setting")?;
+        if setting.split_whitespace().count() > 5 {
+            return Err("Shorten the setting to one to five words.".into());
+        }
+        direction = format!("Setting: {setting}.");
+        if matches!(shot, Shot::Neutral) {
+            for (key, label) in PROFILE {
+                let part = trait_value(reply, key)?;
+                direction.push_str(&format!(" {label}: {part}."));
+            }
+        }
+    }
+    Ok((direction, details))
+}
+
+async fn write(
+    client: &dyn Backend,
+    shot: Option<Shot>,
+    source: &str,
+    setting: &str,
+) -> Result<PicturePrompt, ImageServiceError> {
+    let system = render_prompt(
+        PromptId::VisualPromptWriter,
+        json!({
+            "translate":shot.is_none(), "neutral":matches!(shot, Some(Shot::Neutral)),
+        }),
+    )
+    .expect("embedded image prompt writer");
+    let brief = shot.map(|shot| {
+        let source = serde_json::from_str::<Value>(source)
+            .ok()
+            .filter(Value::is_object)
+            .unwrap_or_else(|| Value::from(source));
+        json!({"shot":shot.direction(), "setting_context":setting, "source":source})
+    });
+    let input = brief
+        .as_ref()
+        .map(Value::to_string)
+        .unwrap_or_else(|| source.to_owned());
+    let mut messages = vec![
+        json!({"role":"system","content":system}),
+        json!({"role":"user","content":input}),
+    ];
+    let mut reason = String::new();
+    for _ in 0..ATTEMPTS {
+        let reply = ask(client, &messages).await?;
+        reason = match unpack(&reply, shot) {
+            Ok((fields, details)) => {
+                match rejection(client, &format!("{fields}\n{details}"), brief.as_ref()).await? {
+                    None => {
+                        return Ok(PicturePrompt {
+                            direction: shot
+                                .map(|s| format!("{}\n{fields}", s.direction()))
+                                .unwrap_or_default(),
+                            details: English(details.to_owned()),
+                        })
+                    }
+                    Some(reason) => reason,
+                }
+            }
+            Err(reason) => reason,
+        };
+        messages.push(json!({"role":"assistant","content":json!(reply).to_string()}));
+        messages.push(json!({"role":"user","content":format!("Rejected. {reason} Regenerate the complete JSON from the original source.")}));
+    }
+    Err(failed(format!(
+        "Could not prepare an English image prompt after {ATTEMPTS} attempts. {reason}"
+    )))
+}
+
+pub(super) async fn compose(
+    client: &dyn Backend,
+    shot: Shot,
+    source: &str,
+    setting: &str,
+) -> Result<PicturePrompt, ImageServiceError> {
+    write(client, Some(shot), source, setting).await
+}
+
+pub(crate) async fn ensure(client: &dyn Backend, text: &str) -> Result<English, ImageServiceError> {
+    if text.trim().is_empty() {
+        return Err(ImageServiceError::new(
+            StatusCode::BAD_REQUEST,
+            "prompt is required",
+        ));
+    }
+    if text == gml_config::DEFAULT_IMAGE_STYLE || rejection(client, text, None).await?.is_none() {
+        return Ok(English(text.to_owned()));
+    }
+    Ok(write(client, None, text, "").await?.details)
 }

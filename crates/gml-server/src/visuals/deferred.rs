@@ -242,10 +242,11 @@ async fn render(
     state: &AppState,
     artist: &dyn gml_llm::Backend,
     work: &mut Work,
+    setting: &str,
 ) -> Result<DialogVisualAsset, ImageServiceError> {
     match &mut work.task {
         Task::Asset(candidate) => {
-            let (finished, result) = dialog::draw(state, artist, candidate.clone()).await;
+            let (finished, result) = dialog::draw(state, artist, candidate.clone(), setting).await;
             *candidate = finished;
             result
         }
@@ -254,7 +255,7 @@ async fn render(
             portrait,
             source,
             ..
-        } => illustrations::draw(state, artist, prompt, portrait.as_ref(), *source).await,
+        } => illustrations::draw(state, artist, prompt, setting, portrait.as_ref(), *source).await,
     }
 }
 
@@ -289,6 +290,7 @@ fn complete(
 }
 
 struct VisualJob {
+    setting: String,
     key: String,
     saved: Value,
     work: Work,
@@ -301,6 +303,7 @@ fn prepare_jobs(runtime: &DialogRuntime) -> Vec<VisualJob> {
     ready(runtime)
         .into_iter()
         .map(|(key, saved, work)| VisualJob {
+            setting: super::prompts::setting_context(&runtime.session.world),
             key,
             saved,
             work,
@@ -310,7 +313,7 @@ fn prepare_jobs(runtime: &DialogRuntime) -> Vec<VisualJob> {
 }
 
 async fn render_job(state: AppState, mut job: VisualJob) -> Rendered {
-    let result = render(&state, job.client.as_ref(), &mut job.work).await;
+    let result = render(&state, job.client.as_ref(), &mut job.work, &job.setting).await;
     (job, result)
 }
 

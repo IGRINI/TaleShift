@@ -75,6 +75,7 @@ fn story_properties() -> Value {
     let sheet_fields = &character["properties"];
     let npc = json!({"type":"object","required":["id","name"],"additionalProperties":false,"properties":{
         "id":text,"name":text,"role":text,"persona":text,"secret":text,"goals":text,"voice":text,"knowledge":text,
+        "age":text,"physical_type":text,"current_appearance":text,"distinctive_features":text,
         "minor":{"type":"boolean"},"aspects":sheet_fields["aspects"],"skills":sheet_fields["skills"],"stunts":sheet_fields["stunts"]
     }});
     let fact = json!({"type":"object","required":["subject","key","text","readers"],"additionalProperties":false,"properties":{
@@ -159,6 +160,9 @@ impl ArchitectConfig for Author<'_> {
 
     fn extra_system_blocks(&self) -> Vec<String> {
         let mut blocks = self.references.to_vec();
+        if matches!(self.kind, FateAuthor::Character(_) | FateAuthor::Story(_)) {
+            blocks.push("For every newly authored character, state apparent age in age. In physical_type specify sex, visible race or species, height and build. Choose missing traits to fit the setting. Use the ordinary visible form for the first portrait. Keep voice, reputation and latent transformations out of visible appearance.".into());
+        }
         match self.kind {
             FateAuthor::World(options) => blocks.extend(
                 crate::world_architect::world_authoring_instructions(options),

@@ -15,6 +15,8 @@
 mod fate_decisions;
 #[path = "contract/deferred_visuals.rs"]
 mod deferred_visuals;
+#[path = "contract/visual_artist.rs"]
+mod visual_artist;
 
 #[path = "contract/fate_packages.rs"]
 mod fate_packages;

@@ -19,18 +19,23 @@ pub(super) fn prepare_request(
     if rating == ContentRating::Adult || prompt.is_empty() {
         return Ok(prepared);
     }
-    if contains_adult_tags(prompt) {
+    check_rating(prompt, rating)?;
+    prepared.insert(
+        "prompt".to_string(),
+        Value::String(format!("{SAFE_IMAGE_GUIDANCE}\n\n{prompt}")),
+    );
+    Ok(prepared)
+}
+
+pub(super) fn check_rating(prompt: &str, rating: ContentRating) -> Result<(), ImageServiceError> {
+    if rating != ContentRating::Adult && contains_adult_tags(prompt) {
         return Err(ImageServiceError {
             status: StatusCode::BAD_REQUEST,
             message: "The image prompt contains tags restricted to Adult mode.".to_string(),
             code: Some("image_prompt_requires_adult"),
         });
     }
-    prepared.insert(
-        "prompt".to_string(),
-        Value::String(format!("{SAFE_IMAGE_GUIDANCE}\n\n{prompt}")),
-    );
-    Ok(prepared)
+    Ok(())
 }
 
 #[cfg(test)]

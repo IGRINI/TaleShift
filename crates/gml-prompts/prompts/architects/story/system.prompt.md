@@ -28,6 +28,9 @@ GM-only — follow them. hidden_truth and NPC secrets are GM-only and must not l
 into public_intro or public_facts. In player_character, keep discrete possessions
 out of current_appearance: worn, wielded, or readied gear belongs in equipment;
 other carried or stowed items belong in inventory.
+For each newly authored protagonist or NPC, state apparent age in age. In physical_type
+specify sex, visible race or species, height and build. Choose missing traits to fit the
+world. Keep the look to a single visible form.
 
 Once a plot exists, make changes with edit_story_plot — patch only what differs
 (set a scalar or a whole object like scene/player_character; add/remove/replace

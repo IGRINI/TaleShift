@@ -7,7 +7,7 @@ pub(crate) const LOCATION_WIDTH: u32 = 1024;
 pub(crate) const LOCATION_HEIGHT: u32 = 576;
 pub(crate) const PORTRAIT_WIDTH: u32 = 768;
 pub(crate) const PORTRAIT_HEIGHT: u32 = 1152;
-pub(crate) const NEUTRAL_VIEW: &str = "One full-body character reference, front view, entire head and both feet visible with space around them. Neutral standing pose and relaxed expression on a seamless pure white background with even studio lighting. Preserve permanent physical features. Use the clothing and hair from the description in their ordinary, clean, dry state.";
+pub(crate) const NEUTRAL_VIEW: &str = "One full-body character reference, front view, entire head and both feet visible with space around them. Neutral standing pose and relaxed expression on a seamless pure white background with even studio lighting. Show the ordinary visible form with clean, dry clothing and hair.";
 pub(crate) const BASE_IDENTITY: &str = "Use image 1 as the definitive reference for this character's face, body proportions and lasting features. Depict the requested appearance, action and surroundings.";
 pub(crate) const CURRENT_IDENTITY: &str = "Edit the current scene in image 1, carrying forward its visible details. Image 2 is the definitive reference for the character's identity, facial features and body proportions. Apply the requested changes.";
 
@@ -24,6 +24,7 @@ pub(super) fn identity_instruction(count: usize) -> &'static str {
 pub(crate) struct CharacterLook {
     pub id: String,
     pub name: String,
+    pub pronouns: String,
     pub role: String,
     pub age: String,
     pub physical_type: String,
@@ -37,6 +38,7 @@ impl CharacterLook {
         Self {
             id: id.to_string(),
             name: player.name.clone(),
+            pronouns: player.pronouns.clone(),
             role: player.class_role.clone(),
             age: player.age.clone(),
             physical_type: player.physical_type.clone(),
@@ -50,6 +52,7 @@ impl CharacterLook {
         Self {
             id: npc.npc_id.clone(),
             name: npc.name.clone(),
+            pronouns: npc.pronouns.clone(),
             role: npc.role.clone(),
             age: npc.age.clone(),
             physical_type: npc.physical_type.clone(),
@@ -81,16 +84,9 @@ impl CharacterLook {
         .join(" | ")
     }
 
-    fn age_tag(&self) -> String {
-        if self.age.trim().is_empty() {
-            String::new()
-        } else {
-            format!("age {}", self.age.trim())
-        }
-    }
-
-    pub(crate) fn base_traits(&self) -> String {
-        portrait_tags(
+    pub(super) fn card_fields(&self) -> serde_json::Value {
+        portrait_source(
+            &self.pronouns,
             &self.role,
             &self.age,
             &self.physical_type,
@@ -132,26 +128,17 @@ impl CharacterLook {
         ])
     }
 
-    /// A picture of the character as the player sees them while looking them
-    /// over. The image model knows nothing of the game, so the action and the
-    /// surroundings come first and in full, then the look in a few tags.
     pub(crate) fn illustration_prompt(&self, view: &str, details: &str, context: &str) -> String {
         let view = if view.trim().is_empty() {
             "full body, head to toe"
         } else {
             view.trim()
         };
-        bounded(tags(&[
-            view,
-            details,
-            context,
-            &self.role,
-            &self.age_tag(),
-            &self.physical_type,
-            &self.distinctive_features,
-            &self.current_appearance,
-            &self.condition,
-        ]))
+        serde_json::json!({
+            "view": view, "action": details, "surroundings": context,
+            "character": self.card_fields(), "condition": self.condition,
+        })
+        .to_string()
     }
 }
 
@@ -166,26 +153,39 @@ fn tags(parts: &[&str]) -> String {
         .join(", ")
 }
 
-/// The portrait tags of one character, from card fields.
-pub(crate) fn portrait_tags(
+pub(super) fn portrait_source(
+    pronouns: &str,
     role: &str,
     age: &str,
     physical_type: &str,
     distinctive_features: &str,
     current_appearance: &str,
-) -> String {
-    let age = if age.trim().is_empty() {
-        String::new()
+) -> serde_json::Value {
+    serde_json::json!({
+        "pronouns": pronouns, "role": role, "age": age, "physical_type": physical_type,
+        "distinctive_features": distinctive_features, "current_appearance": current_appearance,
+    })
+}
+
+pub(super) fn setting_context(world: &World) -> String {
+    let lore = &world.world_canon.world_lore;
+    let premise = if lore.public_premise.trim().is_empty() {
+        &world.story_brief
     } else {
-        format!("age {}", age.trim())
+        &lore.public_premise
     };
-    bounded(tags(&[
-        role,
-        &age,
-        physical_type,
-        distinctive_features,
-        current_appearance,
-    ]))
+    tags(&[
+        &lore.genre,
+        &lore
+            .technologies
+            .iter()
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", "),
+        &premise.chars().take(400).collect::<String>(),
+        &world.story_title,
+    ])
 }
 
 fn bounded(prompt: String) -> String {
@@ -305,6 +305,7 @@ mod tests {
         CharacterLook {
             id: "mira".into(),
             name: "Mira".into(),
+            pronouns: "F".into(),
             role: "ranger".into(),
             age: "29".into(),
             physical_type: "lean, tanned".into(),
@@ -344,10 +345,10 @@ mod tests {
     fn the_neutral_reference_uses_the_card_and_excludes_scene_conditions() {
         let mut look = mira();
         look.condition = "shivering".into();
-        assert_eq!(
-            look.base_traits(),
-            "ranger, age 29, lean, tanned, scar over the left brow, green hooded cloak"
-        );
+        let source = look.card_fields();
+        assert_eq!(source["pronouns"], "F");
+        assert_eq!(source["current_appearance"], "green hooded cloak");
+        assert!(source.get("condition").is_none());
         for detail in [
             "full-body",
             "both feet",
@@ -367,20 +368,23 @@ mod tests {
             "she squints against low sun, one hand shading her eyes, a smudge of soot on the cheek",
             "stone courtyard at dusk",
         );
-        assert!(prompt.starts_with(
-            "face close-up, she squints against low sun, one hand shading her eyes, \
-             a smudge of soot on the cheek, stone courtyard at dusk"
-        ));
-        assert!(prompt.ends_with("green hooded cloak, shivering"));
-        assert!(prompt.contains("ranger, age 29"));
+        let source: serde_json::Value = serde_json::from_str(&prompt).unwrap();
+        assert_eq!(source["view"], "face close-up.");
+        assert_eq!(
+            source["action"],
+            "she squints against low sun, one hand shading her eyes, a smudge of soot on the cheek"
+        );
+        assert_eq!(source["surroundings"], "stone courtyard at dusk");
+        assert_eq!(source["condition"], "shivering");
+        assert_eq!(
+            source["character"]["current_appearance"],
+            "green hooded cloak"
+        );
 
         let default_view = look.illustration_prompt("  ", "", "");
-        assert!(default_view.starts_with("full body, head to toe, ranger, age 29"));
-        assert!(
-            look.illustration_prompt(&"tall ".repeat(300), &"x ".repeat(400), "")
-                .chars()
-                .count()
-                <= 1_000
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&default_view).unwrap()["view"],
+            "full body, head to toe"
         );
     }
 

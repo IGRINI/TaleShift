@@ -4,9 +4,9 @@ use gml_persistence::{CharacterBaseRef, CharacterStore, StoreError, CHARACTER_AS
 use serde_json::{json, Value};
 
 use super::super::{
-    character_package_portrait_filename, character_prompt_field, character_visual_prompt,
-    dialog_visual_asset, fetch_generated_image_bytes, generate_image_once,
-    image_extension_from_bytes, validate_asset_filename, AppState, ImageServiceError,
+    character_package_portrait_filename, character_prompt_field, dialog_visual_asset,
+    fetch_generated_image_bytes, generate_image_once, image_extension_from_bytes,
+    validate_asset_filename, AppState, ImageServiceError,
 };
 
 fn portrait_filename(bytes: &[u8]) -> Result<String, StoreError> {
@@ -126,6 +126,8 @@ pub(crate) async fn draw_portrait(
     state: &AppState,
     id: &str,
     character: &Value,
+    binding: &gml_llm::ModelBinding,
+    setting: &str,
 ) -> Result<Value, ImageServiceError> {
     let failed = |message: String| ImageServiceError::new(StatusCode::BAD_GATEWAY, message);
     let player = character
@@ -158,21 +160,43 @@ pub(crate) async fn draw_portrait(
         })
         .collect();
     let field = |key| character_prompt_field(player, key);
-    let prompt = character_visual_prompt(
-        field("name"),
+    let source = super::prompts::portrait_source(
+        field("pronouns"),
         field("class_role"),
         field("age"),
         field("physical_type"),
         field("distinctive_features"),
         field("current_appearance"),
-        field("condition"),
-        "",
     );
+    let (artist, _, _) = state
+        .store
+        .clients_for_binding(binding)
+        .map_err(|err| failed(err.to_string()))?;
+    let setting = if setting.trim().is_empty() {
+        field("background")
+    } else {
+        setting
+    };
+    let prompt = super::english::compose(
+        artist.as_ref(),
+        super::english::Shot::Neutral,
+        &source.to_string(),
+        setting,
+    )
+    .await?
+    .directed();
     let request = json!({
-        "prompt": prompt, "width": super::prompts::PORTRAIT_WIDTH, "height": super::prompts::PORTRAIT_HEIGHT,
+        "width": super::prompts::PORTRAIT_WIDTH, "height": super::prompts::PORTRAIT_HEIGHT,
         "batch": 1, "require_references": !references.is_empty(), "edit_picture": false,
     });
-    let generated = generate_image_once(state, request.as_object().unwrap(), &references).await?;
+    let generated = generate_image_once(
+        state,
+        request.as_object().unwrap(),
+        &references,
+        artist.as_ref(),
+        &prompt,
+    )
+    .await?;
     let asset = dialog_visual_asset(&generated).map_err(failed)?;
     let bytes = fetch_generated_image_bytes(state, &asset.url)
         .await

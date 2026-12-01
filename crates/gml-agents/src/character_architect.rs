@@ -345,15 +345,15 @@ fn draft_player_character_schema() -> Value {
     );
     properties.insert(
         "age".into(),
-        json!({"type": "string", "description": "Age description."}),
+        json!({"type": "string", "description": "Apparent age or age range of the ordinary visible form."}),
     );
     properties.insert(
         "physical_type".into(),
-        json!({"type": "string", "description": "Build/appearance."}),
+        json!({"type": "string", "description": "Explicit sex, visible race or species, height, and build of the ordinary form."}),
     );
     properties.insert(
         "distinctive_features".into(),
-        json!({"type": "string", "description": "Memorable visual/behavioral markers."}),
+        json!({"type": "string", "description": "Lasting identifying features visible in the ordinary form, such as a scar or a streak of silver hair."}),
     );
     properties.insert(
         "current_appearance".into(),

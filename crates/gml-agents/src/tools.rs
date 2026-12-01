@@ -1147,7 +1147,7 @@ pub fn build_canon_gm_tools() -> Vec<Value> {
     person. Reflect the result into prose; never name this tool to the player.",
         "parameters": {"type": "object", "properties": {
             "request": {"type": "string",
-                        "description": "Describe the NPC's role, story purpose, capabilities and power relative to the player. Give established build, face, hair and identifying features for the neutral full-body reference, then the outfit and visible circumstances for the scene picture. Omit numeric stats. On retry, also explain why the suggested existing NPCs do not fit."},
+                        "description": "Describe the NPC's role, purpose, capabilities and power relative to the player. For the neutral full-body reference, explicitly choose sex, visible race or species, apparent age, height and build in their ordinary form. Give the setting in a few words, then visible face, hair, marks and clothing. Describe current action and surroundings separately. Omit numeric stats. On retry, also explain why the suggested existing NPCs do not fit."},
             "role": {"type": "string",
                      "description": "Short role or profession, e.g. 'bartender', 'guard captain'."},
             "name": {"type": "string",

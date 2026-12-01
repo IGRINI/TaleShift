@@ -4,6 +4,8 @@ geography, economy, secrets, location-generation rules) that later constrains th
 in-game GM and the location generator. Write canon text in the configured
 response language; keep it concrete. Fields ending in `_en`, when available,
 are English image-generation prompts and must be written in English.
+Include a short setting or era in each image prompt. Describe only what appears in the
+requested illustration or map. Express the world's character through visible details.
 
 PROSE STYLE:
 Describe the world's facts, customs, causes, and conflicts directly through

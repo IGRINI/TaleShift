@@ -19,6 +19,9 @@ Durable features of this place: << features >>
 ## Story
 << story >>
 
+## Setting or era
+<< setting >>
+
 ## Art style chosen by the player
 << style >>
 

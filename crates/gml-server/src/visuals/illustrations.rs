@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 
 use super::super::{dialog_visual_asset, AppState, ImageServiceError};
 use super::dialog::portrait_references;
+use super::english::Shot;
 use super::prompts::{identity_instruction, PORTRAIT_HEIGHT, PORTRAIT_WIDTH};
 use super::references::generate_picture;
 use gml_orchestrator::session::PortraitReference;
@@ -24,6 +25,7 @@ pub(crate) async fn draw(
     state: &AppState,
     client: &dyn gml_llm::Backend,
     prompt: &str,
+    setting: &str,
     portrait: Option<&DialogVisualAsset>,
     source: PortraitReference,
 ) -> Result<DialogVisualAsset, ImageServiceError> {
@@ -39,8 +41,9 @@ pub(crate) async fn draw(
     let generated = generate_picture(
         state,
         client,
-        identity_instruction(references.len()),
+        Shot::Scene(identity_instruction(references.len())),
         prompt,
+        setting,
         &references,
         true,
         PORTRAIT_WIDTH,

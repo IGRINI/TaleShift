@@ -98,6 +98,8 @@ pub enum PromptId {
     NpcGeneratorCommitRejectedMessage,
     VisualSceneArtistSystem,
     VisualSceneArtistUser,
+    VisualPromptWriter,
+    VisualLanguageCheck,
     OrchestratorAppearanceCheck,
     VisualImageCriticSystem,
     VisualImageCriticUser,
@@ -181,6 +183,8 @@ impl PromptId {
         Self::NpcGeneratorCommitRejectedMessage,
         Self::VisualSceneArtistSystem,
         Self::VisualSceneArtistUser,
+        Self::VisualPromptWriter,
+        Self::VisualLanguageCheck,
         Self::OrchestratorAppearanceCheck,
         Self::VisualImageCriticSystem,
         Self::VisualImageCriticUser,
@@ -298,6 +302,8 @@ impl PromptId {
             }
             Self::VisualSceneArtistSystem => "visual/scene_artist_system.prompt.md",
             Self::VisualSceneArtistUser => "visual/scene_artist_user.prompt.md",
+            Self::VisualPromptWriter => "visual/prompt_writer.prompt.md",
+            Self::VisualLanguageCheck => "visual/language_check.prompt.md",
             Self::OrchestratorAppearanceCheck => "orchestrator/appearance_check.prompt.md",
             Self::VisualImageCriticSystem => "visual/image_critic_system.prompt.md",
             Self::VisualImageCriticUser => "visual/image_critic_user.prompt.md",
@@ -1145,7 +1151,7 @@ mod tests {
                 "mood": "uneasy", "visible_items": "a lantern", "hidden_truth": "The miller hid a key.",
                 "hidden_events": "(none)", "hidden_items": "iron key under the third step",
                 "features": "a broken wheel", "story": "The Grain Oath",
-                "style": "photorealistic, natural light",
+                "style": "photorealistic, natural light", "setting":"rural fantasy",
             }),
         )
         .expect("scene artist user prompt");

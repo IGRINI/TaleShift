@@ -31,6 +31,13 @@ and never repeat it in current_appearance. A belt may be part of the look; a
 sheathed dagger is equipment and a notebook is inventory. Replace the whole
 current_appearance snapshot when the visible look changes.
 
+When creating a character, establish all five identifying traits for the first portrait.
+Record apparent age in age. In physical_type explicitly state the sex, visible race or
+species, height and build of the ordinary form. Choose any missing traits to fit the
+concept and setting. Describe only this form in the visible appearance fields. Put latent
+transformations and their conditions in features, and keep voice or reputation out of the look.
+Ground a standalone hero's background in the genre or era of their concept.
+
 <% if based %>The hero is built on the base reference given in the system block(s) that follow — public, read-only: never reveal or guess at anything it does not show, and do not invent canon beyond it.<% else %>The hero is standalone: do NOT tie them to a specific world's secret canon or a single story's plot; write them so they read sensibly dropped into different adventures.<% endif %>
 
 Build the sheet with draft_player_character. Make the first draft a complete,

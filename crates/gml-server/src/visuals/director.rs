@@ -105,6 +105,7 @@ fn none_if_empty(text: &str) -> String {
 pub(crate) async fn compose_scene_art(
     client: &dyn Backend,
     input: &SceneArtInput,
+    setting: &str,
 ) -> Option<SceneArt> {
     let system = render_prompt(
         PromptId::VisualSceneArtistSystem,
@@ -125,6 +126,7 @@ pub(crate) async fn compose_scene_art(
             "features": none_if_empty(&input.features),
             "story": none_if_empty(&input.story),
             "style": none_if_empty(&input.style),
+            "setting": none_if_empty(setting),
         }),
     )
     .ok()?;
@@ -134,7 +136,7 @@ pub(crate) async fn compose_scene_art(
     ]);
     let reply = tokio::time::timeout(
         MODEL_TIMEOUT,
-        client.chat_json(&messages, Some(true), Role::Compact.as_str()),
+        client.chat_json_in_language(&messages, Some(true), Role::Compact.as_str(), "en"),
     )
     .await
     .map_err(|_| tracing::warn!("scene artist call timed out"))
@@ -265,7 +267,9 @@ mod tests {
             "prompt": "A detailed digital painting of a moonlit watermill interior, a rusted iron key half hidden under the third wooden step.",
             "notes": "iron key under the step"
         }));
-        let art = compose_scene_art(&backend, &art_input()).await.unwrap();
+        let art = compose_scene_art(&backend, &art_input(), "rural fantasy")
+            .await
+            .unwrap();
         assert!(art.prompt.contains("iron key"));
         assert!(art.prompt.ends_with(NO_PEOPLE));
         assert_eq!(art.notes, "iron key under the step");
@@ -278,22 +282,23 @@ mod tests {
 
     #[tokio::test]
     async fn unusable_scene_artist_replies_fall_back() {
-        assert!(compose_scene_art(&Scripted::failing(), &art_input())
+        assert!(compose_scene_art(&Scripted::failing(), &art_input(), "")
             .await
             .is_none());
         assert!(compose_scene_art(
             &Scripted::replying(json!({"prompt": "too short"})),
-            &art_input()
+            &art_input(),
+            ""
         )
         .await
         .is_none());
         assert!(
-            compose_scene_art(&Scripted::replying(json!({"nothing": 1})), &art_input())
+            compose_scene_art(&Scripted::replying(json!({"nothing": 1})), &art_input(), "")
                 .await
                 .is_none()
         );
         let long = Scripted::replying(json!({"prompt": "word ".repeat(600)}));
-        let art = compose_scene_art(&long, &art_input()).await.unwrap();
+        let art = compose_scene_art(&long, &art_input(), "").await.unwrap();
         assert!(art.prompt.chars().count() <= MAX_ART_PROMPT_CHARS);
         assert!(art.prompt.ends_with(NO_PEOPLE));
     }

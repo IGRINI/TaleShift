@@ -13,9 +13,10 @@ use super::super::{
     IMAGE_PROVIDER_LOCAL, PLAYER_VISUAL_ID,
 };
 use super::director::{compose_scene_art, SceneArtInput};
+use super::english::Shot;
 use super::prompts::{
-    location_prompt, CharacterLook, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH, NEUTRAL_VIEW,
-    PORTRAIT_HEIGHT, PORTRAIT_WIDTH,
+    location_prompt, CharacterLook, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH, PORTRAIT_HEIGHT,
+    PORTRAIT_WIDTH,
 };
 use super::references::generate_picture;
 use super::scene::{art_input, needs_art};
@@ -179,7 +180,7 @@ pub(super) fn character_candidate(
         ),
         _ => (
             Kind::CharacterBase,
-            look.base_traits(),
+            look.card_fields().to_string(),
             old.map(|asset| asset.identity_url().to_string())
                 .into_iter()
                 .collect(),
@@ -367,9 +368,10 @@ pub(super) async fn draw(
     state: &AppState,
     artist: &dyn gml_llm::Backend,
     mut candidate: Candidate,
+    setting: &str,
 ) -> (Candidate, Result<DialogVisualAsset, ImageServiceError>) {
     if let Some(input) = candidate.art_input.take() {
-        if let Some(art) = compose_scene_art(artist, &input).await {
+        if let Some(art) = compose_scene_art(artist, &input, setting).await {
             candidate.prompt = art.prompt;
         }
     }
@@ -377,11 +379,14 @@ pub(super) async fn draw(
         state,
         artist,
         match candidate.kind {
-            Kind::CharacterBase => NEUTRAL_VIEW,
-            Kind::Character => super::prompts::identity_instruction(candidate.references.len()),
-            Kind::Location => "an empty location background without people",
+            Kind::CharacterBase => Shot::Neutral,
+            Kind::Character => Shot::Scene(super::prompts::identity_instruction(
+                candidate.references.len(),
+            )),
+            Kind::Location => Shot::Scene("an empty location background without people"),
         },
         &candidate.prompt,
+        setting,
         &candidate.references,
         candidate.kind == Kind::Character,
         candidate.width,

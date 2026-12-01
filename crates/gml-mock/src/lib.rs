@@ -1,6 +1,7 @@
 //! Deterministic connector used by tests and offline demo runs.
 
 mod client;
+mod visuals;
 
 use std::sync::Arc;
 

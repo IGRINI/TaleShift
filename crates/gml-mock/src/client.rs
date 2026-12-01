@@ -177,6 +177,9 @@ impl MockClient {
         self.remember("chat_json");
         let system_text = join_role_contents(messages, "system");
 
+        if let Some(reply) = crate::visuals::reply(&system_text, messages) {
+            return reply;
+        }
         if system_text.contains("current-scene NPC roster changes") {
             // {"moves": []}
             return obj([("moves", Value::Array(Vec::new()))]);

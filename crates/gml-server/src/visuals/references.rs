@@ -5,9 +5,9 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use base64::Engine as _;
 use gml_persistence::DialogRuntime;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
-use super::english::in_english;
+use super::english::{self, Shot};
 
 use super::super::{
     character_asset_segments, fetch_generated_image_bytes, generate_image_once,
@@ -102,11 +102,12 @@ async fn generated_bytes(state: &AppState, generated: &Value) -> Option<(Vec<u8>
     Some((bytes, media_type))
 }
 
-pub(crate) async fn generate_picture(
+pub(super) async fn generate_picture(
     state: &AppState,
     client: &dyn gml_llm::Backend,
-    purpose: &str,
+    shot: Shot,
     prompt: &str,
+    setting: &str,
     reference_urls: &[String],
     edit_picture: bool,
     width: u32,
@@ -121,12 +122,7 @@ pub(crate) async fn generate_picture(
             )
         })?);
     }
-    let mut prompt = in_english(client, prompt).await.ok_or_else(|| {
-        ImageServiceError::new(
-            axum::http::StatusCode::BAD_GATEWAY,
-            "the picture prompt could not be put into English",
-        )
-    })?;
+    let mut prepared = english::compose(client, shot, prompt, setting).await?;
     let local = state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL;
     let retries = if local {
         state.settings.image_self_checks(None).max(0) as usize
@@ -135,9 +131,8 @@ pub(crate) async fn generate_picture(
     };
     let mut best: Option<(f64, Value)> = None;
     for attempt in 0..=retries {
-        let directed = format!("{purpose}\n{prompt}");
+        let directed = prepared.directed();
         let request = json!({
-            "prompt": directed,
             "require_references": !references.is_empty(),
             "edit_picture": edit_picture,
             "width": width,
@@ -148,6 +143,8 @@ pub(crate) async fn generate_picture(
             state,
             request.as_object().expect("picture request is an object"),
             &references,
+            client,
+            &directed,
         )
         .await
         {
@@ -163,14 +160,25 @@ pub(crate) async fn generate_picture(
         let Some((bytes, media_type)) = generated_bytes(state, &generated).await else {
             return Ok(best.map_or(generated, |(_, picked)| picked));
         };
-        let Some(rating) =
-            super::critic::rate(client, &bytes, media_type, purpose, &directed).await
+        let Some(rating) = super::critic::rate(
+            client,
+            &bytes,
+            media_type,
+            &prepared.direction,
+            directed.as_str(),
+        )
+        .await
         else {
             return Ok(best.map_or(generated, |(_, picked)| picked));
         };
         if state.settings.image_debug_enabled(None) {
-            crate::image_debug::record_check(&state.store, rating.score, &rating.problems, &prompt)
-                .await;
+            crate::image_debug::record_check(
+                &state.store,
+                rating.score,
+                &rating.problems,
+                directed.as_str(),
+            )
+            .await;
         }
         let score = rating.score;
         if best.as_ref().is_none_or(|(top, _)| score > *top) {
@@ -179,13 +187,63 @@ pub(crate) async fn generate_picture(
         if score >= super::critic::GOOD_ENOUGH || attempt == retries {
             break;
         }
-        if !rating.prompt.is_empty() {
-            prompt = rating.prompt;
+        if !rating.prompt.is_empty() && prepared.revise(client, &rating.prompt).await.is_err() {
+            break;
         }
     }
     best.map(|(_, picked)| picked).ok_or_else(|| {
         ImageServiceError::new(axum::http::StatusCode::BAD_GATEWAY, "no picture was drawn")
     })
+}
+
+pub(crate) async fn from_request(
+    state: &AppState,
+    mut data: Map<String, Value>,
+    references: &[gml_llm::ImageReference],
+) -> Result<Value, ImageServiceError> {
+    if !crate::image_generation_enabled(state) {
+        return Err(ImageServiceError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "image generation disabled",
+        ));
+    }
+    let binding = crate::requested_binding(state, &data, state.store.default_binding())
+        .map_err(|why| ImageServiceError::new(StatusCode::BAD_REQUEST, why))?;
+    data.remove("model_id");
+    data.remove("connector_id");
+    let (client, _, _) = state
+        .store
+        .clients_for_binding(&binding)
+        .map_err(|err| ImageServiceError::new(StatusCode::BAD_GATEWAY, err.to_string()))?;
+    let prompt = crate::body_str(&data, "prompt");
+    crate::image_content::check_rating(&prompt, state.settings.image_content_rating(None))?;
+    if prompt.is_empty() {
+        return Err(ImageServiceError::new(
+            StatusCode::BAD_REQUEST,
+            "prompt is required",
+        ));
+    }
+    let kind = data.remove("world_visual");
+    let setting = data.remove("setting_context");
+    let prompt = match kind.as_ref().and_then(Value::as_str) {
+        Some(kind @ ("map" | "cover")) => {
+            let shot = if kind == "map" {
+                "A readable world map"
+            } else {
+                "An overview illustration of the world"
+            };
+            english::compose(
+                client.as_ref(),
+                Shot::Scene(shot),
+                &prompt,
+                setting.as_ref().and_then(Value::as_str).unwrap_or_default(),
+            )
+            .await?
+            .directed()
+        }
+        _ => english::ensure(client.as_ref(), &prompt).await?,
+    };
+    generate_image_once(state, &data, references, client.as_ref(), &prompt).await
 }
 
 #[cfg(test)]
