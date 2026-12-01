@@ -26,7 +26,8 @@
       "strength": 9, "aggression": 4, "initiative": 4, "intelligence": "Разумен, запоминает нарушителей и оценивает угрозы.",
       "can_speak": true, "behavior": "Первым преследует тех, кто пересёк границу его гнездовья. Отступает, когда гнезду угрожает более серьёзная опасность.",
       "abilities": {"str":25,"dex":14,"con":23,"int":16,"wis":15,"cha":18},
-      "skills": {"flight":8,"fire_breath":8}, "facts": ["Крылья позволяют летать", "Огненное дыхание", "Толстая чешуя"]
+      "skills": {"flight":8,"fire_breath":8}, "facts": ["Крылья позволяют летать", "Огненное дыхание", "Толстая чешуя"],
+      "capabilities":["ability.flight.wings","ability.fire_breath"]
     }
   ]
 }

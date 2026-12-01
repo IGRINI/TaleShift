@@ -13,6 +13,94 @@ fn call(spy: &Arc<std::sync::Mutex<IdentitySpyState>>, args: Value) {
         ));
 }
 
+#[test]
+fn encounter_instances_cannot_shadow_places_regions_or_routes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let server = mock_state(&tmp);
+    let mut world = gml_world::World::from_worldgen_with_dice_seed(
+        &gml_world::WorldSpec::from_seed("1234"),
+        1234,
+    );
+    let names = vec![
+        world.encounter_place_id().to_owned(),
+        world.world_canon.regions.keys().next().unwrap().clone(),
+        world.world_canon.transitions.keys().next().unwrap().clone(),
+    ];
+    for id in names {
+        assert!(world
+            .spawn_creatures(
+                &json!([{"id":id,"template_id":"deer"}]),
+                server.store.as_ref()
+            )
+            .is_err());
+    }
+    assert!(world.creatures.is_empty());
+}
+
+#[test]
+fn narrative_withdrawal_and_defeat_respect_the_actual_exchange() {
+    let tmp = tempfile::tempdir().unwrap();
+    let server = mock_state(&tmp);
+    let mut world =
+        gml_world::World::empty_with_rng(gml_world::MersenneTwister::from_u128_seed(12));
+    world.scene.location_id = "ford".into();
+    world.activate_narrative(&json!({"player_character":{"name":"Pilot","abilities":{"str":30},"skills":{"push":10}}})).unwrap();
+    world
+        .spawn_creatures(
+            &json!([{"id":"doe","template_id":"deer"},{"id":"wyrm","template_id":"dragon"}]),
+            server.store.as_ref(),
+        )
+        .unwrap();
+
+    for patch in [
+        json!({"active":false}),
+        json!({"condition":"defeated"}),
+        json!({"visible":false}),
+        json!({"transition":"withdraw"}),
+        json!({"transition":"hide"}),
+        json!({"transition":"taken_out"}),
+    ] {
+        let mut change = patch;
+        change["id"] = json!("wyrm");
+        assert!(world.change_creatures(&json!([change])).is_err());
+        assert!(world.present_creature("wyrm").unwrap().visible);
+    }
+    let update = |id: &str, transition: &str| json!([{"id":id,"transition":transition}]);
+    world.change_creatures(&update("doe", "withdraw")).unwrap();
+    assert!(world.present_creature("doe").is_none());
+    world.change_creatures(&update("doe", "return")).unwrap();
+
+    let fact = json!({"subject":"wyrm","key":"condition.withdrawal","text":"Falls back from the bank","readers":["public"]});
+    world
+        .narrative_action(
+            "record_fact",
+            "unopposed",
+            &json!({"fact":fact,"reason":"The fog is thick"}),
+            0,
+        )
+        .unwrap();
+    assert!(world.change_creatures(&update("wyrm", "withdraw")).is_err());
+    let mut exchange = json!({"intent":"Push the dragon away from the pier","approach":"Pull the mooring rope","ability":"str","skill":"push",
+        "opponent":"wyrm","opposition_ability":"str","stakes":{"success":[fact]}});
+    let decision = world
+        .narrative_action("resolve", "retreat", &exchange, 1)
+        .unwrap();
+    assert_eq!(decision["outcome"], "success");
+    world.change_creatures(&update("wyrm", "withdraw")).unwrap();
+    assert!(world.present_creature("wyrm").is_none());
+    assert!(world.change_creatures(&update("wyrm", "return")).is_err());
+    world.narrative_action("close_fact","return",&json!({"subject":"wyrm","key":"condition.withdrawal","reason":"Comes back after the pier settles"}),2).unwrap();
+    world.change_creatures(&update("wyrm", "return")).unwrap();
+    exchange["stakes"]["success"][0] = json!({"subject":"wyrm","key":"taken_out","text":"Surrenders and leaves the duel","readers":["public"]});
+    world
+        .narrative_action("resolve", "duel", &exchange, 3)
+        .unwrap();
+    world
+        .change_creatures(&update("wyrm", "taken_out"))
+        .unwrap();
+    assert!(world.change_creatures(&update("wyrm", "return")).is_err());
+}
+
 #[tokio::test]
 async fn architect_and_gm_share_scoped_templates_and_creatures_survive_replay() {
     let tmp = tempfile::tempdir().unwrap();

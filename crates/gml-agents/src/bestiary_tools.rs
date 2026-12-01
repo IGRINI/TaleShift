@@ -16,9 +16,9 @@ pub struct ArchitectBestiary {
 pub(crate) fn instances_schema() -> Value {
     let text = json!({"type":"string"});
     json!({"type":"array","description":"Encounter creatures at this place. Search the bestiary for template_id. Give every individual its own stable id, including when several share a species.","items":{
-        "type":"object","additionalProperties":false,"required":["id","template_id"],"properties":{
-            "id":text,"template_id":text,"name":text,"visible":{"type":"boolean"},"condition":text
-        }}})
+    "type":"object","additionalProperties":false,"required":["id","template_id"],"properties":{
+        "id":text,"template_id":text,"name":text,"visible":{"type":"boolean"},"condition":text
+    }}})
 }
 
 pub fn schema(architect: bool) -> Value {
@@ -44,8 +44,9 @@ pub fn schema(architect: bool) -> Value {
         ops.extend(["spawn", "encounter", "update"]);
         fields["instances"] = instances_schema();
         fields["changes"] = json!({"type":"array","items":{"type":"object","additionalProperties":false,"required":["id"],"properties":{
-            "id":text,"visible":{"type":"boolean"},"active":{"type":"boolean"},"condition":text
-        }},"description":"Change only current-place creatures. Set active=false for a creature that fled or was taken out; condition describes observable state."});
+            "id":text,"visible":{"type":"boolean"},"active":{"type":"boolean"},"condition":text,
+            "transition":{"type":"string","enum":["hide","reveal","withdraw","return","taken_out"]}
+        }},"description":"In Narrative use only id and transition. For aggression 2+ establish condition.hidden or condition.withdrawal with a resolved exchange before hiding or withdrawal. A taken_out transition requires its decisive opposed result. Record injuries as Narrative consequences. In DnD and Fate use visible, active and condition instead."});
         "Use this library for ordinary creatures, enemies and packs. Search by environment, faction, group, strength or aggression, then spawn local instances. If a fitting species is missing, author and publish its reusable template first. Encounter shows local instances and can inspect one by id. Narrate reactions directly when the player is present: aggression expresses hostility; initiative expresses readiness to act first. Respect behavior, intelligence and can_speak. Keep hidden creatures out of narration until observed. These creatures have no NPC client or offscreen turns."
     };
     fields["op"] = json!({"type":"string","enum":ops});

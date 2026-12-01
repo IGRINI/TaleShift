@@ -61,10 +61,23 @@ pub(super) fn initialize(connection: &Connection) -> Result<(), StoreError> {
         )?;
         if !exists {
             save_creature(&tx, &starter, "").map_err(|e| StoreError::Other(e.to_string()))?;
+        } else if !starter.capabilities.is_empty() {
+            let mut legacy = starter.clone();
+            legacy.capabilities.clear();
+            let encode =
+                |entry| template_metadata(entry).map_err(|e| StoreError::Other(e.to_string()));
+            tx.execute("UPDATE bestiary_creatures SET payload=?2, search_text=search_text||char(10)||?3 WHERE id=?1 AND payload=?4",
+                params![starter.id, encode(&starter)?, starter.capabilities.join("\n"), encode(&legacy)?])?;
         }
     }
     tx.commit()?;
     Ok(())
+}
+
+fn template_metadata(creature: &CreatureTemplate) -> Result<String, serde_json::Error> {
+    let mut metadata = serde_json::to_value(creature)?;
+    metadata.as_object_mut().unwrap().remove("image");
+    serde_json::to_string(&metadata)
 }
 
 fn save_creature(
@@ -72,9 +85,7 @@ fn save_creature(
     creature: &CreatureTemplate,
     scope: &str,
 ) -> Result<(), BestiaryError> {
-    let mut metadata = serde_json::to_value(creature)?;
-    metadata.as_object_mut().unwrap().remove("image");
-    let payload = serde_json::to_string(&metadata)?;
+    let payload = template_metadata(creature)?;
     let mut searchable = vec![
         creature.id.as_str(),
         &creature.name,
@@ -89,6 +100,7 @@ fn save_creature(
             .chain(&creature.factions)
             .chain(&creature.groups)
             .chain(&creature.facts)
+            .chain(&creature.capabilities)
             .chain(creature.skills.keys())
             .map(String::as_str),
     );
@@ -105,13 +117,17 @@ fn save_creature(
         ],
     )?;
     if added == 0 {
-        let identical: bool = db.query_row(
-            "SELECT payload=?2 FROM bestiary_creatures WHERE id=?1",
-            params![creature.id, payload],
+        let stored: String = db.query_row(
+            "SELECT payload FROM bestiary_creatures WHERE id=?1",
+            params![creature.id],
             |row| row.get(0),
         )?;
-        if !identical {
-            return Err(BestiaryError::Conflict(creature.id.clone()));
+        if stored != payload {
+            let mut previous: CreatureTemplate = serde_json::from_str(&stored)?;
+            previous.capabilities.clear();
+            if !creature.capabilities.is_empty() || template_metadata(&previous)? != payload {
+                return Err(BestiaryError::Conflict(creature.id.clone()));
+            }
         }
         if !creature.image.is_empty() {
             db.execute(
@@ -362,5 +378,41 @@ impl BestiaryCatalog for DialogStore {
     fn get(&self, world_id: Option<&str>, id: &str) -> Result<Option<CreatureTemplate>, String> {
         self.bestiary_creature(world_id, id)
             .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upgrades_legacy_starter_permissions_and_accepts_its_old_pack() {
+        let db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let mut dragon = creature_by_id(&db, None, "dragon").unwrap().unwrap();
+        assert!(dragon
+            .capabilities
+            .iter()
+            .any(|key| key == "ability.flight.wings"));
+        dragon.capabilities.clear();
+        db.execute(
+            "UPDATE bestiary_creatures SET payload=?1 WHERE id='dragon'",
+            [template_metadata(&dragon).unwrap()],
+        )
+        .unwrap();
+        initialize(&db).unwrap();
+        save_creature(&db, &dragon, "isles").unwrap();
+        let imported = creature_by_id(&db, Some("isles"), "dragon")
+            .unwrap()
+            .unwrap();
+        assert!(imported
+            .capabilities
+            .iter()
+            .any(|key| key == "ability.flight.wings"));
+        dragon.strength = 1;
+        assert!(matches!(
+            save_creature(&db, &dragon, "isles"),
+            Err(BestiaryError::Conflict(_))
+        ));
     }
 }

@@ -34,6 +34,80 @@ struct Change {
     condition: Option<String>,
     visible: Option<bool>,
     active: Option<bool>,
+    transition: Option<Transition>,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Transition {
+    Reveal,
+    Hide,
+    Withdraw,
+    Return,
+    TakenOut,
+}
+
+impl Change {
+    fn apply_narrative_transition(
+        &mut self,
+        state: &crate::narrative::NarrativeState,
+        creature: &CreatureInstance,
+    ) -> Result<(), String> {
+        if self.condition.is_some() || self.visible.is_some() || self.active.is_some() {
+            return Err("Use a named encounter transition. Use narrative_action for an injury, physical condition, or opposed outcome.".into());
+        }
+        let transition = self
+            .transition
+            .ok_or("Narrative encounter update requires a transition")?;
+        if transition == Transition::Return {
+            if creature.active
+                || state.is_taken_out(&self.id)
+                || state.has_resolved_condition(&self.id, "condition.withdrawal")
+            {
+                return Err("Return requires an absent creature whose withdrawal and taken_out conditions have ended".into());
+            }
+            self.active = Some(true);
+            self.visible = Some(true);
+            return Ok(());
+        }
+        if !creature.active {
+            return Err("Creature already left the encounter".into());
+        }
+        match transition {
+            Transition::Reveal => {
+                if state.has_resolved_condition(&self.id, "condition.hidden") {
+                    return Err("Close condition.hidden before revealing this creature".into());
+                }
+                self.visible = Some(true);
+            }
+            Transition::Hide | Transition::Withdraw => {
+                let key = if transition == Transition::Hide {
+                    "condition.hidden"
+                } else {
+                    "condition.withdrawal"
+                };
+                if creature.template.aggression >= 2 && !state.has_resolved_condition(&self.id, key)
+                {
+                    return Err(format!(
+                        "Resolve an exchange establishing {key} for this confrontational creature"
+                    ));
+                }
+                if transition == Transition::Hide {
+                    self.visible = Some(false);
+                } else {
+                    self.active = Some(false);
+                }
+            }
+            Transition::TakenOut => {
+                if !state.is_taken_out(&self.id) {
+                    return Err("A decisive opposed outcome must establish taken_out first".into());
+                }
+                self.active = Some(false);
+            }
+            Transition::Return => unreachable!(),
+        }
+        Ok(())
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -53,7 +127,7 @@ struct Archive {
     instances: Vec<SavedCreature>,
 }
 
-fn valid_id(id: &str) -> bool {
+pub fn valid_instance_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 96
         && id
@@ -109,7 +183,7 @@ impl CreatureInstance {
             "condition":self.condition,"visible":self.visible,"can_speak":self.template.can_speak,
             "intelligence":self.template.intelligence,"aggression":self.template.aggression,
             "initiative":self.template.initiative,"behavior":self.template.behavior,"strength":self.template.strength,
-            "contact":approach})
+            "contact":approach,"capabilities":self.template.capabilities})
     }
 
     fn public_view(&self) -> Value {
@@ -119,6 +193,25 @@ impl CreatureInstance {
 }
 
 impl World {
+    fn occupied_encounter_id(&self, id: &str) -> bool {
+        let canon = &self.world_canon;
+        id == self.encounter_place_id()
+            || id == self.scene.scene_id
+            || id == self.scene.location_id
+            || self.npcs.contains_key(id)
+            || canon.actors.contains_key(id)
+            || canon.places.contains_key(id)
+            || canon.regions.contains_key(id)
+            || canon.settlements.contains_key(id)
+            || canon.districts.contains_key(id)
+            || canon.transitions.contains_key(id)
+            || canon.factions.contains_key(id)
+            || canon.travel_networks.contains_key(id)
+            || canon.travel_anchors.contains_key(id)
+            || canon.travel_accesses.contains_key(id)
+            || canon.travel_links.contains_key(id)
+    }
+
     pub fn encounter_place_id(&self) -> &str {
         if self.world_canon.player_place_id.is_empty() {
             &self.scene.location_id
@@ -140,10 +233,12 @@ impl World {
                 c.active && c.place_id == self.encounter_place_id() && (!public || c.visible)
             })
             .map(|c| {
-                let mut row=if public { c.public_view() } else { c.summary() };
-                if let Some(state)=&self.narrative {
-                    let conditions=state.conditions(&c.id,if public {"player"} else {"gm"});
-                    if !conditions.is_empty(){row["conditions"]=json!(conditions);}
+                let mut row = if public { c.public_view() } else { c.summary() };
+                if let Some(state) = &self.narrative {
+                    let conditions = state.conditions(&c.id, if public { "player" } else { "gm" });
+                    if !conditions.is_empty() {
+                        row["conditions"] = json!(conditions);
+                    }
                 }
                 row
             })
@@ -188,10 +283,9 @@ impl World {
             .map(|c| (c.template.id.clone(), c.template.clone()))
             .collect();
         for row in &rows {
-            if !valid_id(&row.id)
+            if !valid_instance_id(&row.id)
                 || !crate::bestiary::valid_id(&row.template_id)
-                || self.npcs.contains_key(&row.id)
-                || self.world_canon.actors.contains_key(&row.id)
+                || self.occupied_encounter_id(&row.id)
                 || !ids.insert(&row.id)
             {
                 return Err(format!(
@@ -261,16 +355,26 @@ impl World {
     }
 
     pub fn change_creatures(&mut self, rows: &Value) -> Result<Vec<String>, String> {
-        let changes: Vec<Change> =
+        let mut changes: Vec<Change> =
             serde_json::from_value(rows.clone()).map_err(|e| e.to_string())?;
         let mut ids = BTreeSet::new();
-        for change in &changes {
-            if !ids.insert(&change.id)
-                || !self.creatures.get(&change.id).is_some_and(|c| {
-                    c.place_id == self.encounter_place_id()
-                        && (c.active || change.active == Some(true))
-                })
-            {
+        for change in &mut changes {
+            let Some(creature) = self
+                .creatures
+                .get(&change.id)
+                .filter(|c| c.place_id == self.encounter_place_id())
+            else {
+                return Err(format!(
+                    "Creature is absent from the current encounter: {}",
+                    change.id
+                ));
+            };
+            if let Some(state) = &self.narrative {
+                change.apply_narrative_transition(state, creature)?;
+            } else if change.transition.is_some() {
+                return Err("Named encounter transitions belong to Narrative; use visible, active or condition in this campaign".into());
+            }
+            if !ids.insert(change.id.clone()) || !(creature.active || change.active == Some(true)) {
                 return Err(format!(
                     "Creature is repeated or absent from the current encounter: {}",
                     change.id
@@ -343,19 +447,34 @@ impl World {
     pub fn restore_creatures(&mut self, saved: &Value) -> Result<(), String> {
         let archive: Archive = serde_json::from_value(saved.clone()).map_err(|e| e.to_string())?;
         let mut templates = BTreeMap::new();
-        for (id, template) in archive.templates {
+        let starters = crate::bestiary::starter_pack();
+        for (id, mut template) in archive.templates {
             if id != template.id {
                 return Err("Invalid saved creature template".into());
             }
             template.validate()?;
+            if template.capabilities.is_empty() {
+                if let Some(builtin) = starters
+                    .creatures
+                    .iter()
+                    .find(|c| c.id == id && !c.capabilities.is_empty())
+                {
+                    let mut old = builtin.clone();
+                    old.capabilities.clear();
+                    old.image.clone_from(&template.image);
+                    if old == template {
+                        template.capabilities.clone_from(&builtin.capabilities);
+                    }
+                }
+            }
             templates.insert(id, Arc::new(template));
         }
         let mut instances = BTreeMap::new();
         for row in archive.instances {
-            if !valid_id(&row.id)
+            if !valid_instance_id(&row.id)
                 || row.place_id.trim().is_empty()
                 || instances.contains_key(&row.id)
-                || self.npcs.contains_key(&row.id)
+                || self.occupied_encounter_id(&row.id)
             {
                 return Err("Invalid saved encounter creature".into());
             }

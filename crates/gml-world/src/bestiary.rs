@@ -33,6 +33,8 @@ pub struct CreatureTemplate {
     pub skills: BTreeMap<String, u8>,
     #[serde(default)]
     pub facts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +136,15 @@ impl CreatureTemplate {
                 return Err(format!("{}: invalid or duplicate {kind}", self.id));
             }
         }
+        if self.capabilities.len() > 40
+            || !unique_labels(self.capabilities.iter())
+            || self.capabilities.iter().any(|key| !valid_capability(key))
+        {
+            return Err(format!(
+                "{}: use distinct ability.<key> capability identifiers",
+                self.id
+            ));
+        }
         if !self.image.is_empty() {
             image_bytes(&self.image)?;
         }
@@ -148,6 +159,18 @@ pub fn valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+}
+
+fn valid_capability(key: &str) -> bool {
+    key.len() <= 120
+        && key.strip_prefix("ability.").is_some_and(|path| {
+            path.split('.').all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+            })
+        })
 }
 
 fn valid_text(s: &str, max_len: usize) -> bool {
@@ -263,7 +286,8 @@ pub fn creature_schema() -> serde_json::Value {
             "behavior":{"type":"string","description":"Describe perceived triggers, first reaction and when the creature flees or stops."},
             "abilities":{"type":"object","properties":scores,"additionalProperties":false,"required":ABILITIES},
             "skills":{"type":"object","additionalProperties":{"type":"integer","minimum":0,"maximum":10}},
-            "facts":labels
+            "facts":labels,
+            "capabilities":{"type":"array","uniqueItems":true,"items":{"type":"string","pattern":"^ability([.][a-z0-9_]+)+$"},"description":"Established capabilities referenced by Narrative checks, e.g. ability.flight.wings or ability.darkvision."}
         }
     })
 }
