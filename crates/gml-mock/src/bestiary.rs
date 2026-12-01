@@ -1,85 +1,105 @@
 use serde_json::{json, Map, Value};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-const SPECIES: [(&str, &str); 20] = [
+const SPECIES: [(&str, &str, &str); 20] = [
     (
         "Sailhorn",
+        "large",
         "A copper horn unfolds into a sail to carry this herd animal across flooded plains.",
     ),
     (
         "Burrowtail",
+        "small",
         "A burrowing mammal packs peat into dams with its clubbed tail.",
     ),
     (
         "Glasswing",
+        "tiny",
         "Translucent wings carry a solitary insect above the mire to feed on floating pollen.",
     ),
     (
         "Bellfoot",
+        "medium",
         "Hollow hooves ring out a warning across the swamp before the herd runs.",
     ),
     (
         "Clayback",
+        "large",
         "Heavy plates protect a squat reptile that grazes underwater and sleeps in mud.",
     ),
     (
         "Sievejaw",
+        "medium",
         "A whiskered filter feeder clears algae from channels with a wide, toothless mouth.",
     ),
     (
         "Drumthroat",
+        "large",
         "A towering wading bird inflates a throat pouch to announce its territory.",
     ),
     (
         "Fenmoth",
+        "tiny",
         "An ash-colored moth grazes silver lichen before carrying spores between islands.",
     ),
     (
         "Rootshrew",
+        "tiny",
         "A velvet-furred tunneller prunes floating reed roots under the ice.",
     ),
     (
         "Lightsnout",
+        "small",
         "Colored organs on its blunt snout gather nocturnal insects near banks.",
     ),
     (
         "Mossmantle",
+        "small",
         "Living moss conceals this slow freshwater turtle on exposed river bends.",
     ),
     (
         "Shieldcrab",
+        "small",
         "A broad armored claw screens smaller crabs harvesting saltgrass seeds.",
     ),
     (
         "Stormeel",
+        "medium",
         "An electric swimmer strips floating moss before summer thunderstorms.",
     ),
     (
         "Rushfox",
+        "small",
         "A narrow red canid harvests falling river fruit and caches it in hollow willows.",
     ),
     (
         "Frostbeak",
+        "small",
         "An ivory-billed migrant chips through winter ice and extracts dormant bulbs.",
     ),
     (
         "Siltsnake",
+        "small",
         "This amphibious vine mimic loops around floating plants to collect snail eggs.",
     ),
     (
         "Pondlynx",
+        "small",
         "Wide paws support a short-furred wetland cat on lily pads while it watches fish.",
     ),
     (
         "Crownstag",
+        "large",
         "Crowned antlers carry seeds above deep water between otherwise isolated groves.",
     ),
     (
         "Cloudtoad",
+        "tiny",
         "A grazing toad uses a buoyant throat sac to reach high grasses at dawn.",
     ),
     (
         "Windurchin",
+        "tiny",
         "Spiny spheres drift in the reedbeds, scraping bacterial mats with hard beaks.",
     ),
 ];
@@ -120,9 +140,9 @@ pub(super) fn generate(messages: &Value) -> Map<String, Value> {
     let attempt = request["rejected_attempts"].as_array().map_or(0, Vec::len);
     let creatures:Vec<_>=(0..count as usize).map(|i| {
         let index=(i+attempt*count as usize)%SPECIES.len();
-        let (name,description)=SPECIES[index];
+        let (name,size,description)=SPECIES[index];
         json!({
-        "id":format!("{prefix}_{}",index+1),"name":format!("{name} marsh grazer"),"description":description,
+        "id":format!("{prefix}_{}",index+1),"name":format!("{name} marsh grazer"),"description":description,"size":size,
         "groups":["wetland fauna"],"biomes":["marsh"],"factions":[],"strength":2,"aggression":0,"initiative":1,
         "intelligence":"Recognizes familiar paths and scents.","can_speak":false,"behavior":"Freezes at unfamiliar sounds, then flees towards reeds.",
         "abilities":{"str":10,"dex":15,"con":12,"int":3,"wis":14,"cha":8},"skills":{"running":4},"facts":["A sensitive nose"]

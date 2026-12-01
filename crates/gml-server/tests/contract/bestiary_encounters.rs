@@ -228,6 +228,7 @@ async fn architect_and_gm_share_scoped_templates_and_creatures_survive_replay() 
     let spy = install_identity_spy(&mut state);
     let mut template = starter_pack().creatures.remove(0);
     template.id = "silver_deer".into();
+    template.size = gml_world::bestiary::CreatureSize::Small;
     template.facts = vec!["The GM knows the herd belongs to the sleeping queen.".into()];
     call(&spy, json!({"op":"publish","creatures":[template]}));
     let (_,response)=post(&state,"/world-architect/chat",json!({
@@ -246,7 +247,24 @@ async fn architect_and_gm_share_scoped_templates_and_creatures_survive_replay() 
             .unwrap()
             .is_none()
     );
-    call(&spy, json!({"op":"search","query":{"biome":"forest"}}));
+    for architect in [true, false] {
+        let query = |size| json!({"op":"search","query":{"q":"silver_deer","size":size}});
+        let search = |size| {
+            gml_agents::bestiary_tools::catalog_action(
+                state.store.as_ref(),
+                Some(world_id),
+                &query(size),
+                architect,
+            )
+            .unwrap()
+        };
+        assert_eq!(search("small")["creatures"][0]["size"], "small");
+        assert_eq!(search("large")["creatures"], json!([]));
+    }
+    call(
+        &spy,
+        json!({"op":"search","query":{"biome":"forest","size":"small"}}),
+    );
     let (_,response)=post(&state,"/story-architect/chat",json!({
         "ruleset_id":"fate_condensed_v1","world_id":world_id,"message":"Find the local creatures",
         "draft":{"title":"The herd","story_brief":"Find the ford","player_character":{"name":"Scout","aspects":["Ferry scout"]}}
@@ -327,6 +345,7 @@ async fn architect_and_gm_share_scoped_templates_and_creatures_survive_replay() 
     let public = serde_json::from_slice::<Value>(&body).unwrap();
     assert_eq!(public["scene"]["creatures"].as_array().unwrap().len(), 2);
     assert_eq!(public["scene"]["creatures"][0]["condition"], "startled");
+    assert_eq!(public["scene"]["creatures"][0]["size"], "small");
     let messages = spy.lock().unwrap().messages.last().unwrap().to_string();
     assert!(messages.contains("CURRENT ENCOUNTER") && messages.contains("silver_deer"));
 }

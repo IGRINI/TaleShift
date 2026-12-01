@@ -227,7 +227,7 @@ impl CreatureInstance {
             _ => "responds according to its behavior",
         };
         json!({"id":self.id,"template_id":self.template.id,"name":self.name,
-            "description":self.template.description.chars().take(240).collect::<String>(),
+            "description":self.template.description.chars().take(240).collect::<String>(),"size":self.template.size,
             "condition":self.condition,"visible":self.visible,"can_speak":self.template.can_speak,
             "intelligence":self.template.intelligence,"aggression":self.template.aggression,
             "initiative":self.template.initiative,"behavior":self.template.behavior,"strength":self.template.strength,
@@ -241,7 +241,7 @@ impl CreatureInstance {
             format!("/encounter-art/{}", self.image_digest)
         };
         json!({"id":self.id,"template_id":self.template.id,"name":self.name,
-            "description":self.template.description,"image":image,"condition":self.condition})
+            "description":self.template.description,"size":self.template.size,"image":image,"condition":self.condition})
     }
 }
 
@@ -333,7 +333,7 @@ impl World {
         self.creatures.values()
             .filter(|creature| creature.active && creature.visible && creature.place_id==here)
             .map(|creature| {
-                let mut observed=json!({"name":creature.name,"appearance":creature.template.description,
+                let mut observed=json!({"name":creature.name,"appearance":creature.template.description,"size":creature.template.size,
                     "condition":creature.condition});
                 if let Some(state)=&self.narrative {
                     let known=state.conditions(&creature.id,witness);
@@ -552,6 +552,7 @@ impl World {
                 return Err("Invalid saved creature template".into());
             }
             template.validate()?;
+            template.confirm_size();
             if let Some(starters) = legacy_starters
                 .as_ref()
                 .filter(|_| template.capabilities.is_empty())

@@ -282,7 +282,11 @@ impl NarrativeState {
             .filter(|f| f.subject == subject)
             .collect();
         if let Ok(sheet) = self.sheet(world, subject) {
-            return Ok(self.sheet_view(&sheet, subject, "gm"));
+            let mut view = self.sheet_view(&sheet, subject, "gm");
+            if let Some(creature) = world.present_creature(subject) {
+                view["size"] = json!(creature.template.size);
+            }
+            return Ok(view);
         }
         Ok(json!({"subject":subject,"facts":facts}))
     }

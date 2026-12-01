@@ -11,6 +11,20 @@ pub enum ProposalError {
     Invalid(String),
 }
 
+pub(crate) fn authored_templates(rows: &[Value]) -> Result<Vec<CreatureTemplate>, String> {
+    rows.iter()
+        .map(|row| {
+            if row.get("size").is_none() {
+                return Err(format!(
+                    "Choose an explicit physical size for {}",
+                    row["id"].as_str().unwrap_or("each creature")
+                ));
+            }
+            serde_json::from_value(row.clone()).map_err(|error| error.to_string())
+        })
+        .collect()
+}
+
 pub struct Assignment<'a> {
     pub brief: &'a str,
     pub count: usize,
@@ -58,8 +72,7 @@ impl Assignment<'_> {
                 rows.len()
             )));
         }
-        let creatures = serde_json::from_value::<Vec<CreatureTemplate>>(Value::Array(rows.clone()))
-            .map_err(|e| ProposalError::Invalid(e.to_string()))?;
+        let creatures = authored_templates(rows).map_err(ProposalError::Invalid)?;
         if creatures.iter().any(|c| !c.image.is_empty()) {
             return Err(ProposalError::Invalid(
                 "omit images in generated creature text".into(),
@@ -96,4 +109,33 @@ pub async fn generate(
         "invalid generated bestiary: {}",
         feedback.join("; ")
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gml_world::bestiary::{starter_pack, CreatureSize};
+
+    #[test]
+    fn authors_choose_a_size_even_when_a_legacy_reader_can_supply_one() {
+        let mut card = json!(starter_pack().creatures.remove(0));
+        card["id"] = json!("reed_mouse");
+        card.as_object_mut().unwrap().remove("size");
+        assert!(authored_templates(&[card.clone()])
+            .unwrap_err()
+            .contains("size"));
+        assert_eq!(
+            serde_json::from_value::<CreatureTemplate>(card.clone())
+                .unwrap()
+                .size,
+            CreatureSize::Medium
+        );
+        card["size"] = json!("village");
+        assert!(authored_templates(&[card.clone()]).is_err());
+        card["size"] = json!("tiny");
+        assert_eq!(
+            authored_templates(&[card]).unwrap()[0].size,
+            CreatureSize::Tiny
+        );
+    }
 }

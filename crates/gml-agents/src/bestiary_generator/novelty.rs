@@ -102,7 +102,7 @@ pub async fn review(
             .take(3)
             .map(|fact| excerpt(fact, 120))
             .collect();
-        candidates.push(json!({"id":card.id,"name":card.name,"description":description,"behavior":behavior,"traits":traits,"capabilities":card.capabilities.iter().take(5).collect::<Vec<_>>()}));
+        candidates.push(json!({"id":card.id,"name":card.name,"size":card.size,"description":description,"behavior":behavior,"traits":traits,"capabilities":card.capabilities.iter().take(5).collect::<Vec<_>>()}));
     }
     let system = render_prompt(PromptId::BestiaryNoveltyReview, Value::Null)
         .map_err(|e| ProposalError::Backend(e.to_string()))?;

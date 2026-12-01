@@ -1,7 +1,5 @@
 use gml_llm::Backend;
-use gml_world::bestiary::{
-    creature_schema, BestiaryCatalog, BestiaryPack, BestiaryQuery, CreatureTemplate,
-};
+use gml_world::bestiary::{creature_schema, BestiaryCatalog, BestiaryPack, BestiaryQuery};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -22,6 +20,7 @@ pub(crate) fn instances_schema() -> Value {
 }
 
 pub fn schema(architect: bool) -> Value {
+    let creature = creature_schema();
     let text = json!({"type":"string"});
     let number = json!({"type":"integer"});
     let list = json!({"type":"array","items":text});
@@ -31,15 +30,15 @@ pub fn schema(architect: bool) -> Value {
         "brief":{"type":"string","description":"For generate: brief to the creature designer to create a species or group for the current world."},
         "count":{"type":"integer","minimum":1,"description":"Number of distinct species to generate, default one."},
         "query":{"type":"object","additionalProperties":false,"properties":{
-            "q":text,"biome":text,"faction":text,"group":text,"aggression":number,
+            "q":text,"biome":text,"faction":text,"group":text,"aggression":number,"size":creature["properties"]["size"],
             "min_strength":number,"max_strength":number,"offset":number,"limit":number}},
-        "creatures":{"type":"array","description":"Author one species or a whole pack. Use stable ids. Use public physical details for description, and GM knowledge in facts.","items":creature_schema()}
+        "creatures":{"type":"array","description":"Author one species or a whole pack. Use stable ids. Use public physical details for description, and GM knowledge in facts.","items":creature}
     });
     let description = if architect {
         ops.push("attach");
         fields["ids"] = list;
         fields["entire_library"] = json!({"type":"boolean","description":"Search all world libraries for templates to attach to this world."});
-        "Build this world's reusable bestiary. Search before inventing. For a requested creature or group, author the templates and publish them. Attach copies by id from the shared library. Publishing templates does not start an encounter."
+        "Build this world's reusable bestiary. Search before inventing. For a requested creature or group, author the templates and publish them. Choose physical size for a typical adult; Medium is roughly an adult human. When placing creatures, allow room for their bodies and movement. Attach copies by id from the shared library. Publishing templates does not start an encounter."
     } else {
         ops.extend(["spawn", "encounter", "update"]);
         fields["instances"] = instances_schema();
@@ -47,7 +46,7 @@ pub fn schema(architect: bool) -> Value {
             "id":text,"visible":{"type":"boolean"},"active":{"type":"boolean"},"condition":text,
             "transition":{"type":"string","enum":["hide","reveal","withdraw","return","taken_out"]}
         }},"description":"In Narrative use only id and transition. For aggression 2+ establish condition.hidden or condition.withdrawal with a resolved exchange before hiding or withdrawal. A taken_out transition requires its decisive opposed result. Record injuries as Narrative consequences. In DnD and Fate use visible, active and condition instead."});
-        "Use this library for ordinary creatures, enemies and packs. Search by environment, faction, group, strength or aggression, then spawn local instances. If a fitting species is missing, author and publish its reusable template first. Encounter shows local instances and can inspect one by id. Narrate reactions directly when the player is present: aggression expresses hostility; initiative expresses readiness to act first. Respect behavior, intelligence and can_speak. Keep hidden creatures out of narration until observed. These creatures have no NPC client or offscreen turns."
+        "Use this library for ordinary creatures, enemies and packs. Search by environment, faction, group, strength or aggression, then spawn local instances. If a fitting species is missing, author and publish its reusable template first. Encounter shows local instances and can inspect one by id. Size describes physical bulk, with Medium roughly an adult human. Use size and anatomy when judging passage, reach and available cover. Narrate reactions directly when the player is present: aggression expresses hostility; initiative expresses readiness to act first. Respect behavior, intelligence and can_speak. Keep hidden creatures out of narration until observed. These creatures have no NPC client or offscreen turns."
     };
     fields["op"] = json!({"type":"string","enum":ops});
     json!({"type":"function","function":{"name":"bestiary","description":description,"strict":false,
@@ -133,7 +132,7 @@ pub fn catalog_action(
             };
             query.limit = Some(query.limit.unwrap_or(12).min(32));
             let rows = catalog.search(&query)?.into_iter().map(|t|json!({
-                "id":t.id,"name":t.name,"strength":t.strength,"aggression":t.aggression,"initiative":t.initiative,
+                "id":t.id,"name":t.name,"size":t.size,"strength":t.strength,"aggression":t.aggression,"initiative":t.initiative,
                 "biomes":t.biomes,"factions":t.factions,"groups":t.groups,"can_speak":t.can_speak
             })).collect::<Vec<_>>();
             Ok(json!({"creatures":rows}))
@@ -152,8 +151,10 @@ pub fn catalog_action(
             Ok(json!(template))
         }
         Some("publish") => {
-            let templates: Vec<CreatureTemplate> =
-                serde_json::from_value(args["creatures"].clone()).map_err(|e| e.to_string())?;
+            let rows = args["creatures"]
+                .as_array()
+                .ok_or("Expected a creature array")?;
+            let templates = crate::bestiary_generator::authored_templates(rows)?;
             let pack = BestiaryPack::new(templates);
             pack.validate()?;
             catalog.import(world_id, &pack)?;

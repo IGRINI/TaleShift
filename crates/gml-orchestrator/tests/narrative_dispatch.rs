@@ -287,14 +287,20 @@ fn encounter_capability_checks_use_the_template_and_live_instance_restrictions()
         "ember".into(),
         CreatureInstance::from_template("ember", "Ember", &place, Arc::new(dragon), true).unwrap(),
     );
+    let inspection = w
+        .narrative_action("inspect", "", &json!({"subject":"ember"}), 1)
+        .unwrap();
+    assert_eq!(inspection["size"], "huge");
+    assert!(w.encounter_context().contains(r#""size":"huge""#));
     let flight = json!({"actor":"ember","intent":"Cross the ravine","approach":"Use the updraft",
         "requires":"ability.flight.wings","ability":"dex","skill":"flight","difficulty":"demanding","obstacle":"Crosswind"});
     assert_eq!(
         w.narrative_action("resolve", "soar", &flight, 1).unwrap()["outcome"],
         "success"
     );
-    w.narrative_action("record_fact","wet",&json!({"reason":"Soaked wings",
-        "fact":{"subject":"ember","key":"restriction.flight.wings","text":"Cannot fly until dry","readers":["public"]}}),2).unwrap();
+    w.narrative_action("record_fact","low_arch",&json!({"reason":"Ember landed beneath the low bridge",
+        "fact":{"subject":"ember","key":"restriction.flight.wings","text":"The huge wings cannot open between the pillars",
+        "recovery":"Move clear of the arch","readers":["public"]}}),2).unwrap();
     assert!(w
         .narrative_action("resolve", "grounded", &flight, 2)
         .unwrap_err()
