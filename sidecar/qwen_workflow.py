@@ -3,6 +3,8 @@ from pathlib import Path
 
 
 BUNDLED_WORKFLOW = Path(__file__).with_name("workflows") / "QW2.1-AusBoss-TaleShift.api.json"
+STANDARD_WORKFLOW = BUNDLED_WORKFLOW.with_name("QW2.1-AusBoss-Standard-TaleShift.api.json")
+STANDARD_EDIT_MEGAPIXELS = 2.0
 MAX_PICTURES = 6
 
 
@@ -14,7 +16,8 @@ class QwenWorkflow:
             for node in self.graph.values()
         ):
             raise ValueError("expected ComfyUI API format")
-        self.ausboss = "turbo_sigmas" in self.graph
+        self.standard = self.graph.get("standard_schedule", {}).get("class_type") == "BasicScheduler"
+        self.ausboss = self.standard or "turbo_sigmas" in self.graph
         self.nodes = {}
         required = {"UNETLoader", "TextEncodeQwenImage21", "SaveImage"}
         if self.ausboss:
@@ -39,6 +42,26 @@ class QwenWorkflow:
 
     def inputs(self, kind):
         return self.graph[self.nodes[kind]]["inputs"]
+
+    @property
+    def default_steps(self):
+        if self.standard:
+            return self.graph["standard_schedule"]["inputs"]["steps"]
+        if self.ausboss:
+            return 8
+        return 30
+
+    def _wire_standard_edit(self, source):
+        self.graph["edit_source"] = {"class_type": "ImageScaleToTotalPixels", "inputs": {
+            "image": source, "upscale_method": "lanczos", "megapixels": STANDARD_EDIT_MEGAPIXELS, "resolution_steps": 32,
+        }}
+        self.graph["source_size"] = {"class_type": "AUSBOSS_NODES_ImageSize", "inputs": {"image": source}}
+        self.graph["restore_size"] = {"class_type": "ImageScale", "inputs": {
+            "image": ["decode", 0], "width": ["source_size", 0], "height": ["source_size", 1],
+            "upscale_method": "lanczos", "crop": "disabled",
+        }}
+        self.inputs("SaveImage")["images"] = ["restore_size", 0]
+        self.inputs("TextEncodeQwenImage21")["images.image_1"] = ["edit_source", 0]
 
     def build(self, *, prompt, model, text_encoder, auto_prompt, edit_picture, references, steps, seed,
               width, height, batch, cfg, run_id):
@@ -68,7 +91,9 @@ class QwenWorkflow:
             inputs("size").update(width=width, height=height, batch_size=batch)
             inputs("sample").update(noise_seed=seed, cfg=cfg)
             if edit_picture:
-                inputs("writer")["image"] = names[0]
+                if self.standard:
+                    self._wire_standard_edit(names[0])
+                inputs("writer")["image"] = encode["images.image_1"]
                 loras = json.loads(inputs("consistency_lora")["loras"])
                 loras[0]["enabled"] = True
                 inputs("consistency_lora")["loras"] = json.dumps(loras)
@@ -77,8 +102,11 @@ class QwenWorkflow:
                         "samples": inputs("edit_size")["on_true"], "amount": batch,
                     }}
                     inputs("edit_size")["on_true"] = ["edit_batch", 0]
-            sigmas = inputs("turbo_sigmas")
-            sigmas["sigmas"] = _sigma_schedule(sigmas["sigmas"], steps)
+            if self.standard:
+                inputs("standard_schedule")["steps"] = steps
+            else:
+                sigmas = inputs("turbo_sigmas")
+                sigmas["sigmas"] = _sigma_schedule(sigmas["sigmas"], steps)
         else:
             encode["prompt"] = prompt
             if auto_prompt:

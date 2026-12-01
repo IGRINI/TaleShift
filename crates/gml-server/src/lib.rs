@@ -5470,7 +5470,11 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
 
     let snapshot = sidecar.snapshot();
     let health = if sidecar_enabled {
-        sidecar.health_payload().await.ok()
+        let settings = state.settings.get();
+        sidecar
+            .health_payload_for_workflow(RuntimeSettings::image_workflow(&settings))
+            .await
+            .ok()
     } else {
         None
     };
@@ -5614,6 +5618,7 @@ fn restart_sidecar_in_background(
     let should_start = state.config.rag_enabled || stt_enabled || tts_enabled || image_enabled;
     let http = state.http.clone();
     let base_url = state.config.infer_base_url.clone();
+    let image_workflow = RuntimeSettings::image_workflow(&state.settings.get()).to_owned();
     let timeout =
         std::time::Duration::from_secs_f64((state.config.image_timeout_seconds + 10.0).max(1.0));
     tokio::spawn(async move {
@@ -5630,6 +5635,7 @@ fn restart_sidecar_in_background(
         }
         match http
             .post(format!("{base_url}/images/start"))
+            .query(&[("image_workflow", image_workflow)])
             .timeout(timeout)
             .send()
             .await
@@ -5728,6 +5734,8 @@ fn sidecar_components(
             "comfy_url": component_field(health, "image", "comfy_url").cloned().unwrap_or(Value::Null),
             "comfy_up": component_field(health, "image", "comfy_up").cloned().unwrap_or(Value::Bool(false)),
             "models": component_field(health, "image", "models").cloned().unwrap_or(Value::Array(vec![])),
+            "workflow": component_field(health, "image", "workflow"),
+            "default_model": component_field(health, "image", "default_model"),
             "diffusion_models": component_field(health, "image", "diffusion_models").cloned().unwrap_or_else(|| json!([])),
             "text_encoders": component_field(health, "image", "text_encoders").cloned().unwrap_or_else(|| json!([])),
             "default_text_encoder": component_field(health, "image", "default_text_encoder"),
@@ -9091,6 +9099,7 @@ async fn generate_image_once(
             .or_insert_with(|| Value::from(state.settings.image_auto_prompt(Some(&settings))));
         apply_local_image_settings(
             &mut data,
+            RuntimeSettings::image_workflow(&settings),
             state.settings.image_steps(Some(&settings)),
             state.settings.image_resolution(Some(&settings)),
         );
@@ -9126,7 +9135,13 @@ async fn generate_image_once(
 /// Local generation takes its sampler steps and long side from the settings
 /// unless the request names them. The sides keep their ratio and stay multiples
 /// of 16.
-fn apply_local_image_settings(data: &mut Map<String, Value>, steps: i64, resolution: i64) {
+fn apply_local_image_settings(
+    data: &mut Map<String, Value>,
+    workflow: &str,
+    steps: i64,
+    resolution: i64,
+) {
+    data.insert("workflow".into(), Value::from(workflow));
     if steps > 0 && !data.contains_key("steps") {
         data.insert("steps".into(), Value::from(steps));
     }
@@ -12176,18 +12191,20 @@ mod dialog_visual_tests {
             .as_object()
             .cloned()
             .unwrap();
-        apply_local_image_settings(&mut data, 20, 1024);
+        apply_local_image_settings(&mut data, "turbo", 20, 1024);
+        assert_eq!(data["workflow"], "turbo");
         assert_eq!(data["steps"], 20);
         assert_eq!(
             (data["width"].as_i64(), data["height"].as_i64()),
             (Some(688), Some(1024))
         );
 
-        let mut asked = json!({"steps": 8, "width": 1024, "height": 576})
+        let mut asked = json!({"workflow": "turbo", "steps": 8, "width": 1024, "height": 576})
             .as_object()
             .cloned()
             .unwrap();
-        apply_local_image_settings(&mut asked, 20, 0);
+        apply_local_image_settings(&mut asked, "standard", 20, 0);
+        assert_eq!(asked["workflow"], "standard");
         assert_eq!(
             asked["steps"], 8,
             "a request that names its steps keeps them"

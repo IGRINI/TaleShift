@@ -740,7 +740,7 @@ function SettingsModal({
         </label>
 
         {draft.image_provider === "local" && draft.image_enabled !== false && (
-          <ImageModelFields draft={draft} set={set} image={image} />
+          <ImageModelFields draft={draft} set={set} image={image} workflows={settingsOptions.image_workflows || ["turbo", "standard"]} />
         )}
 
         <label className="field">

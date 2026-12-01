@@ -1059,10 +1059,15 @@ impl Sidecar {
 
     /// Fetch the raw sidecar `/health` payload for status UIs.
     pub async fn health_payload(&self) -> Result<Value, String> {
+        self.health_payload_for_workflow("turbo").await
+    }
+
+    pub async fn health_payload_for_workflow(&self, workflow: &str) -> Result<Value, String> {
         let url = format!("{}/health", self.cfg.base_url);
         let resp = self
             .http
             .get(&url)
+            .query(&[("image_workflow", workflow)])
             .timeout(Duration::from_secs(2))
             .send()
             .await

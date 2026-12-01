@@ -15,7 +15,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from qwen_workflow import BUNDLED_WORKFLOW, MAX_PICTURES, QwenWorkflow
+from qwen_workflow import BUNDLED_WORKFLOW, MAX_PICTURES, STANDARD_EDIT_MEGAPIXELS, STANDARD_WORKFLOW, QwenWorkflow
 
 IMAGE_ENABLED = os.environ.get("IMAGE_ENABLED", "1") == "1"
 _IMAGE_RUNTIME_DEFAULT = Path(os.environ.get("GM_INFERENCE_HOME", ".")) / "image"
@@ -42,6 +42,10 @@ IMAGE_MAX_STEPS = int(os.environ.get("IMAGE_MAX_STEPS", "50") or "50")
 IMAGE_MAX_REFERENCES = max(0, min(MAX_PICTURES, int(os.environ.get("IMAGE_MAX_REFERENCES") or MAX_PICTURES)))
 IMAGE_REFERENCE_MAX_BYTES = int(os.environ.get("IMAGE_REFERENCE_MAX_BYTES", str(24 * 1024 * 1024)) or "0")
 IMAGE_REFERENCE_MAX_PIXELS = int(os.environ.get("IMAGE_REFERENCE_MAX_PIXELS", "1100000") or "1100000")
+_standard_edit_pixels = int(STANDARD_EDIT_MEGAPIXELS * 1024**2)
+IMAGE_STANDARD_EDIT_MAX_PIXELS = min(
+    _standard_edit_pixels, int(os.environ.get("IMAGE_REFERENCE_MAX_PIXELS") or _standard_edit_pixels)
+)
 IMAGE_WARMUP_MODEL = os.environ.get("IMAGE_WARMUP_MODEL", "nvfp4").strip().lower() or "nvfp4"
 IMAGE_WARMUP_STEPS = int(os.environ.get("IMAGE_WARMUP_STEPS", "1") or "1")
 IMAGE_WARMUP_WIDTH = int(os.environ.get("IMAGE_WARMUP_WIDTH", "1024") or "1024")
@@ -66,10 +70,10 @@ class ImageCatalog:
     models: dict[str, str]
     text_encoders: list[str]
     default_encoder: str | None
+    default_model: str | None
 
 
-_catalog_cache: ImageCatalog | None = None
-_catalog_expires = 0.0
+_catalog_cache: dict[str, tuple[float, ImageCatalog]] = {}
 
 
 class ImageRequestError(RuntimeError):
@@ -79,8 +83,13 @@ class ImageRequestError(RuntimeError):
         self.message = message
 
 
-def _load_comfy_workflow() -> QwenWorkflow:
-    path = IMAGE_COMFY_WORKFLOW or BUNDLED_WORKFLOW
+def _load_comfy_workflow(variant: str = "turbo") -> QwenWorkflow:
+    if variant == "standard":
+        path = STANDARD_WORKFLOW
+    elif variant == "turbo":
+        path = IMAGE_COMFY_WORKFLOW or BUNDLED_WORKFLOW
+    else:
+        raise ImageRequestError(400, f"unknown image workflow: {variant}")
     try:
         return QwenWorkflow(path)
     except (OSError, ValueError, KeyError, TypeError) as e:
@@ -127,12 +136,13 @@ def _model_choices(node_type: str, input_name: str) -> list[str]:
     return [name for name in options if isinstance(name, str) and name]
 
 
-def _external_catalog() -> ImageCatalog:
-    global _catalog_cache, _catalog_expires
+def _external_catalog(variant: str = "turbo") -> ImageCatalog:
     with _catalog_lock:
-        if _catalog_cache is not None and time.monotonic() < _catalog_expires:
-            return _catalog_cache
-        template = _load_comfy_workflow()
+        cached = _catalog_cache.get(variant)
+        if cached and time.monotonic() < cached[0]:
+            return cached[1]
+        template = _load_comfy_workflow(variant)
+        custom = variant == "turbo" and IMAGE_COMFY_WORKFLOW is not None
         unets = _model_choices("UNETLoader", "unet_name")
         encoders = _model_choices("CLIPLoader", "clip_name")
         vaes = _model_choices("VAELoader", "vae_name")
@@ -140,19 +150,25 @@ def _external_catalog() -> ImageCatalog:
         default_model = template.model
         default_encoder = template.encoder
         qwen_vae = "VAELoader" in template.nodes and template.inputs("VAELoader")["vae_name"] in vaes
-        if not IMAGE_COMFY_WORKFLOW:
+        if not custom:
             if default_model not in unets:
                 compatible = [name for name in unets if re.search(r"qwen.?image.?2[._]?1|qw21|noctq", name, re.I)]
-                default_model = next((name for name in compatible if "turbo" in name.lower()), next(iter(compatible), None))
+                if variant == "standard":
+                    default_model = next((name for name in compatible if "turbo" not in name.lower()), None)
+                else:
+                    default_model = next((name for name in compatible if "turbo" in name.lower()), next(iter(compatible), None))
             if default_encoder not in encoders:
                 default_encoder = next((name for name in encoders if re.search(r"qwen.?3.?vl.*8b", name, re.I)), None)
-        if IMAGE_COMFY_WORKFLOW or (
-            default_model and default_encoder and qwen_vae
+        has_weights = bool(unets) if variant == "standard" else bool(default_model)
+        if custom or (
+            has_weights and default_encoder and qwen_vae
             and _comfy_get_json("/object_info/AUSBOSS_NODES_Resolution", timeout=2.0)
         ):
-            models[default_model] = "workflow"
+            if default_model:
+                models[default_model] = "workflow"
             models.update(dict.fromkeys(unets, "workflow"))
         else:
+            default_model = None
             default_encoder = None
         try:
             for name in _model_choices("CheckpointLoaderSimple", "ckpt_name"):
@@ -164,9 +180,11 @@ def _external_catalog() -> ImageCatalog:
             unet, clip = IMAGE_PRESETS["nvfp4"]
             if unet in unets and clip in encoders and "flux2-vae.safetensors" in vaes:
                 models["nvfp4"] = "flux"
-        _catalog_cache = ImageCatalog(models, encoders if default_encoder else [], default_encoder)
-        _catalog_expires = time.monotonic() + 30.0
-        return _catalog_cache
+        if variant == "turbo" and not default_model:
+            default_model = next(iter(models), None)
+        catalog = ImageCatalog(models, encoders if default_encoder else [], default_encoder, default_model)
+        _catalog_cache[variant] = (time.monotonic() + 30.0, catalog)
+        return catalog
 
 
 def _build_checkpoint_workflow(model: str, prompt: str, steps: int,
@@ -185,28 +203,31 @@ def _build_checkpoint_workflow(model: str, prompt: str, steps: int,
     }
 
 
-def status() -> dict:
+def status(variant: str = "turbo") -> dict:
     external = IMAGE_EXTERNAL
     models = [] if external else list(IMAGE_PRESETS)
     diffusion_models = []
     text_encoders = []
     default_encoder = None
+    default_model = next(iter(models), None)
     runtime_error = None
-    if external and IMAGE_ENABLED and IMAGE_COMFY_WORKFLOW:
+    if external and IMAGE_ENABLED and variant == "turbo" and IMAGE_COMFY_WORKFLOW:
         try:
             template = _load_comfy_workflow()
             models = [template.model]
+            default_model = template.model
         except ImageRequestError as e:
             runtime_error = e.message
     comfy_up = _image_server_up(timeout=0.5) if IMAGE_ENABLED else False
     if IMAGE_ENABLED:
         if external and comfy_up and not runtime_error:
             try:
-                catalog = _external_catalog()
+                catalog = _external_catalog(variant)
                 models = list(catalog.models)
                 diffusion_models = [name for name, kind in catalog.models.items() if kind == "workflow"]
                 text_encoders = catalog.text_encoders
                 default_encoder = catalog.default_encoder
+                default_model = catalog.default_model
                 if not models:
                     runtime_error = "No compatible ComfyUI models found. Add a checkpoint or configure IMAGE_COMFY_WORKFLOW."
             except (ImageRequestError, OSError, ValueError) as e:
@@ -229,6 +250,8 @@ def status() -> dict:
         "comfy_url": IMAGE_COMFY_URL,
         "comfy_up": comfy_up,
         "models": models,
+        "workflow": variant,
+        "default_model": default_model,
         "diffusion_models": diffusion_models,
         "text_encoders": text_encoders,
         "default_text_encoder": default_encoder,
@@ -332,7 +355,7 @@ def _build_flux_workflow(prompt: str, steps: int, seed: int, width: int, height:
     return graph
 
 
-def _prepare_reference(blob: bytes) -> bytes:
+def _prepare_reference(blob: bytes, *, standard_edit_source: bool = False) -> bytes:
     """A reference becomes an opaque PNG small enough to encode cheaply."""
     try:
         from PIL import Image
@@ -350,10 +373,12 @@ def _prepare_reference(blob: bytes) -> bytes:
         image = flat
     image = image.convert("RGB")
     pixels = image.width * image.height
-    if pixels > IMAGE_REFERENCE_MAX_PIXELS:
-        ratio = (IMAGE_REFERENCE_MAX_PIXELS / pixels) ** 0.5
+    max_pixels = IMAGE_STANDARD_EDIT_MAX_PIXELS if standard_edit_source else IMAGE_REFERENCE_MAX_PIXELS
+    if pixels > max_pixels:
+        ratio = (max_pixels / pixels) ** 0.5
+        multiple = 1 if standard_edit_source else 16
         image = image.resize(
-            (max(16, int(image.width * ratio) // 16 * 16), max(16, int(image.height * ratio) // 16 * 16)),
+            tuple(max(multiple, int(side * ratio) // multiple * multiple) for side in image.size),
             Image.LANCZOS,
         )
     out = io.BytesIO()
@@ -405,10 +430,10 @@ def _comfy_upload(blob: bytes, name: str, subfolder: str = "gmlab") -> str:
     return f"{result['subfolder']}/{stored}" if result.get("subfolder") else stored
 
 
-def _upload_references(blobs: list[bytes]) -> list[str]:
+def _upload_references(blobs: list[bytes], *, standard_edit: bool = False) -> list[str]:
     names = []
     for blob in blobs:
-        prepared = _prepare_reference(blob)
+        prepared = _prepare_reference(blob, standard_edit_source=standard_edit and not names)
         digest = hashlib.sha1(prepared).hexdigest()[:16]
         names.append(_comfy_upload(prepared, f"gmlab_ref_{digest}.png"))
     return names
@@ -543,12 +568,12 @@ def _clamp_int(value: int | None, default: int, min_value: int, max_value: int, 
     return value
 
 
-def start() -> dict:
+def start(variant: str = "turbo") -> dict:
     if IMAGE_EXTERNAL:
-        info = status()
+        info = status(variant)
         if not info["up"]:
             raise ImageRequestError(503, info["error"] or "image generation disabled")
-        return {"ok": True, "warm": info["warm"], "model": info["models"][0], "image": info}
+        return {"ok": True, "warm": info["warm"], "model": info["default_model"], "image": info}
     with _image_lock:
         return _warmup_image_model()
 
@@ -564,10 +589,11 @@ def generate(req) -> dict:
     template = None
     text_encoder = None
     auto_prompt = bool(getattr(req, "auto_prompt", False))
+    variant = getattr(req, "workflow", "turbo")
     if external:
         _ensure_image_server()
         try:
-            catalog = _external_catalog()
+            catalog = _external_catalog(variant)
             models = catalog.models
         except (OSError, ValueError) as e:
             raise ImageRequestError(503, f"Could not read models from ComfyUI: {e}") from e
@@ -577,10 +603,12 @@ def generate(req) -> dict:
         model = next((name for name in models if requested in {name.casefold(), Path(name).stem.casefold()}), None)
         if model is None and requested:
             raise ImageRequestError(400, f"ComfyUI model is not available: {req.model}")
-        model = model or next(iter(models))
+        model = model or catalog.default_model
+        if not model:
+            raise ImageRequestError(400, "Standard needs Qwen-Image 2.1 weights. Select a diffusion model or switch to Turbo.")
         workflow = models[model]
         if workflow == "workflow":
-            template = _load_comfy_workflow()
+            template = _load_comfy_workflow(variant)
             text_encoder = (getattr(req, "text_encoder", None) or "").strip() or catalog.default_encoder
             if text_encoder and text_encoder != catalog.default_encoder and text_encoder not in catalog.text_encoders:
                 raise ImageRequestError(400, f"ComfyUI text encoder is not available: {text_encoder}")
@@ -590,7 +618,7 @@ def generate(req) -> dict:
             raise ImageRequestError(400, f"unknown image model: {model}")
         workflow = "flux"
 
-    default_steps = 8 if template and template.ausboss else (4 if workflow == "flux" else 30)
+    default_steps = template.default_steps if template else (4 if workflow == "flux" else 30)
     steps = _clamp_int(req.steps, min(default_steps, IMAGE_MAX_STEPS), 1, IMAGE_MAX_STEPS, "steps")
     width = _clamp_int(req.width, 1024, 64, IMAGE_MAX_WIDTH, "width")
     height = _clamp_int(req.height, 1024, 64, IMAGE_MAX_HEIGHT, "height")
@@ -617,7 +645,9 @@ def generate(req) -> dict:
     with _image_lock:
         if not external:
             _ensure_image_server()
-        reference_names = _upload_references(references)
+        reference_names = _upload_references(
+            references, standard_edit=bool(template and template.standard and edit_picture)
+        )
         if template:
             graph = template.build(prompt=prompt, model=model, text_encoder=text_encoder,
                                    auto_prompt=auto_prompt, edit_picture=edit_picture, references=reference_names, steps=steps,
@@ -657,6 +687,7 @@ def generate(req) -> dict:
         "run_id": run_id,
         "seed": seed,
         "model": model,
+        "workflow": variant if template else workflow,
         "steps": steps,
         "width": width,
         "height": height,

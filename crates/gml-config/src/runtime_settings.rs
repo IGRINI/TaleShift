@@ -56,6 +56,7 @@ const CREATIVE_MODE: &str = "creative_mode";
 const IMAGE_STYLE: &str = "image_style";
 const IMAGE_DEBUG: &str = "image_debug";
 const IMAGE_AUTO_PROMPT: &str = "image_auto_prompt";
+const IMAGE_WORKFLOWS: [&str; 2] = ["turbo", "standard"];
 const IMAGE_STEPS: &str = "image_steps";
 const IMAGE_SELF_CHECKS: &str = "image_self_checks";
 /// How many times a local picture may be redrawn after the checker found it
@@ -218,6 +219,10 @@ impl RuntimeSettings {
         m.insert(
             "content_ratings".into(),
             Value::from(ContentRating::ALL.map(ContentRating::as_str).to_vec()),
+        );
+        m.insert(
+            "image_workflows".into(),
+            Value::from(IMAGE_WORKFLOWS.to_vec()),
         );
         m.insert("max_tool_hops_max".into(), Value::from(MAX_TOOL_HOPS_CAP));
         narration_style::add_options(&mut m);
@@ -472,6 +477,13 @@ impl RuntimeSettings {
 
     pub fn image_auto_prompt(&self, settings: Option<&SettingsMap>) -> bool {
         self.bool_setting(settings, IMAGE_AUTO_PROMPT, false)
+    }
+
+    pub fn image_workflow(settings: &SettingsMap) -> &str {
+        settings
+            .get("image_workflow")
+            .and_then(Value::as_str)
+            .unwrap_or("turbo")
     }
 
     pub fn image_prompt_binding(&self) -> Option<gml_llm::ModelBinding> {
@@ -766,6 +778,12 @@ impl RuntimeSettings {
             let provider = string_of(data.get("image_provider")).trim().to_lowercase();
             if IMAGE_PROVIDERS.contains(&provider.as_str()) {
                 out.insert("image_provider".into(), Value::from(provider));
+            }
+        }
+        if let Some(workflow) = data.get("image_workflow").and_then(Value::as_str) {
+            let workflow = workflow.trim().to_ascii_lowercase();
+            if IMAGE_WORKFLOWS.contains(&workflow.as_str()) {
+                out.insert("image_workflow".into(), Value::from(workflow));
             }
         }
         for key in ["image_model", "image_text_encoder"] {
@@ -1173,6 +1191,7 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     narration_style::add_defaults(&mut defaults);
     defaults.insert(IMAGE_DEBUG.into(), Value::from(false));
     defaults.insert(IMAGE_AUTO_PROMPT.into(), Value::from(false));
+    defaults.insert("image_workflow".into(), Value::from("turbo"));
     defaults.insert("image_prompt_binding".into(), Value::Null);
     defaults.insert("image_text_encoder".into(), Value::from(""));
     defaults.insert(IMAGE_STEPS.into(), Value::from(DEFAULT_IMAGE_STEPS));
@@ -1440,23 +1459,28 @@ mod tests {
     fn image_workflow_choices_persist_independently() {
         let (settings, _dir) = temp_settings();
         assert!(!settings.image_auto_prompt(None));
+        assert_eq!(settings.get()["image_workflow"], "turbo");
         let update = serde_json::json!({
             "image_model": "diffusion.safetensors", "image_text_encoder": "encoder.safetensors",
-            "image_auto_prompt": true, "image_steps": 12,
+            "image_auto_prompt": true, "image_steps": 12, "image_workflow": "standard",
         });
         settings.update(update.as_object());
         let saved = settings.load();
         assert!(settings.image_auto_prompt(Some(&saved)));
+        assert_eq!(saved["image_workflow"], "standard");
         assert_eq!(saved["image_model"], "diffusion.safetensors");
         assert_eq!(saved["image_text_encoder"], "encoder.safetensors");
         assert_eq!(settings.image_steps(Some(&saved)), 12);
         settings.update(
-            serde_json::json!({"image_text_encoder": "", "image_auto_prompt": false}).as_object(),
+            serde_json::json!({"image_text_encoder": "", "image_auto_prompt": false, "image_workflow": "unknown"}).as_object(),
         );
         let saved = settings.load();
         assert_eq!(saved["image_model"], "diffusion.safetensors");
         assert_eq!(saved["image_text_encoder"], "");
         assert!(!settings.image_auto_prompt(Some(&saved)));
+        assert_eq!(saved["image_workflow"], "standard");
+        settings.update(serde_json::json!({"image_workflow": "turbo"}).as_object());
+        assert_eq!(settings.load()["image_workflow"], "turbo");
     }
 
     #[test]

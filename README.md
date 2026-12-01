@@ -93,7 +93,7 @@ Start your ComfyUI instance and run `.\setup.cmd -Profile Images`. Setup reads `
 .\setup.cmd -Profile Images -ComfyUrl http://127.0.0.1:8188
 ```
 
-Open **Settings → Images** and choose **Local ComfyUI**. The bundled QW2.1 AusBoss workflow offers independent diffusion model and text encoder selectors. **Auto prompt** lets Qwen rewrite a creation or edit request and starts off. To connect only ComfyUI, use `-Profile Minimal -ComfyUrl <URL>`.
+Open **Settings → Images** and choose **Local ComfyUI**. **Workflow** selects the Qwen-Image 2.1 graph for all new pictures and edits. **Turbo** is the default and uses 8 steps. **Standard** uses 25 steps. You can also choose the diffusion model and text encoder independently. **Auto prompt** lets Qwen rewrite a creation or edit request and starts off. To connect only ComfyUI, use `-Profile Minimal -ComfyUrl <URL>`.
 
 For existing RAG models, set `GM_RAG_EMBEDDINGS_MODEL` and `GM_RAG_RERANK_MODEL` to their absolute directory paths in `.env`. Setup also looks for complete snapshots in the local Hugging Face cache. If it needs a model, it asks for a folder, offers to skip it, or downloads the pinned version.
 

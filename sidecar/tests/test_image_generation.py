@@ -24,8 +24,7 @@ class ExternalComfyTests(unittest.TestCase):
             IMAGE_COMFY_WORKFLOW=None,
             IMAGE_COMFY_URL="http://127.0.0.1:8188",
             IMAGE_OUTPUT_DIR=self.root / "generated",
-            _catalog_cache=None,
-            _catalog_expires=0.0,
+            _catalog_cache={},
         ))
         self.enterContext(mock.patch.dict(image.STATE, image_warm=False, image_error=""))
         self.online = self.enterContext(mock.patch.object(image, "_image_server_up", return_value=True))
@@ -96,11 +95,52 @@ class ExternalComfyTests(unittest.TestCase):
         workflow.write_text(json.dumps({key: {"class_type": key, "inputs": inputs} for key, inputs in nodes.items()}))
         with mock.patch.object(image, "IMAGE_COMFY_WORKFLOW", workflow), \
                 mock.patch.object(image, "_model_choices", return_value=["another.safetensors"]):
+            self.assertTrue(image._load_comfy_workflow("standard").standard)
             self.assertEqual(image.status()["models"], ["custom_qwen.safetensors", "another.safetensors"])
             result, graph = self.generate("custom_qwen")
         self.assertEqual(result["model"], "custom_qwen.safetensors")
         self.assertEqual(graph["UNETLoader"]["inputs"]["unet_name"], "custom_qwen.safetensors")
         self.assertEqual(graph["TextEncodeQwenImage21"]["inputs"]["prompt"], "a castle")
+
+    def test_switching_workflows_uses_their_own_weights_and_sampling_defaults(self):
+        turbo = image._load_comfy_workflow()
+        standard = image._load_comfy_workflow("standard")
+        choices = {"UNETLoader": [turbo.model, standard.model], "CLIPLoader": [turbo.encoder, standard.encoder],
+                   "VAELoader": [standard.inputs("VAELoader")["vae_name"]], "CheckpointLoaderSimple": []}
+        with mock.patch.object(image, "_model_choices", side_effect=lambda node, _: choices[node]), \
+                mock.patch.object(image, "_comfy_get_json", return_value={"AUSBOSS_NODES_Resolution": {}}):
+            for mode, template, steps in [("turbo", turbo, 8), ("standard", standard, 25), ("turbo", turbo, 8)]:
+                with self.subTest(mode=mode):
+                    self.assertEqual(image.status(mode)["default_model"], template.model)
+                    result, graph = self.generate(None, workflow=mode)
+                    self.assertEqual((result["workflow"], result["steps"], result["cfg"]), (mode, steps, 1.0))
+                    self.assertEqual(graph["diffusion_model"]["inputs"]["unet_name"], template.model)
+                    self.assertEqual(graph["text_encoder"]["inputs"]["clip_name"], template.encoder)
+                    if mode == "standard":
+                        self.assertEqual(graph["sample"]["inputs"]["sigmas"], ["standard_schedule", 0])
+                        self.assertEqual(graph["standard_schedule"]["inputs"], {
+                            "model": ["consistency_lora", 0], "scheduler": "simple", "steps": 25, "denoise": 1,
+                        })
+                        self.assertNotIn("turbo_sigmas", graph)
+                    else:
+                        self.assertEqual(graph["sample"]["inputs"]["sigmas"], ["turbo_sigmas", 0])
+            _, graph = self.generate(turbo.model, workflow="standard", steps=11, text_encoder=turbo.encoder)
+            self.assertEqual(graph["standard_schedule"]["inputs"]["steps"], 11)
+            self.assertEqual(graph["diffusion_model"]["inputs"]["unet_name"], turbo.model)
+            self.assertEqual(graph["text_encoder"]["inputs"]["clip_name"], turbo.encoder)
+
+    def test_standard_with_only_turbo_weights_requires_an_explicit_model(self):
+        standard = image._load_comfy_workflow("standard")
+        turbo_model = "qwen_image_2.1_turbo.safetensors"
+        choices = {"UNETLoader": [turbo_model], "CLIPLoader": [standard.encoder],
+                   "VAELoader": [standard.inputs("VAELoader")["vae_name"]], "CheckpointLoaderSimple": []}
+        with mock.patch.object(image, "_model_choices", side_effect=lambda node, _: choices[node]), \
+                mock.patch.object(image, "_comfy_get_json", return_value={"AUSBOSS_NODES_Resolution": {}}):
+            self.assertIsNone(image.status("standard")["default_model"])
+            with self.assertRaisesRegex(image.ImageRequestError, "Standard needs Qwen"):
+                self.generate(None, workflow="standard")
+            result, _ = self.generate(turbo_model, workflow="standard")
+            self.assertEqual(result["steps"], 25)
 
     def test_offline_comfy_recovers_without_starting_a_local_process(self):
         self.online.return_value = False
@@ -149,8 +189,7 @@ class ReferenceImageTests(unittest.TestCase):
             IMAGE_COMFY_WORKFLOW=None,
             IMAGE_COMFY_URL="http://127.0.0.1:8188",
             IMAGE_OUTPUT_DIR=self.root / "generated",
-            _catalog_cache=None,
-            _catalog_expires=0.0,
+            _catalog_cache={},
         ))
         self.enterContext(mock.patch.dict(image.STATE, image_warm=False, image_error=""))
         self.enterContext(mock.patch.object(image, "_image_server_up", return_value=True))
@@ -162,7 +201,7 @@ class ReferenceImageTests(unittest.TestCase):
                                   width=768, height=1344, batch=None, batch_size=None, cfg=None, model=model,
                                   references=references)
         vars(request).update(options)
-        catalog = image.ImageCatalog(models, [], None)
+        catalog = image.ImageCatalog(models, [], None, next(iter(models), None))
         images = [("example.png", "", "output")]
         with mock.patch.object(image, "_external_catalog", return_value=catalog), \
                 mock.patch.object(image, "_submit_image_workflow", return_value=(1.0, "success", images, {})) as submit, \
@@ -217,6 +256,33 @@ class ReferenceImageTests(unittest.TestCase):
         self.assertTrue(graph["gmlab_ref_1"]["inputs"]["image"].startswith("gmlab/gmlab_ref_"))
         self.assertEqual(encoder["prompt"], "Edit <image1>: new outfit")
         self.assertEqual(graph["6"]["inputs"]["width"], 768)
+
+    def test_standard_edit_scales_the_first_picture_and_restores_its_size(self):
+        template = image._load_comfy_workflow("standard")
+        refs = [reference(png_bytes((101, 173))), reference(png_bytes())]
+        for edit in (True, False):
+            _, graph = self.run_generate(template.model, refs, {template.model: "workflow"},
+                                         workflow="standard", auto_prompt=True, edit_picture=edit, batch=2)
+            encode = graph["encode"]["inputs"]
+            self.assertEqual(encode["images.image_2"], ["gmlab_ref_2", 0])
+            self.assertEqual(graph["size"]["inputs"]["width"], 768)
+            self.assertTrue(graph["auto_prompt"]["inputs"]["switch"])
+            self.assertEqual(graph["edit_size"]["inputs"]["switch"], edit)
+            lora, = json.loads(graph["consistency_lora"]["inputs"]["loras"])
+            self.assertEqual((lora["enabled"], lora["strength"]), (edit, 0.5))
+            if edit:
+                self.assertEqual(graph["edit_source"]["inputs"]["image"], ["gmlab_ref_1", 0])
+                self.assertEqual(graph["edit_source"]["inputs"]["resolution_steps"], 32)
+                self.assertEqual(graph["edit_source"]["inputs"]["megapixels"], 2.0)
+                self.assertEqual(encode["images.image_1"], ["edit_source", 0])
+                self.assertEqual(graph["writer"]["inputs"]["image"], encode["images.image_1"])
+                self.assertEqual(graph["edit_batch"]["inputs"], {"samples": ["encode", 2], "amount": 2})
+                self.assertEqual(graph["save"]["inputs"]["images"], ["restore_size", 0])
+                self.assertEqual(graph["source_size"]["inputs"]["image"], ["gmlab_ref_1", 0])
+            else:
+                self.assertEqual(encode["images.image_1"], ["gmlab_ref_1", 0])
+                self.assertNotIn("image", graph["writer"]["inputs"])
+                self.assertEqual(graph["save"]["inputs"]["images"], ["decode", 0])
 
     def test_reference_guided_creation_keeps_the_requested_canvas(self):
         model = image._load_comfy_workflow().model
@@ -277,6 +343,10 @@ class ReferenceImageTests(unittest.TestCase):
         with Image.open(io.BytesIO(small)) as opened:
             self.assertLessEqual(opened.width * opened.height, 10_000)
             self.assertEqual(opened.width % 16, 0)
+        with mock.patch.object(image, "IMAGE_STANDARD_EDIT_MAX_PIXELS", 20_000):
+            source = image._prepare_reference(png_bytes((400, 200)), standard_edit_source=True)
+        with Image.open(io.BytesIO(source)) as opened:
+            self.assertEqual(opened.size, (200, 100))
         with self.assertRaises(image.ImageRequestError) as raised:
             image._prepare_reference(b"not an image")
         self.assertEqual(raised.exception.status_code, 400)

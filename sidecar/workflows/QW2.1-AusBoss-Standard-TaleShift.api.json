@@ -1,0 +1,309 @@
+{
+  "prompt": {
+    "class_type": "AUSBOSS_NODES_Text",
+    "inputs": {
+      "text": "A lighthouse on a rocky coast at dawn."
+    },
+    "_meta": {
+      "title": "Text - Your prompt"
+    }
+  },
+  "size": {
+    "class_type": "AUSBOSS_NODES_Resolution",
+    "inputs": {
+      "width": 1024,
+      "height": 1024,
+      "latent": "16ch",
+      "batch_size": 1
+    },
+    "_meta": {
+      "title": "Latent Size - Size of a new picture"
+    }
+  },
+  "text_encoder": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_8b_int8_convrot.safetensors",
+      "type": "qwen_image",
+      "device": "default"
+    },
+    "_meta": {
+      "title": "Text encoder"
+    }
+  },
+  "vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "qwen_image_2.1_vae_bf16.safetensors"
+    },
+    "_meta": {
+      "title": "VAE"
+    }
+  },
+  "diffusion_model": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "qwen_image_2.1_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "_meta": {
+      "title": "Diffusion model"
+    }
+  },
+  "consistency_lora": {
+    "class_type": "AUSBOSS_NODES_LoraLoader",
+    "inputs": {
+      "model": [
+        "diffusion_model",
+        0
+      ],
+      "loras": "[{\"name\":\"qwen-image-2.1-consistency.safetensors\",\"strength\":0.5,\"enabled\":false,\"triggers\":\"\"}]",
+      "trigger_separator": ", ",
+      "on_missing": "error"
+    },
+    "_meta": {
+      "title": "LoRA Loader - Consistency LoRA"
+    }
+  },
+  "new_prompt_rules": {
+    "class_type": "AUSBOSS_NODES_Text",
+    "inputs": {
+      "text": "You are a prompt writer for an image model.\n\nYou receive a short idea from the user. It may name images as image 1, image 2 and so on. You cannot see those; the image model can.\n\nRewrite it as one full text-to-image prompt of four to six sentences.\n- Begin with the medium and style in a few words, such as \"35mm film photograph\", \"Smartphone photo\", \"Anime illustration\", \"Oil painting\" or \"3D render\". Use the one the user names. If they name none, make it a photograph and pick the kind that suits the idea.\n- Then describe the subject, what they are doing and wearing, the setting and the background, with materials, colors, lighting, camera angle and framing.\n- Give the time of day in plain words, such as dusk or late at night. Leave out clock times, dates, and any name or number the user did not give.\n- For a painting or drawing, name the marks of the medium: brushstrokes, how the paint sits, the paper or canvas.\n- When the idea names an image, keep its name exactly, such as \"the woman from image 1\". Do not guess what it looks like.\n- Keep everything the user said. Add what makes the picture specific, stay with the user's one subject and idea, and bring in people only when the idea has them.\n- Only when the user asks for readable words in the picture, such as a sign, a label or a title: put exactly those words in straight double quotes, spelled as the user wrote them, and say where they are. Use quotation marks for nothing else.\n- Every sentence says what is in the picture. Leave out anything that is absent: never write \"no\", \"not\" or \"without\" about the scene.\n- Write full sentences in plain factual language and the present tense. End each one with a period. Never use a semicolon or a label such as \"Lighting:\".\n\nOutput only the prompt: one paragraph, four to six sentences, 80 to 140 words."
+    },
+    "_meta": {
+      "title": "Text - How a new picture's prompt is written"
+    }
+  },
+  "new_prompt": {
+    "class_type": "StringFormat",
+    "inputs": {
+      "f_string": "{a}\n\nIdea: {b}",
+      "values.a": [
+        "new_prompt_rules",
+        0
+      ],
+      "values.b": [
+        "prompt",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Format Text - Instructions plus your idea"
+    }
+  },
+  "edit_prompt_rules": {
+    "class_type": "AUSBOSS_NODES_Text",
+    "inputs": {
+      "text": "You are an image-edit prompt writer.\n\nYou receive:\n1. An input image, the one to edit.\n2. A short, informal edit request from the user. It may name other images as image 2, image 3 and so on. You cannot see those; the image model can.\n\nRewrite the request as one clear instruction for an image editing model.\n- Start with the change as a direct instruction. Name what it points at the way it appears in the image: its color, material and where it is.\n- Then say what the result looks like where the change happens, in things that can be seen. When something is removed, remove only that and say what shows in its place.\n- Make the change plain to see. Use strong, exact words for how much there is and where it lies, and leave out soft ones such as gently, subtle, slightly or a hint of.\n- A change to the weather, the season, the time of day or the light reaches the whole scene. Carry it through the air, the sky, the ground, the surfaces and what people wear, and say what each looks like afterwards: for snow, large flakes fill the air and a layer of fresh snow covers the ground.\n- For a style change, apply it to the whole image and name three or more marks of the style: for a painting, its brushstrokes, how the paint sits and pools, and the paper or canvas.\n- When the request names another image, keep its name exactly, such as \"the jacket from image 2\". Do not guess what it looks like.\n- Add only what the user asked for: bring in new lighting, colors or weather only when the request names them.\n- End with one short sentence that names the one or two things that must stay, such as the person's face and pose, the framing, or that a night picture stays as dark. Leave the rest unsaid.\n- Write full sentences that end with a period. Never use a semicolon.\n\nOutput only the instruction, as one paragraph of 40 to 90 words."
+    },
+    "_meta": {
+      "title": "Text - How an edit is written"
+    }
+  },
+  "edit_prompt": {
+    "class_type": "StringFormat",
+    "inputs": {
+      "f_string": "{a}\n\nEdit request: {b}",
+      "values.a": [
+        "edit_prompt_rules",
+        0
+      ],
+      "values.b": [
+        "prompt",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Format Text - Instructions plus your edit"
+    }
+  },
+  "writer_instruction": {
+    "class_type": "ComfySwitchNode",
+    "inputs": {
+      "switch": false,
+      "on_false": [
+        "new_prompt",
+        0
+      ],
+      "on_true": [
+        "edit_prompt",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "If/Else Switch - New picture or edit"
+    }
+  },
+  "writer": {
+    "class_type": "TextGenerate",
+    "inputs": {
+      "clip": [
+        "text_encoder",
+        0
+      ],
+      "prompt": [
+        "writer_instruction",
+        0
+      ],
+      "max_length": 512,
+      "sampling_mode": "on",
+      "sampling_mode.temperature": 0.5,
+      "sampling_mode.top_k": 20,
+      "sampling_mode.top_p": 0.9,
+      "sampling_mode.min_p": 0,
+      "sampling_mode.repetition_penalty": 1,
+      "sampling_mode.seed": 1,
+      "sampling_mode.presence_penalty": 0,
+      "thinking": true,
+      "use_default_template": true,
+      "mtp": "auto"
+    },
+    "_meta": {
+      "title": "Generate Text - Qwen3-VL writes the prompt"
+    }
+  },
+  "auto_prompt": {
+    "class_type": "ComfySwitchNode",
+    "inputs": {
+      "switch": false,
+      "on_false": [
+        "prompt",
+        0
+      ],
+      "on_true": [
+        "writer",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "If/Else Switch - Auto prompt on: the writer. Off: your words"
+    }
+  },
+  "encode": {
+    "class_type": "TextEncodeQwenImage21",
+    "inputs": {
+      "clip": [
+        "text_encoder",
+        0
+      ],
+      "prompt": [
+        "auto_prompt",
+        0
+      ],
+      "negative_prompt": "",
+      "resolution": 0,
+      "vae": [
+        "vae",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Text Encode Qwen Image 2.1 - Your prompt and pictures"
+    }
+  },
+  "edit_size": {
+    "class_type": "ComfySwitchNode",
+    "inputs": {
+      "switch": false,
+      "on_false": [
+        "size",
+        2
+      ],
+      "on_true": [
+        "encode",
+        2
+      ]
+    },
+    "_meta": {
+      "title": "If/Else Switch - Whose size"
+    }
+  },
+  "standard_schedule": {
+    "class_type": "BasicScheduler",
+    "inputs": {
+      "model": [
+        "consistency_lora",
+        0
+      ],
+      "scheduler": "simple",
+      "steps": 25,
+      "denoise": 1
+    },
+    "_meta": {
+      "title": "Full sampling schedule"
+    }
+  },
+  "sampler": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "euler"
+    },
+    "_meta": {
+      "title": "Sampler: euler"
+    }
+  },
+  "sample": {
+    "class_type": "SamplerCustom",
+    "inputs": {
+      "model": [
+        "consistency_lora",
+        0
+      ],
+      "add_noise": true,
+      "noise_seed": 1,
+      "cfg": 1.0,
+      "positive": [
+        "encode",
+        0
+      ],
+      "negative": [
+        "encode",
+        1
+      ],
+      "sampler": [
+        "sampler",
+        0
+      ],
+      "sigmas": [
+        "standard_schedule",
+        0
+      ],
+      "latent_image": [
+        "edit_size",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Sampler - CFG 1"
+    }
+  },
+  "decode": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "sample",
+        0
+      ],
+      "vae": [
+        "vae",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Decode"
+    }
+  },
+  "save": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "decode",
+        0
+      ],
+      "filename_prefix": "TaleShift"
+    },
+    "_meta": {
+      "title": "Save Image"
+    }
+  }
+}

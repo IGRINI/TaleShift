@@ -43,7 +43,7 @@ export default function ImageLabPanel({ locked, sidecarStatus, model, historyEna
 
   const imageStatus = sidecarStatus?.components?.image;
   const supportsEdit = imageStatus?.provider === "local"
-    && imageStatus.diffusion_models?.includes(model || imageStatus.models?.[0]);
+    && imageStatus.diffusion_models?.includes(model || (imageStatus.workflow ? imageStatus.default_model : imageStatus.models?.[0]));
   const withPictures = supportsEdit && pictures.length > 0;
   const maxPictures = imageStatus?.max_references ?? 6;
   const imageReady = isImageReady(sidecarStatus);

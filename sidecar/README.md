@@ -98,7 +98,7 @@ Main environment variables:
 | `GMLAB_ALLOW_RUNTIME_DOWNLOADS` | Opt in to ad-hoc embedder/reranker downloads; disabled by default. STT always loads locally only |
 | `IMAGE_COMFY_PORT` | ComfyUI port, default `8188` |
 | `IMAGE_COMFY_URL` | Base URL of an existing ComfyUI server |
-| `IMAGE_COMFY_WORKFLOW` | Optional API graph overriding the bundled QW2.1 AusBoss workflow |
+| `IMAGE_COMFY_WORKFLOW` | Optional API graph used for the Turbo workflow |
 
 For integrity checks without downloading:
 
@@ -108,7 +108,7 @@ For integrity checks without downloading:
 
 ## Reference images
 
-`POST /images/generate` accepts a single `prompt`, optional `model` and `text_encoder` filenames, and
+`POST /images/generate` accepts a single `prompt`, a Qwen `workflow` (`turbo` by default, or `standard`), optional `model` and `text_encoder` filenames, and
 `auto_prompt` (default `false`). QW2.1 AusBoss uses the requested canvas for a new picture.
 Supply `references` as an ordered list of up to six base64 images to activate Edit picture.
 Image 1 sets the edit canvas and supplies the subject. Images 2–6 provide additional references.
@@ -116,7 +116,9 @@ The edit branch enables the consistency LoRA. With Auto prompt on, the writer al
 Set `edit_picture` to `false` to use the pictures as references for a new composition on the requested canvas.
 The response includes the selected weights, actual output dimensions and `references_used`.
 
-The default turbo schedule has eight Euler steps at CFG 1. An explicit step count resamples
-that schedule. The managed FLUX.2 Klein workflow accepts references through `ReferenceLatent`.
+Turbo uses eight Euler steps at CFG 1. An explicit step count resamples its sigma schedule.
+Standard uses the base Qwen-Image 2.1 weights and the simple Euler schedule at CFG 1, with 25 steps by default.
+Standard edits use the consistency LoRA at strength 0.5 and return to the source dimensions, capped at 2 megapixels.
+The managed FLUX.2 Klein workflow accepts references through `ReferenceLatent`.
 SDXL checkpoints generate from text. The editable ComfyUI graph and its TaleShift API version
 are in [workflows](workflows/).

@@ -54,6 +54,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 # --- Managed inference paths. These must be set before importing torch / HF
 #     libraries. The Rust launcher and setup.ps1 use the same directory layout.
@@ -478,8 +479,12 @@ class SpeakReq(BaseModel):
     voice: str | None = "gm"
 
 
+ImageWorkflow = Literal["turbo", "standard"]
+
+
 class ImageGenerateReq(BaseModel):
     prompt: str
+    workflow: ImageWorkflow = "turbo"
     text_encoder: str | None = None
     auto_prompt: bool = False
     edit_picture: bool | None = None
@@ -497,7 +502,7 @@ class ImageGenerateReq(BaseModel):
 
 # ── Health ──────────────────────────────────────────────────────────────────
 @app.get("/health")
-def health():
+def health(image_workflow: ImageWorkflow = "turbo"):
     dim = None
     if STATE["embedder"] is not None:
         try:
@@ -516,7 +521,7 @@ def health():
                 "sample_rate": STT_SAMPLE_RATE, "max_seconds": STT_MAX_SECONDS},
         "tts": {"up": STATE["tts"] is not None, "model": TTS_MODEL_ID,
                 "voices": list(VOICES) if STATE["tts"] is not None else []},
-        "image": image.status(),
+        "image": image.status(image_workflow),
         "flash": USE_FLASH,
         "rerank_top_n_default": RERANK_TOP_N,
     }
@@ -734,9 +739,9 @@ async def images_generate(req: ImageGenerateReq):
 
 
 @app.post("/images/start")
-async def images_start():
+async def images_start(image_workflow: ImageWorkflow = "turbo"):
     try:
-        return await run_in_threadpool(image.start)
+        return await run_in_threadpool(image.start, image_workflow)
     except image.ImageRequestError as e:
         return JSONResponse({"ok": False, "error": e.message}, status_code=e.status_code)
     except Exception as e:
