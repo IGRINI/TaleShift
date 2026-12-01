@@ -1,7 +1,7 @@
 use crate::{DialogStore, StoreError};
 use gml_world::bestiary::{
-    starter_pack, valid_id, BestiaryCatalog, BestiaryPack, BestiaryQuery, CreatureTemplate,
-    MAX_PACK_BYTES, MAX_PACK_SIZE,
+    starter_pack, valid_id, BestiaryCatalog, BestiaryPack, BestiaryQuery, CreatureSize,
+    CreatureTemplate, MAX_PACK_BYTES, MAX_PACK_SIZE,
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::collections::BTreeSet;
@@ -21,6 +21,7 @@ const FILTERS: &str = "
     AND (?6 IS NULL OR c.strength>=?6) AND (?7 IS NULL OR c.strength<=?7)
     AND (?8 IS NULL OR c.aggression=?8)
     AND (?11 IS NULL OR m.creature_id IS NOT NULL)
+    AND (?12 IS NULL OR json_extract(c.payload,'$.size')=?12)
     ORDER BY c.id LIMIT ?9 OFFSET ?10";
 
 #[derive(Debug, thiserror::Error)]
@@ -60,6 +61,26 @@ pub(super) fn initialize(connection: &Connection) -> Result<(), StoreError> {
     )?;
     let tx = rusqlite::Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
     collections::initialize(&tx)?;
+    if tx.execute(
+        "INSERT OR IGNORE INTO bestiary_migrations(name) VALUES ('creature_sizes_v1')",
+        [],
+    )? != 0
+    {
+        let mut old = tx.prepare("SELECT id,payload FROM bestiary_creatures WHERE json_type(payload,'$.size') IS NULL ORDER BY id")?;
+        let mut rows = old.query([])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let payload: String = row.get(1)?;
+            let card: CreatureTemplate =
+                serde_json::from_str(&payload).map_err(|e| StoreError::Payload(e.to_string()))?;
+            let upgraded =
+                template_metadata(&card).map_err(|e| StoreError::Payload(e.to_string()))?;
+            tx.execute(
+                "UPDATE bestiary_creatures SET payload=?2 WHERE id=?1",
+                params![id, upgraded],
+            )?;
+        }
+    }
     let install_art = tx.execute(
         "INSERT OR IGNORE INTO bestiary_migrations(name) VALUES ('starter_art_v1')",
         [],
@@ -100,8 +121,18 @@ pub(super) fn initialize(connection: &Connection) -> Result<(), StoreError> {
 }
 
 fn template_metadata(creature: &CreatureTemplate) -> Result<String, serde_json::Error> {
+    metadata_with_legacy_size(creature, creature.size)
+}
+
+fn metadata_with_legacy_size(
+    creature: &CreatureTemplate,
+    fallback: CreatureSize,
+) -> Result<String, serde_json::Error> {
     let mut metadata = serde_json::to_value(creature)?;
     metadata.as_object_mut().unwrap().shift_remove("image");
+    if creature.size_was_omitted() {
+        metadata["size"] = serde_json::Value::from(fallback.as_str());
+    }
     serde_json::to_string(&metadata)
 }
 
@@ -177,7 +208,8 @@ fn insert_or_match_creature(
             if creature.capabilities.is_empty() {
                 previous.capabilities.clear();
             }
-            if template_metadata(&previous)? != payload {
+            if template_metadata(&previous)? != metadata_with_legacy_size(creature, previous.size)?
+            {
                 return Err(BestiaryError::Conflict(creature.id.clone()));
             }
         }
@@ -216,6 +248,17 @@ fn term(value: &Option<String>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+fn read_size(row: &rusqlite::Row, column: usize) -> rusqlite::Result<CreatureSize> {
+    let value: String = row.get(column)?;
+    serde_json::from_value(serde_json::Value::String(value)).map_err(|why| {
+        rusqlite::Error::FromSqlConversionFailure(
+            column,
+            rusqlite::types::Type::Text,
+            Box::new(why),
+        )
+    })
+}
+
 fn rows(
     db: &Connection,
     query: &BestiaryQuery,
@@ -238,7 +281,8 @@ fn rows(
         query.aggression,
         limit as i64,
         query.offset.unwrap_or_default() as i64,
-        query.collection_id
+        query.collection_id,
+        query.size.map(CreatureSize::as_str)
     ])?;
     let mut result = Vec::new();
     while let Some(row) = matches.next()? {

@@ -1,7 +1,7 @@
 use super::{
     create_collection, import_cards, require_collection, BestiaryError, DialogStore, Result,
 };
-use gml_world::bestiary::{validate_bestiary_image_prompt, CollectionPack};
+use gml_world::bestiary::{validate_bestiary_image_prompt, CollectionPack, CreatureSize};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::BTreeMap;
 
@@ -30,12 +30,27 @@ impl DialogStore {
         collection: &str,
         species: &str,
     ) -> Result<(String, String)> {
+        let (style, prompt, _) = self.bestiary_image_context(Some(collection), None, species)?;
+        Ok((style, prompt))
+    }
+
+    pub fn bestiary_image_context(
+        &self,
+        book: Option<&str>,
+        world: Option<&str>,
+        species: &str,
+    ) -> Result<(String, String, CreatureSize)> {
+        if book.is_some() && world.is_some() {
+            return Err(BestiaryError::Invalid("select one portrait scope".into()));
+        }
         self.connect()?.query_row(
-            "SELECT c.style_override,m.image_prompt FROM bestiary_collections c JOIN bestiary_members m
-            ON c.id=m.collection_id WHERE c.id=?1 AND m.creature_id=?2",
-            params![collection, species],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        ).optional()?.ok_or_else(|| BestiaryError::Missing(format!("{collection}/{species}")))
+            "SELECT coalesce(b.style_override,''),coalesce(m.image_prompt,''),json_extract(c.payload,'$.size')
+             FROM bestiary_creatures c LEFT JOIN bestiary_members m ON m.creature_id=c.id AND m.collection_id=?1
+             LEFT JOIN bestiary_collections b ON b.id=m.collection_id
+             WHERE c.id=?3 AND (?1 IS NULL OR b.id IS NOT NULL)
+             AND (?2 IS NULL OR EXISTS (SELECT 1 FROM bestiary_scopes s WHERE s.creature_id=c.id AND s.scope IN ('',?2)))",
+            params![book,world,species], |r| Ok((r.get(0)?,r.get(1)?,super::super::read_size(r,2)?))
+        ).optional()?.ok_or_else(||BestiaryError::Missing(species.into()))
     }
 
     pub fn bestiary_member_prompts(

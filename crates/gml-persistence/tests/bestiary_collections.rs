@@ -2,7 +2,7 @@ use gml_config::Config;
 use gml_mock::MockClient;
 use gml_persistence::{bestiary::BestiaryError, DialogStore};
 use gml_world::bestiary::{
-    starter_pack, BestiaryCollection, BestiaryPack, BestiaryQuery, CreatureTemplate,
+    starter_pack, BestiaryCollection, BestiaryPack, BestiaryQuery, CreatureSize, CreatureTemplate,
     DEFAULT_COLLECTION_ID,
 };
 use rusqlite::Connection;
@@ -37,6 +37,86 @@ fn new_card(id: &str) -> CreatureTemplate {
     entry.id = id.into();
     entry.image.clear();
     entry
+}
+
+#[test]
+fn legacy_sizes_migrate_once_and_omissions_preserve_the_authors_current_size() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = store(tmp.path());
+    let card = new_card("glass_moth");
+    db.import_bestiary(Some("garden"), &BestiaryPack::new(vec![card.clone()]))
+        .unwrap();
+    let raw = Connection::open(db.db_path()).unwrap();
+    raw.execute(
+        "DELETE FROM bestiary_migrations WHERE name='creature_sizes_v1'",
+        [],
+    )
+    .unwrap();
+    raw.execute("UPDATE bestiary_creatures SET payload=json_remove(payload,'$.size') WHERE id IN ('glass_moth','dragon','signal_raven')", []).unwrap();
+    drop(raw);
+    let db = store(tmp.path());
+    assert_eq!(
+        db.bestiary_image_context(None, None, "dragon").unwrap().2,
+        CreatureSize::Huge
+    );
+    assert_eq!(
+        db.bestiary_image_context(None, Some("garden"), "signal_raven")
+            .unwrap()
+            .2,
+        CreatureSize::Tiny
+    );
+    assert_eq!(
+        db.bestiary_image_context(None, Some("garden"), "glass_moth")
+            .unwrap()
+            .2,
+        CreatureSize::Medium
+    );
+    assert!(db
+        .bestiary_image_context(None, Some("other"), "glass_moth")
+        .is_err());
+    assert!(db
+        .bestiary_image_context(Some("other"), None, "dragon")
+        .is_err());
+    let mut legacy_json = serde_json::to_value(&card).unwrap();
+    legacy_json.as_object_mut().unwrap().shift_remove("size");
+    let mut legacy: CreatureTemplate = serde_json::from_value(legacy_json).unwrap();
+    let mut tiny = card.clone();
+    tiny.size = CreatureSize::Tiny;
+    db.update_bestiary_member("default", &tiny).unwrap();
+    db.import_bestiary(Some("greenhouse"), &BestiaryPack::new(vec![legacy.clone()]))
+        .unwrap();
+    let expected = legacy.clone();
+    legacy.name = "Moon glass moth".into();
+    db.update_bestiary_member_if_current("default", &legacy, Some(&expected))
+        .unwrap();
+    let db = store(tmp.path());
+    assert_eq!(
+        db.bestiary_image_context(Some("default"), None, "glass_moth")
+            .unwrap()
+            .2,
+        CreatureSize::Tiny
+    );
+    assert_eq!(
+        db.bestiary_member("default", "glass_moth").unwrap().name,
+        legacy.name
+    );
+    let filter = BestiaryQuery {
+        world_id: Some("greenhouse".into()),
+        size: Some(CreatureSize::Tiny),
+        ..Default::default()
+    };
+    let exported = db.export_bestiary(&filter, None).unwrap();
+    assert!(exported.creatures.iter().any(|c| c.id == "glass_moth"));
+    assert!(exported
+        .creatures
+        .iter()
+        .all(|c| c.size == CreatureSize::Tiny));
+    let mut conflicting = db.bestiary_member("default", "glass_moth").unwrap();
+    conflicting.size = CreatureSize::Large;
+    assert!(matches!(
+        db.import_bestiary(None, &BestiaryPack::new(vec![conflicting])),
+        Err(BestiaryError::Conflict(_))
+    ));
 }
 
 #[test]
@@ -135,10 +215,11 @@ fn generated_members_require_exact_new_species_and_rollback_on_identity_or_conce
     let b = store(temp.path());
     a.create_bestiary_collection(&book("mire", "")).unwrap();
     a.create_bestiary_collection(&book("trees", "")).unwrap();
-    let new = |id: &str, name: &str, description: &str| CreatureTemplate {
-        name: name.into(),
-        description: description.into(),
-        ..new_card(id)
+    let new = |id: &str, name: &str, description: &str| {
+        let mut card = new_card(id);
+        card.name = name.into();
+        card.description = description.into();
+        card
     };
     let first = new(
         "copper_stag",
@@ -441,9 +522,10 @@ fn failed_batches_leave_no_members_species_or_new_books_and_large_collections_ro
     db.create_bestiary_member("atlas", &anonymous).unwrap();
     assert!(db.create_bestiary_member("atlas", &anonymous).is_err());
     let batch = (0..257)
-        .map(|i| CreatureTemplate {
-            id: format!("animal_{i}"),
-            ..anonymous.clone()
+        .map(|i| {
+            let mut card = anonymous.clone();
+            card.id = format!("animal_{i}");
+            card
         })
         .collect::<Vec<_>>();
     db.import_generated_bestiary_members("atlas", Some("forest"), &batch)

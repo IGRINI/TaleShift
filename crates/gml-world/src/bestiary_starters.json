@@ -2,7 +2,7 @@
   "format": "taleshift.bestiary.v1",
   "creatures": [
     {
-      "id": "deer", "name": "Лесной олень",
+      "id": "deer", "name": "Лесной олень", "size": "medium",
       "description": "Чуткое стадное животное с длинными ногами. У самцов ветвистые рога.",
       "groups": ["wildlife"], "biomes": ["forest", "meadow"], "factions": [],
       "strength": 2, "aggression": 0, "initiative": 0, "intelligence": "Животное, запоминает тропы и привычные запахи.",
@@ -11,7 +11,7 @@
       "skills": {"perception":4,"running":5}, "facts": ["Чуткий слух", "Стадное животное"]
     },
     {
-      "id": "orc_sentry", "name": "Орк-дозорный",
+      "id": "orc_sentry", "name": "Орк-дозорный", "size": "medium",
       "description": "Опытный воин с тяжёлым щитом. Знает условные сигналы своего дозора.",
       "groups": ["border_watch"], "biomes": ["hills","fortress"], "factions": ["orc_watch"],
       "strength": 5, "aggression": 2, "initiative": 3, "intelligence": "Разумен, обучен патрулированию.",
@@ -20,7 +20,7 @@
       "skills": {"shield":5,"perception":4}, "facts": ["Щит дозорного", "Обучен удерживать проход"]
     },
     {
-      "id": "dragon", "name": "Огненный дракон",
+      "id": "dragon", "name": "Огненный дракон", "size": "huge",
       "description": "Крупный крылатый хищник с медной чешуёй и обугленными когтями.",
       "groups": ["dragons"], "biomes": ["mountains","volcanic"], "factions": [],
       "strength": 9, "aggression": 4, "initiative": 4, "intelligence": "Разумен, запоминает нарушителей и оценивает угрозы.",
@@ -30,7 +30,7 @@
       "capabilities":["ability.flight.wings","ability.fire_breath"]
     },
     {
-      "id": "salt_hare", "name": "Солончаковый заяц",
+      "id": "salt_hare", "name": "Солончаковый заяц", "size": "small",
       "description": "Серый заяц с белыми ступнями. Его парные следы пересекают соляную корку между островками осоки.",
       "groups": ["wildlife"], "biomes": ["coast","marsh"], "factions": [],
       "strength": 1, "aggression": 0, "initiative": 0, "intelligence": "Животное, помнит цепочку укрытий и узнаёт запах хищника.",
@@ -39,7 +39,7 @@
       "skills": {"hiding":4,"running":5}, "facts": ["Легко проходит по тонкой соляной корке", "На голом берегу плохо скрывается"]
     },
     {
-      "id": "signal_raven", "name": "Сигнальный ворон",
+      "id": "signal_raven", "name": "Сигнальный ворон", "size": "tiny",
       "description": "Крупный чёрный ворон с плетёным кольцом дозора на лапе. На заставе для него держат высокий шест.",
       "groups": ["border_watch","wildlife"], "biomes": ["hills","fortress"], "factions": ["orc_watch"],
       "strength": 1, "aggression": 0, "initiative": 4, "intelligence": "Обучен узнавать знамёна и передавать три разных сигнала.",
@@ -49,7 +49,7 @@
       "capabilities":["ability.flight.wings"]
     },
     {
-      "id": "reed_boar", "name": "Камышовый вепрь",
+      "id": "reed_boar", "name": "Камышовый вепрь", "size": "medium",
       "description": "Мощный кабан в корке засохшей глины. На болотной отмели оставляет широкие борозды в поисках корней.",
       "groups": ["wildlife"], "biomes": ["forest","marsh"], "factions": [],
       "strength": 4, "aggression": 1, "initiative": 1, "intelligence": "По запаху различает сородичей и запоминает опасные переправы.",
@@ -58,7 +58,7 @@
       "skills": {"tracking":3,"charging":5}, "facts": ["Плотная щетина защищает бока", "В густом камыше находит поросят по запаху"]
     },
     {
-      "id": "grey_ridge_wolf", "name": "Серый грядовый волк",
+      "id": "grey_ridge_wolf", "name": "Серый грядовый волк", "size": "medium",
       "description": "Длинноногий волк со светлым загривком. Стая пользуется одними и теми же тропами по склонам.",
       "groups": ["wildlife","pack_hunters"], "biomes": ["forest","hills"], "factions": [],
       "strength": 3, "aggression": 3, "initiative": 2, "intelligence": "Согласует действия с соседями по стае голосом и позой.",
@@ -67,7 +67,7 @@
       "skills": {"tracking":5,"running":4,"coordination":4}, "facts": ["Уверенно читает свежий след", "При потере связи со стаей действует осторожнее"]
     },
     {
-      "id": "estuary_eel", "name": "Иловый угорь",
+      "id": "estuary_eel", "name": "Иловый угорь", "size": "small",
       "description": "Толстый тёмный угорь с усами вдоль челюсти. Под корягами видна только колышущаяся бахрома усов.",
       "groups": ["wildlife","ambush_predators"], "biomes": ["river","marsh","coast"], "factions": [],
       "strength": 5, "aggression": 4, "initiative": 1, "intelligence": "Различает вибрации возле укрытия, на открытом берегу теряет след.",
@@ -77,7 +77,7 @@
       "capabilities":["ability.breathe_water"]
     },
     {
-      "id": "tunnel_waykeeper", "name": "Смотритель подземных вех",
+      "id": "tunnel_waykeeper", "name": "Смотритель подземных вех", "size": "medium",
       "description": "Коренастый подземный житель в плаще со светоотражающей слюдой. Отличает маршрутные метки по форме насечек.",
       "groups": ["guides","border_watch"], "biomes": ["cavern","fortress"], "factions": ["lantern_keepers"],
       "strength": 4, "aggression": 0, "initiative": 4, "intelligence": "Разумен, ведёт учёт путников и замечает подмену меток.",
@@ -86,7 +86,7 @@
       "skills": {"navigation":6,"negotiation":4,"perception":5}, "facts": ["Знает безопасные галереи", "Пользуется сигнальными шнурами смотрителей"]
     },
     {
-      "id": "chalk_basilisk", "name": "Меловой василиск",
+      "id": "chalk_basilisk", "name": "Меловой василиск", "size": "large",
       "description": "Приземистая ящерица с бледными наростами на спине. У её гнезда на камнях видны белые отпечатки лап.",
       "groups": ["wildlife","ambush_predators"], "biomes": ["desert","canyon"], "factions": [],
       "strength": 6, "aggression": 2, "initiative": 1, "intelligence": "Узнаёт границы участка и движения соперника, на приманки реагирует медленно.",
@@ -96,7 +96,7 @@
       "capabilities":["ability.petrifying_gaze"]
     },
     {
-      "id": "basalt_gatekeeper", "name": "Базальтовый привратник",
+      "id": "basalt_gatekeeper", "name": "Базальтовый привратник", "size": "large",
       "description": "Грузная фигура из чёрных плит. Пока створки ворот закрыты, её плечи выглядят частью кладки.",
       "groups": ["constructs","border_watch"], "biomes": ["volcanic","fortress"], "factions": ["lantern_keepers"],
       "strength": 7, "aggression": 2, "initiative": 0, "intelligence": "Выполняет условия древнего приказа и распознаёт знак законного проводника.",
@@ -106,7 +106,7 @@
       "capabilities":["ability.stone_body"]
     },
     {
-      "id": "glacier_ray", "name": "Ледниковый скат",
+      "id": "glacier_ray", "name": "Ледниковый скат", "size": "huge",
       "description": "Ширококрылый обитатель горных потоков воздуха. Его полупрозрачная тень пересекает ледник раньше, чем видно тело.",
       "groups": ["wildlife","highland_fliers"], "biomes": ["mountains","glacier"], "factions": [],
       "strength": 8, "aggression": 1, "initiative": 3, "intelligence": "Помнит сезонные ветра перевала и узнаёт проводников, которые помогали молодняку.",

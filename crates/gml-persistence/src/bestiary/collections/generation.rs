@@ -66,7 +66,7 @@ fn check_identities(db: &Connection, collection: &str, cards: &[CreatureTemplate
 fn roster(db: &Connection, collection: &str) -> Result<Vec<BestiarySpeciesSummary>> {
     let mut query = db.prepare(
             "SELECT c.id,json_extract(c.payload,'$.name'),substr(json_extract(c.payload,'$.description'),1,240),
-            substr(json_extract(c.payload,'$.behavior'),1,140)
+            substr(json_extract(c.payload,'$.behavior'),1,140),json_extract(c.payload,'$.size')
             FROM bestiary_members m JOIN bestiary_creatures c ON c.id=m.creature_id
             WHERE m.collection_id=?1 ORDER BY c.id"
         )?;
@@ -76,6 +76,7 @@ fn roster(db: &Connection, collection: &str) -> Result<Vec<BestiarySpeciesSummar
             name: row.get(1)?,
             description: row.get(2)?,
             behavior: row.get(3)?,
+            size: super::super::read_size(row, 4)?,
         })
     })?;
     Ok(entries.collect::<rusqlite::Result<_>>()?)

@@ -52,6 +52,8 @@ pub struct CollectionPack {
 pub struct BestiarySpeciesSummary {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub size: super::CreatureSize,
     pub description: String,
     #[serde(default)]
     pub behavior: String,

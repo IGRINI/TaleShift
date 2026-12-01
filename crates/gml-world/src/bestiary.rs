@@ -4,8 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod collection;
 mod concepts;
+mod size;
 pub use collection::*;
 pub use concepts::same_species_concept;
+pub use size::CreatureSize;
 
 pub const PACK_FORMAT: &str = "taleshift.bestiary.v1";
 pub const MAX_PACK_SIZE: usize = 256;
@@ -14,11 +16,14 @@ pub const MAX_PACK_BYTES: usize = 16 * 1024 * 1024;
 pub const ABILITIES: [&str; 6] = ["str", "dex", "con", "int", "wis", "cha"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct CreatureTemplate {
     pub id: String,
     pub name: String,
     pub description: String,
+    pub size: CreatureSize,
+    #[serde(skip)]
+    size_was_omitted: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub image: String,
     #[serde(default)]
@@ -40,6 +45,34 @@ pub struct CreatureTemplate {
     pub facts: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<String>,
+}
+
+impl Serialize for CreatureTemplate {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for CreatureTemplate {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let mut value = serde_json::Value::deserialize(deserializer)?;
+        let omitted = value.get("size").is_none();
+        if omitted {
+            let id = value
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let size = CreatureSize::legacy_default(id);
+            let object = value
+                .as_object_mut()
+                .ok_or_else(|| D::Error::custom("expected a creature object"))?;
+            object.insert("size".into(), serde_json::Value::from(size.as_str()));
+        }
+        let mut card = Self::deserialize(value).map_err(D::Error::custom)?;
+        card.size_was_omitted = omitted;
+        Ok(card)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +114,14 @@ impl BestiaryPack {
 }
 
 impl CreatureTemplate {
+    pub fn size_was_omitted(&self) -> bool {
+        self.size_was_omitted
+    }
+
+    pub fn confirm_size(&mut self) {
+        self.size_was_omitted = false;
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if !valid_id(&self.id) {
             return Err(
@@ -233,6 +274,7 @@ pub struct BestiaryQuery {
     pub biome: Option<String>,
     pub faction: Option<String>,
     pub group: Option<String>,
+    pub size: Option<CreatureSize>,
     pub min_strength: Option<u8>,
     pub max_strength: Option<u8>,
     pub aggression: Option<u8>,
@@ -308,10 +350,11 @@ pub fn creature_schema() -> serde_json::Value {
     }
     json!({
         "type":"object","additionalProperties":false,
-        "required":["id","name","description","strength","aggression","initiative","intelligence","can_speak","behavior","abilities"],
+        "required":["id","name","description","size","strength","aggression","initiative","intelligence","can_speak","behavior","abilities"],
         "properties":{
             "id":{"type":"string","pattern":"^[a-z0-9_-]{1,64}$","description":"Stable template id, lowercase ASCII."},
             "name":text,"description":text,"biomes":labels,"factions":labels,"groups":labels,
+            "size":{"type":"string","enum":CreatureSize::ALL,"description":"Physical scale of a typical adult of this species. Tiny: hand or forearm scale; small: child or small dog; medium: adult human; large: horse; huge: elephant; gargantuan: building or larger. Choose independently of strength."},
             "strength":{"type":"integer","minimum":1,"maximum":10,"description":"Relative individual encounter strength: 1 fragile, 3 trained, 5 formidable, 7 exceptional, 10 legendary."},
             "aggression":{"type":"integer","minimum":0,"maximum":4,"description":"Disposition: 0 avoids violence, 1 defensive, 2 confrontational if challenged, 3 hostile, 4 actively hunts."},
             "initiative":{"type":"integer","minimum":0,"maximum":4,"description":"Propensity to initiate an encounter: 0 retreats, 2 reacts to its trigger, 4 acts at the first opportunity."},

@@ -1,5 +1,47 @@
-use gml_world::bestiary::{starter_pack, BestiaryPack, BestiaryQuery};
+use gml_world::bestiary::{
+    creature_schema, starter_pack, BestiaryPack, BestiaryQuery, CreatureSize, CreatureTemplate,
+};
 use std::collections::BTreeSet;
+
+#[test]
+fn sizes_have_stable_wire_names_and_upgrade_only_missing_sizes() {
+    let schema = creature_schema();
+    assert!(schema["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|key| key == "size"));
+    let mut card = serde_json::to_value(&starter_pack().creatures[2]).unwrap();
+    assert_eq!(card["size"], "huge");
+    for size in CreatureSize::ALL {
+        let name = size.as_str();
+        assert!(schema["properties"]["size"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item == name));
+        card["size"] = name.into();
+        let decoded: CreatureTemplate = serde_json::from_value(card.clone()).unwrap();
+        assert_eq!(decoded.size, size);
+        assert!(!decoded.size_was_omitted());
+    }
+    for invalid in [
+        serde_json::json!(null),
+        serde_json::json!("vast"),
+        serde_json::json!(5),
+    ] {
+        card["size"] = invalid;
+        assert!(serde_json::from_value::<CreatureTemplate>(card.clone()).is_err());
+    }
+    card.as_object_mut().unwrap().shift_remove("size");
+    let old: CreatureTemplate = serde_json::from_value(card.clone()).unwrap();
+    assert!(old.size_was_omitted());
+    assert_eq!(old.size, CreatureSize::Huge);
+    card["id"] = "custom_dragon".into();
+    let custom: CreatureTemplate = serde_json::from_value(card).unwrap();
+    assert_eq!(custom.size, CreatureSize::Medium);
+    assert_eq!(serde_json::to_value(custom).unwrap()["size"], "medium");
+}
 
 #[test]
 fn starter_catalog_spans_encounter_tiers_and_related_species() {

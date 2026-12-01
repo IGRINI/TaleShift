@@ -416,8 +416,7 @@ impl DialogStore {
                 .map_err(BestiaryError::Invalid)?;
         }
         self.collection_write(|db| {
-            if let Some(expected) = expected {
-                let payload: String = db
+            let payload: String = db
                     .query_row(
                         "SELECT c.payload FROM bestiary_creatures c JOIN bestiary_members m
                         ON c.id=m.creature_id WHERE m.collection_id=?1 AND c.id=?2",
@@ -426,15 +425,16 @@ impl DialogStore {
                     )
                     .optional()?
                     .ok_or_else(|| BestiaryError::Missing(format!("{collection}/{}", card.id)))?;
-                let current: CreatureTemplate = serde_json::from_str(&payload)?;
-                if template_metadata(&current)? != template_metadata(expected)? {
+            let current: CreatureTemplate = serde_json::from_str(&payload)?;
+            if let Some(expected) = expected {
+                if template_metadata(&current)? != super::metadata_with_legacy_size(expected, current.size)? {
                     return Err(BestiaryError::Conflict(card.id.clone()));
                 }
             }
             let changed = db.execute(
                 "UPDATE bestiary_creatures SET payload=?3,search_text=?4,strength=?5,aggression=?6
                 WHERE id=?2 AND EXISTS (SELECT 1 FROM bestiary_members WHERE collection_id=?1 AND creature_id=?2)",
-                params![collection, card.id, template_metadata(card)?, search_text(card), card.strength, card.aggression],
+                params![collection, card.id, super::metadata_with_legacy_size(card, current.size)?, search_text(card), card.strength, card.aggression],
             )?;
             if changed == 0 {
                 return Err(BestiaryError::Missing(format!("{collection}/{}", card.id)));
