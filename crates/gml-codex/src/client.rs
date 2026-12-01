@@ -1194,6 +1194,33 @@ mod tests {
     }
 
     #[test]
+    fn image_prompts_use_the_selected_model_and_independent_reasoning_effort() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = Config::from_env();
+        cfg.codex_compact_model = "compact-model".into();
+        let cfg = Arc::new(cfg);
+        let settings = Arc::new(RuntimeSettings::new(&cfg, dir.path().join("settings.json")));
+        let client = CodexClient::new(cfg, settings.clone());
+        client.set_model("prompt-model");
+        let messages = serde_json::json!([{"role":"user","content":"draw"}]);
+        for effort in ["high", "none", "default"] {
+            settings.update(serde_json::json!({"image_prompt_reasoning_effort":effort,"gm_reasoning_effort":"medium","compact_reasoning_effort":"low"}).as_object());
+            let payload = client.payload(
+                &messages,
+                None,
+                Some(true),
+                true,
+                Role::ImagePrompt.as_str(),
+            );
+            assert_eq!(payload["model"], "prompt-model");
+            assert_eq!(
+                payload["reasoning"]["effort"].as_str(),
+                (effort != "default").then_some(effort)
+            );
+        }
+    }
+
+    #[test]
     fn payload_reasoning_sets_include_encrypted() {
         let cfg = Arc::new(Config::from_env());
         let settings = Arc::new(RuntimeSettings::new(

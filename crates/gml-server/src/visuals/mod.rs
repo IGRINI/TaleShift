@@ -8,6 +8,7 @@ pub(crate) mod deferred;
 pub(crate) mod english;
 pub(crate) mod illustrations;
 pub(crate) mod library;
+pub(crate) mod prompt_model;
 pub(crate) mod prompts;
 pub(crate) mod redraw;
 pub(crate) mod references;

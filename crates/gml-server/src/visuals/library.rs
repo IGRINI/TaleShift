@@ -168,17 +168,14 @@ pub(crate) async fn draw_portrait(
         field("distinctive_features"),
         field("current_appearance"),
     );
-    let (artist, _, _) = state
-        .store
-        .clients_for_binding(binding)
-        .map_err(|err| failed(err.to_string()))?;
+    let writer = super::prompt_model::PromptModel::new(state, binding);
     let setting = if setting.trim().is_empty() {
         field("background")
     } else {
         setting
     };
     let prompt = super::english::compose(
-        artist.as_ref(),
+        writer.client()?,
         super::english::Shot::Neutral,
         &source.to_string(),
         setting,
@@ -193,7 +190,7 @@ pub(crate) async fn draw_portrait(
         state,
         request.as_object().unwrap(),
         &references,
-        artist.as_ref(),
+        &writer,
         &prompt,
         None,
     )

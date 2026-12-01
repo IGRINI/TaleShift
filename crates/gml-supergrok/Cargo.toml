@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+gml-config = { workspace = true }
 gml-llm = { workspace = true }
 gml-prompts = { workspace = true }
 

@@ -6,7 +6,7 @@ use std::sync::Mutex;
 pub(super) struct Artist {
     pub replies: Mutex<VecDeque<Value>>,
     pub requests: Mutex<Vec<Value>>,
-    pub language_checks: AtomicUsize,
+    pub prompt_calls: Mutex<Vec<(String, String, Option<bool>)>>,
 }
 
 pub(super) struct ArtistConnector(pub Arc<Artist>);
@@ -22,11 +22,15 @@ impl ModelConnector for ArtistConnector {
     }
 
     async fn list_models(&self) -> Result<Vec<ModelDescriptor>, ConnectorError> {
-        Ok(vec![ModelDescriptor::new("artist", "Artist")?])
+        Ok(vec![
+            ModelDescriptor::new("artist", "Artist")?,
+            ModelDescriptor::new("prompt-editor", "Prompt editor")?,
+        ])
     }
 
-    fn create_backend(&self, _: &str) -> Arc<dyn Backend> {
+    fn create_backend(&self, model: &str) -> Arc<dyn Backend> {
         Arc::new(ArtistBackend {
+            model: model.to_owned(),
             artist: self.0.clone(),
             gm: MockClient::new(),
         })
@@ -34,6 +38,7 @@ impl ModelConnector for ArtistConnector {
 }
 
 struct ArtistBackend {
+    model: String,
     artist: Arc<Artist>,
     gm: MockClient,
 }
@@ -45,7 +50,7 @@ pub(super) fn profile(details: &str) -> Value {
 #[async_trait::async_trait]
 impl Backend for ArtistBackend {
     fn model(&self) -> String {
-        "artist".into()
+        self.model.clone()
     }
     fn set_model(&self, _: &str) {}
     async fn list_models(&self) -> Vec<Value> {
@@ -67,7 +72,6 @@ impl Backend for ArtistBackend {
             .and_then(|msg| msg["content"].as_str())
             .unwrap_or_default();
         let reply = if system.starts_with("Check the language") {
-            self.artist.language_checks.fetch_add(1, Ordering::SeqCst);
             let checked = serde_json::from_str::<Value>(input).ok();
             let candidate = checked
                 .as_ref()
@@ -92,6 +96,11 @@ impl Backend for ArtistBackend {
         } else {
             return self.gm.chat_json(messages, think, role).await;
         };
+        self.artist
+            .prompt_calls
+            .lock()
+            .unwrap()
+            .push((self.model(), role.to_owned(), think));
         Ok(reply.as_object().unwrap().clone())
     }
 

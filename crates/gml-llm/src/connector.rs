@@ -333,6 +333,8 @@ pub struct ModelDescriptor {
     pub display_name: String,
     #[serde(default = "default_true")]
     pub selectable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supported_reasoning_efforts: Option<Vec<String>>,
 }
 
 impl ModelDescriptor {
@@ -344,6 +346,7 @@ impl ModelDescriptor {
             id: validate_model_id(id.into())?,
             display_name: validate_label(display_name.into(), "model display name")?,
             selectable: true,
+            supported_reasoning_efforts: None,
         })
     }
 

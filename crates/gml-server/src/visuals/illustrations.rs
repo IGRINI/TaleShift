@@ -23,7 +23,7 @@ pub(crate) const ILLUSTRATION_EVENT: &str = "illustration";
 /// one and the style has not changed since it was drawn.
 pub(crate) async fn draw(
     state: &AppState,
-    client: &dyn gml_llm::Backend,
+    writer: &super::prompt_model::PromptModel<'_>,
     prompt: &str,
     setting: &str,
     portrait: Option<&DialogVisualAsset>,
@@ -40,7 +40,7 @@ pub(crate) async fn draw(
     let references = portrait_references(portrait, source);
     let generated = generate_picture(
         state,
-        client,
+        writer,
         Shot::Scene(identity_instruction(references.len())),
         prompt,
         setting,

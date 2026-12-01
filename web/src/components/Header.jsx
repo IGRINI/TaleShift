@@ -11,6 +11,7 @@ import {
 } from "../i18n/index.js";
 import ImageStyleField from "./ImageStyleField.jsx";
 import ImageModelFields from "./ImageModelFields.jsx";
+import ImagePromptFields from "./ImagePromptFields.jsx";
 import NarrationStyleField from "./NarrationStyleField.jsx";
 import TokenCounter from "./TokenCounter.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
@@ -447,6 +448,10 @@ function SettingsModal({
   settingsOptions,
   sidecarStatus,
   currentModel,
+  binding,
+  models,
+  connectorModelsLoadingIds,
+  onEnsureConnectorModels,
   connectors,
   connectorAuthBusyIds,
   connectorAuthCancellingIds,
@@ -650,16 +655,20 @@ function SettingsModal({
         )}
 
         {tab === "images" && (
-          <section className="settings-section">
-        <label className="field check-field">
-          <span>{t("settings:general.images")}</span>
-          <input
-            type="checkbox"
-            checked={draft.image_enabled !== false}
-            onChange={(e) => set({ image_enabled: e.target.checked })}
-          />
-        </label>
-
+          <>
+            <section className="settings-section">
+              <label className="field check-field">
+                <span>{t("settings:general.images")}</span>
+                <input type="checkbox" checked={draft.image_enabled !== false}
+                  onChange={event => set({ image_enabled: event.target.checked })} />
+              </label>
+            </section>
+            <ImagePromptFields draft={draft} set={set} settingsOptions={settingsOptions} binding={binding}
+              connectors={connectors} models={models} connectorModelsLoadingIds={connectorModelsLoadingIds}
+              onEnsureConnectorModels={onEnsureConnectorModels} authBusyConnectorIds={connectorAuthBusyIds}
+              authCancellingConnectorIds={connectorAuthCancellingIds} authPrompts={connectorAuthPrompts}
+              onAuthStart={onConnectorAuthStart} onAuthCancel={onConnectorAuthCancel} />
+            <section className="settings-section">
         <ImageStyleField
           value={draft.image_style}
           onChange={(style) => set({ image_style: style })}
@@ -751,6 +760,7 @@ function SettingsModal({
         </label>
 
           </section>
+          </>
         )}
 
         {tab === "model" && (
@@ -929,7 +939,7 @@ function SettingsModal({
             {tab === "model" || tab === "images" || tab === "debug" ? t("common:actions.cancel") : t("common:actions.close")}
           </button>
           {(tab === "model" || tab === "images" || tab === "debug") && (
-            <button type="submit" className="btn primary">{t("common:actions.save")}</button>
+            <button type="submit" className="btn primary" disabled={!!draft.image_prompt_binding && !draft.image_prompt_binding.model_id}>{t("common:actions.save")}</button>
           )}
         </div>
         </div>
@@ -1192,6 +1202,10 @@ export default function Header({
           settingsOptions={settingsOptions}
           sidecarStatus={sidecarStatus}
           currentModel={currentModel}
+          binding={binding}
+          models={models}
+          connectorModelsLoadingIds={connectorModelsLoadingIds}
+          onEnsureConnectorModels={onEnsureConnectorModels}
           connectors={connectors}
           connectorAuthBusyIds={connectorAuthBusyIds}
           connectorAuthCancellingIds={connectorAuthCancellingIds}

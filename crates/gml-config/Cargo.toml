@@ -5,6 +5,7 @@ edition = "2021"
 license.workspace = true
 
 [dependencies]
+gml-llm = { workspace = true }
 gml-prompts = { workspace = true }
 gml-types = { workspace = true }
 serde = { workspace = true }

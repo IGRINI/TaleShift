@@ -572,7 +572,7 @@ async fn build_connectors(
     registry
         .register(Arc::new(gml_codex::CodexConnector::new(
             config.clone(),
-            settings,
+            settings.clone(),
         )))
         .map_err(|error| error.to_string())?;
 
@@ -584,7 +584,8 @@ async fn build_connectors(
     );
     xai_config.apply_env();
     let xai = gml_supergrok::SuperGrokConnector::new(Arc::new(xai_config))
-        .map_err(|error| format!("initialize SuperGrok connector: {error}"))?;
+        .map_err(|error| format!("initialize SuperGrok connector: {error}"))?
+        .with_runtime_settings(settings);
     registry
         .register(Arc::new(xai))
         .map_err(|error| error.to_string())?;

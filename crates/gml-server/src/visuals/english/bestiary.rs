@@ -44,6 +44,10 @@ impl BestiaryText<'_> {
             Self::Description { style } => creature_prompt(client()?, source, style).await?,
             Self::Style => ensure(client()?, source).await?,
         };
+        crate::image_content::check_rating(
+            prepared.as_str(),
+            state.settings.image_content_rating(None),
+        )?;
         let store = state.store.clone();
         tokio::task::spawn_blocking(move || store.save_bestiary_prepared_prompt(&key, prepared.0))
             .await

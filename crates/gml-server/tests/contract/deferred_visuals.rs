@@ -208,6 +208,27 @@ async fn ai_bestiary_creation_returns_before_drawing_every_card_and_fills_a_wait
             .count(),
         2
     );
+    let prepared_calls = images.artist.prompt_calls.lock().unwrap().len();
+    let card = &created["creatures"][0];
+    let description = format!(
+        "{}. {}",
+        card["name"].as_str().unwrap(),
+        card["description"].as_str().unwrap()
+    );
+    images.release.add_permits(1);
+    let (status, body) = post(
+        &state,
+        "/images/generate",
+        json!({
+            "bestiary_id": book, "bestiary_creature_id": species, "prompt": description
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(
+        images.artist.prompt_calls.lock().unwrap().len(),
+        prepared_calls
+    );
     state.store.set_bestiary_image(species, "").unwrap();
     let loaded = state.store.load_chat(&scope, &chat).unwrap();
     assert_eq!(
@@ -345,17 +366,21 @@ async fn bestiary_redraw_reuses_prepared_text_across_requests_and_restarts() {
     drop(state);
 
     let (state, images) = image_state(&tmp);
+    state.settings.update(
+        json!({"image_prompt_binding":{"connector_id":"offline","model_id":"unavailable"}})
+            .as_object(),
+    );
     assert_eq!(
         post(&state, "/images/generate", request.clone()).await.0,
         StatusCode::OK
     );
     assert!(images.artist.requests.lock().unwrap().is_empty());
-    assert_eq!(images.artist.language_checks.load(Ordering::SeqCst), 0);
+    assert!(images.artist.prompt_calls.lock().unwrap().is_empty());
     assert_eq!(images.prompts.lock().unwrap()[0], sent[0]);
 
     state
         .settings
-        .update(json!({"image_style":"акварель"}).as_object());
+        .update(json!({"image_style":"акварель","image_prompt_binding":null}).as_object());
     images.artist.replies.lock().unwrap().extend([
         json!({"prompt":"A white stag outlined against green trees."}),
         json!({"prompt":"watercolor"}),
@@ -381,6 +406,71 @@ async fn bestiary_redraw_reuses_prepared_text_across_requests_and_restarts() {
     );
     assert_eq!(images.artist.requests.lock().unwrap().len(), 3);
     assert!(images.prompts.lock().unwrap()[2].contains("red deer in the snow"));
+}
+
+#[tokio::test]
+async fn image_prompt_settings_route_only_preparation_to_the_selected_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state_with_binding(&tmp, "xai");
+    let binding = json!({"connector_id":"artist","model_id":"prompt-editor"});
+    let (status, body) = post(
+        &state,
+        "/settings",
+        json!({
+            "image_prompt_binding":binding, "image_prompt_reasoning_effort":"high",
+            "compact_reasoning_effort":"none"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let saved = image_log(&state, "/settings").await;
+    assert_eq!(saved["settings"]["image_prompt_binding"], binding);
+    assert_eq!(saved["settings"]["image_prompt_reasoning_effort"], "high");
+    let wrong = json!({"connector_id":"artist","model_id":"not-in-catalog"});
+    assert_eq!(
+        post(&state, "/settings", json!({"image_prompt_binding":wrong}))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    images
+        .artist
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(json!({"prompt":"A blue raven."}));
+    let request = json!({"connector_id":"xai","model_id":"test","bestiary_creature_id":"signal_raven","prompt":"Синий ворон"});
+    assert_eq!(
+        post(&state, "/images/generate", request.clone()).await.0,
+        StatusCode::OK
+    );
+    let calls = images.artist.prompt_calls.lock().unwrap().clone();
+    assert!(calls.len() >= 2);
+    assert!(calls
+        .iter()
+        .all(|(model, role, think)| model == "prompt-editor"
+            && role == "image_prompt"
+            && *think == Some(true)));
+    assert!(images.prompts.lock().unwrap()[0].contains("blue raven"));
+    assert_eq!(
+        post(
+            &state,
+            "/settings",
+            json!({"image_prompt_binding":null,"image_prompt_reasoning_effort":"low"})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(&state, "/images/generate", request).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        images.artist.prompt_calls.lock().unwrap().len(),
+        calls.len()
+    );
+    assert_eq!(images.prompts.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]

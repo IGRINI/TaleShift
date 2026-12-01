@@ -431,6 +431,44 @@ fn payload_json_mode_uses_json_object_response_format() {
 }
 
 #[test]
+fn prompt_effort_is_forwarded_to_chat_completions_or_the_local_thinking_switch() {
+    let (mut cfg, settings) = fixture(base_cfg());
+    for (effort, enabled) in [("high", true), ("none", false), ("default", false)] {
+        settings.update(serde_json::json!({"image_prompt_reasoning_effort":effort}).as_object());
+        cfg.use_llama_template_kwargs = false;
+        let payload = build_payload(
+            &cfg,
+            &settings,
+            "writer",
+            &messages(),
+            None,
+            Some(true),
+            true,
+            false,
+            Role::ImagePrompt.as_str(),
+        );
+        assert_eq!(
+            payload["reasoning_effort"].as_str(),
+            (effort != "default").then_some(effort)
+        );
+        cfg.use_llama_template_kwargs = true;
+        let payload = build_payload(
+            &cfg,
+            &settings,
+            "writer",
+            &messages(),
+            None,
+            Some(true),
+            true,
+            false,
+            Role::ImagePrompt.as_str(),
+        );
+        assert_eq!(payload["chat_template_kwargs"]["enable_thinking"], enabled);
+        assert!(payload.get("reasoning_effort").is_none());
+    }
+}
+
+#[test]
 fn payload_full_key_order_with_tools_and_llama_thinking() {
     // Exact key order across all gated sections for a realistic GM streaming call.
     let mut cfg = base_cfg();

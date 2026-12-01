@@ -103,14 +103,8 @@ impl ContentRating {
 }
 
 /// The reasoning role string keys, in `config.REASONING_ROLES` order.
-fn reasoning_role_keys() -> [&'static str; 5] {
-    [
-        config::Role::Gm.as_str(),
-        config::Role::Npc.as_str(),
-        config::Role::Compact.as_str(),
-        config::Role::Location.as_str(),
-        config::Role::Character.as_str(),
-    ]
+fn reasoning_role_keys() -> [&'static str; config::REASONING_ROLES.len()] {
+    config::REASONING_ROLES.map(config::Role::as_str)
 }
 
 /// Settings as a JSON object. Insertion order is irrelevant for behavior; the
@@ -315,6 +309,12 @@ impl RuntimeSettings {
         }
 
         for role in reasoning_role_keys() {
+            if role == config::Role::ImagePrompt.as_str()
+                && (!settings["image_prompt_binding"].is_null()
+                    || settings["image_prompt_reasoning_effort"] == "default")
+            {
+                continue;
+            }
             let effort_key = format!("{role}_reasoning_effort");
             let summary_key = format!("{role}_reasoning_summary");
             let effort = string_of(settings.get(&effort_key)).to_lowercase();
@@ -375,7 +375,7 @@ impl RuntimeSettings {
 
     /// `reasoning_enabled(think, role)` — think truthy AND role effort != none.
     pub fn reasoning_enabled(&self, think: Option<bool>, role: &str) -> bool {
-        think.unwrap_or(false) && self.role_settings(role, None).effort != "none"
+        think.unwrap_or(false) && self.role_reasoning_enabled(role)
     }
 
     /// `reasoning_for_request(think, role)` — the per-request reasoning payload,
@@ -389,7 +389,10 @@ impl RuntimeSettings {
             return None;
         }
         let values = self.role_settings(role, None);
-        if values.effort == "none" {
+        let image_prompt = role == config::Role::ImagePrompt.as_str();
+        if (image_prompt && values.effort == "default")
+            || (!image_prompt && values.effort == "none")
+        {
             return None;
         }
         let mut out = Map::new();
@@ -402,7 +405,8 @@ impl RuntimeSettings {
 
     /// `role_reasoning_enabled(role)` — role effort != none (ignores think).
     pub fn role_reasoning_enabled(&self, role: &str) -> bool {
-        self.role_settings(role, None).effort != "none"
+        let effort = self.role_settings(role, None).effort;
+        effort != "none" && !(role == config::Role::ImagePrompt.as_str() && effort == "default")
     }
 
     /// `tool_choice_for_request(has_tools)`.
@@ -468,6 +472,10 @@ impl RuntimeSettings {
 
     pub fn image_auto_prompt(&self, settings: Option<&SettingsMap>) -> bool {
         self.bool_setting(settings, IMAGE_AUTO_PROMPT, false)
+    }
+
+    pub fn image_prompt_binding(&self) -> Option<gml_llm::ModelBinding> {
+        serde_json::from_value(self.get().remove("image_prompt_binding")?).ok()
     }
 
     /// Redraws a local picture may get when the checker rates it low; 0 turns the
@@ -706,6 +714,13 @@ impl RuntimeSettings {
     fn clean(&self, data: &Map<String, Value>, base: &SettingsMap) -> SettingsMap {
         let mut out: SettingsMap = BTreeMap::new();
         narration_style::clean(data, &mut out);
+        if let Some(value) = data.get("image_prompt_binding") {
+            if let Ok(binding) =
+                serde_json::from_value::<Option<gml_llm::ModelBinding>>(value.clone())
+            {
+                out.insert("image_prompt_binding".into(), serde_json::json!(binding));
+            }
+        }
 
         for role in reasoning_role_keys() {
             let effort_key = format!("{role}_reasoning_effort");
@@ -1076,7 +1091,9 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
 
     // _ROLE_REASONING_BASE: active generation roles inherit base; compact = ("none","none").
     let role_base = |role: &str| -> (String, String) {
-        if role == config::Role::Compact.as_str() {
+        if role == config::Role::ImagePrompt.as_str() {
+            ("default".to_string(), "none".to_string())
+        } else if role == config::Role::Compact.as_str() {
             ("none".to_string(), "none".to_string())
         } else {
             (base_effort.clone(), base_summary.clone())
@@ -1156,6 +1173,7 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     narration_style::add_defaults(&mut defaults);
     defaults.insert(IMAGE_DEBUG.into(), Value::from(false));
     defaults.insert(IMAGE_AUTO_PROMPT.into(), Value::from(false));
+    defaults.insert("image_prompt_binding".into(), Value::Null);
     defaults.insert("image_text_encoder".into(), Value::from(""));
     defaults.insert(IMAGE_STEPS.into(), Value::from(DEFAULT_IMAGE_STEPS));
     defaults.insert(

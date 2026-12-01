@@ -18,7 +18,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::error::ParseRoleError;
 
 /// A reasoning role. Serializes to / parses from exactly `"gm"`, `"npc"`,
-/// `"compact"`, `"location"`, or `"character"`.
+/// `"compact"`, `"location"`, `"character"`, or `"image_prompt"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Role {
     /// `config.ROLE_GM == "gm"`. The game master with tools.
@@ -31,15 +31,18 @@ pub enum Role {
     Location,
     /// Dedicated significant-NPC generator role.
     Character,
+    /// Preparation and review of text prompts for image generation.
+    ImagePrompt,
 }
 
 /// The reasoning roles, in declaration order.
-pub const REASONING_ROLES: [Role; 5] = [
+pub const REASONING_ROLES: [Role; 6] = [
     Role::Gm,
     Role::Npc,
     Role::Compact,
     Role::Location,
     Role::Character,
+    Role::ImagePrompt,
 ];
 
 impl Role {
@@ -51,6 +54,7 @@ impl Role {
             Role::Compact => "compact",
             Role::Location => "location",
             Role::Character => "character",
+            Role::ImagePrompt => "image_prompt",
         }
     }
 
@@ -62,6 +66,7 @@ impl Role {
             "compact" => Ok(Role::Compact),
             "location" => Ok(Role::Location),
             "character" => Ok(Role::Character),
+            "image_prompt" => Ok(Role::ImagePrompt),
             other => Err(ParseRoleError(other.to_string())),
         }
     }

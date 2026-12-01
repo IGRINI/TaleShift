@@ -136,7 +136,7 @@ pub(crate) async fn compose_scene_art(
     ]);
     let reply = tokio::time::timeout(
         MODEL_TIMEOUT,
-        client.chat_json_in_language(&messages, Some(true), Role::Compact.as_str(), "en"),
+        client.chat_json_in_language(&messages, Some(true), Role::ImagePrompt.as_str(), "en"),
     )
     .await
     .map_err(|_| tracing::warn!("scene artist call timed out"))

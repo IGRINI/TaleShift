@@ -32,6 +32,7 @@ struct ModelCache {
 /// cannot leak into another history.
 pub struct SuperGrokConnector {
     config: Arc<SuperGrokConfig>,
+    settings: Option<Arc<gml_config::RuntimeSettings>>,
     http: reqwest::Client,
     oauth: SuperGrokOAuth,
     start_lock: tokio::sync::Mutex<()>,
@@ -45,6 +46,7 @@ impl SuperGrokConnector {
         let oauth = SuperGrokOAuth::with_http(config.clone(), http.clone())?;
         Ok(Self {
             config,
+            settings: None,
             http,
             oauth,
             start_lock: tokio::sync::Mutex::new(()),
@@ -55,6 +57,11 @@ impl SuperGrokConnector {
 
     pub fn oauth(&self) -> &SuperGrokOAuth {
         &self.oauth
+    }
+
+    pub fn with_runtime_settings(mut self, settings: Arc<gml_config::RuntimeSettings>) -> Self {
+        self.settings = Some(settings);
+        self
     }
 
     fn id() -> ConnectorId {
@@ -71,8 +78,12 @@ impl SuperGrokConnector {
     }
 
     fn client(&self, model: &str) -> SuperGrokClient {
-        let client =
-            SuperGrokClient::from_parts(self.config.clone(), self.http.clone(), self.oauth.clone());
+        let client = SuperGrokClient::from_parts(
+            self.config.clone(),
+            self.http.clone(),
+            self.oauth.clone(),
+            self.settings.clone(),
+        );
         client.set_model(model);
         client
     }
@@ -344,7 +355,13 @@ impl ModelConnector for SuperGrokConnector {
                 .get("supported")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            if let Ok(model) = ModelDescriptor::new(id, display_name) {
+            if let Ok(mut model) = ModelDescriptor::new(id, display_name) {
+                model.supported_reasoning_efforts = Some(
+                    crate::config::prompt_reasoning_efforts(id)
+                        .iter()
+                        .map(|effort| (*effort).to_owned())
+                        .collect(),
+                );
                 models.push(model.with_selectable(selectable));
             }
         }

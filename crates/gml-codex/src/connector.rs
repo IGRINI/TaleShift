@@ -117,7 +117,13 @@ impl ModelConnector for CodexConnector {
                 .get("supported")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            if let Ok(model) = ModelDescriptor::new(id, display_name) {
+            if let Ok(mut model) = ModelDescriptor::new(id, display_name) {
+                let efforts = gml_config::supported_reasoning_efforts(value.as_object());
+                if !efforts.is_empty() {
+                    model.supported_reasoning_efforts = Some(efforts);
+                } else if value["supports_reasoning_summaries"] == false {
+                    model.supported_reasoning_efforts = Some(vec!["none".into()]);
+                }
                 models.push(model.with_selectable(selectable));
             }
         }

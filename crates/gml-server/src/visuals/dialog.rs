@@ -366,18 +366,22 @@ pub(super) fn merge_redraw(
 /// Draw one candidate. The scene artist is only needed for a location.
 pub(super) async fn draw(
     state: &AppState,
-    artist: &dyn gml_llm::Backend,
+    writer: &super::prompt_model::PromptModel<'_>,
     mut candidate: Candidate,
     setting: &str,
 ) -> (Candidate, Result<DialogVisualAsset, ImageServiceError>) {
     if let Some(input) = candidate.art_input.take() {
+        let artist = match writer.client() {
+            Ok(client) => client,
+            Err(error) => return (candidate, Err(error)),
+        };
         if let Some(art) = compose_scene_art(artist, &input, setting).await {
             candidate.prompt = art.prompt;
         }
     }
     let generated = generate_picture(
         state,
-        artist,
+        writer,
         match candidate.kind {
             Kind::CharacterBase => Shot::Neutral,
             Kind::Character => Shot::Scene(super::prompts::identity_instruction(

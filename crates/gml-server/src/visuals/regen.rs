@@ -4,8 +4,6 @@
 //! it (a picture takes seconds to minutes) and merges the result back under the
 //! lock, so a turn is never blocked by a regeneration.
 
-use std::sync::Arc;
-
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -22,10 +20,11 @@ use super::dialog::{self, character_candidate, merge_redraw, source_for, Kind};
 use super::director::{compose_scene_art, SceneArtInput};
 use super::english::Shot;
 use super::illustrations;
+use super::prompt_model::PromptModel;
 use super::prompts::{
     location_prompt, place_prompt, setting_context, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH,
 };
-use super::references::{chat_client, generate_picture};
+use super::references::generate_picture;
 use super::scene::art_input;
 
 fn chat_missing<E>(_: E) -> ImageServiceError {
@@ -75,7 +74,7 @@ where
 
 async fn draw(
     state: &AppState,
-    client: &dyn gml_llm::Backend,
+    writer: &PromptModel<'_>,
     purpose: &'static str,
     prompt: &str,
     setting: &str,
@@ -84,7 +83,7 @@ async fn draw(
 ) -> Result<DialogVisualAsset, ImageServiceError> {
     let generated = generate_picture(
         state,
-        client,
+        writer,
         Shot::Scene(purpose),
         prompt,
         setting,
@@ -116,7 +115,7 @@ struct LocationPlan {
     variant: String,
     prompt: String,
     input: Option<SceneArtInput>,
-    artist: Arc<dyn gml_llm::Backend>,
+    binding: gml_llm::ModelBinding,
 }
 
 /// The current location is painted anew from everything the world knows; any
@@ -128,7 +127,7 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
     let style = state.settings.image_style(None);
     let wanted = wanted.trim().to_string();
     let plan = read(state, chat_id, move |runtime| {
-        let artist = chat_client(runtime);
+        let binding = runtime.session.model_binding().clone();
         let world = &runtime.session.world;
         let current = scene_visual_key(&world.scene);
         let key = if wanted.is_empty() {
@@ -151,7 +150,7 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
                 variant: super::scene::variant(world, &key, phase),
                 prompt: location_prompt(world, phase),
                 input: Some(art_input(world, phase, &model, &style)),
-                artist,
+                binding,
                 key,
             })
         } else {
@@ -174,7 +173,7 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
                     variant: meta.variant.clone(),
                     prompt: meta.prompt.clone(),
                     input: None,
-                    artist: artist.clone(),
+                    binding: binding.clone(),
                     key,
                 }),
                 None => world.world_canon.place(&key).map(|place| LocationPlan {
@@ -188,7 +187,7 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
                         phase,
                     ),
                     input: None,
-                    artist: artist.clone(),
+                    binding,
                     key,
                 }),
             }
@@ -203,14 +202,15 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
     })?;
 
     let mut prompt = plan.prompt;
+    let writer = PromptModel::new(state, &plan.binding);
     if let Some(input) = &plan.input {
-        if let Some(art) = compose_scene_art(plan.artist.as_ref(), input, &plan.setting).await {
+        if let Some(art) = compose_scene_art(writer.client()?, input, &plan.setting).await {
             prompt = art.prompt;
         }
     }
     let asset = draw(
         state,
-        plan.artist.as_ref(),
+        &writer,
         "an empty location background without people",
         &prompt,
         &plan.setting,
@@ -243,7 +243,7 @@ async fn portrait(state: &AppState, chat_id: &str, key: &str) -> Result<(), Imag
     let key = key.trim();
     loop {
         let id = key.to_string();
-        let (candidate, client, origin, setting) = read(state, chat_id, move |runtime| {
+        let (candidate, binding, origin, setting) = read(state, chat_id, move |runtime| {
             let plan = character_candidate(
                 &runtime.session.world,
                 &runtime.visual_assets,
@@ -252,7 +252,7 @@ async fn portrait(state: &AppState, chat_id: &str, key: &str) -> Result<(), Imag
             )?;
             Some((
                 plan,
-                chat_client(runtime),
+                runtime.session.model_binding().clone(),
                 receipt(runtime),
                 setting_context(&runtime.session.world),
             ))
@@ -260,7 +260,8 @@ async fn portrait(state: &AppState, chat_id: &str, key: &str) -> Result<(), Imag
         .await?
         .ok_or_else(|| not_found("no such character"))?;
         let base = candidate.kind == Kind::CharacterBase;
-        let (candidate, result) = dialog::draw(state, client.as_ref(), candidate, &setting).await;
+        let writer = PromptModel::new(state, &binding);
+        let (candidate, result) = dialog::draw(state, &writer, candidate, &setting).await;
         let image = result?;
         let saved = save(state, chat_id, move |runtime| {
             if !still_present(runtime, &origin)
@@ -299,7 +300,7 @@ async fn illustration(
 ) -> Result<Value, ImageServiceError> {
     let id = id.trim().to_string();
     let lookup = id.clone();
-    let (prompt, character, mut current, client, original, origin, setting) =
+    let (prompt, character, mut current, binding, original, origin, setting) =
         read(state, chat_id, move |runtime| {
             let (_, data) = illustrations::find(runtime, &lookup)?;
             let prompt = data.get("prompt").and_then(Value::as_str)?.to_string();
@@ -311,7 +312,7 @@ async fn illustration(
                 prompt,
                 character.to_string(),
                 runtime.visual_assets.characters.get(character).cloned(),
-                chat_client(runtime),
+                runtime.session.model_binding().clone(),
                 data,
                 receipt(runtime),
                 setting_context(&runtime.session.world),
@@ -331,7 +332,7 @@ async fn illustration(
     }
     let asset = illustrations::draw(
         state,
-        client.as_ref(),
+        &PromptModel::new(state, &binding),
         &prompt,
         &setting,
         current.as_ref(),

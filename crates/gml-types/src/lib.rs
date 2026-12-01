@@ -36,6 +36,7 @@ mod tests {
         assert_eq!(Role::Compact.as_str(), "compact");
         assert_eq!(Role::Location.as_str(), "location");
         assert_eq!(Role::Character.as_str(), "character");
+        assert_eq!(Role::ImagePrompt.as_str(), "image_prompt");
     }
 
     #[test]
@@ -58,7 +59,8 @@ mod tests {
                 Role::Npc,
                 Role::Compact,
                 Role::Location,
-                Role::Character
+                Role::Character,
+                Role::ImagePrompt
             ]
         );
     }

@@ -8,6 +8,12 @@
     "debug": "Debug view"
   },
   "closeAria": "Close",
+  "imagePrompt": {
+    "title": "Image prompt preparation",
+    "customModel": "Use a separate model",
+    "modelHint": "By default, the current chat or studio model prepares image prompts.",
+    "effort": "Reasoning effort"
+  },
   "tooltip": {
     "title": "Settings",
     "note": "Model, languages, interface, speech, and connections."

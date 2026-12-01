@@ -7292,6 +7292,17 @@ async fn post_settings(State(state): State<AppState>, body: Bytes) -> Response {
         Some(_) => Some(Map::new()),
         None => Some(data.clone()),
     };
+    if let Some(value) = update
+        .as_ref()
+        .and_then(|patch| patch.get("image_prompt_binding"))
+    {
+        if let Err(error) = visuals::prompt_model::validate_setting(&state, value).await {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({"ok": false, "error": error}),
+            );
+        }
+    }
     let tts_was_enabled = state.settings.tts_enabled(None) && local_tts_available(&state);
     let local_image_was_enabled = local_image_generation_enabled(&state, None);
     let images_were_enabled = image_generation_enabled(&state);
@@ -9003,7 +9014,7 @@ async fn generate_image_once(
     state: &AppState,
     data: &Map<String, Value>,
     references: &[gml_llm::ImageReference],
-    client: &dyn gml_llm::Backend,
+    writer: &visuals::prompt_model::PromptModel<'_>,
     prompt: &visuals::english::English,
     bestiary_style: Option<&str>,
 ) -> Result<Value, ImageServiceError> {
@@ -9036,10 +9047,10 @@ async fn generate_image_once(
         image_content::check_rating(&style, rating)?;
         Some(if bestiary_style.is_some() {
             visuals::english::BestiaryText::Style
-                .prepare(state, &style, || Ok(client))
+                .prepare(state, &style, || writer.client())
                 .await?
         } else {
-            visuals::english::ensure(client, &style).await?
+            visuals::english::ensure(writer.client()?, &style).await?
         })
     };
     let mut styled = data.clone();

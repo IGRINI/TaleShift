@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use super::dialog::{self, Candidate, Kind};
 use super::illustrations;
-use super::references::chat_client;
+use super::prompt_model::PromptModel;
 use crate::{scene_visual_key, AppState, ImageServiceError};
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -240,13 +240,13 @@ fn apply_asset(
 
 async fn render(
     state: &AppState,
-    artist: &dyn gml_llm::Backend,
+    writer: &PromptModel<'_>,
     work: &mut Work,
     setting: &str,
 ) -> Result<DialogVisualAsset, ImageServiceError> {
     match &mut work.task {
         Task::Asset(candidate) => {
-            let (finished, result) = dialog::draw(state, artist, candidate.clone(), setting).await;
+            let (finished, result) = dialog::draw(state, writer, candidate.clone(), setting).await;
             *candidate = finished;
             result
         }
@@ -255,7 +255,7 @@ async fn render(
             portrait,
             source,
             ..
-        } => illustrations::draw(state, artist, prompt, setting, portrait.as_ref(), *source).await,
+        } => illustrations::draw(state, writer, prompt, setting, portrait.as_ref(), *source).await,
     }
 }
 
@@ -294,7 +294,7 @@ struct VisualJob {
     key: String,
     saved: Value,
     work: Work,
-    client: std::sync::Arc<dyn gml_llm::Backend>,
+    binding: gml_llm::ModelBinding,
 }
 
 type Rendered = (VisualJob, Result<DialogVisualAsset, ImageServiceError>);
@@ -307,13 +307,14 @@ fn prepare_jobs(runtime: &DialogRuntime) -> Vec<VisualJob> {
             key,
             saved,
             work,
-            client: chat_client(runtime),
+            binding: runtime.session.model_binding().clone(),
         })
         .collect()
 }
 
 async fn render_job(state: AppState, mut job: VisualJob) -> Rendered {
-    let result = render(&state, job.client.as_ref(), &mut job.work, &job.setting).await;
+    let writer = PromptModel::new(&state, &job.binding);
+    let result = render(&state, &writer, &mut job.work, &job.setting).await;
     (job, result)
 }
 

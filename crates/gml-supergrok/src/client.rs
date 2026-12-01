@@ -28,6 +28,7 @@ const MIN_RESPONSES_EVENT_TIMEOUT: Duration = Duration::from_secs(900);
 
 pub struct SuperGrokClient {
     config: Arc<SuperGrokConfig>,
+    settings: Option<Arc<gml_config::RuntimeSettings>>,
     http: Client,
     oauth: SuperGrokOAuth,
     model: Mutex<String>,
@@ -56,13 +57,14 @@ impl SuperGrokClient {
 
     pub fn with_http(config: Arc<SuperGrokConfig>, http: Client) -> Result<Self, OAuthError> {
         let oauth = SuperGrokOAuth::with_http(config.clone(), http.clone())?;
-        Ok(Self::from_parts(config, http, oauth))
+        Ok(Self::from_parts(config, http, oauth, None))
     }
 
     pub(crate) fn from_parts(
         config: Arc<SuperGrokConfig>,
         http: Client,
         oauth: SuperGrokOAuth,
+        settings: Option<Arc<gml_config::RuntimeSettings>>,
     ) -> Self {
         let model = config.model.trim();
         let model = if model.is_empty() {
@@ -73,6 +75,7 @@ impl SuperGrokClient {
         Self {
             model: Mutex::new(model.to_string()),
             config,
+            settings,
             http,
             oauth,
             identity: SessionIdentity::new(),
@@ -122,7 +125,26 @@ impl SuperGrokClient {
             &self.prompt_cache_key(),
             &reasoning_scope,
         );
-        if is_grok_47_model(&model) {
+        if reasoning_role == gml_config::Role::ImagePrompt.as_str() {
+            let supported = crate::config::prompt_reasoning_efforts(&model);
+            if let Some(minimum) = supported.first() {
+                let requested = self
+                    .settings
+                    .as_ref()
+                    .filter(|_| think != Some(false))
+                    .map(|settings| settings.role_settings(reasoning_role, None).effort);
+                if let Some(requested) = requested.as_deref().filter(|v| *v != "default") {
+                    let effort = if supported.contains(&requested) {
+                        requested
+                    } else {
+                        minimum
+                    };
+                    payload["reasoning"] = json!({"effort": effort});
+                } else if is_grok_47_model(&model) {
+                    payload["reasoning"] = json!({"effort": "low"});
+                }
+            }
+        } else if is_grok_47_model(&model) {
             let effort = if think == Some(false) {
                 "low"
             } else {
@@ -999,6 +1021,39 @@ mod tests {
         assert_eq!(gm["reasoning"]["effort"], "medium");
         assert_eq!(prelude["reasoning"]["effort"], "low");
         assert!(compact.get("reasoning").is_none());
+    }
+
+    #[test]
+    fn prompt_reasoning_follows_settings_and_model_capabilities() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = gml_config::Config::from_env();
+        let settings = Arc::new(gml_config::RuntimeSettings::new(
+            &cfg,
+            dir.path().join("settings.json"),
+        ));
+        let mut client =
+            SuperGrokClient::new(Arc::new(SuperGrokConfig::new(dir.path().join("auth.json"))))
+                .unwrap();
+        client.settings = Some(settings.clone());
+        for (model, selected, sent) in [
+            ("grok-4.5", "high", Some("high")),
+            ("grok-4.7", "xhigh", Some("xhigh")),
+            ("grok-4.7", "default", Some("low")),
+            ("grok-4.7", "none", Some("low")),
+            ("grok-4.3", "none", Some("none")),
+            ("grok-4.5", "default", None),
+        ] {
+            client.set_model(model);
+            settings.update(json!({"image_prompt_reasoning_effort": selected}).as_object());
+            let (request, _) = client.request_payload(
+                &json!([]),
+                None,
+                true,
+                Some(true),
+                gml_config::Role::ImagePrompt.as_str(),
+            );
+            assert_eq!(request["reasoning"]["effort"].as_str(), sent);
+        }
     }
 
     #[test]

@@ -1,14 +1,12 @@
 //! The application's own pictures, read back to serve as reference images.
 
-use std::sync::Arc;
-
 use axum::http::StatusCode;
 use base64::Engine as _;
-use gml_persistence::DialogRuntime;
 use gml_world::bestiary::CreatureSize;
 use serde_json::{json, Map, Value};
 
 use super::english::{self, Shot};
+use super::prompt_model::PromptModel;
 
 use super::super::{
     character_asset_segments, fetch_generated_image_bytes, generate_image_once,
@@ -82,13 +80,6 @@ pub(crate) async fn reference_image(
     Some(gml_llm::ImageReference { bytes, media_type })
 }
 
-/// The chat's own model, for the steps of a picture that need one.
-pub(crate) fn chat_client(runtime: &DialogRuntime) -> Arc<dyn gml_llm::Backend> {
-    let client = (runtime.session.npc_client_factory)();
-    client.set_model(runtime.session.model_binding().model_id());
-    client
-}
-
 /// The saved picture of a generation result: its bytes and media type.
 async fn generated_bytes(state: &AppState, generated: &Value) -> Option<(Vec<u8>, &'static str)> {
     let url = generated
@@ -105,7 +96,7 @@ async fn generated_bytes(state: &AppState, generated: &Value) -> Option<(Vec<u8>
 
 pub(super) async fn generate_picture(
     state: &AppState,
-    client: &dyn gml_llm::Backend,
+    writer: &PromptModel<'_>,
     shot: Shot,
     prompt: &str,
     setting: &str,
@@ -123,6 +114,7 @@ pub(super) async fn generate_picture(
             )
         })?);
     }
+    let client = writer.client()?;
     let mut prepared = english::compose(client, shot, prompt, setting).await?;
     let local = state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL;
     let retries = if local {
@@ -131,6 +123,7 @@ pub(super) async fn generate_picture(
         0
     };
     let mut best: Option<(f64, Value)> = None;
+    let critic = (retries > 0).then(|| writer.vision_client().ok()).flatten();
     for attempt in 0..=retries {
         let directed = prepared.directed();
         let request = json!({
@@ -144,7 +137,7 @@ pub(super) async fn generate_picture(
             state,
             request.as_object().expect("picture request is an object"),
             &references,
-            client,
+            writer,
             &directed,
             None,
         )
@@ -156,14 +149,14 @@ pub(super) async fn generate_picture(
                 None => return Err(error),
             },
         };
-        if retries == 0 {
+        let Some(critic) = &critic else {
             return Ok(generated);
-        }
+        };
         let Some((bytes, media_type)) = generated_bytes(state, &generated).await else {
             return Ok(best.map_or(generated, |(_, picked)| picked));
         };
         let Some(rating) = super::critic::rate(
-            client,
+            critic.as_ref(),
             &bytes,
             media_type,
             &prepared.direction,
@@ -284,10 +277,7 @@ pub(crate) async fn render_request(
     binding: &gml_llm::ModelBinding,
     bestiary_settings: Option<(String, String, CreatureSize)>,
 ) -> Result<Value, ImageServiceError> {
-    let (client, _, _) = state
-        .store
-        .clients_for_binding(binding)
-        .map_err(|err| ImageServiceError::new(StatusCode::BAD_GATEWAY, err.to_string()))?;
+    let writer = PromptModel::new(state, binding);
     let submitted_prompt = crate::body_str(&data, "prompt");
     let prompt = bestiary_settings
         .as_ref()
@@ -311,8 +301,9 @@ pub(crate) async fn render_request(
         }
     });
     let prompt = if let (Some(style), Some((_, _, size))) = (&style, &bestiary_settings) {
+        crate::image_content::check_rating(style, state.settings.image_content_rating(None))?;
         english::BestiaryText::Description { style }
-            .prepare(state, prompt, || Ok(client.as_ref()))
+            .prepare(state, prompt, || writer.client())
             .await?
             .with_creature_scale(*size)
     } else {
@@ -324,7 +315,7 @@ pub(crate) async fn render_request(
                     "An overview illustration of the world"
                 };
                 english::compose(
-                    client.as_ref(),
+                    writer.client()?,
                     Shot::Scene(shot),
                     prompt,
                     setting.as_ref().and_then(Value::as_str).unwrap_or_default(),
@@ -332,18 +323,10 @@ pub(crate) async fn render_request(
                 .await?
                 .directed()
             }
-            _ => english::ensure(client.as_ref(), prompt).await?,
+            _ => english::ensure(writer.client()?, prompt).await?,
         }
     };
-    generate_image_once(
-        state,
-        &data,
-        references,
-        client.as_ref(),
-        &prompt,
-        style.as_deref(),
-    )
-    .await
+    generate_image_once(state, &data, references, &writer, &prompt, style.as_deref()).await
 }
 
 #[cfg(test)]

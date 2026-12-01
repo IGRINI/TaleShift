@@ -77,7 +77,14 @@ impl ModelConnector for OpenAICompatConnector {
                 .get("supported")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            if let Ok(model) = ModelDescriptor::new(id, display_name) {
+            if let Ok(mut model) = ModelDescriptor::new(id, display_name) {
+                if self.config.use_llama_template_kwargs {
+                    model.supported_reasoning_efforts = Some(vec!["none".into(), "low".into()]);
+                } else {
+                    model.supported_reasoning_efforts = value
+                        .get("supported_reasoning_efforts")
+                        .and_then(|levels| serde_json::from_value(levels.clone()).ok());
+                }
                 models.push(model.with_selectable(selectable));
             }
         }

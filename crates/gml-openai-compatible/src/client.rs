@@ -461,6 +461,12 @@ pub fn build_payload(
                 );
             }
         } else {
+            if reasoning_role == gml_config::Role::ImagePrompt.as_str() {
+                if let Some(reasoning) = settings.reasoning_for_request(think_flag, reasoning_role)
+                {
+                    p.insert("reasoning_effort".into(), reasoning["effort"].clone());
+                }
+            }
             // Keep only widely-supported fields: temperature, top_p, presence_penalty
             for key in ["temperature", "top_p", "presence_penalty"] {
                 if let Some(v) = sampling_field(&sampling, key) {
@@ -631,11 +637,16 @@ impl Backend for OpenAICompatClient {
                         .filter(|v| is_truthy(v))
                         .and_then(|v| v.as_str())
                         .unwrap_or(model_id);
-                    models.push(serde_json::json!({
+                    let mut row = serde_json::json!({
                         "id": model_id,
                         "name": name,
                         "supported": true
-                    }));
+                    });
+                    let efforts = gml_config::supported_reasoning_efforts(Some(obj));
+                    if !efforts.is_empty() {
+                        row["supported_reasoning_efforts"] = serde_json::json!(efforts);
+                    }
+                    models.push(row);
                 }
             }
         }

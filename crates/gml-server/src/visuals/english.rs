@@ -73,7 +73,12 @@ async fn ask(
 ) -> Result<Map<String, Value>, ImageServiceError> {
     tokio::time::timeout(
         Duration::from_secs(120),
-        client.chat_json_in_language(&json!(messages), Some(false), Role::Compact.as_str(), "en"),
+        client.chat_json_in_language(
+            &json!(messages),
+            Some(true),
+            Role::ImagePrompt.as_str(),
+            "en",
+        ),
     )
     .await
     .map_err(|_| failed("image prompt preparation timed out"))?

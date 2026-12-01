@@ -16,6 +16,17 @@ pub(crate) fn is_grok_47_model(model: &str) -> bool {
     model == "grok-4.7" || model.starts_with("grok-4.7-")
 }
 
+pub(crate) fn prompt_reasoning_efforts(model: &str) -> &'static [&'static str] {
+    let family = model.split('-').nth(1);
+    match family {
+        Some("4.7" | "4.6") => &["low", "medium", "high", "xhigh"],
+        Some("4.5") => &["low", "medium", "high"],
+        Some("4.3") => &["none", "low", "medium"],
+        Some("4.20") if model.contains("multi-agent") => &["low", "medium", "high", "xhigh"],
+        _ => &[],
+    }
+}
+
 /// Connector-owned settings. The app may override every value at composition
 /// time; no provider setting leaks into the core model contract.
 #[derive(Clone, Debug)]
