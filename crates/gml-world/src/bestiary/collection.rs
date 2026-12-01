@@ -1,6 +1,6 @@
 use super::{valid_id, valid_text, CreatureTemplate};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const COLLECTION_FORMAT: &str = "taleshift.bestiary-collection.v1";
 pub const DEFAULT_COLLECTION_ID: &str = "default";
@@ -44,6 +44,28 @@ pub struct CollectionPack {
     pub format: String,
     pub collection: BestiaryCollection,
     pub creatures: Vec<CreatureTemplate>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub image_prompts: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BestiarySpeciesSummary {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    #[serde(default)]
+    pub behavior: String,
+}
+
+pub fn validate_bestiary_image_prompt(text: &str) -> Result<(), String> {
+    if text.chars().count() > 4000
+        || text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err("expected an image prompt of at most 4000 characters".into());
+    }
+    Ok(())
 }
 
 pub fn validate_collection_cards(creatures: &[CreatureTemplate]) -> Result<(), String> {
@@ -75,6 +97,15 @@ impl CollectionPack {
             return Err("unsupported bestiary collection format".into());
         }
         self.collection.validate()?;
+        let members: BTreeSet<_> = self.creatures.iter().map(|card| &card.id).collect();
+        for (creature, prompt) in &self.image_prompts {
+            if !members.contains(creature) {
+                return Err(format!(
+                    "image prompt references a missing collection member: {creature}"
+                ));
+            }
+            validate_bestiary_image_prompt(prompt)?;
+        }
         validate_collection_cards(&self.creatures)
     }
 }

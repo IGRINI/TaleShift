@@ -40,6 +40,167 @@ fn new_card(id: &str) -> CreatureTemplate {
 }
 
 #[test]
+fn illustrated_books_upgrade_with_empty_prompts_then_roundtrip_their_own_direction() {
+    let temp = tempfile::tempdir().unwrap();
+    let original = store(temp.path());
+    original
+        .create_bestiary_collection(&book("mire", "red ink"))
+        .unwrap();
+    original
+        .add_bestiary_members("mire", &cards(&["deer"]))
+        .unwrap();
+    original
+        .set_bestiary_member_image("mire", "deer", PIXEL)
+        .unwrap();
+    let raw = Connection::open(original.db_path()).unwrap();
+    raw.execute("ALTER TABLE bestiary_members DROP COLUMN image_prompt", [])
+        .unwrap();
+    drop(raw);
+    let db = store(temp.path());
+    assert_eq!(
+        db.bestiary_member_image_settings("mire", "deer").unwrap(),
+        ("red ink".into(), "".into())
+    );
+    assert_eq!(db.bestiary_member("mire", "deer").unwrap().image, PIXEL);
+    db.set_bestiary_member_prompt("mire", "deer", "  White antlers above the reeds.  ")
+        .unwrap();
+    let card = db.bestiary_member("mire", "deer").unwrap();
+    let mut stale = card.clone();
+    stale.name = "Former name".into();
+    assert!(matches!(
+        db.update_bestiary_member_if_current_with_prompt(
+            "mire",
+            &card,
+            Some(&stale),
+            Some("Discarded edit")
+        ),
+        Err(BestiaryError::Conflict(_))
+    ));
+    assert!(db
+        .set_bestiary_member_prompt("mire", "deer", &"x".repeat(4001))
+        .is_err());
+    assert!(db
+        .bestiary_member_image_settings("default", "deer")
+        .unwrap()
+        .1
+        .is_empty());
+    db.create_bestiary_collection(&book("copy", "")).unwrap();
+    db.copy_bestiary_members("mire", "copy", &cards(&["deer"]))
+        .unwrap();
+    let mut pack = db.export_bestiary_collection("mire").unwrap();
+    let prompt = "White antlers above the reeds.";
+    assert_eq!(pack.image_prompts["deer"], prompt);
+    assert_eq!(
+        db.bestiary_member_image_settings("copy", "deer").unwrap().1,
+        prompt
+    );
+    pack.collection.id = "restored".into();
+    db.restore_bestiary_collection_pack(&pack).unwrap();
+    db.set_bestiary_member_prompt("copy", "deer", "local")
+        .unwrap();
+    db.import_bestiary_collection_pack("copy", &pack).unwrap();
+    assert_eq!(
+        db.bestiary_member_prompts("copy", &cards(&["deer", "dragon"]))
+            .unwrap()["deer"],
+        prompt
+    );
+    let mut old_json = serde_json::to_value(&pack).unwrap();
+    old_json.as_object_mut().unwrap().remove("image_prompts");
+    let legacy = serde_json::from_value(old_json).unwrap();
+    db.import_bestiary_collection_pack("copy", &legacy).unwrap();
+    assert_eq!(
+        db.bestiary_member_image_settings("copy", "deer").unwrap().1,
+        prompt
+    );
+    pack.image_prompts
+        .insert("bad_ref".into(), "outside".into());
+    assert!(db.import_bestiary_collection_pack("copy", &pack).is_err());
+    let reopened = store(temp.path());
+    assert_eq!(
+        reopened
+            .bestiary_member_image_settings("restored", "deer")
+            .unwrap(),
+        ("red ink".into(), prompt.into())
+    );
+    assert_eq!(
+        reopened.bestiary_member("restored", "deer").unwrap().image,
+        PIXEL
+    );
+}
+
+#[test]
+fn generated_members_require_exact_new_species_and_rollback_on_identity_or_concept_collision() {
+    let temp = tempfile::tempdir().unwrap();
+    let a = store(temp.path());
+    let b = store(temp.path());
+    a.create_bestiary_collection(&book("mire", "")).unwrap();
+    a.create_bestiary_collection(&book("trees", "")).unwrap();
+    let new = |id: &str, name: &str, description: &str| CreatureTemplate {
+        name: name.into(),
+        description: description.into(),
+        ..new_card(id)
+    };
+    let first = new(
+        "copper_stag",
+        "Copper Stag",
+        "Broad golden antlers diffuse lightning into glowing mushrooms.",
+    );
+    let bat = new(
+        "cave_bat",
+        "Linen Bat",
+        "Flocked white wings, paper-thin skin, sleeps inside pitchers.",
+    );
+    let rejected = new(
+        "grassbird",
+        "Glass Finch",
+        "Hollow glass bones resonate in a windstorm.",
+    );
+    assert!(a.bestiary_generation_roster("mire").unwrap().is_empty());
+    assert!(a
+        .insert_generated_bestiary_members("mire", None, 2, std::slice::from_ref(&first))
+        .is_err());
+    a.insert_generated_bestiary_members("mire", None, 1, std::slice::from_ref(&first))
+        .unwrap();
+    let roster = a.bestiary_generation_roster("mire").unwrap();
+    assert_eq!(roster.len(), 1);
+    assert_eq!(roster[0].name, "Copper Stag");
+    assert!(!roster[0].behavior.is_empty());
+    assert!(matches!(
+        b.insert_reviewed_bestiary_members("mire", None, 1, std::slice::from_ref(&bat), &[]),
+        Err(BestiaryError::Conflict(_))
+    ));
+    assert!(b
+        .insert_generated_bestiary_members("mire", None, 2, &[rejected.clone(), first.clone()])
+        .is_err());
+    let same_name = new(
+        "other_id",
+        "  COPPER-STAG  ",
+        "Seamless black fur and fangs.",
+    );
+    assert!(b
+        .insert_generated_bestiary_members("trees", None, 1, &[same_name])
+        .is_err());
+    let duplicate = new("mire_hart", "Mire Hart", &first.description);
+    assert!(b
+        .insert_generated_bestiary_members("mire", None, 2, &[rejected.clone(), duplicate.clone()])
+        .is_err());
+    assert!(b.bestiary_creature(None, "grassbird").unwrap().is_none());
+    let internal = new("kit", "Linen Mat", &bat.description);
+    assert!(b
+        .insert_generated_bestiary_members("mire", None, 2, &[bat.clone(), internal])
+        .is_err());
+    b.insert_reviewed_bestiary_members("mire", Some("wetland"), 2, &[bat, rejected], &roster)
+        .unwrap();
+    assert_eq!(b.bestiary_generation_roster("mire").unwrap().len(), 3);
+    assert!(b
+        .bestiary_creature(Some("other"), "grassbird")
+        .unwrap()
+        .is_none());
+    b.import_bestiary_members("mire", &[duplicate]).unwrap();
+    assert_eq!(a.bestiary_generation_roster("mire").unwrap().len(), 4);
+}
+
+#[test]
 fn upgrades_existing_private_and_global_species_once_without_altering_world_availability() {
     let temp = tempfile::tempdir().unwrap();
     let first = store(temp.path());

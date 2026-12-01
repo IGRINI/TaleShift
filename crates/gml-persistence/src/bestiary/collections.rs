@@ -9,7 +9,10 @@ use gml_world::bestiary::{
     MAX_COLLECTION_SIZE,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+mod generation;
+mod image_prompts;
 
 type Result<T> = std::result::Result<T, BestiaryError>;
 
@@ -20,12 +23,20 @@ pub(super) fn initialize(db: &Connection) -> rusqlite::Result<()> {
         );
         CREATE TABLE IF NOT EXISTS bestiary_members (
             collection_id TEXT NOT NULL, creature_id TEXT NOT NULL, image TEXT,
+            image_prompt TEXT NOT NULL DEFAULT '',
             PRIMARY KEY(collection_id,creature_id)
         );
         CREATE TABLE IF NOT EXISTS bestiary_scope_art (
             scope TEXT NOT NULL, creature_id TEXT NOT NULL, image TEXT NOT NULL,
             PRIMARY KEY(scope,creature_id)
         );")?;
+    if !db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bestiary_members') WHERE name='image_prompt')",
+        [], |row| row.get::<_,bool>(0),
+    )?
+    {
+        db.execute("ALTER TABLE bestiary_members ADD COLUMN image_prompt TEXT NOT NULL DEFAULT ''", [])?;
+    }
     if db.execute(
         "INSERT OR IGNORE INTO bestiary_migrations(name) VALUES ('collections_v1')",
         [],
@@ -264,12 +275,15 @@ impl DialogStore {
             require_collection(db, source)?;
             require_collection(db, destination)?;
             for id in ids {
-                let art = member_art_override(db, source, id)?;
-                let image = if destination == DEFAULT_COLLECTION_ID { None } else { art };
-                db.execute(
-                    "INSERT OR IGNORE INTO bestiary_members(collection_id,creature_id,image) VALUES(?1,?2,?3)",
-                    params![destination, id, image],
+                let present = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM bestiary_members WHERE collection_id=?1 AND creature_id=?2)",
+                    params![source,id], |row| row.get::<_,bool>(0),
                 )?;
+                if !present {return Err(BestiaryError::Missing(format!("{source}/{id}")));}
+                db.execute("INSERT OR IGNORE INTO bestiary_members(collection_id,creature_id,image,image_prompt)
+                    SELECT ?2,creature_id,CASE WHEN ?2=?4 THEN NULL ELSE image END,image_prompt
+                    FROM bestiary_members WHERE collection_id=?1 AND creature_id=?3",
+                    params![source,destination,id,DEFAULT_COLLECTION_ID])?;
             }
             Ok(())
         })
@@ -314,15 +328,7 @@ impl DialogStore {
     }
 
     pub fn bestiary_member_style(&self, collection: &str, creature: &str) -> Result<String> {
-        self.connect()?
-            .query_row(
-                "SELECT c.style_override FROM bestiary_collections c JOIN bestiary_members m
-            ON c.id=m.collection_id WHERE c.id=?1 AND m.creature_id=?2",
-                params![collection, creature],
-                |r| r.get(0),
-            )
-            .optional()?
-            .ok_or_else(|| BestiaryError::Missing(format!("{collection}/{creature}")))
+        Ok(self.bestiary_member_image_settings(collection, creature)?.0)
     }
 
     pub fn set_bestiary_member_image(
@@ -358,7 +364,18 @@ impl DialogStore {
     }
 
     pub fn create_bestiary_member(&self, collection: &str, card: &CreatureTemplate) -> Result<()> {
+        self.create_bestiary_member_with_prompt(collection, card, "")
+    }
+
+    pub fn create_bestiary_member_with_prompt(
+        &self,
+        collection: &str,
+        card: &CreatureTemplate,
+        prompt: &str,
+    ) -> Result<()> {
         card.validate().map_err(BestiaryError::Invalid)?;
+        gml_world::bestiary::validate_bestiary_image_prompt(prompt)
+            .map_err(BestiaryError::Invalid)?;
         self.collection_write(|db| {
             require_collection(db, collection)?;
             if db.query_row(
@@ -368,7 +385,8 @@ impl DialogStore {
             )? {
                 return Err(BestiaryError::Conflict(card.id.clone()));
             }
-            import_cards(db, collection, None, std::slice::from_ref(card), false)
+            import_cards(db, collection, None, std::slice::from_ref(card), false)?;
+            image_prompts::write(db, collection, &card.id, prompt)
         })
     }
 
@@ -382,7 +400,21 @@ impl DialogStore {
         card: &CreatureTemplate,
         expected: Option<&CreatureTemplate>,
     ) -> Result<()> {
+        self.update_bestiary_member_if_current_with_prompt(collection, card, expected, None)
+    }
+
+    pub fn update_bestiary_member_if_current_with_prompt(
+        &self,
+        collection: &str,
+        card: &CreatureTemplate,
+        expected: Option<&CreatureTemplate>,
+        image_prompt: Option<&str>,
+    ) -> Result<()> {
         card.validate().map_err(BestiaryError::Invalid)?;
+        if let Some(prompt) = image_prompt {
+            gml_world::bestiary::validate_bestiary_image_prompt(prompt)
+                .map_err(BestiaryError::Invalid)?;
+        }
         self.collection_write(|db| {
             if let Some(expected) = expected {
                 let payload: String = db
@@ -409,6 +441,9 @@ impl DialogStore {
             }
             db.execute("DELETE FROM bestiary_tags WHERE creature_id=?1", [&card.id])?;
             write_tags(db, card)?;
+            if let Some(prompt) = image_prompt {
+                image_prompts::write(db, collection, &card.id, prompt)?;
+            }
             Ok(())
         })
     }
@@ -462,16 +497,21 @@ impl DialogStore {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
         let collection = require_collection(&tx, id)?;
-        let mut stmt=tx.prepare("SELECT c.payload,coalesce(m.image,c.image) FROM bestiary_members m JOIN bestiary_creatures c
+        let mut stmt=tx.prepare("SELECT c.payload,coalesce(m.image,c.image),m.image_prompt FROM bestiary_members m JOIN bestiary_creatures c
             ON c.id=m.creature_id WHERE m.collection_id=?1 ORDER BY c.id")?;
         let mut rows = stmt.query([id])?;
         let mut creatures = Vec::new();
+        let mut image_prompts = BTreeMap::new();
         let mut bytes = 0;
         while let Some(row) = rows.next()? {
             let payload: String = row.get(0)?;
             let image: String = row.get(1)?;
             let mut card: CreatureTemplate = serde_json::from_str(&payload)?;
             card.image = image;
+            let prompt: String = row.get(2)?;
+            if !prompt.is_empty() {
+                image_prompts.insert(card.id.clone(), prompt);
+            }
             bytes += serde_json::to_vec(&card)?.len();
             if bytes > MAX_COLLECTION_BYTES || creatures.len() >= MAX_COLLECTION_SIZE {
                 return Err(BestiaryError::Invalid(
@@ -484,6 +524,7 @@ impl DialogStore {
             format: COLLECTION_FORMAT.into(),
             collection,
             creatures,
+            image_prompts,
         })
     }
 }

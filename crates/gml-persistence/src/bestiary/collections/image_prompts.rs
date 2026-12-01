@@ -1,0 +1,86 @@
+use super::{
+    create_collection, import_cards, require_collection, BestiaryError, DialogStore, Result,
+};
+use gml_world::bestiary::{validate_bestiary_image_prompt, CollectionPack};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::BTreeMap;
+
+pub(super) fn write(db: &Connection, collection: &str, species: &str, prompt: &str) -> Result<()> {
+    let rows = db.execute(
+        "UPDATE bestiary_members SET image_prompt=?3 WHERE collection_id=?1 AND creature_id=?2",
+        params![collection, species, prompt.trim()],
+    )?;
+    if rows == 0 {
+        return Err(BestiaryError::Missing(format!("{collection}/{species}")));
+    }
+    Ok(())
+}
+
+fn import(db: &Connection, collection: &str, pack: &CollectionPack) -> Result<()> {
+    import_cards(db, collection, None, &pack.creatures, true)?;
+    for (species, value) in &pack.image_prompts {
+        write(db, collection, species, value)?;
+    }
+    Ok(())
+}
+
+impl DialogStore {
+    pub fn bestiary_member_image_settings(
+        &self,
+        collection: &str,
+        species: &str,
+    ) -> Result<(String, String)> {
+        self.connect()?.query_row(
+            "SELECT c.style_override,m.image_prompt FROM bestiary_collections c JOIN bestiary_members m
+            ON c.id=m.collection_id WHERE c.id=?1 AND m.creature_id=?2",
+            params![collection, species],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional()?.ok_or_else(|| BestiaryError::Missing(format!("{collection}/{species}")))
+    }
+
+    pub fn bestiary_member_prompts(
+        &self,
+        collection: &str,
+        ids: &[String],
+    ) -> Result<BTreeMap<String, String>> {
+        let db = self.connect()?;
+        let mut query = db.prepare(
+            "SELECT creature_id,image_prompt FROM bestiary_members WHERE collection_id=?1
+            AND creature_id IN (SELECT value FROM json_each(?2)) AND image_prompt<>''",
+        )?;
+        let prompts = query.query_map(params![collection, serde_json::to_string(ids)?], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        Ok(prompts.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_bestiary_member_prompt(
+        &self,
+        collection: &str,
+        species: &str,
+        prompt: &str,
+    ) -> Result<()> {
+        validate_bestiary_image_prompt(prompt).map_err(BestiaryError::Invalid)?;
+        write(&self.connect()?, collection, species, prompt)
+    }
+
+    pub fn import_bestiary_collection_pack(
+        &self,
+        collection: &str,
+        pack: &CollectionPack,
+    ) -> Result<()> {
+        pack.validate().map_err(BestiaryError::Invalid)?;
+        self.collection_write(|db| {
+            require_collection(db, collection)?;
+            import(db, collection, pack)
+        })
+    }
+
+    pub fn restore_bestiary_collection_pack(&self, pack: &CollectionPack) -> Result<()> {
+        pack.validate().map_err(BestiaryError::Invalid)?;
+        self.collection_write(|db| {
+            create_collection(db, &pack.collection)?;
+            import(db, &pack.collection.id, pack)
+        })
+    }
+}

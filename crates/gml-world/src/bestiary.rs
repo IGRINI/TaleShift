@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod collection;
+mod concepts;
 pub use collection::*;
+pub use concepts::same_species_concept;
 
 pub const PACK_FORMAT: &str = "taleshift.bestiary.v1";
 pub const MAX_PACK_SIZE: usize = 256;
