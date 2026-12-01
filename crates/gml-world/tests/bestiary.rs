@@ -1,4 +1,38 @@
 use gml_world::bestiary::{starter_pack, BestiaryPack, BestiaryQuery};
+use std::collections::BTreeSet;
+
+#[test]
+fn starter_catalog_spans_encounter_tiers_and_related_species() {
+    let pack = starter_pack();
+    pack.validate().unwrap();
+    let creatures = &pack.creatures;
+    assert_eq!(creatures.len(), 12);
+    let original_ids: Vec<_> = creatures[..3].iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(original_ids, ["deer", "orc_sentry", "dragon"]);
+    let strengths: BTreeSet<_> = creatures.iter().map(|c| c.strength).collect();
+    assert!((1..=9).all(|n| strengths.contains(&n)));
+    let aggression: BTreeSet<_> = creatures.iter().map(|c| c.aggression).collect();
+    assert_eq!(aggression, (0..=4).collect());
+    assert!(creatures
+        .iter()
+        .any(|c| c.aggression == 0 && c.initiative == 4));
+    assert!(creatures
+        .iter()
+        .any(|c| c.aggression == 4 && c.initiative <= 1));
+    assert!(creatures
+        .iter()
+        .all(|c| !c.biomes.is_empty() && !c.skills.is_empty() && !c.facts.is_empty()));
+    let watch: Vec<_> = creatures
+        .iter()
+        .filter(|c| {
+            c.biomes.iter().any(|b| b == "fortress") && c.factions.iter().any(|f| f == "orc_watch")
+        })
+        .collect();
+    assert!(watch.iter().any(|c| c.can_speak));
+    assert!(watch
+        .iter()
+        .any(|c| !c.can_speak && c.capabilities.iter().any(|k| k == "ability.flight.wings")));
+}
 
 #[test]
 fn starters_distinguish_strength_social_behavior_and_aggression() {

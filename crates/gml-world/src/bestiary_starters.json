@@ -28,6 +28,92 @@
       "abilities": {"str":25,"dex":14,"con":23,"int":16,"wis":15,"cha":18},
       "skills": {"flight":8,"fire_breath":8}, "facts": ["Крылья позволяют летать", "Огненное дыхание", "Толстая чешуя"],
       "capabilities":["ability.flight.wings","ability.fire_breath"]
+    },
+    {
+      "id": "salt_hare", "name": "Солончаковый заяц",
+      "description": "Серый заяц с белыми ступнями. Его парные следы пересекают соляную корку между островками осоки.",
+      "groups": ["wildlife"], "biomes": ["coast","marsh"], "factions": [],
+      "strength": 1, "aggression": 0, "initiative": 0, "intelligence": "Животное, помнит цепочку укрытий и узнаёт запах хищника.",
+      "can_speak": false, "behavior": "При далёком силуэте замирает. Если силуэт приближается, петляет по кочкам до ближайшей норы. После первого прыжка выдают колеблющиеся стебли.",
+      "abilities": {"str":4,"dex":18,"con":8,"int":2,"wis":13,"cha":6},
+      "skills": {"hiding":4,"running":5}, "facts": ["Легко проходит по тонкой соляной корке", "На голом берегу плохо скрывается"]
+    },
+    {
+      "id": "signal_raven", "name": "Сигнальный ворон",
+      "description": "Крупный чёрный ворон с плетёным кольцом дозора на лапе. На заставе для него держат высокий шест.",
+      "groups": ["border_watch","wildlife"], "biomes": ["hills","fortress"], "factions": ["orc_watch"],
+      "strength": 1, "aggression": 0, "initiative": 4, "intelligence": "Обучен узнавать знамёна и передавать три разных сигнала.",
+      "can_speak": false, "behavior": "Первым замечает незнакомцев и летит к посту, каркая условный сигнал. Узнав знакомое знамя, остаётся на шесте. Укрытие от дождя перекрывает ему обзор ворот.",
+      "abilities": {"str":4,"dex":17,"con":8,"int":6,"wis":16,"cha":9},
+      "skills": {"flight":5,"perception":5,"signaling":4}, "facts": ["Умеет передавать выученные сигналы", "Не понимает неожиданную устную команду"],
+      "capabilities":["ability.flight.wings"]
+    },
+    {
+      "id": "reed_boar", "name": "Камышовый вепрь",
+      "description": "Мощный кабан в корке засохшей глины. На болотной отмели оставляет широкие борозды в поисках корней.",
+      "groups": ["wildlife"], "biomes": ["forest","marsh"], "factions": [],
+      "strength": 4, "aggression": 1, "initiative": 1, "intelligence": "По запаху различает сородичей и запоминает опасные переправы.",
+      "can_speak": false, "behavior": "Обычно уводит выводок в камыш. Если кто-то встаёт между ним и поросятами, бросается напролом, пока не откроется путь назад. На льду теряет опору.",
+      "abilities": {"str":17,"dex":10,"con":16,"int":3,"wis":12,"cha":6},
+      "skills": {"tracking":3,"charging":5}, "facts": ["Плотная щетина защищает бока", "В густом камыше находит поросят по запаху"]
+    },
+    {
+      "id": "grey_ridge_wolf", "name": "Серый грядовый волк",
+      "description": "Длинноногий волк со светлым загривком. Стая пользуется одними и теми же тропами по склонам.",
+      "groups": ["wildlife","pack_hunters"], "biomes": ["forest","hills"], "factions": [],
+      "strength": 3, "aggression": 3, "initiative": 2, "intelligence": "Согласует действия с соседями по стае голосом и позой.",
+      "can_speak": false, "behavior": "Идёт за отставшим от группы. Пока добыча держится рядом со спутниками, волк сохраняет дистанцию. Потеряв ответы стаи, возвращается на гряду.",
+      "abilities": {"str":13,"dex":15,"con":13,"int":4,"wis":16,"cha":7},
+      "skills": {"tracking":5,"running":4,"coordination":4}, "facts": ["Уверенно читает свежий след", "При потере связи со стаей действует осторожнее"]
+    },
+    {
+      "id": "estuary_eel", "name": "Иловый угорь",
+      "description": "Толстый тёмный угорь с усами вдоль челюсти. Под корягами видна только колышущаяся бахрома усов.",
+      "groups": ["wildlife","ambush_predators"], "biomes": ["river","marsh","coast"], "factions": [],
+      "strength": 5, "aggression": 4, "initiative": 1, "intelligence": "Различает вибрации возле укрытия, на открытом берегу теряет след.",
+      "can_speak": false, "behavior": "Выжидает у затопленного корня. Хватает всё, что потревожило воду в пределах его укрытия. За добычей, вышедшей на отмель, не следует.",
+      "abilities": {"str":18,"dex":13,"con":16,"int":2,"wis":14,"cha":4},
+      "skills": {"swimming":6,"ambush":5,"perception":4}, "facts": ["Чувствует колебания воды даже в иле", "На суше ползёт с трудом"],
+      "capabilities":["ability.breathe_water"]
+    },
+    {
+      "id": "tunnel_waykeeper", "name": "Смотритель подземных вех",
+      "description": "Коренастый подземный житель в плаще со светоотражающей слюдой. Отличает маршрутные метки по форме насечек.",
+      "groups": ["guides","border_watch"], "biomes": ["cavern","fortress"], "factions": ["lantern_keepers"],
+      "strength": 4, "aggression": 0, "initiative": 4, "intelligence": "Разумен, ведёт учёт путников и замечает подмену меток.",
+      "can_speak": true, "behavior": "Встречает путников первым, предупреждает об осыпях и просит назвать цель пути. На угрозу отвечает отходом к сигнальному шнуру. Возвращается, если получает разрешение старшего.",
+      "abilities": {"str":12,"dex":13,"con":14,"int":15,"wis":16,"cha":13},
+      "skills": {"navigation":6,"negotiation":4,"perception":5}, "facts": ["Знает безопасные галереи", "Пользуется сигнальными шнурами смотрителей"]
+    },
+    {
+      "id": "chalk_basilisk", "name": "Меловой василиск",
+      "description": "Приземистая ящерица с бледными наростами на спине. У её гнезда на камнях видны белые отпечатки лап.",
+      "groups": ["wildlife","ambush_predators"], "biomes": ["desert","canyon"], "factions": [],
+      "strength": 6, "aggression": 2, "initiative": 1, "intelligence": "Узнаёт границы участка и движения соперника, на приманки реагирует медленно.",
+      "can_speak": false, "behavior": "У гнезда поднимает гребень и ждёт. Встречный взгляд сковывает открытые конечности меловой коркой. Если прямой обзор пропадает, василиск ищет тень у кладки.",
+      "abilities": {"str":17,"dex":9,"con":20,"int":3,"wis":13,"cha":8},
+      "skills": {"ambush":6,"petrifying_gaze":6}, "facts": ["Для мелового взгляда нужен зрительный контакт", "Избегает покидать кладку"],
+      "capabilities":["ability.petrifying_gaze"]
+    },
+    {
+      "id": "basalt_gatekeeper", "name": "Базальтовый привратник",
+      "description": "Грузная фигура из чёрных плит. Пока створки ворот закрыты, её плечи выглядят частью кладки.",
+      "groups": ["constructs","border_watch"], "biomes": ["volcanic","fortress"], "factions": ["lantern_keepers"],
+      "strength": 7, "aggression": 2, "initiative": 0, "intelligence": "Выполняет условия древнего приказа и распознаёт знак законного проводника.",
+      "can_speak": false, "behavior": "Пропускает того, кто предъявил фонарь смотрителей. При пересечении порога без знака перекрывает проход. Возвращается на место, как только нарушитель отступил за черту.",
+      "abilities": {"str":23,"dex":6,"con":24,"int":6,"wis":14,"cha":5},
+      "skills": {"blocking":8,"lifting":7}, "facts": ["Масса каменного тела удерживает створки", "Связан приказом с порогом"],
+      "capabilities":["ability.stone_body"]
+    },
+    {
+      "id": "glacier_ray", "name": "Ледниковый скат",
+      "description": "Ширококрылый обитатель горных потоков воздуха. Его полупрозрачная тень пересекает ледник раньше, чем видно тело.",
+      "groups": ["wildlife","highland_fliers"], "biomes": ["mountains","glacier"], "factions": [],
+      "strength": 8, "aggression": 1, "initiative": 3, "intelligence": "Помнит сезонные ветра перевала и узнаёт проводников, которые помогали молодняку.",
+      "can_speak": false, "behavior": "Заранее заслоняет детёнышей от любого приближения сверху. Освобождает воздушный коридор, если путники держатся ниже выводка. В безветрие садится на лёд.",
+      "abilities": {"str":22,"dex":17,"con":19,"int":5,"wis":16,"cha":11},
+      "skills": {"flight":8,"weather_sense":6,"guarding":5}, "facts": ["Парит на восходящем ветре", "С трудом набирает высоту без воздушного потока"],
+      "capabilities":["ability.flight.wings"]
     }
   ]
 }
