@@ -82,6 +82,10 @@ function withQuery(path, params) {
 }
 
 export const api = {
+  bestiary: (filters, signal) => getJSON(withQuery("/bestiary", filters), { signal }),
+  importCreatures: body => _post("/bestiary/import", body),
+  exportCreatures: body => _post("/bestiary/export", body),
+  generateCreatures: body => _post("/bestiary/generate", body),
   state: () => getJSON("/state"),
 
   debug: () => getJSON("/debug"),

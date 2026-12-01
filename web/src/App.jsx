@@ -2576,6 +2576,7 @@ export default function App() {
         {mainView === "library" ? (
           <main className="world-creation-pane">
             <LibraryScreen
+              binding={srv.modelBinding}
               rulesetId={catalogRuleset}
               rulesetPicker={<RulesetPicker value={catalogRuleset} onChange={selectRuleset} disabled={interactionBusy} />}
               worlds={worlds}

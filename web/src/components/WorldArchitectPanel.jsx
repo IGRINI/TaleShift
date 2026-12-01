@@ -24,6 +24,7 @@ import { availableLanguages } from "../i18n/localeCatalog.js";
 import { createServerMessageError, localizeServerMessage } from "../serverMessages.js";
 import { localizedWorldPresetValues, WORLD_PRESETS } from "./worldPresets.js";
 import { FATE } from "./RulesetPicker.jsx";
+import BestiaryPanel from "./BestiaryPanel.jsx";
 import { fateWorldReady } from "../fateStudio.js";
 
 const DEFAULT_WORLD_DRAFT = {
@@ -271,6 +272,7 @@ export default function WorldArchitectPanel({
   // The last message whose turn FAILED — powers the «Повторить» button.
   const [retryText, setRetryText] = useState("");
   const [bibleOpen, setBibleOpen] = useState(false);
+  const [bestiaryOpen, setBestiaryOpen] = useState(false);
   const [architectUsage, setArchitectUsage] = useState(EMPTY_ARCHITECT_USAGE);
   const [architectDebug, setArchitectDebug] = useState(null);
   const [debugOpen, setDebugOpen] = useState(false);
@@ -752,7 +754,7 @@ export default function WorldArchitectPanel({
   // live view and the reloaded history look identical: reasoning → spoiler,
   // tool → detailed card, user/assistant → bubble (with a caret while streaming).
   return (
-    <form className={`world-studio${className ? ` ${className}` : ""}`} onSubmit={submitWorld}>
+    <><form className={`world-studio${className ? ` ${className}` : ""}`} onSubmit={submitWorld}>
       <header className="world-studio-head">
         <div className="world-studio-id">
           <span className="world-studio-emblem" aria-hidden="true"><Icon name="globe" size={18} /></span>
@@ -764,6 +766,7 @@ export default function WorldArchitectPanel({
             </p>
           </div>
         </div>
+        {world?.id && <button type="button" className="btn" onClick={() => setBestiaryOpen(true)}>{t("bestiary:title")}</button>}
         <span className={`world-studio-chip${worldCreateLocked ? "" : " ready"}`}>
           {worldCreateLocked ? t("world.readiness.notReady") : t("world.readiness.ready")}
         </span>
@@ -1083,6 +1086,6 @@ export default function WorldArchitectPanel({
         debug={debugOpen ? architectDebug : null}
         onClose={() => setDebugOpen(false)}
       />
-    </form>
+    </form>{bestiaryOpen && world?.id && <BestiaryPanel fixedWorld={world} binding={modelBinding} onClose={() => setBestiaryOpen(false)} />}</>
   );
 }
