@@ -79,6 +79,7 @@ impl Backend for Script {
 }
 
 fn script(app: &mut AppState, steps: Vec<Value>) -> Arc<Script> {
+    app.settings.update(json!({"image_enabled":false}).as_object());
     let provider = Arc::new(Script {
         responses: Mutex::new(steps.into()),
         requests: Mutex::new(Vec::new()),
