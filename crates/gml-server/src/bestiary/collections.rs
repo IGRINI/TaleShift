@@ -138,16 +138,34 @@ async fn create_member(
     Ok(ok_json(&json!({"ok":true,"id":species})))
 }
 
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum MemberEdit {
+    Compared {
+        creature: CreatureTemplate,
+        expected: Box<CreatureTemplate>,
+    },
+    Legacy(CreatureTemplate),
+}
+
 async fn update_member(
     State(app): State<AppState>,
     Path((id, species)): Path<(String, String)>,
     body: Bytes,
 ) -> Result<Response, Error> {
-    let card: CreatureTemplate = parse(&body)?;
-    if card.id != species {
+    let (mut card, expected) = match parse::<MemberEdit>(&body)? {
+        MemberEdit::Compared { creature, expected } => (creature, Some(expected)),
+        MemberEdit::Legacy(creature) => (creature, None),
+    };
+    if card.id != species || expected.as_ref().is_some_and(|before| before.id != species) {
         return Err(invalid("the creature id must match the addressed species"));
     }
-    blocking(move || app.store.update_bestiary_member(&id, &card)).await?;
+    card.image.clear();
+    blocking(move || {
+        app.store
+            .update_bestiary_member_if_current(&id, &card, expected.as_deref())
+    })
+    .await?;
     Ok(ok_json(&json!({"ok":true,"id":species})))
 }
 

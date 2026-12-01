@@ -195,6 +195,68 @@ async fn scoped_portrait_round_trips_through_books_and_world_packages() {
 }
 
 #[tokio::test]
+async fn concurrent_species_edits_from_two_books_protect_the_other_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = mock_state(&dir);
+    let a = make_book(&app, "Lake", "ink").await;
+    let b = make_book(&app, "River", "").await;
+    for book in [&a, &b] {
+        ok(post(
+            &app,
+            &format!("/bestiaries/{book}/members"),
+            json!({"ids":["deer"]}),
+        )
+        .await);
+    }
+    let first = format!("/bestiaries/{a}/creatures/deer");
+    let second = format!("/bestiaries/{b}/creatures/deer");
+    let original = ok(get(&app, &first).await)["creature"].clone();
+    let mut renamed = original.clone();
+    renamed["name"] = json!("Reed deer");
+    let mut trained = original.clone();
+    trained["skills"]["swimming"] = json!(4);
+    ok(mutate(
+        &app,
+        "PUT",
+        &first,
+        json!({"creature":renamed,"expected":original}),
+    )
+    .await);
+    assert_eq!(
+        mutate(
+            &app,
+            "PUT",
+            &second,
+            json!({"creature":trained,"expected":original})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    let current = ok(get(&app, &second).await)["creature"].clone();
+    assert_eq!(current["name"], "Reed deer");
+    assert_ne!(current["skills"]["swimming"], 4);
+    ok(post(
+        &app,
+        &format!("/bestiary/deer/image?bestiary_id={b}"),
+        json!({"image":PIXEL}),
+    )
+    .await);
+    trained["name"] = current["name"].clone();
+    ok(mutate(
+        &app,
+        "PUT",
+        &second,
+        json!({"creature":trained,"expected":current}),
+    )
+    .await);
+    let merged = ok(get(&app, &second).await)["creature"].clone();
+    assert_eq!(merged["image"], PIXEL);
+    assert_eq!(merged["name"], "Reed deer");
+    assert_eq!(merged["skills"]["swimming"], 4);
+}
+
+#[tokio::test]
 async fn scoped_image_writes_and_membership_copies_respect_the_target() {
     let dir = tempfile::tempdir().unwrap();
     let app = mock_state(&dir);
