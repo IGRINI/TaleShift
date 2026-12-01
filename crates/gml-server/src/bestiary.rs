@@ -1,0 +1,382 @@
+use crate::{
+    architect_state_parts, json_response, load_world_architect_state, ok_json,
+    resolve_architect_binding, validate_world_id_segment, AppState,
+};
+use axum::body::Body;
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::Router;
+use bytes::Bytes;
+use gml_persistence::bestiary::BestiaryError;
+use gml_world::bestiary::{
+    image_bytes, BestiaryPack, BestiaryQuery, CreatureTemplate, MAX_PACK_BYTES,
+};
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+impl From<BestiaryError> for crate::share::ShareError {
+    fn from(error: BestiaryError) -> Self {
+        match error {
+            BestiaryError::Invalid(_) | BestiaryError::Conflict(_) | BestiaryError::Missing(_) => {
+                Self::Unrecognized(error.to_string())
+            }
+            _ => Self::Io(error.to_string()),
+        }
+    }
+}
+
+pub(super) fn take_world_assignment(
+    archive: &mut crate::share::Archive,
+    kind: crate::share::PackageKind,
+) -> Result<Option<(String, Vec<CreatureTemplate>)>, crate::share::ShareError> {
+    use crate::share::{PackageKind, ShareError};
+    let (id, prefix) = match kind {
+        PackageKind::World => (archive.manifest_id(PackageKind::World), ""),
+        PackageKind::Story if archive.has_baked_world() => (
+            archive.subtree("world/").manifest_id(PackageKind::World),
+            "world/",
+        ),
+        _ => return Ok(None),
+    };
+    let cards = archive.take_creature_cards(prefix)?;
+    match id.filter(|id| validate_world_id_segment(id)) {
+        Some(id) => Ok(Some((id, cards))),
+        None if cards.is_empty() => Ok(None),
+        None => Err(ShareError::Unrecognized(
+            "an embedded bestiary requires a valid world id".into(),
+        )),
+    }
+}
+
+pub(super) fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/bestiary", get(list))
+        .route(
+            "/bestiary/import",
+            post(import).layer(DefaultBodyLimit::max(MAX_PACK_BYTES * 2)),
+        )
+        .route("/bestiary/export", get(export_query).post(export_selected))
+        .route("/bestiary/generate", post(generate))
+        .route("/bestiary/{id}", get(detail))
+        .route(
+            "/bestiary/{id}/image",
+            get(image)
+                .post(set_image)
+                .layer(DefaultBodyLimit::max(3 * 1024 * 1024)),
+        )
+}
+
+struct Error(StatusCode, String);
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        json_response(self.0, &json!({"ok":false,"error":self.1}))
+    }
+}
+
+impl From<BestiaryError> for Error {
+    fn from(error: BestiaryError) -> Self {
+        let status = match &error {
+            BestiaryError::Invalid(_) => StatusCode::BAD_REQUEST,
+            BestiaryError::Conflict(_) => StatusCode::CONFLICT,
+            BestiaryError::Missing(_) => StatusCode::NOT_FOUND,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        Self(status, error.to_string())
+    }
+}
+
+fn invalid(message: impl Into<String>) -> Error {
+    Error(StatusCode::BAD_REQUEST, message.into())
+}
+
+fn parse<T: DeserializeOwned>(bytes: &Bytes) -> Result<T, Error> {
+    serde_json::from_slice(bytes).map_err(|e| invalid(e.to_string()))
+}
+
+async fn blocking<T: Send + 'static>(
+    operation: impl FnOnce() -> Result<T, BestiaryError> + Send + 'static,
+) -> Result<T, Error> {
+    tokio::task::spawn_blocking(operation)
+        .await
+        .map_err(|e| Error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(Error::from)
+}
+
+fn check_scope(app: &AppState, id: Option<&str>) -> Result<(), Error> {
+    if let Some(id) = id {
+        if !validate_world_id_segment(id) {
+            return Err(invalid("invalid world_id"));
+        }
+        if !app.world_store.world_exists(id) {
+            return Err(Error(StatusCode::NOT_FOUND, "world not found".into()));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default, Deserialize)]
+struct Scope {
+    world_id: Option<String>,
+}
+
+async fn list(
+    State(app): State<AppState>,
+    Query(query): Query<BestiaryQuery>,
+) -> Result<Response, Error> {
+    check_scope(&app, query.world_id.as_deref())?;
+    let (page, has_more) = blocking(move || app.store.bestiary_page(&query)).await?;
+    let creatures: Vec<_> = page
+        .into_iter()
+        .map(|(mut entry, has_image)| {
+            if has_image {
+                entry.image = format!("/bestiary/{}/image", entry.id);
+            }
+            entry
+        })
+        .collect();
+    Ok(ok_json(
+        &json!({"ok":true,"creatures":creatures,"has_more":has_more}),
+    ))
+}
+
+async fn fetch(app: AppState, id: String, scope: Scope) -> Result<CreatureTemplate, Error> {
+    check_scope(&app, scope.world_id.as_deref())?;
+    blocking(move || {
+        app.store
+            .bestiary_creature(scope.world_id.as_deref(), &id)?
+            .ok_or(BestiaryError::Missing(id))
+    })
+    .await
+}
+
+async fn detail(
+    State(app): State<AppState>,
+    Path(id): Path<String>,
+    Query(scope): Query<Scope>,
+) -> Result<Response, Error> {
+    let entry = fetch(app, id, scope).await?;
+    Ok(ok_json(&json!({"ok":true,"creature":entry})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageUpdate {
+    image: String,
+}
+
+async fn set_image(
+    State(app): State<AppState>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Result<Response, Error> {
+    let update: ImageUpdate = parse(&body)?;
+    let image = if update.image.is_empty() {
+        String::new()
+    } else {
+        format!("/bestiary/{id}/image")
+    };
+    blocking(move || app.store.set_bestiary_image(&id, &update.image)).await?;
+    Ok(ok_json(&json!({"ok":true,"image":image})))
+}
+
+async fn image(
+    State(app): State<AppState>,
+    Path(id): Path<String>,
+    Query(scope): Query<Scope>,
+) -> Result<Response, Error> {
+    let entry = fetch(app, id, scope).await?;
+    if entry.image.is_empty() {
+        return Err(Error(StatusCode::NOT_FOUND, "creature has no image".into()));
+    }
+    let (mime, bytes) =
+        image_bytes(&entry.image).map_err(|e| Error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        Body::from(bytes),
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportRequest {
+    world_id: Option<String>,
+    pack: Option<BestiaryPack>,
+    creature: Option<CreatureTemplate>,
+}
+
+async fn import(
+    State(app): State<AppState>,
+    Query(scope): Query<Scope>,
+    body: Bytes,
+) -> Result<Response, Error> {
+    let raw: Value = parse(&body)?;
+    let (target, pack) = if raw.get("format").is_some() {
+        (
+            None,
+            serde_json::from_value(raw).map_err(|e| invalid(e.to_string()))?,
+        )
+    } else if raw.get("id").is_some() {
+        (
+            None,
+            BestiaryPack::new(vec![
+                serde_json::from_value(raw).map_err(|e| invalid(e.to_string()))?
+            ]),
+        )
+    } else {
+        let request: ImportRequest =
+            serde_json::from_value(raw).map_err(|e| invalid(e.to_string()))?;
+        let pack = match (request.pack, request.creature) {
+            (Some(pack), None) => pack,
+            (None, Some(creature)) => BestiaryPack::new(vec![creature]),
+            _ => return Err(invalid("supply exactly one pack or creature")),
+        };
+        (request.world_id, pack)
+    };
+    if target.is_some() && scope.world_id.is_some() && target != scope.world_id {
+        return Err(invalid("conflicting destination worlds"));
+    }
+    let target = target.or(scope.world_id);
+    check_scope(&app, target.as_deref())?;
+    let ids: Vec<_> = pack.creatures.iter().map(|c| c.id.clone()).collect();
+    blocking(move || app.store.import_bestiary(target.as_deref(), &pack)).await?;
+    Ok(ok_json(&json!({"ok":true,"ids":ids,"count":ids.len()})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportQuery {
+    id: Option<String>,
+    world_id: Option<String>,
+    group: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportSelection {
+    ids: Vec<String>,
+    world_id: Option<String>,
+}
+
+async fn export_query(
+    State(app): State<AppState>,
+    Query(selection): Query<ExportQuery>,
+) -> Result<Response, Error> {
+    if selection.group.is_some() && selection.id.is_some() {
+        return Err(invalid("select either a group or an id"));
+    }
+    let query = BestiaryQuery {
+        world_id: selection.world_id,
+        group: selection.group,
+        ..Default::default()
+    };
+    export(app, query, selection.id.map(|id| vec![id])).await
+}
+
+async fn export_selected(State(app): State<AppState>, body: Bytes) -> Result<Response, Error> {
+    let selection: ExportSelection = parse(&body)?;
+    let query = BestiaryQuery {
+        world_id: selection.world_id,
+        ..Default::default()
+    };
+    export(app, query, Some(selection.ids)).await
+}
+
+async fn export(
+    app: AppState,
+    query: BestiaryQuery,
+    ids: Option<Vec<String>>,
+) -> Result<Response, Error> {
+    check_scope(&app, query.world_id.as_deref())?;
+    let pack = blocking(move || app.store.export_bestiary(&query, ids.as_deref())).await?;
+    let mut response = axum::Json(pack).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        header::HeaderValue::from_static("attachment; filename=\"bestiary.json\""),
+    );
+    Ok(response)
+}
+
+async fn generate(State(app): State<AppState>, body: Bytes) -> Result<Response, Error> {
+    let data: Map<String, Value> = parse(&body)?;
+    let brief = data
+        .get("brief")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("missing brief"))?;
+    let count = match data.get("count") {
+        None => 1,
+        Some(value) => value
+            .as_u64()
+            .filter(|n| (1..=20).contains(n))
+            .ok_or_else(|| invalid("expected count 1–20"))? as usize,
+    };
+    if brief.trim().is_empty() || brief.chars().count() > 8000 {
+        return Err(invalid("expected a brief of 1–8000 characters"));
+    }
+    let world_id: Option<String> = data
+        .get("world_id")
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()
+        .map_err(|_| invalid("invalid world_id"))?
+        .flatten();
+    check_scope(&app, world_id.as_deref())?;
+    let mut world_context = Value::Null;
+    let binding = if let Some(id) = world_id.as_deref() {
+        let world = app
+            .world_store
+            .get_world(id)
+            .map_err(|e| Error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        world_context = json!({"name":world["title"],"public_premise":world["public_premise"],"lore":world["world_lore"]});
+        if let Some(lore) = world_context.get_mut("lore").and_then(Value::as_object_mut) {
+            lore.remove("world_image_url");
+            lore.remove("world_map_url");
+            lore.remove("world_image_prompt_en");
+            lore.remove("world_map_prompt_en");
+        }
+        let stored = load_world_architect_state(&app, id)
+            .await
+            .map_err(|e| Error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        resolve_architect_binding(&app, &data, &stored)
+            .await
+            .map_err(invalid)?
+    } else {
+        let stored = architect_state_parts(None).map_err(invalid)?;
+        resolve_architect_binding(&app, &data, &stored)
+            .await
+            .map_err(invalid)?
+    };
+    let (client, _, _) = app
+        .store
+        .clients_for_binding(&binding)
+        .map_err(|e| Error(StatusCode::BAD_GATEWAY, e.to_string()))?;
+    let language = data
+        .get("response_language")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| app.settings.response_language(None));
+    let pack = gml_agents::bestiary_generator::generate(
+        client.as_ref(),
+        brief,
+        count,
+        &world_context,
+        &language,
+    )
+    .await
+    .map_err(|e| Error(StatusCode::BAD_GATEWAY, e))?;
+    let creatures = blocking(move || {
+        app.store.import_bestiary(world_id.as_deref(), &pack)?;
+        Ok(pack.creatures)
+    })
+    .await?;
+    Ok(ok_json(
+        &json!({"ok":true,"creatures":creatures,"model_binding":binding}),
+    ))
+}

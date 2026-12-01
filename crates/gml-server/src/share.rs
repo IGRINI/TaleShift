@@ -93,6 +93,33 @@ pub const MAX_TOTAL_UNCOMPRESSED_BYTES: u64 = 128 * 1024 * 1024; // 128 MiB
 pub const MAX_ENTRY_COUNT: usize = 4096;
 
 impl Archive {
+    pub(crate) fn take_creature_cards(
+        &mut self,
+        prefix: &str,
+    ) -> Result<Vec<gml_world::bestiary::CreatureTemplate>, ShareError> {
+        let directory = format!("{prefix}bestiary/");
+        let paths: Vec<_> = self
+            .entries
+            .keys()
+            .filter(|name| name.starts_with(&directory))
+            .cloned()
+            .collect();
+        let mut creatures = Vec::new();
+        for path in paths {
+            let entry = self.entries.remove(&path).unwrap();
+            let creature: gml_world::bestiary::CreatureTemplate = serde_json::from_slice(&entry)
+                .map_err(|e| ShareError::Unrecognized(format!("invalid {path}: {e}")))?;
+            creature.validate().map_err(ShareError::Unrecognized)?;
+            if path != format!("{directory}{}.json", creature.id) {
+                return Err(ShareError::Unrecognized(format!(
+                    "unexpected creature filename {path}"
+                )));
+            }
+            creatures.push(creature);
+        }
+        Ok(creatures)
+    }
+
     /// Parse zip bytes into an [`Archive`], validating every entry path against
     /// zip-slip and enforcing zip-bomb caps (per-entry + total uncompressed
     /// budget, entry count). A malformed container, an unsafe entry path, or a
@@ -355,6 +382,34 @@ pub fn zip_dir(dir: &Path, prefix: &str) -> Result<Vec<u8>, ShareError> {
     Ok(buf)
 }
 
+pub(crate) fn zip_world(
+    dir: &Path,
+    creatures: &[gml_world::bestiary::CreatureTemplate],
+) -> Result<Vec<u8>, ShareError> {
+    let mut buf = Vec::new();
+    let mut zip = ZipWriter::new(Cursor::new(&mut buf));
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    add_world(&mut zip, dir, "", &options, creatures)?;
+    zip.finish().map_err(|e| ShareError::Zip(e.to_string()))?;
+    Ok(buf)
+}
+
+fn add_world<W: Write + std::io::Seek>(
+    zip: &mut ZipWriter<W>,
+    dir: &Path,
+    prefix: &str,
+    options: &SimpleFileOptions,
+    creatures: &[gml_world::bestiary::CreatureTemplate],
+) -> Result<(), ShareError> {
+    add_dir_recursive_filtered(zip, dir, dir, prefix, options, &["bestiary"])?;
+    for creature in creatures {
+        zip.start_file(format!("{prefix}bestiary/{}.json", creature.id), *options)
+            .map_err(|e| ShareError::Zip(e.to_string()))?;
+        serde_json::to_writer(&mut *zip, creature).map_err(|e| ShareError::Io(e.to_string()))?;
+    }
+    Ok(())
+}
+
 /// Zip a story package together with a baked copy of its world under `world/`,
 /// applying `mutate_story` to the story manifest bytes before storing them (the
 /// caller flips `world_embedded=true`).
@@ -362,6 +417,15 @@ pub fn zip_story_with_world(
     story_dir: &Path,
     world_dir: &Path,
     story_manifest: &[u8],
+) -> Result<Vec<u8>, ShareError> {
+    zip_story_with_creatures(story_dir, world_dir, story_manifest, &[])
+}
+
+pub(crate) fn zip_story_with_creatures(
+    story_dir: &Path,
+    world_dir: &Path,
+    story_manifest: &[u8],
+    creatures: &[gml_world::bestiary::CreatureTemplate],
 ) -> Result<Vec<u8>, ShareError> {
     let mut buf = Vec::new();
     {
@@ -384,7 +448,7 @@ pub fn zip_story_with_world(
         zip.write_all(story_manifest)
             .map_err(|e| ShareError::Io(e.to_string()))?;
         // Baked world under world/.
-        add_dir_recursive(&mut zip, world_dir, world_dir, "world/", &options)?;
+        add_world(&mut zip, world_dir, "world/", &options, creatures)?;
         zip.finish().map_err(|e| ShareError::Zip(e.to_string()))?;
     }
     Ok(buf)
@@ -453,12 +517,12 @@ fn add_dir_recursive_filtered<W: Write + std::io::Seek>(
         {
             continue;
         }
+        if skip.contains(&rel.as_str()) {
+            continue;
+        }
         if path.is_dir() {
             add_dir_recursive_filtered(zip, base, &path, prefix, options, skip)?;
         } else {
-            if skip.contains(&rel.as_str()) {
-                continue;
-            }
             let name = format!("{prefix}{rel}");
             zip.start_file(name, *options)
                 .map_err(|e| ShareError::Zip(e.to_string()))?;

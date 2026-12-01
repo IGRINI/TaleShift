@@ -176,6 +176,9 @@ impl MockClient {
     fn chat_json_impl(&self, messages: &Value) -> Map<String, Value> {
         self.remember("chat_json");
         let system_text = primary_system_prompt(messages);
+        if system_text.contains("the TaleShift bestiary author") {
+            return crate::bestiary::generate(messages);
+        }
 
         if let Some(reply) = crate::visuals::reply(system_text, messages) {
             return reply;

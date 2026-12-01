@@ -49,6 +49,7 @@ pub enum PromptId {
     CharacterArchitectWorldReference,
     CharacterArchitectStoryReference,
     CharacterGeneratorSystem,
+    BestiaryGenerator,
     CharacterGeneratorUser,
     LocationGeneratorSystem,
     LocationGeneratorUser,
@@ -137,6 +138,7 @@ impl PromptId {
         Self::CharacterArchitectWorldReference,
         Self::CharacterArchitectStoryReference,
         Self::CharacterGeneratorSystem,
+        Self::BestiaryGenerator,
         Self::CharacterGeneratorUser,
         Self::LocationGeneratorSystem,
         Self::LocationGeneratorUser,
@@ -231,6 +233,7 @@ impl PromptId {
                 "architects/character/story_reference.prompt.md"
             }
             Self::CharacterGeneratorSystem => "generators/character/system.prompt.md",
+            Self::BestiaryGenerator => "generators/bestiary/system.prompt.md",
             Self::CharacterGeneratorUser => "generators/character/user.prompt.md",
             Self::LocationGeneratorSystem => "generators/location/system.prompt.md",
             Self::LocationGeneratorUser => "generators/location/user.prompt.md",

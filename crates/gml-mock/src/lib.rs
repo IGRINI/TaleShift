@@ -1,5 +1,6 @@
 //! Deterministic connector used by tests and offline demo runs.
 
+mod bestiary;
 mod client;
 mod visuals;
 

@@ -12,6 +12,7 @@
 //! `tokio::sync::Mutex` held across a streamed `/turn`.
 
 mod background;
+mod bestiary;
 mod fate_character_draft;
 mod fate_story;
 mod image_content;
@@ -721,6 +722,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/settings", get(get_settings).post(post_settings))
         .route("/search", get(search::get_search))
+        .merge(bestiary::routes())
         .route("/transcript", get(get_transcript))
         .route("/stories", get(get_stories).post(post_create_story))
         .route("/stories/{id}/draft", get(get_story_draft))
@@ -10211,13 +10213,16 @@ async fn get_world_export(
     }
     let store = state.world_store.clone();
     let id = world_id.clone();
+    let catalog = state.store.clone();
     let zipped =
         tokio::task::spawn_blocking(move || -> Result<Option<Vec<u8>>, share::ShareError> {
             if !store.world_exists(&id) {
                 return Ok(None);
             }
             let dir = store.world_dir(&id);
-            Ok(Some(share::zip_dir(&dir, "")?))
+            let creatures =
+                catalog.assigned_bestiary(&id, share::MAX_TOTAL_UNCOMPRESSED_BYTES as usize)?;
+            Ok(Some(share::zip_world(&dir, &creatures)?))
         })
         .await;
 
@@ -10307,6 +10312,7 @@ async fn get_story_export(
         );
     }
     let world_store = state.world_store.clone();
+    let catalog = state.store.clone();
     let world_id = world_ref.id.clone();
     let story_id_for_file = story_id.clone();
     let zipped =
@@ -10327,7 +10333,10 @@ async fn get_story_export(
             }
             let manifest_bytes = serde_json::to_vec(&manifest)
                 .map_err(|e| share::ShareError::Io(format!("serialize story.json: {e}")))?;
-            let bytes = share::zip_story_with_world(&story_dir, &world_dir, &manifest_bytes)?;
+            let creatures =
+                catalog.assigned_bestiary(&world_id, share::MAX_TOTAL_UNCOMPRESSED_BYTES as usize)?;
+            let bytes =
+                share::zip_story_with_creatures(&story_dir, &world_dir, &manifest_bytes, &creatures)?;
             Ok(Some(bytes))
         })
         .await;
@@ -10401,11 +10410,12 @@ async fn post_library_import(
     let config = state.config.clone();
     let imported = tokio::task::spawn_blocking(
         move || -> Result<(share::PackageKind, String), share::ShareError> {
-            let archive = share::Archive::from_zip_bytes(&bytes)?;
+            let mut archive = share::Archive::from_zip_bytes(&bytes)?;
             let kind = archive.detect_kind()?;
             package_rules::import_check(&import_state, &archive, kind, selected)
                 .map_err(share::ShareError::Unrecognized)?;
-            match kind {
+            let assignment = bestiary::take_world_assignment(&mut archive, kind)?;
+            let install = || match kind {
                 share::PackageKind::World => {
                     let id = import_world_into(&archive, &worlds_dir, overwrite, &config)?;
                     Ok((kind, id))
@@ -10419,6 +10429,11 @@ async fn post_library_import(
                     let id = import_character_into(&archive, &characters_dir, overwrite)?;
                     Ok((kind, id))
                 }
+            };
+            if let Some((world_id, creatures)) = assignment {
+                import_state.store.replace_world_bestiary_with(&world_id, &creatures, install)
+            } else {
+                install()
             }
         },
     )

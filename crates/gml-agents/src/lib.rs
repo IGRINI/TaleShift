@@ -26,6 +26,7 @@
 #![recursion_limit = "1024"]
 
 pub mod architect_runner;
+pub mod bestiary_generator;
 pub mod fate_architect;
 pub mod character;
 pub mod character_architect;
