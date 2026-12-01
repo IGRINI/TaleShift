@@ -12,6 +12,7 @@
 //! - [`state_record::state_record_hash`] — canonical-JSON sha256.
 //! - Secret / hidden-canon isolation in [`World::retrieval_documents`].
 
+pub mod bestiary;
 pub mod canon;
 pub mod dice;
 pub mod dnd;

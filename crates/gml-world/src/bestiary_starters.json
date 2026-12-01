@@ -1,0 +1,32 @@
+{
+  "format": "taleshift.bestiary.v1",
+  "creatures": [
+    {
+      "id": "deer", "name": "Лесной олень",
+      "description": "Чуткое стадное животное с длинными ногами. У самцов ветвистые рога.",
+      "groups": ["wildlife"], "biomes": ["forest", "meadow"], "factions": [],
+      "strength": 2, "aggression": 0, "initiative": 0, "intelligence": "Животное, запоминает тропы и привычные запахи.",
+      "can_speak": false, "behavior": "При шуме настораживается и убегает. Загнанный в угол олень пытается освободить себе путь.",
+      "abilities": {"str":12,"dex":16,"con":12,"int":3,"wis":15,"cha":7},
+      "skills": {"perception":4,"running":5}, "facts": ["Чуткий слух", "Стадное животное"]
+    },
+    {
+      "id": "orc_sentry", "name": "Орк-дозорный",
+      "description": "Опытный воин с тяжёлым щитом. Знает условные сигналы своего дозора.",
+      "groups": ["border_watch"], "biomes": ["hills","fortress"], "factions": ["orc_watch"],
+      "strength": 5, "aggression": 2, "initiative": 3, "intelligence": "Разумен, обучен патрулированию.",
+      "can_speak": true, "behavior": "Останавливает незнакомцев, спрашивает пароль и зовёт смену при угрозе. За беглецом пост не бросает.",
+      "abilities": {"str":17,"dex":11,"con":15,"int":10,"wis":13,"cha":10},
+      "skills": {"shield":5,"perception":4}, "facts": ["Щит дозорного", "Обучен удерживать проход"]
+    },
+    {
+      "id": "dragon", "name": "Огненный дракон",
+      "description": "Крупный крылатый хищник с медной чешуёй и обугленными когтями.",
+      "groups": ["dragons"], "biomes": ["mountains","volcanic"], "factions": [],
+      "strength": 9, "aggression": 4, "initiative": 4, "intelligence": "Разумен, запоминает нарушителей и оценивает угрозы.",
+      "can_speak": true, "behavior": "Первым преследует тех, кто пересёк границу его гнездовья. Отступает, когда гнезду угрожает более серьёзная опасность.",
+      "abilities": {"str":25,"dex":14,"con":23,"int":16,"wis":15,"cha":18},
+      "skills": {"flight":8,"fire_breath":8}, "facts": ["Крылья позволяют летать", "Огненное дыхание", "Толстая чешуя"]
+    }
+  ]
+}

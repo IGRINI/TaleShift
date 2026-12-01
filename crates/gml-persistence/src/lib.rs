@@ -24,6 +24,7 @@ use gml_llm::{Backend, ConnectorId, ConnectorRegistry, ModelBinding};
 use gml_orchestrator::{ClientFactory, CompactionThresholds, Session};
 use gml_types::ContentLocale;
 
+pub mod bestiary;
 pub mod character_store;
 pub mod chat_search;
 mod image_log;
@@ -513,6 +514,7 @@ impl DialogStore {
             "#,
         )?;
         chat_search::initialize(&con)?;
+        bestiary::initialize(&con)?;
         Ok(())
     }
 

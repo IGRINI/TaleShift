@@ -1,0 +1,269 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const PACK_FORMAT: &str = "taleshift.bestiary.v1";
+pub const MAX_PACK_SIZE: usize = 256;
+pub const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_PACK_BYTES: usize = 16 * 1024 * 1024;
+pub const ABILITIES: [&str; 6] = ["str", "dex", "con", "int", "wis", "cha"];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreatureTemplate {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub image: String,
+    #[serde(default)]
+    pub biomes: Vec<String>,
+    #[serde(default)]
+    pub factions: Vec<String>,
+    #[serde(default)]
+    pub groups: Vec<String>,
+    pub strength: u8,
+    pub aggression: u8,
+    pub initiative: u8,
+    pub intelligence: String,
+    pub can_speak: bool,
+    pub behavior: String,
+    pub abilities: BTreeMap<String, u8>,
+    #[serde(default)]
+    pub skills: BTreeMap<String, u8>,
+    #[serde(default)]
+    pub facts: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BestiaryPack {
+    pub format: String,
+    pub creatures: Vec<CreatureTemplate>,
+}
+
+impl BestiaryPack {
+    pub fn new(creatures: Vec<CreatureTemplate>) -> Self {
+        Self {
+            format: PACK_FORMAT.into(),
+            creatures,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.format != PACK_FORMAT {
+            return Err("unsupported bestiary pack format".into());
+        }
+        if self.creatures.is_empty() || self.creatures.len() > MAX_PACK_SIZE {
+            return Err(format!(
+                "a bestiary pack must contain 1 to {MAX_PACK_SIZE} creatures"
+            ));
+        }
+        if serde_json::to_vec(self).map_err(|e| e.to_string())?.len() > MAX_PACK_BYTES {
+            return Err("bestiary pack exceeds 16 MiB".into());
+        }
+        let mut ids = BTreeSet::new();
+        for creature in &self.creatures {
+            creature.validate()?;
+            if !ids.insert(&creature.id) {
+                return Err(format!("duplicate bestiary id: {}", creature.id));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl CreatureTemplate {
+    pub fn validate(&self) -> Result<(), String> {
+        if !valid_id(&self.id) {
+            return Err(
+                "use a distinct 1–64 character lowercase ASCII creature id; import, export and generate are reserved".into(),
+            );
+        }
+        for (key, value, max) in [
+            ("name", &self.name, 160),
+            ("description", &self.description, 4000),
+            ("behavior", &self.behavior, 2000),
+            ("intelligence", &self.intelligence, 240),
+        ] {
+            if !valid_text(value, max) {
+                return Err(format!("{}: invalid {key}", self.id));
+            }
+        }
+        if !(1..=10).contains(&self.strength) || self.aggression > 4 || self.initiative > 4 {
+            return Err(format!(
+                "{}: strength is 1–10; aggression and initiative are 0–4",
+                self.id
+            ));
+        }
+        if self.abilities.len() != ABILITIES.len()
+            || ABILITIES.iter().any(|key| {
+                !self
+                    .abilities
+                    .get(*key)
+                    .is_some_and(|n| (1..=30).contains(n))
+            })
+        {
+            return Err(format!(
+                "{}: provide str, dex, con, int, wis, cha in 1–30",
+                self.id
+            ));
+        }
+        if self.skills.len() > 40
+            || self
+                .skills
+                .iter()
+                .any(|(key, n)| !valid_text(key, 80) || *n > 10)
+            || !unique_labels(self.skills.keys())
+        {
+            return Err(format!(
+                "{}: invalid skill key, duplicate name or rating outside 0–10",
+                self.id
+            ));
+        }
+        for (kind, list, length) in [
+            ("biomes", &self.biomes, 100),
+            ("factions", &self.factions, 100),
+            ("groups", &self.groups, 100),
+            ("facts", &self.facts, 600),
+        ] {
+            if list.len() > 40
+                || !list.iter().all(|s| valid_text(s, length))
+                || !unique_labels(list.iter())
+            {
+                return Err(format!("{}: invalid or duplicate {kind}", self.id));
+            }
+        }
+        if !self.image.is_empty() {
+            image_bytes(&self.image)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && !matches!(id, "import" | "export" | "generate")
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+}
+
+fn valid_text(s: &str, max_len: usize) -> bool {
+    !s.trim().is_empty()
+        && s.chars().count() <= max_len
+        && !s
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\r' && c != '\t')
+}
+
+fn unique_labels<'a>(values: impl Iterator<Item = &'a String>) -> bool {
+    let mut labels = BTreeSet::new();
+    values
+        .map(|s| s.trim().to_lowercase())
+        .all(|s| labels.insert(s))
+}
+
+pub fn image_bytes(data: &str) -> Result<(&'static str, Vec<u8>), String> {
+    let (meta, data) = data
+        .split_once(',')
+        .ok_or("expected an embedded PNG, JPEG or WebP image")?;
+    if data.len() > MAX_IMAGE_BYTES.div_ceil(3) * 4 {
+        return Err("creature image exceeds 2 MiB".into());
+    }
+    let bytes = STANDARD
+        .decode(data)
+        .map_err(|_| "invalid base64 creature image")?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err("creature image exceeds 2 MiB".into());
+    }
+    let mime = match meta {
+        "data:image/png;base64" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => "image/png",
+        "data:image/jpeg;base64" if bytes.starts_with(&[0xff, 0xd8, 0xff]) => "image/jpeg",
+        "data:image/webp;base64"
+            if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") =>
+        {
+            "image/webp"
+        }
+        _ => {
+            return Err(
+                "creature image must be an embedded PNG, JPEG or WebP matching its media type"
+                    .into(),
+            )
+        }
+    };
+    Ok((mime, bytes))
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BestiaryQuery {
+    pub world_id: Option<String>,
+    pub q: Option<String>,
+    pub biome: Option<String>,
+    pub faction: Option<String>,
+    pub group: Option<String>,
+    pub min_strength: Option<u8>,
+    pub max_strength: Option<u8>,
+    pub aggression: Option<u8>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+}
+
+impl BestiaryQuery {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.min_strength.is_some_and(|n| !(1..=10).contains(&n))
+            || self.max_strength.is_some_and(|n| !(1..=10).contains(&n))
+            || self.min_strength.unwrap_or(1) > self.max_strength.unwrap_or(10)
+            || self.aggression.is_some_and(|n| n > 4)
+        {
+            return Err("invalid bestiary strength range or aggression".into());
+        }
+        if self.limit.is_some_and(|n| n == 0 || n > MAX_PACK_SIZE)
+            || self.offset.is_some_and(|n| n > i64::MAX as usize)
+        {
+            return Err("invalid bestiary pagination".into());
+        }
+        Ok(())
+    }
+}
+
+pub trait BestiaryCatalog: Send + Sync {
+    fn search(&self, query: &BestiaryQuery) -> Result<Vec<CreatureTemplate>, String>;
+    fn import(&self, world_id: Option<&str>, pack: &BestiaryPack) -> Result<(), String>;
+    fn get(&self, world_id: Option<&str>, id: &str) -> Result<Option<CreatureTemplate>, String>;
+}
+
+pub fn starter_pack() -> BestiaryPack {
+    serde_json::from_str(include_str!("bestiary_starters.json")).expect("embedded bestiary pack")
+}
+
+pub fn creature_schema() -> serde_json::Value {
+    use serde_json::json;
+    let text = json!({"type":"string","minLength":1});
+    let labels = json!({"type":"array","items":text,"maxItems":40,"uniqueItems":true});
+    let mut scores = serde_json::Map::new();
+    for key in ABILITIES {
+        scores.insert(
+            key.into(),
+            json!({"type":"integer","minimum":1,"maximum":30}),
+        );
+    }
+    json!({
+        "type":"object","additionalProperties":false,
+        "required":["id","name","description","strength","aggression","initiative","intelligence","can_speak","behavior","abilities"],
+        "properties":{
+            "id":{"type":"string","pattern":"^[a-z0-9_-]{1,64}$","description":"Stable template id, lowercase ASCII."},
+            "name":text,"description":text,"biomes":labels,"factions":labels,"groups":labels,
+            "strength":{"type":"integer","minimum":1,"maximum":10,"description":"Relative individual encounter strength: 1 fragile, 3 trained, 5 formidable, 7 exceptional, 10 legendary."},
+            "aggression":{"type":"integer","minimum":0,"maximum":4,"description":"Disposition: 0 avoids violence, 1 defensive, 2 confrontational if challenged, 3 hostile, 4 actively hunts."},
+            "initiative":{"type":"integer","minimum":0,"maximum":4,"description":"Propensity to initiate an encounter: 0 retreats, 2 reacts to its trigger, 4 acts at the first opportunity."},
+            "intelligence":text,"can_speak":{"type":"boolean"},
+            "behavior":{"type":"string","description":"Describe perceived triggers, first reaction and when the creature flees or stops."},
+            "abilities":{"type":"object","properties":scores,"additionalProperties":false,"required":ABILITIES},
+            "skills":{"type":"object","additionalProperties":{"type":"integer","minimum":0,"maximum":10}},
+            "facts":labels
+        }
+    })
+}

@@ -1921,6 +1921,7 @@ dependencies = [
 name = "gml-world"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "getrandom 0.2.17",
  "gml-config",
  "gml-prompts",

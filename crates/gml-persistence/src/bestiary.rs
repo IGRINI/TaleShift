@@ -1,0 +1,366 @@
+use crate::{DialogStore, StoreError};
+use gml_world::bestiary::{
+    starter_pack, valid_id, BestiaryCatalog, BestiaryPack, BestiaryQuery, CreatureTemplate,
+    MAX_PACK_BYTES, MAX_PACK_SIZE,
+};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use std::collections::BTreeSet;
+
+const FILTERS: &str = "
+    FROM bestiary_creatures c
+    WHERE (?1 IS NULL OR EXISTS (SELECT 1 FROM bestiary_scopes s
+        WHERE s.creature_id=c.id AND s.scope IN ('',?1)))
+    AND (?2 IS NULL OR instr(c.search_text, ?2)>0)
+    AND (?3 IS NULL OR EXISTS (SELECT 1 FROM bestiary_tags t WHERE t.creature_id=c.id AND t.kind='biome' AND t.value=?3))
+    AND (?4 IS NULL OR EXISTS (SELECT 1 FROM bestiary_tags t WHERE t.creature_id=c.id AND t.kind='faction' AND t.value=?4))
+    AND (?5 IS NULL OR EXISTS (SELECT 1 FROM bestiary_tags t WHERE t.creature_id=c.id AND t.kind='group' AND t.value=?5))
+    AND (?6 IS NULL OR c.strength>=?6) AND (?7 IS NULL OR c.strength<=?7)
+    AND (?8 IS NULL OR c.aggression=?8)
+    ORDER BY c.id LIMIT ?9 OFFSET ?10";
+
+#[derive(Debug, thiserror::Error)]
+pub enum BestiaryError {
+    #[error("{0}")]
+    Invalid(String),
+    #[error("bestiary id already exists with different content: {0}")]
+    Conflict(String),
+    #[error("creature not found: {0}")]
+    Missing(String),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Sql(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+}
+
+pub(super) fn initialize(connection: &Connection) -> Result<(), StoreError> {
+    connection.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS bestiary_creatures (
+            id TEXT PRIMARY KEY, payload TEXT NOT NULL, image TEXT NOT NULL,
+            search_text TEXT NOT NULL, strength INTEGER NOT NULL, aggression INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS bestiary_scopes (
+            creature_id TEXT NOT NULL, scope TEXT NOT NULL, PRIMARY KEY(creature_id,scope)
+        );
+        CREATE TABLE IF NOT EXISTS bestiary_tags (
+            creature_id TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL,
+            PRIMARY KEY(creature_id,kind,value)
+        );
+        CREATE INDEX IF NOT EXISTS bestiary_tags_value ON bestiary_tags(kind,value,creature_id);
+        CREATE INDEX IF NOT EXISTS bestiary_scopes_id ON bestiary_scopes(scope,creature_id);
+    ",
+    )?;
+    let tx = rusqlite::Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    for starter in starter_pack().creatures {
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bestiary_creatures WHERE id=?1)",
+            [&starter.id],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            save_creature(&tx, &starter, "").map_err(|e| StoreError::Other(e.to_string()))?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+fn save_creature(
+    db: &Connection,
+    creature: &CreatureTemplate,
+    scope: &str,
+) -> Result<(), BestiaryError> {
+    let mut metadata = serde_json::to_value(creature)?;
+    metadata.as_object_mut().unwrap().remove("image");
+    let payload = serde_json::to_string(&metadata)?;
+    let mut searchable = vec![
+        creature.id.as_str(),
+        &creature.name,
+        &creature.description,
+        &creature.intelligence,
+        &creature.behavior,
+    ];
+    searchable.extend(
+        creature
+            .biomes
+            .iter()
+            .chain(&creature.factions)
+            .chain(&creature.groups)
+            .chain(&creature.facts)
+            .chain(creature.skills.keys())
+            .map(String::as_str),
+    );
+    let added = db.execute(
+        "INSERT INTO bestiary_creatures(id,payload,image,search_text,strength,aggression)
+        VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO NOTHING",
+        params![
+            creature.id,
+            payload,
+            creature.image,
+            searchable.join("\n").to_lowercase(),
+            creature.strength,
+            creature.aggression
+        ],
+    )?;
+    if added == 0 {
+        let identical: bool = db.query_row(
+            "SELECT payload=?2 FROM bestiary_creatures WHERE id=?1",
+            params![creature.id, payload],
+            |row| row.get(0),
+        )?;
+        if !identical {
+            return Err(BestiaryError::Conflict(creature.id.clone()));
+        }
+        if !creature.image.is_empty() {
+            db.execute(
+                "UPDATE bestiary_creatures SET image=?2 WHERE id=?1 AND image=''",
+                params![creature.id, creature.image],
+            )?;
+        }
+    } else {
+        for (kind, values) in [
+            ("biome", &creature.biomes),
+            ("faction", &creature.factions),
+            ("group", &creature.groups),
+        ] {
+            for name in values {
+                db.execute(
+                    "INSERT INTO bestiary_tags(creature_id,kind,value) VALUES(?1,?2,?3)",
+                    params![creature.id, kind, name.trim().to_lowercase()],
+                )?;
+            }
+        }
+    }
+    db.execute(
+        "INSERT INTO bestiary_scopes(creature_id,scope) VALUES(?1,?2) ON CONFLICT DO NOTHING",
+        params![creature.id, scope],
+    )?;
+    Ok(())
+}
+
+fn term(value: &Option<String>) -> Option<String> {
+    value
+        .as_ref()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+}
+
+fn rows(
+    db: &Connection,
+    query: &BestiaryQuery,
+    limit: usize,
+) -> Result<Vec<(CreatureTemplate, bool)>, BestiaryError> {
+    query.validate().map_err(BestiaryError::Invalid)?;
+    let mut stmt = db.prepare(&format!("SELECT c.payload, c.image<>'' {FILTERS}"))?;
+    let mut matches = stmt.query(params![
+        query.world_id,
+        term(&query.q),
+        term(&query.biome),
+        term(&query.faction),
+        term(&query.group),
+        query.min_strength,
+        query.max_strength,
+        query.aggression,
+        limit as i64,
+        query.offset.unwrap_or_default() as i64
+    ])?;
+    let mut result = Vec::new();
+    while let Some(row) = matches.next()? {
+        let payload: String = row.get(0)?;
+        result.push((serde_json::from_str(&payload)?, row.get(1)?));
+    }
+    Ok(result)
+}
+
+fn creature_by_id(
+    db: &Connection,
+    world_id: Option<&str>,
+    id: &str,
+) -> Result<Option<CreatureTemplate>, BestiaryError> {
+    if !valid_id(id) {
+        return Err(BestiaryError::Invalid("invalid creature id".into()));
+    }
+    let stored=db.query_row("SELECT c.payload,c.image FROM bestiary_creatures c WHERE c.id=?1 AND
+        (?2 IS NULL OR EXISTS (SELECT 1 FROM bestiary_scopes s WHERE s.creature_id=c.id AND s.scope IN ('',?2)))",
+        params![id,world_id],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?))).optional()?;
+    stored
+        .map(|(payload, image)| {
+            let mut creature: CreatureTemplate = serde_json::from_str(&payload)?;
+            creature.image = image;
+            Ok(creature)
+        })
+        .transpose()
+}
+
+impl DialogStore {
+    pub fn assigned_bestiary(
+        &self,
+        world_id: &str,
+        max_bytes: usize,
+    ) -> Result<Vec<CreatureTemplate>, BestiaryError> {
+        let db = self.connect()?;
+        let mut stmt=db.prepare("SELECT c.payload, c.image FROM bestiary_scopes s JOIN bestiary_creatures c ON c.id=s.creature_id WHERE s.scope=?1 ORDER BY c.id")?;
+        let mut selected = stmt.query([world_id])?;
+        let mut bytes = 0;
+        let mut templates = Vec::new();
+        while let Some(row) = selected.next()? {
+            let payload: String = row.get(0)?;
+            let image: String = row.get(1)?;
+            bytes += payload.len() + image.len();
+            if bytes > max_bytes {
+                return Err(BestiaryError::Invalid(
+                    "assigned creatures exceed the world archive size limit".into(),
+                ));
+            }
+            let mut creature: CreatureTemplate = serde_json::from_str(&payload)?;
+            creature.image = image;
+            templates.push(creature);
+        }
+        Ok(templates)
+    }
+
+    pub fn replace_world_bestiary_with<T, E>(
+        &self,
+        world_id: &str,
+        creatures: &[CreatureTemplate],
+        install: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<BestiaryError>,
+    {
+        let mut db = self.connect().map_err(BestiaryError::from)?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(BestiaryError::from)?;
+        tx.execute("DELETE FROM bestiary_scopes WHERE scope=?1", [world_id])
+            .map_err(BestiaryError::from)?;
+        for creature in creatures {
+            creature.validate().map_err(BestiaryError::Invalid)?;
+            save_creature(&tx, creature, world_id)?;
+        }
+        let installed = install()?;
+        tx.commit().map_err(BestiaryError::from)?;
+        Ok(installed)
+    }
+
+    pub fn bestiary_page(
+        &self,
+        query: &BestiaryQuery,
+    ) -> Result<(Vec<(CreatureTemplate, bool)>, bool), BestiaryError> {
+        let limit = query.limit.unwrap_or(50);
+        query.validate().map_err(BestiaryError::Invalid)?;
+        let mut result = rows(&self.connect()?, query, limit + 1)?;
+        let more = result.len() > limit;
+        result.truncate(limit);
+        Ok((result, more))
+    }
+
+    pub fn import_bestiary(
+        &self,
+        world_id: Option<&str>,
+        pack: &BestiaryPack,
+    ) -> Result<(), BestiaryError> {
+        pack.validate().map_err(BestiaryError::Invalid)?;
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for creature in &pack.creatures {
+            save_creature(&tx, creature, world_id.unwrap_or(""))?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn bestiary_creature(
+        &self,
+        world_id: Option<&str>,
+        id: &str,
+    ) -> Result<Option<CreatureTemplate>, BestiaryError> {
+        creature_by_id(&self.connect()?, world_id, id)
+    }
+
+    pub fn set_bestiary_image(&self, id: &str, data: &str) -> Result<(), BestiaryError> {
+        if !valid_id(id) {
+            return Err(BestiaryError::Invalid("invalid creature id".into()));
+        }
+        if !data.is_empty() {
+            gml_world::bestiary::image_bytes(data).map_err(BestiaryError::Invalid)?;
+        }
+        if self.connect()?.execute(
+            "UPDATE bestiary_creatures SET image=?2 WHERE id=?1",
+            params![id, data],
+        )? == 0
+        {
+            return Err(BestiaryError::Missing(id.into()));
+        }
+        Ok(())
+    }
+
+    pub fn export_bestiary(
+        &self,
+        query: &BestiaryQuery,
+        ids: Option<&[String]>,
+    ) -> Result<BestiaryPack, BestiaryError> {
+        let mut db = self.connect()?;
+        let tx = db.transaction()?;
+        let ids = match ids {
+            Some(ids)
+                if !ids.is_empty()
+                    && ids.len() <= MAX_PACK_SIZE
+                    && ids.iter().collect::<BTreeSet<_>>().len() == ids.len() =>
+            {
+                ids.to_vec()
+            }
+            Some(_) => {
+                return Err(BestiaryError::Invalid(format!(
+                    "select 1 to {MAX_PACK_SIZE} distinct ids"
+                )))
+            }
+            None => {
+                let selected = rows(&tx, query, MAX_PACK_SIZE + 1)?;
+                if selected.len() > MAX_PACK_SIZE {
+                    return Err(BestiaryError::Invalid(
+                        "select a smaller group for export".into(),
+                    ));
+                }
+                selected
+                    .into_iter()
+                    .map(|(creature, _)| creature.id)
+                    .collect()
+            }
+        };
+        let mut creatures = Vec::new();
+        let mut size = 0;
+        for id in ids {
+            let creature = creature_by_id(&tx, query.world_id.as_deref(), &id)?
+                .ok_or(BestiaryError::Missing(id))?;
+            size += creature.image.len();
+            if size > MAX_PACK_BYTES {
+                return Err(BestiaryError::Invalid(
+                    "select a smaller group for export".into(),
+                ));
+            }
+            creatures.push(creature);
+        }
+        let pack = BestiaryPack::new(creatures);
+        pack.validate().map_err(BestiaryError::Invalid)?;
+        Ok(pack)
+    }
+}
+
+impl BestiaryCatalog for DialogStore {
+    fn search(&self, query: &BestiaryQuery) -> Result<Vec<CreatureTemplate>, String> {
+        self.bestiary_page(query)
+            .map(|(rows, _)| rows.into_iter().map(|(c, _)| c).collect())
+            .map_err(|e| e.to_string())
+    }
+    fn import(&self, world_id: Option<&str>, pack: &BestiaryPack) -> Result<(), String> {
+        self.import_bestiary(world_id, pack)
+            .map_err(|e| e.to_string())
+    }
+    fn get(&self, world_id: Option<&str>, id: &str) -> Result<Option<CreatureTemplate>, String> {
+        self.bestiary_creature(world_id, id)
+            .map_err(|e| e.to_string())
+    }
+}
