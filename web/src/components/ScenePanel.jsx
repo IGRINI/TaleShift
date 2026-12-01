@@ -34,6 +34,8 @@ export default function ScenePanel({
   time,
   scene,
   fateSheet,
+  narrativeSheet,
+  narrativeFacts = [],
   playerCharacter,
   npcs = [],
   statusLabels = {},
@@ -98,7 +100,7 @@ export default function ScenePanel({
     }
   };
 
-  const nothingToShow = !dateLabel && !timeOfDay && !sceneTitle && !pcName && present.length === 0;
+  const nothingToShow = !dateLabel && !timeOfDay && !sceneTitle && !pcName && present.length === 0 && !scene?.creatures?.length;
   if (nothingToShow && !canSaveCharacter) return null;
 
   return (
@@ -168,7 +170,7 @@ export default function ScenePanel({
           </div>
         </section>
 
-        <section className="scene-group">
+        {(present.length > 0 || !scene?.creatures?.length) && <section className="scene-group">
           <div className="scene-group-kicker">{t("scenePanel.nearby")}</div>
           {present.length > 0 ? (
             <div className="scene-npcs">
@@ -204,7 +206,21 @@ export default function ScenePanel({
           ) : (
             <p className="scene-empty">{t("scenePanel.nobodyNearby")}</p>
           )}
-        </section>
+        </section>}
+
+        {scene?.creatures?.length > 0 && <section className="scene-group">
+          <div className="scene-group-kicker">{t("narrative:creatures")}</div>
+          {scene.creatures.map(c => <details key={c.id}><summary>{c.name}</summary>
+            {c.image && <ZoomableImage className="scene-hero-portrait" src={c.image} alt={c.name} title={c.name} />}
+            <p>{c.description}</p>{c.condition && <p>{c.condition}</p>}
+          </details>)}
+        </section>}
+
+        {narrativeFacts.some(f => f.subject !== "player") && <section className="scene-group">
+          <div className="scene-group-kicker">{t("narrative:facts")}</div>
+          {narrativeFacts.filter(f => f.subject !== "player").map(f =>
+            <p key={f.subject + "/" + f.key}>{f.text}</p>)}
+        </section>}
 
         {(pcName || canSaveCharacter) && (
           <section className="scene-group">
@@ -308,6 +324,7 @@ export default function ScenePanel({
           kind={detail}
           scene={scene}
           fateSheet={fateSheet}
+          narrativeSheet={narrativeSheet}
           playerCharacter={playerCharacter}
           npcs={npcs}
           statusLabels={statusLabels}

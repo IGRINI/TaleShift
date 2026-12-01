@@ -23,7 +23,7 @@ import { DEFAULT_LANGUAGE } from "../i18n/catalog.js";
 import { availableLanguages } from "../i18n/localeCatalog.js";
 import { createServerMessageError, localizeServerMessage } from "../serverMessages.js";
 import { localizedWorldPresetValues, WORLD_PRESETS } from "./worldPresets.js";
-import { FATE } from "./RulesetPicker.jsx";
+import { LEGACY, NARRATIVE } from "./RulesetPicker.jsx";
 import BestiaryPanel from "./BestiaryPanel.jsx";
 import { fateWorldReady } from "../fateStudio.js";
 
@@ -247,14 +247,14 @@ export default function WorldArchitectPanel({
   className = "",
 }) {
   const { t } = useTranslation("studio");
-  const isFate = rulesetId === FATE;
+  const nativeLore = rulesetId && rulesetId !== LEGACY;
   const presetLanguage = String(responseLanguage || "").trim() || DEFAULT_LANGUAGE;
-  const architectIntro = t(isFate ? "fateStudio.worldIntro" : "world.architect.intro", { lng: presetLanguage });
+  const architectIntro = t(rulesetId === NARRATIVE ? "narrative:worldIntro" : nativeLore ? "fateStudio.worldIntro" : "world.architect.intro", { lng: presetLanguage });
   const worldDraftDefaults = useMemo(() => ({
     ...DEFAULT_WORLD_DRAFT,
-    genre: isFate ? "" : t("world.defaults.genre", { lng: presetLanguage }),
-    tone: isFate ? "" : t("world.defaults.tone", { lng: presetLanguage }),
-  }), [isFate, presetLanguage, t]);
+    genre: nativeLore ? "" : t("world.defaults.genre", { lng: presetLanguage }),
+    tone: nativeLore ? "" : t("world.defaults.tone", { lng: presetLanguage }),
+  }), [nativeLore, presetLanguage, t]);
   const defaultWorldTitles = useMemo(() => new Set(
     availableLanguages.map(({ code }) => t("world.defaults.title", { lng: code }))
   ), [t]);
@@ -323,7 +323,7 @@ export default function WorldArchitectPanel({
   const bindingContextPending = (world?.id ?? null) !== loadedWorldIdRef.current;
   const worldPayload = useMemo(() => cleanWorldDraft(worldDraft), [worldDraft]);
   const savedPayload = useMemo(() => cleanWorldDraft(worldDraftFromSaved(world, worldDraftDefaults, defaultWorldTitles)), [world, worldDraftDefaults, defaultWorldTitles]);
-  const unsavedWorld = isFate && JSON.stringify(worldPayload) !== JSON.stringify(savedPayload);
+  const unsavedWorld = nativeLore && JSON.stringify(worldPayload) !== JSON.stringify(savedPayload);
   // "Filled" for the bible label / auto-open = real DETAIL (hidden premise or any
   // list field), not just a public premise mirrored from the top-level field —
   // otherwise the label reads "заполнена" while every detail field is empty.
@@ -335,7 +335,7 @@ export default function WorldArchitectPanel({
   }, [worldPayload.worldLore]);
   // Creatable manually too: the basics plus either a public premise or any lore.
   const loreReady = !!textValue(worldPayload.publicPremise) || loreFilled;
-  const worldCreateLocked = locked || architectBusy || (isFate ? !fateWorldReady(worldPayload, loreFilled) : (
+  const worldCreateLocked = locked || architectBusy || (nativeLore ? !fateWorldReady(worldPayload, loreFilled) : (
     !worldPayload.title ||
     !worldPayload.genre ||
     !worldPayload.tone ||
@@ -570,7 +570,7 @@ export default function WorldArchitectPanel({
     const saved = await onCreateWorld?.({ ...worldPayload, worldLore: finalizeWorldLore(worldPayload) });
     // Adopt the server-rewritten image URLs (/world-assets/<id>/<file>) so the
     // preview points at the package asset instead of the volatile sidecar URL.
-    if (isFate && saved) setWorldDraft(worldDraftFromSaved(saved, worldDraftDefaults, defaultWorldTitles));
+    if (nativeLore && saved) setWorldDraft(worldDraftFromSaved(saved, worldDraftDefaults, defaultWorldTitles));
     else adoptPersistedImageUrls(saved);
   };
 
@@ -669,7 +669,7 @@ export default function WorldArchitectPanel({
             if (data.draft && typeof data.draft === "object") {
               setWorldDraft((current) => mergeArchitectDraft(current, data.draft));
             }
-            if (isFate && data.world) setWorldDraft(worldDraftFromSaved(data.world, worldDraftDefaults, defaultWorldTitles));
+            if (nativeLore && data.world) setWorldDraft(worldDraftFromSaved(data.world, worldDraftDefaults, defaultWorldTitles));
             // The architect draft carries volatile sidecar image URLs; the
             // persisted world (data.world) carries the package /world-assets
             // URLs the server rewrote to. Adopt those last so the preview is
@@ -1076,7 +1076,7 @@ export default function WorldArchitectPanel({
               </div>
             )}
             <p className="world-manager-note">
-              {world?.id && unsavedWorld ? t("character.save.dirty") : t(isFate ? "fateStudio.worldSaveNote" : "world.saveNote")}
+              {world?.id && unsavedWorld ? t("character.save.dirty") : t(nativeLore ? "fateStudio.worldSaveNote" : "world.saveNote")}
             </p>
           </div>
         </section>

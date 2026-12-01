@@ -86,6 +86,7 @@ export const api = {
   importCreatures: body => _post("/bestiary/import", body),
   exportCreatures: body => _post("/bestiary/export", body),
   generateCreatures: body => _post("/bestiary/generate", body),
+  setCreatureImage: (id,image) => _post(`/bestiary/${encodeURIComponent(id)}/image`, { image }),
   state: () => getJSON("/state"),
 
   debug: () => getJSON("/debug"),

@@ -1,3 +1,4 @@
+import { NarrativeProfile } from "./NarrativeSheet.jsx";
 import FateActorSheet from "./FateActorSheet.jsx";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -418,7 +419,7 @@ function LocationDetail({ scene, npcs, statusLabels, onRegenerate }) {
   );
 }
 
-function CharacterDetail({ pc, fateSheet, onRegenerate }) {
+function CharacterDetail({ pc, fateSheet, narrativeSheet, onRegenerate }) {
   const { t } = useTranslation("studio");
   const regen = typeof onRegenerate === "function" ? (body) => () => onRegenerate(body) : () => undefined;
   const pronounCode = String(pc?.pronouns || "").toUpperCase();
@@ -452,6 +453,7 @@ function CharacterDetail({ pc, fateSheet, onRegenerate }) {
         />
       )}
       <CharacterReference character={pc} />
+      {narrativeSheet && <Section title={t("narrative:title")}><NarrativeProfile sheet={narrativeSheet} /></Section>}
       {fateSheet && <Section title={t("game:fate.points", { n: fateSheet.points })}>
         <FateActorSheet actor={fateSheet} />
       </Section>}
@@ -485,11 +487,11 @@ function CharacterDetail({ pc, fateSheet, onRegenerate }) {
         {values && <p className="wd-desc"><span className="wd-inline-k">{t("worldDetail.character.valuesPrefix")} </span>{values}</p>}
       </Section>
 
-      <Section title={t("worldDetail.character.abilities")} when={statEntries(pc?.abilities).length > 0} tone="teal">
+      <Section title={t("worldDetail.character.abilities")} when={!narrativeSheet && statEntries(pc?.abilities).length > 0} tone="teal">
         <StatBlocks data={pc?.abilities} />
       </Section>
 
-      <Section title={t("worldDetail.character.skills")} when={!fateSheet && statEntries(pc?.skills).length > 0} tone="teal">
+      <Section title={t("worldDetail.character.skills")} when={!narrativeSheet && !fateSheet && statEntries(pc?.skills).length > 0} tone="teal">
         <BonusChips data={pc?.skills} kind="skill" />
       </Section>
 
@@ -537,6 +539,7 @@ export default function WorldDetailModal({
   kind,
   scene,
   fateSheet,
+  narrativeSheet,
   playerCharacter,
   npcs,
   statusLabels,
@@ -585,7 +588,7 @@ export default function WorldDetailModal({
         className="wd-modal"
         footer={footer}
       >
-        <CharacterDetail pc={pc} fateSheet={fateSheet} onRegenerate={onRegenerate} />
+        <CharacterDetail pc={pc} fateSheet={fateSheet} narrativeSheet={narrativeSheet} onRegenerate={onRegenerate} />
       </Modal>
     );
   }

@@ -64,6 +64,17 @@ test("a new location never inherits the previous location image", () => {
   assert.equal(next.scene.image_url, undefined);
 });
 
+test("narrative journal and nearby creatures follow state sync through a change of scene", () => {
+  const scene = { location_id: "forest", creatures: [{ id: "hart", name: "Wandering hart" }] };
+  const history = [{ id: "exchange_1", outcome: "partial", intent: "Cross the marsh" }];
+  const next = applyStateSyncEvent({}, sync(1, { scene, narrative: { history } }));
+  assert.deepEqual(next.narrative.history, history);
+  assert.equal(next.scene.creatures[0].id, "hart");
+  const moved = applyStateSyncEvent(next, sync(2, { scene: { location_id: "town", creatures: [] } }));
+  assert.deepEqual(moved.scene.creatures, []);
+  assert.equal(moved.narrative, next.narrative);
+});
+
 test("missing state_sync fields are not treated as clears", () => {
   const current = { time: { time_of_day: "Утро" }, scene: { title: "Рынок" } };
   const next = applyStateSyncEvent(current, sync(3, { time: { time_of_day: "Вечер" } }));

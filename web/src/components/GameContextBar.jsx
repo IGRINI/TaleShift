@@ -122,6 +122,7 @@ export default function GameContextBar({
   world = null,
   procedural = false,
   fateSheet,
+  narrativeSheet,
   playerCharacter = null,
   scene = null,
   npcs = [],
@@ -288,6 +289,7 @@ export default function GameContextBar({
         <WorldDetailModal
           kind="character"
           fateSheet={fateSheet}
+          narrativeSheet={narrativeSheet}
           playerCharacter={playerCharacter}
           scene={scene}
           npcs={npcs}

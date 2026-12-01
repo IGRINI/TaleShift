@@ -1,0 +1,87 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+const abilities = ["str", "dex", "con", "int", "wis", "cha"];
+const ratings = (values = {}, titles = {}) => Object.entries(values).map(([key,value]) => (titles[key] || key) + " " + value).join(" · ");
+
+export function NarrativeFacts({ rows = [], update, scene = false, disabled }) {
+  const { t } = useTranslation("narrative");
+  function change(index, key, value) { update(rows.map((r,i) => i === index ? { ...r, [key]:value } : r)); }
+  return <fieldset disabled={disabled} className="world-field"><legend>{t("facts")}</legend>
+    {rows.map((row,index) => <div key={index} className="bestiary-create">
+      {scene && <label>{t("subject")}<input value={row.subject || ""} onChange={e => change(index,"subject",e.target.value)} /></label>}
+      <label>{t("key")}<input value={row.key || ""} onChange={e => change(index,"key",e.target.value)} /></label>
+      <label>{t("description")}<input value={row.text || ""} onChange={e => change(index,"text",e.target.value)} /></label>
+      {scene && <label>{t("readers")}<input value={(row.readers || []).join(", ")} onChange={e => change(index,"readers",e.target.value.split(",").map(s => s.trim()))} /></label>}
+      <details>
+        <summary>{t("factMechanics")}</summary>
+        <label>{t("edge")}<input type="number" min="-2" max="2" value={row.edge ?? 0} onChange={e => change(index,"edge",Number(e.target.value))} /></label>
+        <label>{t("appliesTo")}<input value={(row.applies_to || []).join(", ")} onChange={e => change(index,"applies_to",e.target.value ? e.target.value.split(",").map(s => s.trim()) : [])} /></label>
+        <label>{t("recovery")}<input value={row.recovery || ""} onChange={e => change(index,"recovery",e.target.value)} /></label>
+      </details>
+      <button type="button" className="btn" onClick={() => update(rows.filter((_,i) => i !== index))}>{t("remove")}</button>
+    </div>)}
+    <button className="btn" type="button" onClick={() => update([...rows, {key:"",text:"",...(scene ? {subject:"scene",readers:["public"]} : {})}])}>{t("addFact")}</button>
+  </fieldset>;
+}
+
+export function NarrativeEditor({ sheet = {}, update, disabled }) {
+  const { t } = useTranslation("narrative");
+  const [skill, setSkill] = useState("");
+  const values = sheet.abilities || {};
+  function setSkillRank(key,value) {
+    const next = { ...sheet.skills };
+    if (value === null) delete next[key]; else next[key] = value;
+    update("skills",next);
+    if (value === null && Object.hasOwn(sheet.specialties || {}, key)) {
+      const remaining = { ...sheet.specialties };
+      delete remaining[key];
+      update("specialties",remaining);
+    }
+  }
+  return <fieldset disabled={disabled} className="narrative-editor">
+    {["name","background","current_appearance"].map(key => <label key={key} className="world-field">{t(key)}
+      <input value={sheet[key] || ""} onChange={e => update(key,e.target.value)} /></label>)}
+    <div className="world-field-grid">{abilities.map(key => <label key={key} className="world-field">{t("stats."+key)}
+      <input type="number" min="1" max="30" value={values[key] ?? values[key.toUpperCase()] ?? 10} onChange={e => {
+        const next = { ...values }; delete next[key.toUpperCase()]; next[key] = Number(e.target.value); update("abilities",next);
+      }} /></label>)}</div>
+    <fieldset><legend>{t("skills")}</legend>
+      {Object.entries(sheet.skills || {}).map(([key,val]) => <div className="bestiary-actions" key={key}>
+        <label>{sheet.specialties?.[key] || key}<input type="number" min="0" max="10" value={val} onChange={e => setSkillRank(key,Number(e.target.value))} /></label>
+        <button type="button" className="btn" onClick={() => setSkillRank(key,null)}>{t("remove")}</button>
+      </div>)}
+      <div className="bestiary-actions"><label>{t("skillName")}<input value={skill} onChange={e => setSkill(e.target.value)} /></label>
+        <button type="button" className="btn" disabled={!skill.trim() || Object.keys(sheet.skills || {}).some(k => k.toLowerCase() === skill.trim().toLowerCase())}
+          onClick={() => {setSkillRank(skill.trim().toLowerCase(),1);setSkill("");}}>{t("add")}</button></div>
+    </fieldset>
+    <NarrativeFacts rows={sheet.facts} update={rows => update("facts",rows)} />
+    {(sheet.techniques || []).map(x => <p key={x.name}>{x.name} · {x.school} — {x.effect}</p>)}
+  </fieldset>;
+}
+
+export function NarrativeProfile({ sheet }) {
+  const { t } = useTranslation("narrative");
+  if (!sheet) return null;
+  return <div className="narrative-profile">
+    <dl>{abilities.map(k => <div key={k}><dt>{t("stats."+k)}</dt><dd>{sheet.abilities?.[k] ?? sheet.abilities?.[k.toUpperCase()] ?? 10}</dd></div>)}</dl>
+    {Object.keys(sheet.skills || {}).length > 0 && <p>{t("skills")} · {ratings(sheet.skills,sheet.specialties)}</p>}
+    {(sheet.facts || []).map(f => <p key={f.key}>{f.text}</p>)}
+    {(sheet.techniques || []).map(x => <p key={x.name}>{x.name} · {x.school} — {x.effect}</p>)}
+  </div>;
+}
+
+export function NarrativeJournal({ state }) {
+  const { t } = useTranslation("narrative");
+  if (!state?.history?.length) return null;
+  return <details className="narrative-journal"><summary>{t("journal")}</summary>
+    {[...state.history].reverse().map(d => <details key={d.id}><summary>{[t("outcomes."+d.outcome), d.intent].filter(Boolean).join(" · ")}</summary>
+      {d.approach && <p>{d.approach}</p>}
+      {[d.assessment?.actor,d.assessment?.opposition].filter(Boolean).map(side => <p key={side.actor}>
+        {side.actor} · {t("stats."+side.ability)} {side.ability_score} {side.skill && " · "+side.skill} {side.training} {side.factors?.join(" · ")}
+      </p>)}
+      {d.assessment?.obstacle && <p>{d.assessment.obstacle}</p>}
+      {d.consequences?.map(f => <p key={f.subject+"/"+f.key}>{f.text}</p>)}
+    </details>)}
+  </details>;
+}

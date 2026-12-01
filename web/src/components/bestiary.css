@@ -14,3 +14,10 @@
 .bestiary-list dd { margin:0; overflow-wrap:anywhere; }
 .bestiary-list dt { opacity:.76; }
 .bestiary-body summary { cursor:pointer; }
+.narrative-editor,.narrative-editor fieldset { display:grid; gap:.7rem; min-width:0; border:0; padding:0; }
+.narrative-editor input { min-width:0; }
+.narrative-profile dl { display:flex; flex-wrap:wrap; gap:.65rem; }
+.narrative-profile dd { margin:0; font-weight:650; }
+.narrative-journal { margin:.5rem 1rem; max-height:16rem; overflow:auto; }
+.narrative-journal details { padding:.35rem .7rem; }
+.narrative-journal summary { cursor:pointer; }

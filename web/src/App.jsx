@@ -32,7 +32,8 @@ import StoryArchitectPanel from "./components/StoryArchitectPanel.jsx";
 import CharacterArchitectPanel from "./components/CharacterArchitectPanel.jsx";
 import LibraryScreen from "./components/LibraryScreen.jsx";
 import NewGameWizard from "./components/NewGameWizard.jsx";
-import RulesetPicker, { FATE, LEGACY } from "./components/RulesetPicker.jsx";
+import { NarrativeJournal } from "./components/NarrativeSheet.jsx";
+import RulesetPicker, { LEGACY } from "./components/RulesetPicker.jsx";
 import FatePanel from "./components/FatePanel.jsx";
 import BasePickerModal from "./components/BasePickerModal.jsx";
 import GameContextBar from "./components/GameContextBar.jsx";
@@ -471,6 +472,7 @@ export default function App() {
       time: s.time || null,
       playerCharacter: s.player_character || null,
       fate: s.fate || null,
+      narrative: s.narrative || null,
       // K1 (§К1.5): the launched CHARACTER package provenance, when present.
       charRef: s.char_ref || null,
       // The launched WORLD package provenance — resolves the game-context bar's
@@ -1638,8 +1640,8 @@ export default function App() {
       const payload = {
         title: textValue(draft?.title) || textValue(draft?.worldLore?.name) || appText("defaults.newWorld"),
         ruleset_id: catalogRulesetRef.current,
-        genre: textValue(draft?.genre) || (catalogRulesetRef.current === FATE ? "" : "fantasy"),
-        tone: textValue(draft?.tone) || (catalogRulesetRef.current === FATE ? "" : "tense"),
+        genre: textValue(draft?.genre) || (catalogRulesetRef.current !== LEGACY ? "" : "fantasy"),
+        tone: textValue(draft?.tone) || (catalogRulesetRef.current !== LEGACY ? "" : "tense"),
         world_size: textValue(draft?.worldSize),
         population: textValue(draft?.population),
         public_premise: textValue(draft?.publicPremise),
@@ -2717,6 +2719,7 @@ export default function App() {
               world={contextWorld}
               procedural={contextProcedural}
               fateSheet={srv.fate?.player_character}
+              narrativeSheet={srv.narrative?.player_character}
               playerCharacter={srv.playerCharacter}
               scene={srv.scene}
               npcs={srv.npcs}
@@ -2732,6 +2735,8 @@ export default function App() {
                 time={srv.time}
                 scene={srv.scene}
                 fateSheet={srv.fate?.player_character}
+                narrativeSheet={srv.narrative?.player_character}
+                narrativeFacts={srv.narrative?.facts}
                 playerCharacter={srv.playerCharacter}
                 npcs={srv.npcs}
                 statusLabels={srv.statusLabels}
@@ -2757,6 +2762,7 @@ export default function App() {
                 historyBusy={interactionBusy}
                 onRegenerateVisual={onRegenerateVisual}
               />
+              {srv.narrative && <NarrativeJournal state={srv.narrative} />}
               {srv.fate && <FatePanel state={srv.fate} npcs={srv.npcs} busy={interactionBusy} onDecision={sendTurn} />}
               <Composer
                 onSend={send}
