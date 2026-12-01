@@ -582,6 +582,9 @@ impl Session {
             }
         };
 
+        if !session.world.creatures.is_empty() && data.get("world").and_then(|w| w.pointer("/encounter_creatures/art_version")).is_none() {
+            crate::encounter_history::remove_inline_portraits(&mut session);
+        }
         Ok(session)
     }
 }

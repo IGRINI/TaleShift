@@ -87,22 +87,14 @@ fn speaking_npc_observes_only_visible_local_creatures_and_the_witnesses_own_fact
         ("hart", "Departed Hart", true, true, false),
     ] {
         let place = if here {
-            w.encounter_place_id().into()
+            w.encounter_place_id()
         } else {
-            "elsewhere".into()
+            "elsewhere"
         };
-        w.creatures.insert(
-            id.into(),
-            CreatureInstance {
-                id: id.into(),
-                name: name.into(),
-                place_id: place,
-                template: template.clone(),
-                visible,
-                active,
-                condition: String::new(),
-            },
-        );
+        let mut creature =
+            CreatureInstance::from_template(id, name, place, template.clone(), visible).unwrap();
+        creature.active = active;
+        w.creatures.insert(id.into(), creature);
     }
     for (key, text, readers) in [
         ("injury.a", "Limping", json!(["public"])),

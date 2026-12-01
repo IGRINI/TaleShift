@@ -36,10 +36,16 @@ async fn perform(session: &mut Session, args: &Value) -> Result<Value, String> {
             let ids = session
                 .world
                 .spawn_creatures(&args["instances"], catalog.as_ref())?;
+            if let Some(publish) = &session.publish_encounter_art {
+                publish(&session.world)?;
+            }
             Ok(json!({"ids":ids,"creatures":session.world.local_creatures(false)}))
         }
         Some("update") => {
             let ids = session.world.change_creatures(&args["changes"])?;
+            if let Some(publish) = &session.publish_encounter_art {
+                publish(&session.world)?;
+            }
             Ok(json!({"updated":ids,"creatures":session.world.local_creatures(false)}))
         }
         Some("generate") => {

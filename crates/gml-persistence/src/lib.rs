@@ -25,6 +25,7 @@ use gml_orchestrator::{ClientFactory, CompactionThresholds, Session};
 use gml_types::ContentLocale;
 
 pub mod bestiary;
+mod encounter_art;
 pub mod character_store;
 pub mod chat_search;
 mod image_log;
@@ -515,6 +516,7 @@ impl DialogStore {
         )?;
         chat_search::initialize(&con)?;
         bestiary::initialize(&con)?;
+        encounter_art::initialize(&con)?;
         Ok(())
     }
 
@@ -898,6 +900,7 @@ impl DialogStore {
                 payload,
             ],
         )?;
+        encounter_art::remember(tx, &runtime.guest_id, &runtime.session.world)?;
         let saved: Option<(Option<String>, Option<String>)> = tx
             .query_row(
                 "SELECT created_at, updated_at FROM dialog_chats
@@ -1015,6 +1018,7 @@ impl DialogStore {
             updated_at.unwrap_or_default(),
             turn_count.unwrap_or(0),
         )?;
+        encounter_art::remember(&con, guest_id, &runtime.session.world)?;
         runtime.rewindable_turns = checkpoint_turns(&con, guest_id, chat_id)?;
         Ok(runtime)
     }
@@ -1164,6 +1168,7 @@ impl DialogStore {
             updated_at,
             source_turn_count,
         )?;
+        encounter_art::remember(&con, guest_id, &runtime.session.world)?;
         runtime.rewindable_turns = checkpoint_turns(&con, guest_id, source_chat_id)?
             .into_iter()
             .filter(|checkpoint_turn| *checkpoint_turn < turn)
@@ -1364,10 +1369,17 @@ impl DialogStore {
             .map_err(StoreError::Payload)?;
         // Honor env-tuned compaction thresholds on the loaded session too.
         session.compaction = CompactionThresholds::from_config(&self.config);
-        let transcript = match data.get("transcript") {
+        let mut transcript = match data.get("transcript") {
             Some(Value::Array(a)) => a.clone(),
             _ => Vec::new(),
         };
+        if !session.world.creatures.is_empty()
+            && session_payload.pointer("/world/encounter_creatures/art_version").is_none()
+        {
+            for row in &mut transcript {
+                encounter_art::migrate_transcript(row, &mut session.world);
+            }
+        }
         let turn_count = data.get("turn_count").and_then(|v| v.as_i64()).unwrap_or(0);
         let visual_assets = data
             .get("visual_assets")

@@ -60,6 +60,7 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route("/bestiary/export", get(export_query).post(export_selected))
         .route("/bestiary/generate", post(generate))
+        .route("/encounter-art/{digest}", get(encounter_image))
         .route("/bestiary/{id}", get(detail))
         .route(
             "/bestiary/{id}/image",
@@ -280,6 +281,31 @@ async fn image(
         .into_response())
 }
 
+async fn encounter_image(
+    State(app): State<AppState>,
+    Path(digest): Path<String>,
+) -> Result<Response, Error> {
+    let scope = super::chat_scope_id();
+    let art =
+        tokio::task::spawn_blocking(move || app.store.observed_encounter_image(&scope, &digest))
+            .await
+            .map_err(|e| Error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+            .map_err(|e| Error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let (mime, bytes) =
+        art.ok_or_else(|| Error(StatusCode::NOT_FOUND, "Unknown encounter image".into()))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, mime.as_str()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (
+                header::CACHE_CONTROL,
+                "private, max-age=31536000, immutable",
+            ),
+        ],
+        Body::from(bytes),
+    )
+        .into_response())
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ImportRequest {

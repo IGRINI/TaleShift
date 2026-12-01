@@ -21,6 +21,7 @@
 
 mod appearance;
 pub mod compact;
+mod encounter_history;
 mod content_locale;
 mod fate_turn;
 pub mod helpers;

@@ -2,8 +2,17 @@ use crate::bestiary::{BestiaryCatalog, CreatureTemplate};
 use crate::World;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+fn image_digest(template: &CreatureTemplate) -> Result<Arc<str>, String> {
+    if template.image.is_empty() {
+        return Ok(Arc::from(""));
+    }
+    let (_, bytes) = crate::bestiary::image_bytes(&template.image)?;
+    Ok(Arc::from(format!("{:x}", Sha256::digest(bytes))))
+}
 
 #[derive(Clone, Debug)]
 pub struct CreatureInstance {
@@ -14,6 +23,8 @@ pub struct CreatureInstance {
     pub visible: bool,
     pub condition: String,
     pub active: bool,
+    image_digest: Arc<str>,
+    observed: bool,
 }
 
 #[derive(Deserialize)]
@@ -119,6 +130,8 @@ struct SavedCreature {
     visible: bool,
     condition: String,
     active: bool,
+    #[serde(default)]
+    observed: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -144,6 +157,38 @@ fn validate_text(value: &str, max: usize) -> Result<(), String> {
 }
 
 impl CreatureInstance {
+    pub fn from_template(
+        id: &str,
+        name: &str,
+        place: &str,
+        template: Arc<CreatureTemplate>,
+        visible: bool,
+    ) -> Result<Self, String> {
+        let digest = image_digest(&template)?;
+        Ok(Self::at_place(id, name, place, template, visible, digest))
+    }
+
+    fn at_place(
+        id: &str,
+        name: &str,
+        place: &str,
+        template: Arc<CreatureTemplate>,
+        visible: bool,
+        image_digest: Arc<str>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            place_id: place.into(),
+            template,
+            visible,
+            observed: visible,
+            active: true,
+            condition: String::new(),
+            image_digest,
+        }
+    }
+
     fn fate_sheet(&self) -> Value {
         let mut skills = BTreeMap::<String, u8>::new();
         for (skill, ability) in [
@@ -180,6 +225,7 @@ impl CreatureInstance {
             _ => "responds according to its behavior",
         };
         json!({"id":self.id,"template_id":self.template.id,"name":self.name,
+            "description":self.template.description.chars().take(240).collect::<String>(),
             "condition":self.condition,"visible":self.visible,"can_speak":self.template.can_speak,
             "intelligence":self.template.intelligence,"aggression":self.template.aggression,
             "initiative":self.template.initiative,"behavior":self.template.behavior,"strength":self.template.strength,
@@ -187,8 +233,13 @@ impl CreatureInstance {
     }
 
     fn public_view(&self) -> Value {
+        let image = if self.image_digest.is_empty() {
+            String::new()
+        } else {
+            format!("/encounter-art/{}", self.image_digest)
+        };
         json!({"id":self.id,"template_id":self.template.id,"name":self.name,
-            "description":self.template.description,"image":self.template.image,"condition":self.condition})
+            "description":self.template.description,"image":image,"condition":self.condition})
     }
 }
 
@@ -224,6 +275,31 @@ impl World {
         self.creatures
             .get(id)
             .filter(|c| c.active && c.place_id == self.encounter_place_id())
+    }
+
+    pub fn observed_creature_images(&self) -> BTreeMap<&str, &str> {
+        self.creatures
+            .values()
+            .filter(|c| c.observed && !c.image_digest.is_empty())
+            .map(|c| (c.image_digest.as_ref(), c.template.image.as_str()))
+            .collect()
+    }
+
+    pub fn legacy_creature_image(
+        &mut self,
+        id: &str,
+        template_id: &str,
+        image: &str,
+    ) -> Option<String> {
+        let instance = self.creatures.get_mut(id)?;
+        if instance.template.id != template_id
+            || instance.image_digest.is_empty()
+            || instance.template.image != image
+        {
+            return None;
+        }
+        instance.observed = true;
+        Some(format!("/encounter-art/{}", instance.image_digest))
     }
 
     pub fn local_creatures(&self, public: bool) -> Vec<Value> {
@@ -295,7 +371,12 @@ impl World {
         let mut templates: BTreeMap<_, _> = self
             .creatures
             .values()
-            .map(|c| (c.template.id.clone(), c.template.clone()))
+            .map(|c| {
+                (
+                    c.template.id.clone(),
+                    (c.template.clone(), c.image_digest.clone()),
+                )
+            })
             .collect();
         for row in &rows {
             if !valid_instance_id(&row.id)
@@ -324,8 +405,8 @@ impl World {
                 }
                 continue;
             }
-            let template = match templates.get(row.template_id.as_str()) {
-                Some(template) => Arc::clone(template),
+            let (template, image_digest) = match templates.get(row.template_id.as_str()) {
+                Some(artwork) => artwork.clone(),
                 None => {
                     let value = catalog.get(Some(scope), &row.template_id)?.ok_or_else(|| {
                         format!(
@@ -333,9 +414,10 @@ impl World {
                             row.template_id
                         )
                     })?;
-                    let value = Arc::new(value);
-                    templates.insert(row.template_id.clone(), value.clone());
-                    value
+                    let hash = image_digest(&value)?;
+                    let entry = (Arc::new(value), hash);
+                    templates.insert(row.template_id.clone(), entry.clone());
+                    entry
                 }
             };
             let name = row
@@ -345,18 +427,16 @@ impl World {
                 .filter(|s| !s.is_empty())
                 .unwrap_or(&template.name)
                 .to_owned();
-            staged.insert(
-                row.id.clone(),
-                CreatureInstance {
-                    id: row.id.clone(),
-                    name,
-                    template,
-                    place_id: place.into(),
-                    visible: row.visible.unwrap_or(true),
-                    condition: row.condition.clone(),
-                    active: true,
-                },
+            let mut creature = CreatureInstance::at_place(
+                &row.id,
+                &name,
+                place,
+                template,
+                row.visible.unwrap_or(true),
+                image_digest,
             );
+            creature.condition.clone_from(&row.condition);
+            staged.insert(row.id.clone(), creature);
         }
         if let Some(fate) = self.fate.as_mut() {
             fate.add_encounter_actors(
@@ -409,6 +489,7 @@ impl World {
             }
             if let Some(visible) = change.visible {
                 creature.visible = visible;
+                creature.observed |= visible;
             }
             if let Some(active) = change.active {
                 creature.active = active;
@@ -454,9 +535,10 @@ impl World {
                 visible: creature.visible,
                 condition: creature.condition.clone(),
                 active: creature.active,
+                observed: Some(creature.observed),
             });
         }
-        json!({"templates":templates,"instances":instances})
+        json!({"templates":templates,"instances":instances,"art_version":1})
     }
 
     pub fn restore_creatures(&mut self, saved: &Value) -> Result<(), String> {
@@ -482,7 +564,8 @@ impl World {
                     }
                 }
             }
-            templates.insert(id, Arc::new(template));
+            let hash = image_digest(&template)?;
+            templates.insert(id, (Arc::new(template), hash));
         }
         let mut instances = BTreeMap::new();
         for row in archive.instances {
@@ -495,22 +578,22 @@ impl World {
             }
             validate_text(&row.name, 180)?;
             validate_text(&row.condition, 1024)?;
-            let template = templates
+            let (template, image_digest) = templates
                 .get(&row.template_id)
                 .ok_or("Missing saved creature template")?
                 .clone();
-            instances.insert(
-                row.id.clone(),
-                CreatureInstance {
-                    id: row.id,
-                    name: row.name,
-                    template,
-                    place_id: row.place_id,
-                    visible: row.visible,
-                    condition: row.condition,
-                    active: row.active,
-                },
+            let mut creature = CreatureInstance::at_place(
+                &row.id,
+                &row.name,
+                &row.place_id,
+                template,
+                row.visible,
+                image_digest,
             );
+            creature.observed = row.observed.unwrap_or(row.visible);
+            creature.condition = row.condition;
+            creature.active = row.active;
+            instances.insert(row.id, creature);
         }
         self.creatures = instances;
         Ok(())

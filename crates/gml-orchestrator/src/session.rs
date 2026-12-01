@@ -21,6 +21,7 @@ use crate::pictures::PictureRequest;
 /// module-level `make_client()`. `ensure_npc_client` calls this to spin up a
 /// fresh client/thread (so each NPC has its own prompt-cache key).
 pub type ClientFactory = std::sync::Arc<dyn Fn() -> Arc<dyn Backend> + Send + Sync>;
+pub type EncounterArtPublisher = Arc<dyn Fn(&World) -> Result<(),String> + Send + Sync>;
 
 /// Compatibility factory for callers that do not need independent child cache
 /// scopes. Production histories receive a connector-owned factory through
@@ -809,6 +810,7 @@ pub struct AppearanceMark {
 /// `class Session`.
 pub struct Session {
     pub bestiary: Option<Arc<dyn gml_world::bestiary::BestiaryCatalog>>,
+    pub publish_encounter_art: Option<EncounterArtPublisher>,
     pub client: Arc<dyn Backend>,
     /// Factory for per-NPC clients (Python `make_client`). Not persisted.
     pub npc_client_factory: ClientFactory,
@@ -965,6 +967,7 @@ impl Session {
     ) -> Self {
         Session {
             bestiary: None,
+            publish_encounter_art: None,
             client,
             npc_client_factory,
             model_binding,

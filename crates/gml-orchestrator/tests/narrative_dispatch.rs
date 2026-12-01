@@ -27,15 +27,8 @@ fn session() -> Session {
     let place = world.encounter_place_id().to_owned();
     world.creatures.insert(
         "guard".into(),
-        CreatureInstance {
-            id: "guard".into(),
-            name: "Gatekeeper".into(),
-            template: Arc::new(orc),
-            place_id: place,
-            visible: true,
-            condition: String::new(),
-            active: true,
-        },
+        CreatureInstance::from_template("guard", "Gatekeeper", &place, Arc::new(orc), true)
+            .unwrap(),
     );
     Session::with_world(client(), world, factory())
 }
@@ -292,15 +285,7 @@ fn encounter_capability_checks_use_the_template_and_live_instance_restrictions()
     let place = w.encounter_place_id().to_owned();
     w.creatures.insert(
         "ember".into(),
-        CreatureInstance {
-            id: "ember".into(),
-            name: "Ember".into(),
-            template: Arc::new(dragon),
-            place_id: place,
-            visible: true,
-            condition: String::new(),
-            active: true,
-        },
+        CreatureInstance::from_template("ember", "Ember", &place, Arc::new(dragon), true).unwrap(),
     );
     let flight = json!({"actor":"ember","intent":"Cross the ravine","approach":"Use the updraft",
         "requires":"ability.flight.wings","ability":"dex","skill":"flight","difficulty":"demanding","obstacle":"Crosswind"});

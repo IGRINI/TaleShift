@@ -13,6 +13,126 @@ fn call(spy: &Arc<std::sync::Mutex<IdentitySpyState>>, args: Value) {
         ));
 }
 
+#[tokio::test]
+async fn encounter_art_is_immutable_replayable_and_available_only_after_observation() {
+    use sha2::{Digest, Sha256};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    let spy = install_identity_spy(&mut state);
+    let mut deer = starter_pack().creatures.remove(0);
+    let original = "data:image/png;base64,iVBORw0KGgoB";
+    let hidden = "data:image/png;base64,iVBORw0KGgoC";
+    let art_url = |bytes: &[u8]| format!("/encounter-art/{:x}", Sha256::digest(bytes));
+    let original_bytes = b"\x89PNG\r\n\x1a\n\x01";
+    let hidden_bytes = b"\x89PNG\r\n\x1a\n\x02";
+    let url = art_url(original_bytes);
+    let hidden_url = art_url(hidden_bytes);
+    for (id, uri) in [("art_deer", original), ("secret_bird", hidden)] {
+        deer.id = id.into();
+        deer.image = uri.into();
+        assert_eq!(
+            post(&state, "/bestiary/import", json!({"creature":deer}))
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+    let (_, response) = post(
+        &state,
+        "/chats",
+        json!({"ruleset_id":"fate_condensed_v1","story_id":"fate-ash-harbor","activate":true}),
+    )
+    .await;
+    let chat = serde_json::from_slice::<Value>(&response).unwrap()["chat"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(get(&state, &url).await.0, StatusCode::NOT_FOUND);
+    call(
+        &spy,
+        json!({"op":"spawn","instances":[{"id":"first","template_id":"art_deer"},{"id":"second","template_id":"art_deer"},{"id":"bird","template_id":"secret_bird","visible":false}]}),
+    );
+    let (_, stream) = post_turn_request(&state, "Watch the herd", Some("painted-herd")).await;
+    assert_successful_done(&stream);
+    assert!(!stream.contains("data:image/"));
+    let (_, body) = get(&state, "/state").await;
+    assert!(!String::from_utf8_lossy(&body).contains("data:image/"));
+    let public = serde_json::from_slice::<Value>(&body).unwrap();
+    for row in public["scene"]["creatures"].as_array().unwrap() {
+        assert_eq!(row["image"], url);
+    }
+    assert_eq!(
+        get(&state, &url).await,
+        (StatusCode::OK, original_bytes.to_vec())
+    );
+    assert_eq!(get(&state, &hidden_url).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        get(&state, "/encounter-art/secret_bird").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert!(state
+        .store
+        .observed_encounter_image("other_guest", &url["/encounter-art/".len()..])
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        post(&state, "/bestiary/art_deer/image", json!({"image":hidden}))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(&state, &url).await,
+        (StatusCode::OK, original_bytes.to_vec())
+    );
+    assert_eq!(get(&state, &hidden_url).await.0, StatusCode::NOT_FOUND);
+    let (_, replay) = post_turn_request(&state, "Watch the herd", Some("painted-herd")).await;
+    assert_eq!(sse_payloads(&replay).last().unwrap()["replayed"], true);
+    assert!(!String::from_utf8_lossy(&get(&state, "/transcript").await.1).contains("data:image/"));
+    assert!(!spy
+        .lock()
+        .unwrap()
+        .messages
+        .iter()
+        .any(|m| m.to_string().contains("data:image/")));
+
+    let mut old = state.store.load_chat("shared", &chat).unwrap().to_payload();
+    old["session"]["world"]["encounter_creatures"]
+        .as_object_mut()
+        .unwrap()
+        .remove("art_version");
+    old["transcript"] = json!([{"event":{"kind":"scene_update","data":{"creatures":[
+        {"id":"bird","template_id":"secret_bird","image":hidden}]}}}]);
+    old["session"]["gm_messages"] =
+        json!([{"role":"tool","content":format!("Earlier sighting {hidden}")}]);
+    let migrated = state
+        .store
+        .runtime_from_payload(
+            "shared",
+            &chat,
+            &old.to_string(),
+            "Saved".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        migrated.transcript[0]["event"]["data"]["creatures"][0]["image"],
+        hidden_url
+    );
+    assert!(!migrated.session.gm_messages[0]
+        .to_string()
+        .contains("data:image/"));
+    state.store.save_owned(migrated).unwrap();
+    assert_eq!(
+        get(&state, &hidden_url).await,
+        (StatusCode::OK, hidden_bytes.to_vec())
+    );
+}
+
 #[test]
 fn encounter_instances_cannot_shadow_places_regions_or_routes() {
     let tmp = tempfile::tempdir().unwrap();

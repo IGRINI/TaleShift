@@ -8272,6 +8272,13 @@ async fn execute_turn(
     let placeholder = placeholder_session(&fallback_factory, &fallback_binding, placeholder_locale);
     let mut session = std::mem::replace(&mut rt.session, placeholder);
     session.bestiary = Some(state.store.clone());
+    let art_store = state.store.clone();
+    let art_scope = scope.clone();
+    session.publish_encounter_art = Some(Arc::new(move |world| {
+        art_store
+            .remember_encounter_images(&art_scope, world)
+            .map_err(|error| error.to_string())
+    }));
     let turn_handle = tokio::spawn(async move {
         let outcome = match player_event_index {
             Some(player_event_index) => {
