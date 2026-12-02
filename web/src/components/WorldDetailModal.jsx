@@ -263,7 +263,7 @@ function npcHint(n) {
   return [n?.role, n?.physical_type, n?.current_appearance, n?.distinctive_features, n?.condition].filter(Boolean).join(" · ");
 }
 
-function LocationDetail({ scene, npcs, statusLabels, onRegenerate }) {
+function LocationDetail({ scene, sceneFacts, npcs, statusLabels, onRegenerate }) {
   const { t } = useTranslation("studio");
   const regen = typeof onRegenerate === "function" ? (body) => () => onRegenerate(body) : () => undefined;
   const description = txt(scene?.description);
@@ -283,7 +283,7 @@ function LocationDetail({ scene, npcs, statusLabels, onRegenerate }) {
     return s ? t(`worldDetail.whereaboutsStatus.${s}`, { defaultValue: fallback }) : fallback;
   };
 
-  const empty = !description && !present.length && !offscreen.length && !exits.length && !items.length;
+  const empty = !description && !present.length && !offscreen.length && !exits.length && !items.length && !sceneFacts.length;
 
   return (
     <div className="wd">
@@ -399,6 +399,12 @@ function LocationDetail({ scene, npcs, statusLabels, onRegenerate }) {
             </div>
           ))}
         </div>
+      </Section>
+
+      <Section title={t("narrative:facts")} when={sceneFacts.length > 0}>
+        <ul className="wd-list wd-facts">
+          {sceneFacts.map(f => <li key={f.subject + "/" + f.key}>{f.text}</li>)}
+        </ul>
       </Section>
 
       {empty && <p className="wd-empty">{t("worldDetail.location.empty")}</p>}
@@ -525,6 +531,7 @@ function CharacterDetail({ pc, fateSheet, narrativeSheet, onRegenerate, basePort
 export default function WorldDetailModal({
   kind,
   scene,
+  sceneFacts = [],
   fateSheet,
   narrativeSheet,
   playerCharacter,
@@ -557,7 +564,7 @@ export default function WorldDetailModal({
         className="wd-modal"
         footer={footer}
       >
-        <LocationDetail scene={scene} npcs={npcs} statusLabels={statusLabels} onRegenerate={onRegenerate} />
+        <LocationDetail scene={scene} sceneFacts={sceneFacts} npcs={npcs} statusLabels={statusLabels} onRegenerate={onRegenerate} />
       </Modal>
     );
   }

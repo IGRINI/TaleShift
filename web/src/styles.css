@@ -241,6 +241,7 @@
   color: var(--text-2); font-size: 13px; line-height: 1.5;
 }
 .wd-list li::marker { color: var(--tone, var(--brand-text)); }
+.wd-facts { overflow-wrap: anywhere; white-space: pre-line; }
 .wd-empty { margin: 0; color: var(--text-3); font-size: 13px; }
 
 @media (max-width: 560px) {

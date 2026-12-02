@@ -67,8 +67,9 @@ export default function ScenePanel({
   const calendar = txt(time?.calendar_name);
   const sceneTitle = txt(scene?.title);
   const pcName = txt(playerCharacter?.name);
+  const sceneFacts = narrativeFacts.filter(f => f.subject !== "player");
 
-  const sceneClickable = !!scene && !!(sceneTitle || txt(scene?.description));
+  const sceneClickable = !!(sceneTitle || txt(scene?.description) || sceneFacts.length);
   const pcClickable = !!playerCharacter && !!pcName;
 
   // Present NPCs: the roster entries whose id is in scene.present_npcs.
@@ -102,7 +103,7 @@ export default function ScenePanel({
     }
   };
 
-  const nothingToShow = !dateLabel && !timeOfDay && !sceneTitle && !pcName && present.length === 0 && !scene?.creatures?.length;
+  const nothingToShow = !dateLabel && !timeOfDay && !sceneClickable && !pcName && present.length === 0 && !scene?.creatures?.length;
   if (nothingToShow && !canSaveCharacter && !children) return null;
 
   return (
@@ -156,7 +157,7 @@ export default function ScenePanel({
                 }
               >
                 <button type="button" className="scene-link" onClick={() => setDetail("scene")}>
-                  {sceneTitle || "—"}
+                  {sceneTitle || t("scenePanel.currentScene")}
                 </button>
               </Tooltip>
             ) : (
@@ -219,12 +220,6 @@ export default function ScenePanel({
             {c.size && <p>{t("bestiary:size")} · {t("bestiary:sizes." + c.size)}</p>}
             <p>{c.description}</p>{c.condition && <p>{c.condition}</p>}
           </details>)}
-        </section>}
-
-        {narrativeFacts.some(f => f.subject !== "player") && <section className="scene-group">
-          <div className="scene-group-kicker">{t("narrative:facts")}</div>
-          {narrativeFacts.filter(f => f.subject !== "player").map(f =>
-            <p key={f.subject + "/" + f.key}>{f.text}</p>)}
         </section>}
 
         {(pcName || canSaveCharacter) && (
@@ -328,6 +323,7 @@ export default function ScenePanel({
         <WorldDetailModal
           kind={detail}
           scene={scene}
+          sceneFacts={sceneFacts}
           fateSheet={fateSheet}
           narrativeSheet={narrativeSheet}
           playerCharacter={playerCharacter}
