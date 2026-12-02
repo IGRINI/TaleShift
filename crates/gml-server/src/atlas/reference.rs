@@ -136,9 +136,10 @@ fn encode_png(
 pub(super) fn reference(atlas: &WorldAtlas) -> Result<(ImageReference, u32, u32), String> {
     atlas.validate()?;
     let bounds = map_bounds(&atlas.settings);
-    let scale = 1024.0 / bounds.0.max(bounds.1);
-    let width = (bounds.0 * scale).round() as u32;
-    let height = (bounds.1 * scale).round() as u32;
+    let scale = 2048.0 / bounds.0.max(bounds.1);
+    let latent_aligned = |side: f64| (side * scale / 16.0).round() as u32 * 16;
+    let width = latent_aligned(bounds.0);
+    let height = latent_aligned(bounds.1);
     let palette: std::collections::BTreeMap<_, _> = atlas
         .biomes
         .iter()
@@ -267,10 +268,12 @@ mod tests {
         assert_eq!(raster.media_type, "image/png");
         let decoded = image::load_from_memory(&raster.bytes).unwrap().to_rgb8();
         assert_eq!(decoded.dimensions(), (width, height));
+        assert_eq!(width.max(height), 2048);
+        assert_eq!((width % 16, height % 16), (0, 0));
         let cols = f64::from(atlas.settings.width) + 0.5;
         let rows = f64::from(atlas.settings.height - 1) * 1.5 + 2.0;
         let expected_height = f64::from(width) * rows / (cols * 3.0_f64.sqrt());
-        assert!((f64::from(height) - expected_height).abs() <= 0.5);
+        assert!((f64::from(height) - expected_height).abs() <= 8.0);
         let ink = blend(color("#76348A"), Rgb([255; 3]), 0.30);
         let mut dry = atlas.clone();
         dry.geography.rivers.clear();

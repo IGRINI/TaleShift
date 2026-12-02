@@ -144,6 +144,11 @@ async fn atlas_art_sends_a_png_and_style_and_rejects_an_obsolete_result() {
         let terrain = image::load_from_memory(&references[0].bytes)
             .unwrap()
             .to_rgb8();
+        assert_eq!(
+            *images.last_requested_size.lock().unwrap(),
+            Some(terrain.dimensions())
+        );
+        assert_eq!(terrain.width(), 2048);
         assert!(terrain.width() > terrain.height());
         assert!(terrain
             .pixels()

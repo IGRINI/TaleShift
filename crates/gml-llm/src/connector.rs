@@ -226,6 +226,8 @@ pub struct ImageGenerationRequest {
     pub model: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// Honor the requested output size for reference edits instead of using the provider's default.
+    pub use_requested_size: bool,
     pub count: u32,
     /// Pictures to edit or to keep the subject of, addressed as `<image1>`,
     /// `<image2>`, ... in the prompt. Empty for plain text-to-image.
@@ -1492,6 +1494,7 @@ mod tests {
             model: Some("grok-imagine-image".to_string()),
             width: Some(1024),
             height: Some(1024),
+            use_requested_size: false,
             count: 1,
             references: Vec::new(),
         };

@@ -9214,7 +9214,7 @@ fn apply_local_image_settings(
     if steps > 0 && !data.contains_key("steps") {
         data.insert("steps".into(), Value::from(steps));
     }
-    if resolution <= 0 {
+    if resolution <= 0 || data.get("use_requested_size") == Some(&Value::Bool(true)) {
         return;
     }
     let side = |key: &str| data.get(key).and_then(Value::as_i64).filter(|v| *v > 0);
@@ -9363,6 +9363,7 @@ async fn generate_remote_image_value(
                 model: Some(model.to_string()),
                 width: Some(width),
                 height: Some(height),
+                use_requested_size: data.get("use_requested_size") == Some(&Value::Bool(true)),
                 count: batch,
                 references: references.to_vec(),
             },
@@ -12295,6 +12296,18 @@ mod dialog_visual_tests {
             "a request that names its steps keeps them"
         );
         assert_eq!(asked["width"], 1024, "auto keeps the size");
+    }
+
+    #[test]
+    fn atlas_keeps_its_requested_size_with_a_lower_image_setting() {
+        let mut data = json!({"width": 2048, "height": 1184, "use_requested_size": true})
+            .as_object()
+            .cloned()
+            .unwrap();
+        apply_local_image_settings(&mut data, "standard", 20, 512);
+        assert_eq!(data["width"], 2048);
+        assert_eq!(data["height"], 1184);
+        assert_eq!(data["steps"], 20);
     }
 
     #[test]

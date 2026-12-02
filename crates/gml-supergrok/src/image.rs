@@ -142,7 +142,8 @@ fn request_payload(
         "n": count,
         "response_format": "b64_json",
     });
-    if !request.references.is_empty() {
+    let is_edit = !request.references.is_empty();
+    if is_edit {
         // An edit keeps the framing of its source image, so no aspect ratio.
         let mut images: Vec<Value> = request
             .references
@@ -163,18 +164,19 @@ fn request_payload(
         } else {
             payload["images"] = Value::Array(images);
         }
-        return payload;
     }
     if let (Some(width), Some(height)) = (request.width, request.height) {
-        payload["aspect_ratio"] = Value::String(nearest_aspect_ratio(width, height).to_string());
-        payload["resolution"] = Value::String(
-            if width.max(height) > 1_024 {
+        if !is_edit {
+            payload["aspect_ratio"] = json!(nearest_aspect_ratio(width, height));
+        }
+        if !is_edit || request.use_requested_size {
+            let resolution = if width.max(height) > 1_024 {
                 "2k"
             } else {
                 "1k"
-            }
-            .to_string(),
-        );
+            };
+            payload["resolution"] = json!(resolution);
+        }
     }
     payload
 }
@@ -358,6 +360,7 @@ mod tests {
             model: None,
             width: Some(1_920),
             height: Some(1_080),
+            use_requested_size: false,
             count: 2,
             references: Vec::new(),
         };
@@ -381,6 +384,7 @@ mod tests {
             model: None,
             width: Some(768),
             height: Some(1_344),
+            use_requested_size: false,
             count: 1,
             references: vec![reference()],
         };
@@ -392,6 +396,13 @@ mod tests {
             .starts_with("data:image/png;base64,"));
         assert!(single.get("images").is_none());
         assert!(single.get("aspect_ratio").is_none() && single.get("resolution").is_none());
+
+        request.width = Some(2_048);
+        request.height = Some(1_168);
+        request.use_requested_size = true;
+        let atlas = request_payload(&request, "p", DEFAULT_IMAGE_MODEL, 1);
+        assert_eq!(atlas["resolution"], "2k");
+        assert!(atlas.get("aspect_ratio").is_none());
 
         request.references.push(reference());
         let several = request_payload(&request, "p", DEFAULT_IMAGE_MODEL, 1);

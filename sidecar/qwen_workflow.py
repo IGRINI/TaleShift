@@ -64,7 +64,7 @@ class QwenWorkflow:
         self.inputs("TextEncodeQwenImage21")["images.image_1"] = ["edit_source", 0]
 
     def build(self, *, prompt, model, text_encoder, auto_prompt, edit_picture, references, steps, seed,
-              width, height, batch, cfg, run_id):
+              width, height, batch, cfg, run_id, use_requested_size=False):
         self.inputs("UNETLoader")["unet_name"] = model
         if text_encoder:
             self.inputs("CLIPLoader")["clip_name"] = text_encoder
@@ -87,17 +87,18 @@ class QwenWorkflow:
             inputs("prompt")["text"] = prompt
             inputs("auto_prompt")["switch"] = auto_prompt
             inputs("writer_instruction")["switch"] = edit_picture
-            inputs("edit_size")["switch"] = edit_picture
+            use_source_size = edit_picture and not use_requested_size
+            inputs("edit_size")["switch"] = use_source_size
             inputs("size").update(width=width, height=height, batch_size=batch)
             inputs("sample").update(noise_seed=seed, cfg=cfg)
             if edit_picture:
-                if self.standard:
+                if self.standard and use_source_size:
                     self._wire_standard_edit(names[0])
                 inputs("writer")["image"] = encode["images.image_1"]
                 loras = json.loads(inputs("consistency_lora")["loras"])
                 loras[0]["enabled"] = True
                 inputs("consistency_lora")["loras"] = json.dumps(loras)
-                if batch > 1:
+                if batch > 1 and use_source_size:
                     self.graph["edit_batch"] = {"class_type": "RepeatLatentBatch", "inputs": {
                         "samples": inputs("edit_size")["on_true"], "amount": batch,
                     }}

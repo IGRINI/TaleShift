@@ -677,7 +677,8 @@ def generate(req, progress=None) -> dict:
         if template:
             graph = template.build(prompt=prompt, model=model, text_encoder=text_encoder,
                                    auto_prompt=auto_prompt, edit_picture=edit_picture, references=reference_names, steps=steps,
-                                   seed=seed, width=width, height=height, batch=batch, cfg=cfg, run_id=run_id)
+                                   seed=seed, width=width, height=height, batch=batch, cfg=cfg, run_id=run_id,
+                                   use_requested_size=getattr(req, "use_requested_size", False))
         elif workflow == "checkpoint":
             graph = _build_checkpoint_workflow(model, prompt, steps, seed, width, height, batch, cfg, f"gmlab_{run_id}")
         else:

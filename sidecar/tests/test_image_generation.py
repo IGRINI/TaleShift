@@ -332,6 +332,22 @@ class ReferenceImageTests(unittest.TestCase):
         with self.assertRaisesRegex(image.ImageRequestError, "source image"):
             self.run_generate(model, [], {model: "workflow"}, edit_picture=True)
 
+    def test_atlas_edits_sample_at_the_requested_size_in_both_qwen_workflows(self):
+        refs = [reference(png_bytes((101, 173)))]
+        for variant in ("turbo", "standard"):
+            with self.subTest(variant=variant):
+                model = image._load_comfy_workflow(variant).model
+                _, graph = self.run_generate(
+                    model, refs, {model: "workflow"}, workflow=variant, edit_picture=True,
+                    use_requested_size=True, width=2048, height=1184,
+                )
+                size = graph["size"]["inputs"]
+                self.assertEqual((size["width"], size["height"]), (2048, 1184))
+                self.assertFalse(graph["edit_size"]["inputs"]["switch"])
+                self.assertTrue(graph["writer_instruction"]["inputs"]["switch"])
+                self.assertEqual(graph["encode"]["inputs"]["images.image_1"], ["gmlab_ref_1", 0])
+                self.assertEqual(graph["save"]["inputs"]["images"], ["decode", 0])
+
     def test_klein_references_chain_reference_latents_on_both_conditionings(self):
         with mock.patch.multiple(image, IMAGE_EXTERNAL=False), \
                 mock.patch.object(image, "_ensure_image_server"), \

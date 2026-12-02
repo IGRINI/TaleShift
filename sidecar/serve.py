@@ -491,6 +491,7 @@ class ImageGenerateReq(BaseModel):
     auto_prompt: bool = False
     edit_picture: bool | None = None
     require_references: bool = False
+    use_requested_size: bool = False
     steps: int | None = None
     seed: int | None = None
     width: int | None = None

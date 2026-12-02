@@ -116,7 +116,7 @@ pub(crate) async fn render(
     .join(". ");
     let data = json!({
         "prompt":prompt, "world_visual":"map", "width":width, "height":height,
-        "batch":1, "require_references":true, "edit_picture":true,
+        "batch":1, "require_references":true, "edit_picture":true, "use_requested_size":true,
         "setting_context":setting,
     });
     let generated = image_debug::track(
