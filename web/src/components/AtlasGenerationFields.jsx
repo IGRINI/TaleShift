@@ -7,6 +7,7 @@ const presets = {
   continent: { width: 80, height: 60, km_per_hex: 50 },
   planet: { width: 160, height: 120, km_per_hex: 250 },
 };
+const geographyFields = ["river_density", "lake_density", "island_density"];
 
 export function AtlasScale({ settings }) {
   const { t, i18n } = useTranslation("atlas");
@@ -38,7 +39,7 @@ export default function AtlasGenerationFields({ value, onChange, disabled, curre
         onClick={() => updateSettings(preset)}>{t("setup.presets." + name)}</button>)}
     </div>
     <div className="atlas-generator">
-      {Object.entries(atlasLimits).map(([field, [min, max]]) => <label key={field}>
+      {Object.entries(atlasLimits).filter(([field]) => !geographyFields.includes(field)).map(([field, [min, max]]) => <label key={field}>
         <span>{t("fields." + field)} <small>({min}–{max})</small></span>
         <input className="control" type="number" min={min} max={max} step="1" required
           value={value.settings[field]} onChange={event => updateSettings({ [field]: event.target.value })} />
@@ -49,6 +50,13 @@ export default function AtlasGenerationFields({ value, onChange, disabled, curre
         onClick={() => onChange({ ...value, seed: currentSeed })}>{t("currentSeed", { seed: String(currentSeed) })}</button>}
     </div>
     <AtlasScale settings={value.settings} />
+    <div className="atlas-generator atlas-geography-settings">
+      {geographyFields.map(field => <label key={field}>{t("geography." + field)}
+        <select className="control" value={value.settings[field]} onChange={e => updateSettings({ [field]: Number(e.target.value) })}>
+          {["none", "sparse", "normal", "frequent"].map((amount, index) => <option key={amount} value={index}>{t("geography.density." + amount)}</option>)}
+        </select>
+      </label>)}
+    </div>
     <details className="atlas-biome-catalog">
       <summary>{t("setup.palette", { count: value.biomes.length })}</summary>
       {value.biomes.map(row => <details className="atlas-biome-row" key={row.id}>

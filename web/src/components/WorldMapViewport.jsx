@@ -1,10 +1,12 @@
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { atlasLayers, biomeColors, clampCamera, extendBrushStroke, hexCenter, hexPath, hitHex, mapBounds } from "../worldMapGeometry.js";
+import { mapSiteKind } from "../worldMapGeography.js";
 import Icon from "./Icon.jsx";
 
 const marks = {
   city: "M-3.5,2.8V-2.5h1.4v1.4h1.4v-1.4H.7v1.4h1.4v-1.4h1.4v5.3ZM-.7,2.8V1h1.4v1.8",
+  port: "M0,-1.7a.85,.85 0 1,0 0,-1.7 .85,.85 0 0,0 0,1.7ZM0,-1.7v5.1M-1.6,-.6h3.2M-3.4,.7q.5,2.4 3.4,2.8Q3,2.9 3.4,.7M-3.6,2V.5l1.5,.4M3.6,2V.5L2.1,.9",
   village: "M-3.5,-.4 0,-3.3 3.5,-.4M-2.6,-.9v3.7h5.2V-.9",
   forest: "M0,-3.7 -3,1.8h6ZM0,1.8v1.8",
   cave: "M-3.8,2.5Q-3,-3 .2,-3t3.6,5.5ZM-1.4,2.5q.5,-3.5 1.5,-3.5t1.4,3.5",
@@ -15,7 +17,7 @@ const marks = {
   landmark: "M0,-3.2v6.6m0,-6.4 3.4,1.1L0,-.2M-2,3.3h4",
 };
 
-const Terrain = memo(function Terrain({ atlas, grid, markers, artUrl, id }) {
+const Terrain = memo(function Terrain({ atlas, geography, showGeography, grid, markers, artUrl, id }) {
   const { t } = useTranslation("atlas");
   const layers = useMemo(() => atlasLayers(atlas.tiles), [atlas.tiles]);
   const colors = useMemo(() => new Map((atlas.biomes || []).map(row => [row.id, row.color])), [atlas.biomes]);
@@ -27,7 +29,7 @@ const Terrain = memo(function Terrain({ atlas, grid, markers, artUrl, id }) {
         <path d="M-1,1l2,-2M0,10 10,0m-1,11 2,-2" stroke="#304147" strokeWidth=".55" />
       </pattern>
       {Object.entries(marks).map(([kind, d]) => <g key={kind} id={id + kind}>
-        <circle r="5.6" fill={kind === "dungeon" || kind === "cave" ? "#4c4146" : "#37433e"} stroke="#f1dfb8" strokeWidth=".65" />
+        <circle r="5.6" fill={kind === "port" ? "#254d59" : kind === "dungeon" || kind === "cave" ? "#4c4146" : "#37433e"} stroke="#f1dfb8" strokeWidth=".65" />
         <path d={d} stroke="#fff1cd" strokeWidth=".9" fill="none" strokeLinecap="round" strokeLinejoin="round" />
       </g>)}
     </defs>
@@ -38,11 +40,25 @@ const Terrain = memo(function Terrain({ atlas, grid, markers, artUrl, id }) {
       ? <image href={artUrl} width={w} height={h} preserveAspectRatio="none" />
       : layers.map(({ biome, marks: d }) => <path key={biome} d={d} fill="none" stroke="#233f41" strokeWidth=".85" opacity=".38" strokeLinecap="round" />)}
     {grid && layers.map(({ biome, cells }) => <path key={biome} d={cells} fill="none" stroke="#263c40" strokeWidth=".52" opacity=".43" />)}
+    {showGeography && <g className="atlas-waterways" pointerEvents="none" strokeLinecap="round" strokeLinejoin="round" opacity={artUrl ? ".78" : "1"}>
+      {geography.lakePath && <g>
+        <path d={geography.lakePath} fill="white" opacity=".18" />
+        <path d={geography.lakeCoast} fill="none" stroke="white" strokeWidth=".9" opacity=".58" />
+        <path d={geography.lakeRipples} fill="none" stroke="white" strokeWidth=".8" opacity=".62" />
+      </g>}
+      {geography.islandCoast && <path d={geography.islandCoast} fill="none" stroke="#f5e8c9" strokeWidth="1.25" opacity=".75" />}
+      {geography.riverStrokes.map(({ d, width }) => <g key={width} fill="none">
+        <path d={d} stroke="#253e47" strokeWidth={width + .34} opacity=".34" />
+        <path d={d} stroke={geography.waterColor} strokeWidth={width} />
+        <path d={d} stroke="white" strokeWidth={width} opacity=".30" />
+      </g>)}
+    </g>}
     {markers && atlas.sites.map(site => {
       const { x, y } = hexCenter(site.x, site.y);
+      const kind = mapSiteKind(site, geography);
       return <g key={site.place_id} transform={`translate(${x} ${y})`}>
-        <title>{site.name} · {t("kinds." + site.kind)}</title>
-        <use href={"#" + id + site.kind} />
+        <title>{site.name} · {t("kinds." + kind)}</title>
+        <use href={"#" + id + kind} />
       </g>;
     })}
   </>;
@@ -53,7 +69,7 @@ function svgPoint(svg, clientX, clientY) {
   return matrix && new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
 }
 
-export default function WorldMapViewport({ atlas, grid, markers, artUrl, selected, onSelect, onActivate, onPaintStroke, paintColor, focus, currentHex }) {
+export default function WorldMapViewport({ atlas, geography, showGeography, grid, markers, artUrl, selected, onSelect, onActivate, onPaintStroke, paintColor, focus, currentHex }) {
   const { t } = useTranslation("atlas");
   const id = useId();
   const svg = useRef(null);
@@ -175,7 +191,7 @@ export default function WorldMapViewport({ atlas, grid, markers, artUrl, selecte
       onPointerCancel={cancelGesture} onLostPointerCapture={event => {
         if (event.pointerId === drag.current?.id) cancelGesture();
       }} onKeyDown={navigate}>
-      <Terrain atlas={atlas} grid={grid} markers={markers} artUrl={artUrl} id={id} />
+      <Terrain atlas={atlas} geography={geography} showGeography={showGeography} grid={grid} markers={markers} artUrl={artUrl} id={id} />
       {strokePath && <path d={strokePath} fill={paintColor} fillOpacity=".85" stroke="white" strokeWidth=".45" pointerEvents="none" />}
       {currentHex && <path d={hexPath(currentHex.x, currentHex.y)} fill="none" stroke="#a8e8fd" strokeWidth="2.2" strokeDasharray="4 1.5">
         <title>{t("currentHex")}</title>

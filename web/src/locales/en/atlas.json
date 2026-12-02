@@ -133,7 +133,14 @@
   "artHint": "Uses the hex map as the image reference and applies the configured image style.",
   "artFogHint": "Turn off both fog settings to draw a new illustration. With terrain fog on, the illustrated layer shows only charted hexes.",
   "artDisabled": "Enable image generation in Settings to draw the illustrated map.",
-  "legend": "Biome legend",
+  "legend": "Map legend",
+  "geography": {
+    "layer": "Rivers, lakes and islands", "river": "River", "lake": "Lake", "island": "Small island",
+    "mouth": "River mouth", "confluence": "River confluence",
+    "afterPaint": "Saving updates shorelines and river courses to match your changes.",
+    "river_density": "Rivers", "lake_density": "Lakes", "island_density": "Small islands",
+    "density": { "none": "None", "sparse": "Few", "normal": "Standard", "frequent": "Many" }
+  },
   "biomes": {
     "ocean": "Ocean",
     "coast": "Coastal waters",
@@ -146,6 +153,7 @@
     "tundra": "Tundra"
   },
   "kinds": {
+    "port": "Port city",
     "city": "City",
     "village": "Village",
     "forest": "Forest",
@@ -166,6 +174,12 @@
     "mill": "Mill",
     "stable": "Stables",
     "harbor": "Harbor",
+    "shipyard": "Shipyard",
+    "warehouse": "Warehouse",
+    "lighthouse": "Lighthouse",
+    "fishing_pier": "Fishing pier",
+    "river_landing": "River landing",
+    "fishery": "Fishery",
     "library": "Library",
     "temple": "Temple",
     "workshop": "Workshop"
