@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { bestiaryProgress, runBestiaryAction, subscribeBestiary } from "../bestiaryActivity.js";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
-import { downloadPack, drawCreature, generateSpecies, imageData, requireOk } from "../bestiaryImages.js";
+import { downloadPack, drawCreature, generateSpecies, imageData, requireOk, reviseSpecies } from "../bestiaryImages.js";
 import BestiaryActivity from "./BestiaryActivity.jsx";
 import { emptyFilters, PortraitStatus } from "./BestiaryBrowse.jsx";
 import { FeedEnd, useCreatureFeed } from "./BestiaryFeed.jsx";
@@ -82,10 +82,9 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
       </div>
       {packTooLarge && <small>{t("packLimit", { limit: maxBestiaryPackSize })}</small>}
       {revisionTooLarge && <small>{t("selectionLimit", { limit: maxBestiarySelection })}</small>}
-      {revising && !!selection.length && !revisionTooLarge && <BestiaryRevisionForm count={selection.length} busy={busy} onSubmit={prompt => runBestiaryAction(async () => {
-        requireOk(await api.reviseCreatures({ ids: selection, prompt, world_id: worldId || undefined, ...binding }));
-        setRevising(false);
-      })} />}
+      {revising && !!selection.length && !revisionTooLarge && <BestiaryRevisionForm count={selection.length} busy={busy} onSubmit={prompt => runBestiaryAction(
+        report => reviseSpecies({ ids: selection, prompt, world_id: worldId || undefined, ...binding }, report),
+        { activity: { subject: fixedWorld?.title || worlds.find(w => w.id === worldId)?.title || t("entireCatalog") } })} />}
       {worlds.length > 0 && !fixedWorld && <div className="bestiary-actions"><label>{t("destination")}
         <select value={target} onChange={e => setTarget(e.target.value)}><option value="">{t("chooseWorld")}</option>{scopeOptions}</select></label>
         <button className="btn" disabled={busy || loading || !target || !selection.length || packTooLarge} onClick={() => runBestiaryAction(async () =>

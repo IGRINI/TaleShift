@@ -117,14 +117,20 @@ async fn revise(State(app): State<AppState>, body: Bytes) -> Result<Response, Er
         ProposalError::Backend(reason) => Error(StatusCode::BAD_GATEWAY, reason),
         ProposalError::Invalid(reason) => Error(StatusCode::UNPROCESSABLE_ENTITY, reason),
     })?;
-    let ids = blocking(move || {
-        app.store
-            .revise_bestiary_selection(world.as_deref(), collection.as_deref(), &changes)?;
-        Ok(changes
+    let (ids, changed_count) = blocking(move || {
+        let changed_count = app.store.revise_bestiary_selection(
+            world.as_deref(),
+            collection.as_deref(),
+            &changes,
+        )?;
+        let ids = changes
             .into_iter()
             .map(|(_, card)| card.id)
-            .collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        Ok((ids, changed_count))
     })
     .await?;
-    Ok(ok_json(&json!({"ok":true,"ids":ids})))
+    Ok(ok_json(
+        &json!({"ok":true,"ids":ids,"changed_count":changed_count}),
+    ))
 }

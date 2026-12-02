@@ -24,6 +24,9 @@ async fn selected_legacy_cards_gain_loot_without_replacing_existing_fields_or_ar
     let edit = json!({"prompt":"Fill missing loot and type properties","collection_id":book,"ids":["birch_deer","silver_deer"]});
     let result = ok(post(&app, "/bestiary/actions/revise", edit.clone()).await);
     assert_eq!(result["ids"], edit["ids"]);
+    assert_eq!(result["changed_count"], 2);
+    let unchanged = ok(post(&app, "/bestiary/actions/revise", edit.clone()).await);
+    assert_eq!(unchanged["changed_count"], 0);
     let card = |id| format!("/bestiary/{id}");
     let birch = ok(get(&app, &card("birch_deer")).await);
     assert_eq!(birch["creature"]["loot_quality"], "common");

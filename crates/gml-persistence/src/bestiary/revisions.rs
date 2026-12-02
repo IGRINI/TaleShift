@@ -63,9 +63,10 @@ impl DialogStore {
         world: Option<&str>,
         collection: Option<&str>,
         changes: &[(CreatureTemplate, CreatureTemplate)],
-    ) -> Result<()> {
+    ) -> Result<usize> {
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut changed_count = 0;
         for (before, after) in changes {
             if before.id != after.id || !after.image.is_empty() {
                 return Err(BestiaryError::Invalid(
@@ -79,9 +80,10 @@ impl DialogStore {
             }
             if before != after {
                 write_metadata(&tx, after, current.size)?;
+                changed_count += 1;
             }
         }
         tx.commit()?;
-        Ok(())
+        Ok(changed_count)
     }
 }

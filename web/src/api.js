@@ -21,8 +21,7 @@ function safeServerText(payload, fallbackText, fallbackCode = "generic") {
 }
 
 function sanitizeErrorEnvelope(data, response) {
-  if (!data || typeof data !== "object" || Array.isArray(data)) return data;
-  if (response.ok && data.ok !== false) return data;
+  if (response.ok && data?.ok !== false) return data;
   const detail = serverMessageDetail(data);
   const localized = safeServerText(
     data,
@@ -30,7 +29,8 @@ function sanitizeErrorEnvelope(data, response) {
       status: response.status,
     })
   );
-  const safe = { ...data, error: localized };
+  const fields = data && typeof data === "object" && !Array.isArray(data) ? data : {};
+  const safe = { ...fields, ok: false, error: localized };
   if (detail) {
     Object.defineProperty(safe, "serverDetail", {
       value: detail,
@@ -56,7 +56,7 @@ export function uiFetch(input, init = {}) {
 
 async function getJSON(url, opts) {
   const r = await uiFetch(url, opts);
-  const data = await r.json();
+  const data = r.ok ? await r.json() : await r.json().catch(() => null);
   const result = sanitizeErrorEnvelope(data, r);
   if (!r.ok && result && typeof result === "object") {
     Object.defineProperty(result, "httpStatus", { value: r.status });

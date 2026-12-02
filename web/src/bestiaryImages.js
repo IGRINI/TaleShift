@@ -1,4 +1,5 @@
 import { api, uiFetch } from "./api.js";
+import { runtimeText } from "./i18n/runtime.js";
 
 export function requireOk(result) {
   if (result?.ok === false || !result) {
@@ -14,6 +15,34 @@ export async function generateSpecies(request, report) {
   const result = requireOk(await api.generateCreatures(request, report));
   report({ stage: result.cancelled ? "cancelled" : "created", total: result.creatures.length,
     names: result.creatures.map(card => card.name) });
+  return result;
+}
+
+export async function reviseSpecies(request, report) {
+  const total = request.ids.length;
+  report({ stage: "revising", total });
+  const result = await api.reviseCreatures(request);
+  if (result?.httpStatus === 404 && result.serverDetail === "not found") {
+    const error = new Error(runtimeText("bestiary:revisionUnavailable", {
+      defaultValue: "This server does not support creature updates. Restart TaleShift with the updated build, then retry.",
+    }));
+    error.status = 404;
+    throw error;
+  }
+  requireOk(result);
+  const expected = new Set(request.ids);
+  const changed = result.changed_count;
+  if (result.ok !== true || !Array.isArray(result.ids) || result.ids.length !== total ||
+      !result.ids.every(id => expected.delete(id)) ||
+      (changed !== undefined && (!Number.isInteger(changed) || changed < 0 || changed > total))) {
+    throw new Error(runtimeText("bestiary:revisionUnconfirmed", {
+      defaultValue: "The server did not confirm the update for the selected creatures. Check their cards before retrying.",
+    }));
+  }
+  let stage = "revisionSaved";
+  if (changed === undefined) stage = "revisionReviewed";
+  else if (changed === 0) stage = "revisionUnchanged";
+  report({ stage, changed, total });
   return result;
 }
 

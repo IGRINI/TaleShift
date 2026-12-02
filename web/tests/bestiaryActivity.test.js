@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { bestiaryProgress, cancelBestiaryGeneration, runBestiaryAction, setBestiaryDebug, subscribeBestiary } from "../src/bestiaryActivity.js";
-import { generateSpecies } from "../src/bestiaryImages.js";
+import { generateSpecies, reviseSpecies } from "../src/bestiaryImages.js";
 
 test("reopening the library observes an in-flight write and refreshes once when it completes", async () => {
   const firstView = [];
@@ -80,6 +80,35 @@ test("failed and interrupted operations retain their last stage without reportin
   assert.deepEqual(bestiaryProgress().activity.events.map(e => e.stage), ["review", "failed"]);
   assert.match(bestiaryProgress().error, /before confirmation/);
   assert.equal(bestiaryProgress().saved, false);
+});
+
+test("a missing revision route and an incomplete receipt never confirm a save", async t => {
+  const replies = [
+    Response.json({ error: "not found" }, { status: 404 }),
+    Response.json({ error: "invalid selection" }, { status: 400 }),
+    Response.json({ ok: true, ids: ["unselected"] }),
+    Response.json({ ok: true, ids: ["owl"], changed_count: 2 }),
+  ];
+  t.mock.method(globalThis, "fetch", async () => replies.shift());
+  const submit = () => runBestiaryAction(report =>
+    reviseSpecies({ ids: ["owl"], prompt: "Fill missing fields" }, report), { activity: { subject: "Forest" } });
+  for (const reason of [/does not support/, /HTTP 400/, /did not confirm/, /did not confirm/]) {
+    await submit();
+    assert.equal(bestiaryProgress().saved, false);
+    assert.match(bestiaryProgress().error, reason);
+    assert.deepEqual(bestiaryProgress().activity.events.map(e => e.stage), ["revising", "failed"]);
+  }
+});
+
+test("the revision result distinguishes saved changes, unchanged cards and older receipts", async t => {
+  const ids = ["owl", "fox"];
+  const replies = [{ changed_count: 1 }, { changed_count: 0 }, {}];
+  t.mock.method(globalThis, "fetch", async () => Response.json({ ok: true, ids: ["fox", "owl"], ...replies.shift() }));
+  for (const [stage, changed] of [["revisionSaved", 1], ["revisionUnchanged", 0], ["revisionReviewed", undefined]]) {
+    const events = [];
+    await reviseSpecies({ ids, prompt: "Fill gaps" }, e => events.push(e));
+    assert.deepEqual(events, [{ stage: "revising", total: 2 }, { stage, changed, total: 2 }]);
+  }
 });
 
 test("publishing refreshes the book while generation runs and cancel waits for the server count", async t => {

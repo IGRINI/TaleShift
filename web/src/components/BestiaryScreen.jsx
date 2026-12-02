@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
 import { bestiaryProgress, runBestiaryAction, subscribeBestiary } from "../bestiaryActivity.js";
-import { creatureMetadata, defaultCreaturePrompt, downloadPack, drawCreature, generateSpecies, imageData, requireOk } from "../bestiaryImages.js";
+import { creatureMetadata, defaultCreaturePrompt, downloadPack, drawCreature, generateSpecies, imageData, requireOk, reviseSpecies } from "../bestiaryImages.js";
 import BestiaryActivity from "./BestiaryActivity.jsx";
 import { CatalogPicker, CreatureCard, CreatureDetails, emptyFilters, MemberFilters } from "./BestiaryBrowse.jsx";
 import { FeedEnd, useCreatureFeed } from "./BestiaryFeed.jsx";
@@ -241,8 +241,8 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
       title={dialog.type === "profile" ? currentCard.name : t(titles[dialog.type])} subtitle={dialog.type === "generate" ? book?.name : undefined} onClose={closeDialog}>
       <div hidden={discarding} onChangeCapture={() => { if (["create","settings","species","edit","variant","generate","revise"].includes(dialog.type)) dirty.current = true; }}>
       {dialog.type === "revise" && <BestiaryRevisionForm count={selectedIds.length} busy={busy} onSubmit={prompt => save(
-        () => api.reviseCreatures({ ids: selectedIds, prompt, collection_id: bookId, ...binding }),
-        () => { setSelection([]); show(null); })} />}
+        report => reviseSpecies({ ids: selectedIds, prompt, collection_id: bookId, ...binding }, report),
+        () => { dirty.current = false; }, { activity: { subject: book.name } })} />}
       {dialog.type === "create" && <CollectionForm busy={busy} onSubmit={data => save(() => api.createBestiary(data), r => choose(r.collection.id))} />}
       {dialog.type === "settings" && <><CollectionForm key={bookId} book={book} busy={busy} onSubmit={data => save(() => api.updateBestiary(bookId, data))} />
         {bookId !== "default" && <button className="btn danger book-delete" disabled={busy} onClick={() => open("removeBook")}>{t("deleteBook")}</button>}</>}
