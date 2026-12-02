@@ -20,6 +20,8 @@ enum Task {
         source: PortraitReference,
         portrait: Option<DialogVisualAsset>,
         look: String,
+        #[serde(default)]
+        location: Option<String>,
     },
 }
 
@@ -56,6 +58,8 @@ fn enqueue_asset(rt: &mut DialogRuntime, candidate: Candidate, request: &str, tu
                 && previous.look == candidate.look
                 && previous.replaces == candidate.replaces
                 && previous.references == candidate.references
+                && previous.portrait_location == candidate.portrait_location
+                && (candidate.kind != Kind::CharacterBase || previous.prompt == candidate.prompt)
             {
                 return;
             }
@@ -111,6 +115,15 @@ pub(crate) fn stage(state: &AppState, rt: &mut DialogRuntime, request: &str) -> 
     if !dialog::capable(state) {
         return false;
     }
+    let world = &rt.session.world;
+    rt.visual_assets.pending.retain(|_, saved| {
+        match serde_json::from_value::<Work>(saved.clone()).map(|work| work.task) {
+            Ok(Task::Asset(candidate)) if candidate.kind == Kind::Character => {
+                candidate.portrait_location == dialog::portrait_location(world, &candidate.key)
+            }
+            _ => true,
+        }
+    });
     let turn = rt.turn_count;
     let mut subjects = BTreeSet::new();
     for picture in rt.session.take_pending_pictures() {
@@ -127,13 +140,13 @@ pub(crate) fn stage(state: &AppState, rt: &mut DialogRuntime, request: &str) -> 
             .get(&picture.character_id)
             .filter(|asset| asset.has_scene_portrait())
             .cloned();
-        let source = if portrait
-            .as_ref()
-            .is_some_and(|p| p.look == look.signature())
-        {
-            PortraitReference::Current
-        } else {
-            dialog::source_for(&rt.session, &picture.character_id)
+        let location = dialog::portrait_location(world, &picture.character_id);
+        let source = match &portrait {
+            Some(p) if location.is_some() && p.portrait_location != location => {
+                PortraitReference::Base
+            }
+            Some(p) if p.look == look.signature() => PortraitReference::Current,
+            _ => dialog::source_for(&rt.session, &picture.character_id),
         };
         let mut data = illustrations::event_data(&picture, &prompt, &DialogVisualAsset::default());
         data["status"] = json!("pending");
@@ -156,7 +169,8 @@ pub(crate) fn stage(state: &AppState, rt: &mut DialogRuntime, request: &str) -> 
                     prompt,
                     source,
                     portrait,
-                    look: look.signature()
+                    look: look.signature(),
+                    location,
                 },
             }),
         );
@@ -178,11 +192,17 @@ fn ready(rt: &DialogRuntime) -> Vec<(String, Value, Work)> {
         let Ok(mut work) = serde_json::from_value::<Work>(saved.clone()) else {
             continue;
         };
+        if let Task::Asset(candidate) = &mut work.task {
+            if candidate.kind == Kind::Character && !prepare_portrait(rt, candidate) {
+                continue;
+            }
+        }
         if let Task::Picture {
             character,
             portrait,
             source,
             look,
+            location,
             ..
         } = &mut work.task
         {
@@ -204,7 +224,9 @@ fn ready(rt: &DialogRuntime) -> Vec<(String, Value, Work)> {
                 {
                     continue;
                 }
-                if portrait.as_ref().is_some_and(|p| &p.look == look) {
+                if portrait.as_ref().is_some_and(|p| {
+                    &p.look == look && (location.is_none() || &p.portrait_location == location)
+                }) {
                     *source = PortraitReference::Current;
                 } else {
                     *source = PortraitReference::Base;
@@ -213,7 +235,28 @@ fn ready(rt: &DialogRuntime) -> Vec<(String, Value, Work)> {
         }
         batch.push((key.clone(), saved.clone(), work));
     }
+    let player = format!("character/{}", crate::PLAYER_VISUAL_ID);
+    batch.sort_by_key(|(key, _, _)| key != &player);
     batch
+}
+
+fn prepare_portrait(rt: &DialogRuntime, candidate: &mut Candidate) -> bool {
+    let world = &rt.session.world;
+    if candidate.portrait_location.is_none() {
+        if let Some(look) = dialog::look_of(world, &candidate.key) {
+            candidate.portrait_location = dialog::portrait_location(world, &candidate.key);
+            candidate.prompt = look.scene_prompt(world);
+        }
+    }
+    if candidate.portrait_location.as_ref().is_some_and(|key| {
+        rt.visual_assets
+            .pending
+            .contains_key(&format!("place/{key}"))
+    }) {
+        return false;
+    }
+    candidate.attach_backdrop(&rt.visual_assets);
+    true
 }
 
 fn apply_asset(
@@ -242,9 +285,7 @@ fn apply_asset(
         crate::decorate_turn_scene_visuals(rt, work.turn);
         return;
     }
-    if dialog::look_of(&rt.session.world, &candidate.key)
-        .is_none_or(|look| look.signature() != candidate.look)
-    {
+    if !candidate.matches_character(&rt.session.world) {
         return;
     }
     if !dialog::merge_redraw(&mut rt.visual_assets, candidate, asset, work.turn) {
@@ -264,6 +305,9 @@ fn apply_asset(
     {
         for row in &mut rt.transcript {
             if row["turn"].as_i64().is_some_and(|t| t >= work.turn)
+                && row
+                    .get("portrait_location")
+                    .is_none_or(|place| place.as_str() == candidate.portrait_location.as_deref())
                 && matches!(
                     row.pointer("/event/kind").and_then(Value::as_str),
                     Some("npc_speech" | "npc_start")

@@ -90,6 +90,7 @@ async fn draw(
         prompt,
         setting,
         &[],
+        None,
         false,
         width,
         height,
@@ -271,13 +272,9 @@ impl PortraitPlan {
         let store = state.store.clone();
         with_chat(state, chat_id.to_owned(), move |runtime| {
             let candidate = self.candidate;
-            let look_matches =
-                dialog::look_of(&runtime.session.world, &candidate.key).is_some_and(|look| {
-                    look.signature() == candidate.look
-                        && (candidate.kind != Kind::CharacterBase
-                            || look.card_fields().to_string() == candidate.prompt)
-                });
-            if !still_present(runtime, &self.origin) || !look_matches {
+            if !still_present(runtime, &self.origin)
+                || !candidate.matches_character(&runtime.session.world)
+            {
                 return Err(changed());
             }
             let previous = runtime.visual_assets.clone();

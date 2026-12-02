@@ -15,8 +15,8 @@ use super::super::{
 use super::director::{compose_scene_art, SceneArtInput};
 use super::english::Shot;
 use super::prompts::{
-    location_prompt, CharacterLook, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH, PORTRAIT_HEIGHT,
-    PORTRAIT_WIDTH,
+    location_prompt, CharacterLook, PortraitPlace, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH,
+    PORTRAIT_HEIGHT, PORTRAIT_WIDTH,
 };
 use super::references::generate_picture;
 use super::scene::{art_input, needs_art};
@@ -44,10 +44,48 @@ pub(super) struct Candidate {
     pub art_input: Option<SceneArtInput>,
     /// What a character picture shows, kept beside it to spot a later change.
     pub look: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_location: Option<String>,
+    #[serde(skip)]
+    pub backdrop_url: Option<String>,
     pub references: Vec<String>,
     /// The picture a redraw replaces, so a result is merged only if that one is
     /// still the character's current picture; empty for a new picture.
     pub replaces: String,
+}
+
+impl Candidate {
+    pub(super) fn matches_character(&self, world: &World) -> bool {
+        look_of(world, &self.key).is_some_and(|look| {
+            look.signature() == self.look
+                && match self.kind {
+                    Kind::Character => {
+                        self.portrait_location == portrait_location(world, &self.key)
+                    }
+                    Kind::CharacterBase => look.card_fields().to_string() == self.prompt,
+                    Kind::Location => false,
+                }
+        })
+    }
+
+    pub(super) fn attach_backdrop(&mut self, assets: &DialogVisualAssets) {
+        self.backdrop_url = self
+            .portrait_location
+            .as_ref()
+            .and_then(|key| assets.locations.get(key))
+            .map(|location| location.url.clone());
+    }
+
+    fn reference_inputs(&self, limit: usize) -> (&[String], Option<&str>) {
+        let backdrop = self.backdrop_url.as_deref().filter(|_| limit >= 2);
+        let identity_slots = limit.saturating_sub(usize::from(backdrop.is_some())).max(1);
+        let start = self.references.len().saturating_sub(identity_slots);
+        (&self.references[start..], backdrop)
+    }
+}
+
+pub(super) fn portrait_location(world: &World, key: &str) -> Option<String> {
+    PortraitPlace::of(world, key).map(|place| place.key)
 }
 
 pub(crate) fn look_of(world: &World, key: &str) -> Option<CharacterLook> {
@@ -99,6 +137,9 @@ fn adopt_current_looks(world: &World, assets: &mut DialogVisualAssets, ids: &[St
                 asset.look = look.signature();
                 asset.turn = turn;
             }
+            if asset.has_scene_portrait() && asset.portrait_location.is_none() {
+                asset.portrait_location = portrait_location(world, id);
+            }
         }
     }
 }
@@ -137,13 +178,22 @@ pub(crate) fn stamp_portraits(runtime: &mut DialogRuntime, turn_no: i64) {
         let Some(data) = event.get_mut("data").and_then(Value::as_object_mut) else {
             continue;
         };
-        let url = data
-            .get("npc_id")
-            .and_then(Value::as_str)
-            .and_then(|id| assets.characters.get(id))
+        let Some(id) = data.get("npc_id").and_then(Value::as_str) else {
+            continue;
+        };
+        let pending_location = assets
+            .pending
+            .contains_key(&format!("character/{id}"))
+            .then(|| portrait_location(&runtime.session.world, id));
+        let url = assets
+            .characters
+            .get(id)
             .and_then(|asset| super::super::safe_dialog_visual_url(&asset.url));
         if let Some(url) = url {
             data.insert("portrait_url".to_string(), Value::String(url));
+        }
+        if let Some(location) = pending_location {
+            row["portrait_location"] = serde_json::json!(location);
         }
     }
 }
@@ -192,7 +242,7 @@ pub(super) fn character_candidate(
                 .collect(),
         ),
     };
-    Some(Candidate {
+    let mut candidate = Candidate {
         kind,
         key: key.to_string(),
         prompt,
@@ -202,8 +252,15 @@ pub(super) fn character_candidate(
         variant: String::new(),
         art_input: None,
         look: look.signature(),
+        portrait_location: None,
+        backdrop_url: None,
         replaces: old.map(|asset| asset.url.clone()).unwrap_or_default(),
-    })
+    };
+    if kind == Kind::Character {
+        candidate.portrait_location = portrait_location(world, key);
+        candidate.attach_backdrop(assets);
+    }
+    Some(candidate)
 }
 
 pub(super) fn portrait_references(
@@ -252,6 +309,8 @@ fn plan_missing(
                 variant: version,
                 art_input: Some(art_input(world, phase, image_model, style)),
                 look: String::new(),
+                portrait_location: None,
+                backdrop_url: None,
                 references: Vec::new(),
                 replaces: assets
                     .locations
@@ -301,6 +360,7 @@ fn plan_redraws(
     marks: &BTreeMap<String, AppearanceMark>,
 ) -> Vec<Candidate> {
     let mut redraws = Vec::new();
+    let mut appearance_redraws = 0;
     for id in ids {
         let Some(look) = look_of(world, id) else {
             continue;
@@ -308,13 +368,27 @@ fn plan_redraws(
         let Some(asset) = assets.characters.get(id) else {
             continue;
         };
-        if !asset.has_scene_portrait() || !needs_redraw(asset, &look, turn, min_turns) {
+        if !asset.has_scene_portrait() {
             continue;
         }
-        let source = marks
-            .get(id)
-            .map(|mark| mark.portrait_reference)
-            .unwrap_or_default();
+        let location = portrait_location(world, id);
+        let moved = location.is_some() && location != asset.portrait_location;
+        if !moved {
+            if appearance_redraws >= MAX_REDRAWS_PER_TURN
+                || !needs_redraw(asset, &look, turn, min_turns)
+            {
+                continue;
+            }
+            appearance_redraws += 1;
+        }
+        let source = if moved && asset.look == look.signature() {
+            PortraitReference::Current
+        } else {
+            marks
+                .get(id)
+                .map(|mark| mark.portrait_reference)
+                .unwrap_or_default()
+        };
         redraws.extend(character_candidate(
             world,
             assets,
@@ -322,7 +396,6 @@ fn plan_redraws(
             PortraitTarget::Scene(source),
         ));
     }
-    redraws.truncate(MAX_REDRAWS_PER_TURN);
     redraws
 }
 
@@ -368,6 +441,11 @@ pub(super) fn merge_redraw(
         return false;
     }
     asset.look = candidate.look.clone();
+    if candidate.kind == Kind::Character {
+        asset
+            .portrait_location
+            .clone_from(&candidate.portrait_location);
+    }
     asset.turn = turn;
     let mut asset = asset.replacing(old);
     if candidate.kind == Kind::CharacterBase {
@@ -393,19 +471,36 @@ pub(super) async fn draw(
             candidate.prompt = art.prompt;
         }
     }
+    let limit = match (candidate.kind, &state.sidecar) {
+        (Kind::Character, Some(sidecar))
+            if state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL =>
+        {
+            sidecar
+                .health_payload()
+                .await
+                .ok()
+                .and_then(|health| health.pointer("/image/max_references")?.as_u64())
+                .and_then(|limit| usize::try_from(limit).ok())
+                .unwrap_or(usize::MAX)
+        }
+        _ => usize::MAX,
+    };
+    let (references, backdrop_url) = candidate.reference_inputs(limit);
     let generated = generate_picture(
         state,
         writer,
         match candidate.kind {
             Kind::CharacterBase => Shot::Neutral,
-            Kind::Character => Shot::Scene(super::prompts::identity_instruction(
-                candidate.references.len(),
+            Kind::Character => Shot::Scene(super::prompts::portrait_instruction(
+                references.len(),
+                false,
             )),
             Kind::Location => Shot::Scene("an empty location background without people"),
         },
         &candidate.prompt,
         setting,
-        &candidate.references,
+        references,
+        backdrop_url,
         candidate.kind == Kind::Character,
         candidate.width,
         candidate.height,
@@ -461,12 +556,13 @@ mod tests {
         world
     }
 
-    fn portrait(look: &str, turn: i64) -> DialogVisualAsset {
+    fn portrait(world: &World, look: &str, turn: i64) -> DialogVisualAsset {
         DialogVisualAsset {
             url: "/image-files/run/ada.png".to_string(),
             base: "/image-files/run/base.png".into(),
             neutral_base: true,
             look: look.to_string(),
+            portrait_location: scene_visual_key(&world.scene),
             turn,
             ..DialogVisualAsset::default()
         }
@@ -512,7 +608,7 @@ mod tests {
         let ids = ["guide".to_string()];
         let original = look_of(&world, "guide").unwrap().signature();
         let mut assets = DialogVisualAssets::default();
-        assets.characters.insert("guide".into(), portrait(&original, 3));
+        assets.characters.insert("guide".into(), portrait(&world, &original, 3));
         let candidates = |world: &World, assets: &DialogVisualAssets| {
             plan_redraws(world, assets, &ids, 5, 0, &BTreeMap::new())
         };
@@ -610,7 +706,7 @@ mod tests {
     fn a_legacy_portrait_guides_the_first_neutral_reference() {
         let world = world_with_hero();
         let mut assets = DialogVisualAssets::default();
-        let mut old = portrait("old", 2);
+        let mut old = portrait(&world, "old", 2);
         old.neutral_base = false;
         assets.characters.insert(PLAYER_VISUAL_ID.into(), old);
         let first = character_candidate(
@@ -639,11 +735,77 @@ mod tests {
     }
 
     #[test]
+    fn an_absent_npc_uses_their_own_destination_and_reference_budget() {
+        let mut world = world_with_hero();
+        let id = "courier";
+        let npc = serde_json::json!({"npc_id":id, "name":"Ada", "persona":"", "voice":"",
+            "goals":"", "knowledge":"", "secret":"", "current_appearance":"a blue uniform"});
+        world
+            .npcs
+            .insert(id.into(), serde_json::from_value(npc).unwrap());
+        world
+            .set_npc_presence(id, true, "", true, true, "", "")
+            .unwrap();
+        let ids = [id.to_owned()];
+        let mut assets = DialogVisualAssets::default();
+        assets.characters.insert(
+            id.into(),
+            portrait(&world, &look_of(&world, id).unwrap().signature(), 4),
+        );
+        let old = character_candidate(
+            &world,
+            &assets,
+            id,
+            PortraitTarget::Scene(PortraitReference::Current),
+        )
+        .unwrap();
+        world
+            .set_npc_presence(id, false, "South Jetty", false, false, "", "")
+            .unwrap();
+        let key = world.npc_whereabouts[id].location_id.clone();
+        assets.locations.insert(
+            key.clone(),
+            DialogVisualAsset {
+                url: "/jetty".into(),
+                ..Default::default()
+            },
+        );
+        let redraws = plan_redraws(&world, &assets, &ids, 5, 50, &BTreeMap::new());
+        assert_eq!(redraws.len(), 1);
+        let shot = &redraws[0];
+        assert_eq!(shot.portrait_location.as_ref(), Some(&key));
+        assert!(shot.prompt.contains("South Jetty"));
+        assert!(!old.matches_character(&world));
+        let base = assets.characters[id].base.clone();
+        assert_eq!(
+            shot.reference_inputs(1),
+            (std::slice::from_ref(&base), None)
+        );
+        assert_eq!(
+            shot.reference_inputs(2),
+            (std::slice::from_ref(&base), Some("/jetty"))
+        );
+        assert_eq!(
+            shot.reference_inputs(3),
+            (shot.references.as_slice(), Some("/jetty"))
+        );
+        world
+            .set_npc_presence(id, false, "", false, false, "", "")
+            .unwrap();
+        assert!(portrait_location(&world, id).is_none());
+        assert!(plan_redraws(&world, &assets, &ids, 6, 50, &BTreeMap::new()).is_empty());
+        assert!(!look_of(&world, id)
+            .unwrap()
+            .scene_context(&world)
+            .contains(&world.scene.title));
+    }
+
+    #[test]
     fn a_changed_look_redraws_the_portrait_as_an_edit_of_the_old_one() {
         let mut world = world_with_hero();
         let mut assets = DialogVisualAssets::default();
         let old_look = look_of(&world, PLAYER_VISUAL_ID).unwrap().signature();
-        let mut asset = portrait(&old_look, 1);
+        let mut asset = portrait(&world, &old_look, 1);
         asset.style = "anime".to_string();
         assets
             .characters
@@ -692,7 +854,7 @@ mod tests {
         let old_look = look_of(&world, PLAYER_VISUAL_ID).unwrap().signature();
         assets
             .characters
-            .insert(PLAYER_VISUAL_ID.to_string(), portrait(&old_look, 1));
+            .insert(PLAYER_VISUAL_ID.to_string(), portrait(&world, &old_look, 1));
         world.player_character.current_appearance = "soaked through".to_string();
 
         let ids = tracked_characters(&world, BTreeSet::new());
@@ -721,7 +883,7 @@ mod tests {
         let old_look = look_of(&world, PLAYER_VISUAL_ID).unwrap().signature();
         assets
             .characters
-            .insert(PLAYER_VISUAL_ID.to_string(), portrait(&old_look, 1));
+            .insert(PLAYER_VISUAL_ID.to_string(), portrait(&world, &old_look, 1));
         world.player_character.condition = "bleeding from the cheek".to_string();
         let ids = tracked_characters(&world, BTreeSet::new());
         let candidate = plan_redraws(&world, &assets, &ids, 5, 2, &BTreeMap::new()).remove(0);
@@ -733,7 +895,7 @@ mod tests {
         let mut by_hand = assets.clone();
         by_hand.characters.insert(
             PLAYER_VISUAL_ID.to_string(),
-            portrait("drawn by the regenerate button", 4),
+            portrait(&world, "drawn by the regenerate button", 4),
         );
         by_hand.characters.get_mut(PLAYER_VISUAL_ID).unwrap().url =
             "/image-files/run/by-hand.png".to_string();
@@ -776,7 +938,7 @@ mod tests {
         let mut world = world_with_hero();
         let mut assets = DialogVisualAssets::default();
         let old_look = look_of(&world, PLAYER_VISUAL_ID).unwrap().signature();
-        let mut asset = portrait(&old_look, 1);
+        let mut asset = portrait(&world, &old_look, 1);
         asset.style = "anime".to_string();
         assets
             .characters
@@ -795,7 +957,7 @@ mod tests {
         let old_look = look_of(&world, PLAYER_VISUAL_ID).unwrap().signature();
         assets
             .characters
-            .insert(PLAYER_VISUAL_ID.to_string(), portrait(&old_look, 4));
+            .insert(PLAYER_VISUAL_ID.to_string(), portrait(&world, &old_look, 4));
         world.player_character.current_appearance = "burned, covered in soot".to_string();
         assert!(
             hero_plan(&world, &assets, 5, "").is_empty(),
@@ -808,9 +970,9 @@ mod tests {
         );
 
         let mut legacy = DialogVisualAssets::default();
-        legacy
-            .characters
-            .insert(PLAYER_VISUAL_ID.to_string(), portrait("", 0));
+        let mut old = portrait(&world, "", 0);
+        old.portrait_location = None;
+        legacy.characters.insert(PLAYER_VISUAL_ID.to_string(), old);
         let ids = tracked_characters(&world, BTreeSet::new());
         adopt_current_looks(&world, &mut legacy, &ids, 9);
         let adopted = &legacy.characters[PLAYER_VISUAL_ID];
@@ -819,6 +981,7 @@ mod tests {
             look_of(&world, PLAYER_VISUAL_ID).unwrap().signature()
         );
         assert_eq!(adopted.turn, 9);
+        assert_eq!(adopted.portrait_location, scene_visual_key(&world.scene));
         assert!(
             hero_plan(&world, &legacy, 12, "").is_empty(),
             "an old picture is not redrawn just because looks are tracked now"

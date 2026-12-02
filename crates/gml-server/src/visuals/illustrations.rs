@@ -45,6 +45,7 @@ pub(crate) async fn draw(
         prompt,
         setting,
         &references,
+        None,
         true,
         PORTRAIT_WIDTH,
         PORTRAIT_HEIGHT,

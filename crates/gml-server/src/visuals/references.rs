@@ -101,6 +101,7 @@ pub(super) async fn generate_picture(
     prompt: &str,
     setting: &str,
     reference_urls: &[String],
+    backdrop_url: Option<&str>,
     edit_picture: bool,
     width: u32,
     height: u32,
@@ -117,8 +118,17 @@ pub(super) async fn generate_picture(
             )
         })?);
     }
+    let mut urls: Vec<_> = reference_urls.iter().map(String::as_str).collect();
+    let mut shot = shot;
+    if let Some(url) = backdrop_url {
+        if let Some(background) = reference_image(state, url).await {
+            shot = Shot::Scene(super::prompts::portrait_instruction(references.len(), true));
+            references.push(background);
+            urls.push(url);
+        }
+    }
     let mut prepared =
-        english::prepared_shot(state, writer, shot, prompt, setting, reference_urls).await?;
+        english::prepared_shot(state, writer, shot, prompt, setting, &urls).await?;
     let local = state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL;
     let retries = if local {
         state.settings.image_self_checks(None).max(0) as usize

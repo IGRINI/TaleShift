@@ -156,7 +156,7 @@
     "toolHopNote": "Set a number to stop an excessively long chain of actions.",
     "outputLimit": "Response limit",
     "imageRedrawMinTurns": "Turns between portrait redraws",
-    "imageRedrawMinTurnsHint": "A portrait is not redrawn again until this many turns after it was drawn, even if the look changes. 0 redraws as soon as the look changes.",
+    "imageRedrawMinTurnsHint": "How many turns to wait before redrawing a changed appearance. Set to 0 to redraw immediately. Moving to a new location always updates the portrait in the background.",
     "imageDebug": "Image debug log",
     "imageDebugHint": "Saves prompts, images and self-check ratings from chats, studios and Image Lab. Open the history in Image Lab or in the debug panel next to the chat.",
     "imageSteps": "Steps (local generation)",

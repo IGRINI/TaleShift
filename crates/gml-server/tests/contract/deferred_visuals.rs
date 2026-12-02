@@ -6,6 +6,9 @@ use tokio::time::{timeout, Duration};
 #[path = "base_portraits.rs"]
 mod base_portraits;
 
+#[path = "travel_portraits.rs"]
+mod travel_portraits;
+
 #[path = "atlas_art.rs"]
 mod atlas_art;
 

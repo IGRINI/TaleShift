@@ -19,6 +19,71 @@ pub(super) fn identity_instruction(count: usize) -> &'static str {
     }
 }
 
+pub(super) fn portrait_instruction(
+    identity_references: usize,
+    with_backdrop: bool,
+) -> &'static str {
+    match (identity_references > 1, with_backdrop) {
+        (false, false) => BASE_IDENTITY,
+        (true, false) => "Use image 1 for the character's current appearance and image 2 for their identity and proportions. Show the character in the described surroundings and lighting.",
+        (false, true) => "Use image 1 for the character's identity and proportions. Place them in the location shown in image 2, matching its surroundings and lighting. Apply the requested appearance and pose.",
+        (true, true) => "Use image 1 for the character's current appearance and image 2 for their identity and proportions. Place them in the location shown in image 3, matching its surroundings and lighting. Apply the requested appearance and pose.",
+    }
+}
+
+pub(super) struct PortraitPlace<'a> {
+    pub key: String,
+    title: &'a str,
+    description: &'a str,
+}
+
+impl<'a> PortraitPlace<'a> {
+    pub fn of(world: &'a World, id: &str) -> Option<Self> {
+        let scene = &world.scene;
+        if id == crate::PLAYER_VISUAL_ID || scene.present_npcs.contains(id) {
+            return Some(Self {
+                key: crate::scene_visual_key(scene)?,
+                title: &scene.title,
+                description: &scene.description,
+            });
+        }
+        let known = world
+            .npc_whereabouts
+            .get(id)
+            .filter(|w| w.status == "known");
+        let key = world
+            .world_canon
+            .actors
+            .get(id)
+            .and_then(|actor| actor.location.place())
+            .or_else(|| {
+                known
+                    .map(|w| w.location_id.as_str())
+                    .filter(|id| !id.is_empty())
+            })
+            .or_else(|| {
+                known
+                    .map(|w| w.location_name.as_str())
+                    .filter(|name| !name.is_empty())
+            })?;
+        let place = world.world_canon.place(key);
+        Some(Self {
+            key: key.to_owned(),
+            title: place
+                .map(|p| p.name.as_str())
+                .or_else(|| {
+                    known
+                        .map(|w| w.location_name.as_str())
+                        .filter(|name| !name.is_empty())
+                })
+                .unwrap_or(key),
+            description: place
+                .map(|p| p.default_description.as_str())
+                .unwrap_or_default(),
+        })
+    }
+}
+
 /// What a picture of one character has to show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CharacterLook {
@@ -106,24 +171,12 @@ impl CharacterLook {
 
     pub(crate) fn scene_context(&self, world: &World) -> String {
         let lighting = TimePhase::of(world).lighting();
-        if self.id != "player" && !world.scene.present_npcs.contains(&self.id) {
-            if let Some(place) = world
-                .world_canon
-                .actors
-                .get(&self.id)
-                .and_then(|actor| actor.location.place())
-                .and_then(|id| world.world_canon.place(id))
-            {
-                return tags(&[
-                    &place.name,
-                    &super::scene::description(world, &place.place_id, &place.default_description),
-                    lighting,
-                ]);
-            }
-        }
+        let Some(place) = PortraitPlace::of(world, &self.id) else {
+            return lighting.to_owned();
+        };
         tags(&[
-            &world.scene.title,
-            &super::scene::description(world, &world.scene.location_id, &world.scene.description),
+            place.title,
+            &super::scene::description(world, &place.key, place.description),
             lighting,
         ])
     }
