@@ -198,6 +198,7 @@ pub(super) fn terrain(seed: u32, settings: &AtlasSettings) -> Vec<AtlasTile> {
                 x: hex.x,
                 y: hex.y,
                 biome,
+                biome_id: None,
             }
         })
         .collect()

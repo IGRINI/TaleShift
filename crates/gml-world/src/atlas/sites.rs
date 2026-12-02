@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use crate::canon::ids::{stable_id, DetRng};
 
-use super::{AtlasSettings, AtlasSite, AtlasTile, Biome, SiteKind};
+use super::{AtlasBiome, AtlasSettings, AtlasSite, AtlasTile, Biome, SiteKind};
 
 const KINDS: [SiteKind; 14] = [
     SiteKind::City,
@@ -87,6 +87,7 @@ pub(super) fn populate(
     seed: u32,
     settings: &AtlasSettings,
     tiles: &mut [AtlasTile],
+    palette: &[AtlasBiome],
 ) -> Vec<AtlasSite> {
     let land: Vec<usize> = (0..tiles.len())
         .filter(|&i| tiles[i].biome.is_land())
@@ -96,7 +97,7 @@ pub(super) fn populate(
         .map(|tile| {
             tile.hex()
                 .neighbors(settings.width, settings.height)
-                .any(|hex| tiles[hex.index(settings.width)].biome == Biome::Coast)
+                .any(|hex| !tiles[hex.index(settings.width)].biome.is_land())
         })
         .collect();
     let mut rng = DetRng::from_parts(&["atlas-sites-v1", &seed.to_string()]);
@@ -114,8 +115,17 @@ pub(super) fn populate(
     let mut occupied = vec![false; tiles.len()];
     let mut crowding = vec![0_u16; tiles.len()];
     let mut sites = Vec::with_capacity(count);
+    let forests: Vec<_> = palette
+        .iter()
+        .filter(|b| b.terrain == Biome::Forest)
+        .collect();
     for ordinal in 0..count {
         let kind = KINDS[ordinal % KINDS.len()];
+        let kind = if kind == SiteKind::Forest && forests.is_empty() {
+            SiteKind::Landmark
+        } else {
+            kind
+        };
         let index = land
             .iter()
             .copied()
@@ -127,8 +137,10 @@ pub(super) fn populate(
             .expect("site count is bounded by the number of land tiles");
         occupied[index] = true;
         let hex = tiles[index].hex();
-        if kind == SiteKind::Forest {
+        if kind == SiteKind::Forest && tiles[index].biome != Biome::Forest {
+            let id = &forests[ordinal % forests.len()].id;
             tiles[index].biome = Biome::Forest;
+            tiles[index].biome_id = (id != "forest").then(|| id.clone());
         }
         for neighbor in hex.neighbors(settings.width, settings.height) {
             crowding[neighbor.index(settings.width)] += 70;

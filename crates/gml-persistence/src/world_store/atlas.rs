@@ -1,5 +1,5 @@
 use super::{now_timestamp, token_urlsafe, StoreError, WorldEnvelope, WorldStore};
-use gml_world::atlas::{AtlasEdits, AtlasSettings, WorldAtlas};
+use gml_world::atlas::{AtlasEdits, AtlasGeneration, AtlasSettings, WorldAtlas};
 use gml_world::canon::ids::hash_parts;
 use gml_world::World;
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,12 @@ pub struct SavedAtlas {
     pub map: WorldAtlas,
     #[serde(default)]
     pub art: String,
+    #[serde(default = "enabled")]
+    pub illustrate: bool,
+}
+
+fn enabled() -> bool {
+    true
 }
 
 fn default_map(identity: &str) -> Result<WorldAtlas, StoreError> {
@@ -36,6 +42,7 @@ fn record(map: WorldAtlas) -> Result<Value, StoreError> {
     serde_json::to_value(SavedAtlas {
         map,
         art: String::new(),
+        illustrate: true,
     })
     .map_err(|error| StoreError::Payload(error.to_string()))
 }
@@ -44,7 +51,52 @@ pub(super) fn initial_record(id: &str) -> Result<Value, StoreError> {
     record(default_map(id)?)
 }
 
+pub(super) fn configured_record(
+    id: &str,
+    payload: &mut Value,
+    previous: Option<Value>,
+) -> Result<Value, StoreError> {
+    let Some(raw) = payload.get("atlas_generation") else {
+        return match previous {
+            Some(value) => Ok(value),
+            None => initial_record(id),
+        };
+    };
+    let plan: AtlasGeneration =
+        serde_json::from_value(raw.clone()).map_err(|e| StoreError::Payload(e.to_string()))?;
+    let mut saved = if let Some(value) = previous.filter(|v| !v.is_null()) {
+        let mut saved = SavedAtlas::from_record(value)?;
+        let map = saved.map.reconfigured(&plan).map_err(StoreError::Payload)?;
+        if !saved.map.same_terrain(&map) {
+            saved.art.clear();
+        }
+        saved.map = map;
+        saved
+    } else {
+        let seed = plan
+            .seed
+            .unwrap_or_else(|| hash_parts(&["world_atlas", id]) as u32);
+        SavedAtlas {
+            map: WorldAtlas::generate_with_biomes(seed, plan.settings, plan.biomes.clone())
+                .map_err(StoreError::Payload)?,
+            art: String::new(),
+            illustrate: plan.illustrate,
+        }
+    };
+    saved.illustrate = plan.illustrate;
+    payload["atlas_generation"] = serde_json::json!(saved.generation());
+    Ok(serde_json::json!(saved))
+}
+
 impl SavedAtlas {
+    pub fn generation(&self) -> AtlasGeneration {
+        AtlasGeneration {
+            settings: self.map.settings,
+            seed: Some(self.map.seed),
+            biomes: self.map.biomes.clone(),
+            illustrate: self.illustrate,
+        }
+    }
     pub fn revision(&self) -> String {
         self.map.revision()
     }
@@ -60,7 +112,7 @@ impl SavedAtlas {
     }
 }
 
-fn is_atlas_art(name: &str) -> bool {
+pub(super) fn is_atlas_art(name: &str) -> bool {
     let Some((stem, ext)) = name.split_once('.') else {
         return false;
     };
@@ -89,7 +141,7 @@ impl WorldStore {
     fn envelope_with_atlas(&self, id: &str) -> Result<WorldEnvelope, StoreError> {
         let mut env = self.atlas_envelope(id)?;
         if env.atlas.is_null() {
-            env.atlas = initial_record(id)?;
+            env.atlas = configured_record(id, &mut env.payload, None)?;
             self.write_envelope(&env)?;
         }
         Ok(env)
@@ -127,21 +179,63 @@ impl WorldStore {
         settings: AtlasSettings,
         expected: Option<&str>,
     ) -> Result<Option<SavedAtlas>, StoreError> {
-        let map = WorldAtlas::generate(seed, settings).map_err(StoreError::Payload)?;
+        let plan = AtlasGeneration {
+            settings,
+            seed: Some(seed),
+            ..Default::default()
+        };
+        self.regenerate(id, &plan, expected, true)
+    }
+
+    pub fn generate_atlas(
+        &self,
+        id: &str,
+        plan: &AtlasGeneration,
+        expected: Option<&str>,
+    ) -> Result<Option<SavedAtlas>, StoreError> {
+        self.regenerate(id, plan, expected, false)
+    }
+
+    fn regenerate(
+        &self,
+        id: &str,
+        plan: &AtlasGeneration,
+        expected: Option<&str>,
+        preserve_palette: bool,
+    ) -> Result<Option<SavedAtlas>, StoreError> {
         let _guard = self.write_lock.lock().expect("world write lock poisoned");
         let mut env = self.atlas_envelope(id)?;
+        let mut plan = plan.clone();
         if let Some(revision) = expected {
             if env.atlas.is_null() {
-                env.atlas = initial_record(id)?;
+                env.atlas = configured_record(id, &mut env.payload, None)?;
             }
             if SavedAtlas::from_record(env.atlas.clone())?.revision() != revision {
                 return Ok(None);
             }
         }
+        if preserve_palette {
+            if let Ok(saved) = SavedAtlas::from_record(env.atlas.clone()) {
+                plan.biomes = saved.map.biomes;
+                plan.illustrate = saved.illustrate;
+            }
+        }
+        let seed = match plan.seed {
+            Some(seed) => seed,
+            None => {
+                let mut raw = [0; 4];
+                getrandom::getrandom(&mut raw).map_err(|e| StoreError::Other(e.to_string()))?;
+                u32::from_le_bytes(raw)
+            }
+        };
+        let map = WorldAtlas::generate_with_biomes(seed, plan.settings, plan.biomes)
+            .map_err(StoreError::Payload)?;
         let saved = SavedAtlas {
             map,
             art: String::new(),
+            illustrate: plan.illustrate,
         };
+        env.payload["atlas_generation"] = serde_json::json!(saved.generation());
         self.write_changed_atlas(env, saved).map(Some)
     }
 
@@ -275,6 +369,7 @@ mod tests {
             x: existing.x,
             y: existing.y,
             biome: Biome::Ocean,
+            biome_id: None,
         };
         let invalid = AtlasEdits {
             tiles: vec![flooded.clone()],

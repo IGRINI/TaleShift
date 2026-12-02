@@ -11,7 +11,7 @@ pub fn schema() -> Value {
                 "description":"Inspect by place_id or by center hex. Use locate with an existing unmapped place_id and its established center hex, e.g. a wilderness camp. Interiors inherit their parent's geography. Locating terrain does not reveal other sites there."},
             "query":text,"center":hex,"offset":{"type":"integer","minimum":0},
             "place_id":text,"source":{"type":"string","enum":["map","directions","sighting"]},
-            "hexes":{"type":"array","maxItems":4800,"items":hex},
+            "hexes":{"type":"array","maxItems":19200,"items":hex},
             "site_ids":{"type":"array","maxItems":256,"items":text}
         }}
     }})

@@ -255,7 +255,7 @@ impl WorldStore {
         let now = now_timestamp()?;
         let env = WorldEnvelope {
             id: world_id.clone(),
-            atlas: atlas::initial_record(&world_id)?,
+            atlas: atlas::configured_record(&world_id, &mut payload, None)?,
             version: 1,
             created_at: now.clone(),
             updated_at: now,
@@ -271,6 +271,15 @@ impl WorldStore {
     /// previously stored architect history/cache). Bumps `version`, refreshes
     /// `updated_at`, and rewrites `world.json` atomically.
     pub fn update_world(&self, world_id: &str, patch: Value) -> Result<Value, StoreError> {
+        self.update_world_with_atlas_revision(world_id, patch, None)
+    }
+
+    pub fn update_world_with_atlas_revision(
+        &self,
+        world_id: &str,
+        patch: Value,
+        revision: Option<&str>,
+    ) -> Result<Value, StoreError> {
         let world_id = world_id.trim();
         if world_id.is_empty() {
             return Err(StoreError::WorldNotFound(world_id.to_string()));
@@ -280,6 +289,11 @@ impl WorldStore {
             .read_envelope(world_id)?
             .ok_or_else(|| StoreError::WorldNotFound(world_id.to_string()))?;
         let mut patch = patch;
+        if let Some(expected) = revision {
+            if atlas::SavedAtlas::from_record(existing.atlas.clone())?.revision() != expected {
+                return Err(StoreError::AtlasChanged);
+            }
+        }
         let normalize_lore = matches!(existing.payload["ruleset_id"].as_str(), Some("fate_condensed_v1" | "narrative_v1"));
         if normalize_lore {
             gml_world::canon::authoring::normalize_world_draft(&mut patch)
@@ -293,6 +307,8 @@ impl WorldStore {
                 *lore_patch = merge_world_payload(old, lore_patch.take());
             }
         }
+        let old_art = existing.atlas["art"].as_str().map(str::to_owned);
+        let updated_atlas = atlas::configured_record(world_id, &mut patch, Some(existing.atlas))?;
         let mut merged = normalize_world_payload(merge_world_payload(existing.payload, patch));
         if normalize_lore {
             gml_world::canon::authoring::normalize_world_draft(&mut merged)
@@ -304,13 +320,16 @@ impl WorldStore {
         }
         let env = WorldEnvelope {
             id: existing.id,
-            atlas: existing.atlas,
+            atlas: updated_atlas,
             version: existing.version.saturating_add(1),
             created_at: existing.created_at,
             updated_at: now_timestamp()?,
             payload: merged,
         };
         self.write_envelope(&env)?;
+        if let Some(name) = old_art.filter(|n| atlas::is_atlas_art(n) && env.atlas["art"] != n.as_str()) {
+            let _ = std::fs::remove_file(self.asset_path(world_id, &name));
+        }
         Ok(env.to_world_response())
     }
 

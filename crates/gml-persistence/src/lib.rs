@@ -52,6 +52,8 @@ pub const MAX_REWIND_TURNS: usize = 10;
 /// Errors raised by [`DialogStore`].
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
+    #[error("the world map has changed")]
+    AtlasChanged,
     #[error("sqlite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("chat not found: {0}")]

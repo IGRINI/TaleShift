@@ -62,6 +62,10 @@ pub fn location_generator_messages(
             "\nMapped geography (fixed GM canon for this site and its interiors): {}. Preserve the site's name and kind, settlement buildings and dungeon floor count. Author individual buildings, floors and rooms locally. Keep undiscovered interiors out of visible descriptions.",
             json!(site)
         ));
+        if let Some(atlas)=canon.atlas.as_ref() {
+            canon_world.push_str(&format!(" Regional biome: {}. Neighbouring hex centers are {} km apart.",
+                json!(atlas.biome_at(site.hex())),atlas.settings.km_per_hex));
+        }
     }
     let request_json = serde_json::to_string(request).unwrap_or_else(|_| "{}".to_string());
     let recent = if recent_anti_repeat.is_empty() {

@@ -1,21 +1,14 @@
 use std::{io::Cursor, ops::Range};
 
 use gml_llm::ImageReference;
-use gml_world::atlas::{AtlasHex, AtlasSettings, Biome, WorldAtlas};
+use gml_world::atlas::{AtlasHex, AtlasSettings, WorldAtlas};
 use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder, ImageReader, Rgb, RgbImage};
 
-fn color(biome: Biome) -> Rgb<u8> {
-    Rgb(match biome {
-        Biome::Ocean => [0x35, 0x5e, 0x72],
-        Biome::Coast => [0x56, 0x85, 0x8a],
-        Biome::Plains => [0xa1, 0xaf, 0x7b],
-        Biome::Forest => [0x55, 0x7e, 0x65],
-        Biome::Desert => [0xd2, 0xb3, 0x7a],
-        Biome::Wetlands => [0x77, 0x98, 0x8b],
-        Biome::Hills => [0xaa, 0x9e, 0x75],
-        Biome::Mountains => [0x92, 0x8d, 0x84],
-        Biome::Tundra => [0xb2, 0xc4, 0xbe],
-    })
+fn color(hex: &str) -> Rgb<u8> {
+    let rgb = u32::from_str_radix(&hex[1..], 16)
+        .expect("validated biome RGB")
+        .to_be_bytes();
+    Rgb([rgb[1], rgb[2], rgb[3]])
 }
 
 fn map_bounds(settings: &AtlasSettings) -> (f64, f64) {
@@ -65,12 +58,25 @@ pub(super) fn reference(atlas: &WorldAtlas) -> Result<(ImageReference, u32, u32)
     let scale = 1024.0 / bounds.0.max(bounds.1);
     let width = (bounds.0 * scale).round() as u32;
     let height = (bounds.1 * scale).round() as u32;
-    let mut image = RgbImage::from_pixel(width, height, color(Biome::Ocean));
+    let palette: std::collections::BTreeMap<_, _> = atlas
+        .biomes
+        .iter()
+        .map(|b| (b.id.as_str(), color(&b.color)))
+        .collect();
+    let background = color(
+        &atlas
+            .biomes
+            .iter()
+            .find(|b| !b.terrain.is_land())
+            .expect("validated water biome")
+            .color,
+    );
+    let mut image = RgbImage::from_pixel(width, height, background);
     for tile in &atlas.tiles {
-        if tile.biome == Biome::Ocean {
+        let tile_color = palette[tile.biome_id()];
+        if tile_color == background {
             continue;
         }
-        let tile_color = color(tile.biome);
         for (py, row) in hex_rows(tile.hex(), bounds, width, height) {
             for px in row {
                 image.put_pixel(px, py, tile_color);
@@ -152,7 +158,14 @@ mod tests {
                     (x * f64::from(width)) as u32,
                     (y * f64::from(height)) as u32
                 ),
-                &color(tile.biome)
+                &color(
+                    &atlas
+                        .biomes
+                        .iter()
+                        .find(|b| b.id == tile.biome_id())
+                        .unwrap()
+                        .color
+                )
             );
         }
     }

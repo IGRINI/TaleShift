@@ -67,9 +67,11 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
             let offset = args["offset"].as_u64().unwrap_or(0) as usize;
             let rows = sites.iter().skip(offset).take(16).map(|site| json!({
                 "place_id":site.place_id, "name":site.name, "kind":site.kind, "hex":site.hex(),
+                "hex_steps":center.map(|from|from.distance(site.hex())),
+                "distance_by_hex_km":center.map(|from|u32::from(from.distance(site.hex()))*u32::from(atlas.settings.km_per_hex)),
                 "known_to_player":canon.atlas_discovery.known_sites.contains(&site.place_id),
             })).collect::<Vec<_>>();
-            Ok(json!({"current_hex":current,"sites":rows,"total":sites.len()}))
+            Ok(json!({"current_hex":current,"km_per_hex":atlas.settings.km_per_hex,"sites":rows,"total":sites.len()}))
         }
         Some("inspect") => {
             if let Some(center) = args.get("center") {
@@ -77,7 +79,8 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
                     .map_err(|e| e.to_string())?;
                 let tile = atlas.tile(hex).ok_or("Hex lies outside the map")?;
                 let site = atlas.sites.iter().find(|site| site.hex() == hex);
-                return Ok(json!({"tile": tile, "site": site,
+                return Ok(json!({"tile": tile, "site": site, "km_per_hex":atlas.settings.km_per_hex,
+                    "biome_definition":atlas.biome_at(hex),
                     "terrain_known": canon.atlas_discovery.known_tiles.contains(&hex),
                     "site_known": site.is_some_and(|s| canon.atlas_discovery.known_sites.contains(&s.place_id))}));
             }
@@ -86,7 +89,8 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
                 .atlas_site_for_place(id)
                 .ok_or("No mapped site at this place")?;
             Ok(
-                json!({"site":site, "biome":atlas.tile(site.hex()).map(|tile|tile.biome),
+                json!({"site":site, "biome":atlas.tile(site.hex()).map(|tile|tile.biome_id()), "km_per_hex":atlas.settings.km_per_hex,
+                "biome_definition":atlas.biome_at(site.hex()),
                 "known_to_player":canon.atlas_discovery.known_sites.contains(&site.place_id)}),
             )
         }
@@ -116,7 +120,7 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
             if input.hexes.is_empty() && input.site_ids.is_empty() {
                 return Err("Specify the exact hexes or marked site_ids the player learned".into());
             }
-            if input.hexes.len() > 4800
+            if input.hexes.len() > atlas.tiles.len()
                 || input.site_ids.len() > 256
                 || input.hexes.iter().any(|&hex| atlas.tile(hex).is_none())
                 || input.site_ids.iter().any(|id| atlas.site(id).is_none())

@@ -1,7 +1,9 @@
+mod biomes;
 mod edits;
 mod generator;
 mod sites;
 
+pub use biomes::{default_biomes, validate_biomes, AtlasBiome, AtlasGeneration};
 pub use edits::AtlasEdits;
 
 use std::collections::BTreeSet;
@@ -16,6 +18,7 @@ pub struct AtlasSettings {
     pub continents: u8,
     pub land_percent: u8,
     pub site_density: u8,
+    pub km_per_hex: u16,
 }
 
 impl Default for AtlasSettings {
@@ -26,6 +29,7 @@ impl Default for AtlasSettings {
             continents: 4,
             land_percent: 45,
             site_density: 10,
+            km_per_hex: 25,
         }
     }
 }
@@ -33,8 +37,9 @@ impl Default for AtlasSettings {
 impl AtlasSettings {
     pub fn validate(&self) -> Result<(), String> {
         for (name, value, min, max) in [
-            ("width", self.width, 16, 80),
-            ("height", self.height, 12, 60),
+            ("width", self.width, 16, 160),
+            ("height", self.height, 12, 120),
+            ("km_per_hex", self.km_per_hex, 1, 10000),
             ("continents", self.continents.into(), 1, 8),
             ("land_percent", self.land_percent.into(), 20, 75),
             ("site_density", self.site_density.into(), 1, 30),
@@ -131,9 +136,15 @@ pub struct AtlasTile {
     pub x: u16,
     pub y: u16,
     pub biome: Biome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub biome_id: Option<String>,
 }
 
 impl AtlasTile {
+    pub fn biome_id(&self) -> &str {
+        self.biome_id.as_deref().unwrap_or(self.biome.as_str())
+    }
+
     pub fn hex(&self) -> AtlasHex {
         AtlasHex {
             x: self.x,
@@ -168,6 +179,8 @@ pub struct WorldAtlas {
     pub settings: AtlasSettings,
     pub tiles: Vec<AtlasTile>,
     pub sites: Vec<AtlasSite>,
+    #[serde(default = "default_biomes")]
+    pub biomes: Vec<AtlasBiome>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,18 +189,31 @@ pub struct AtlasView {
     pub height: u16,
     pub tiles: Vec<AtlasTile>,
     pub sites: Vec<AtlasSite>,
+    pub km_per_hex: u16,
+    pub biomes: Vec<AtlasBiome>,
 }
 
 impl WorldAtlas {
     pub fn generate(seed: u32, settings: AtlasSettings) -> Result<Self, String> {
+        Self::generate_with_biomes(seed, settings, default_biomes())
+    }
+
+    pub fn generate_with_biomes(
+        seed: u32,
+        settings: AtlasSettings,
+        biomes: Vec<AtlasBiome>,
+    ) -> Result<Self, String> {
         settings.validate()?;
+        validate_biomes(&biomes)?;
         let mut tiles = generator::terrain(seed, &settings);
-        let sites = sites::populate(seed, &settings, &mut tiles);
+        biomes::paint(seed, &mut tiles, &biomes, false);
+        let sites = sites::populate(seed, &settings, &mut tiles, &biomes);
         Ok(Self {
             seed,
             settings,
             tiles,
             sites,
+            biomes,
         })
     }
 
@@ -200,6 +226,11 @@ impl WorldAtlas {
             return None;
         }
         self.tiles.get(hex.index(self.settings.width))
+    }
+
+    pub fn biome_at(&self, hex: AtlasHex) -> Option<&AtlasBiome> {
+        let tile = self.tile(hex)?;
+        self.biomes.iter().find(|b| b.id == tile.biome_id())
     }
 
     pub fn start_hex(&self) -> AtlasHex {
@@ -218,6 +249,12 @@ impl WorldAtlas {
 
     pub fn validate(&self) -> Result<(), String> {
         self.settings.validate()?;
+        validate_biomes(&self.biomes)?;
+        let catalog: std::collections::BTreeMap<_, _> = self
+            .biomes
+            .iter()
+            .map(|b| (b.id.as_str(), b.terrain))
+            .collect();
         let width = self.settings.width;
         let total = usize::from(width) * usize::from(self.settings.height);
         if self.tiles.len() != total
@@ -228,6 +265,16 @@ impl WorldAtlas {
                 .any(|(i, tile)| tile.x >= width || tile.hex().index(width) != i)
         {
             return Err("atlas tiles must cover the grid exactly once in row order".into());
+        }
+        if self
+            .tiles
+            .iter()
+            .any(|t| catalog.get(t.biome_id()) != Some(&t.biome))
+        {
+            return Err(
+                "a hex uses a biome outside the world's palette or with incompatible terrain"
+                    .into(),
+            );
         }
         let land_count = self
             .tiles
@@ -306,15 +353,24 @@ impl WorldAtlas {
                 Some(visible)
             })
             .collect();
+        let tiles: Vec<_> = self
+            .tiles
+            .iter()
+            .filter(|t| !fog || known_tile(t.hex()))
+            .cloned()
+            .collect();
+        let known_biomes: BTreeSet<_> = tiles.iter().map(AtlasTile::biome_id).collect();
         AtlasView {
-            width: self.settings.width,
-            height: self.settings.height,
-            tiles: self
-                .tiles
+            km_per_hex: self.settings.km_per_hex,
+            biomes: self
+                .biomes
                 .iter()
-                .filter(|tile| !fog || known_tile(tile.hex()))
+                .filter(|b| !fog || known_biomes.contains(b.id.as_str()))
                 .cloned()
                 .collect(),
+            width: self.settings.width,
+            height: self.settings.height,
+            tiles,
             sites,
         }
     }

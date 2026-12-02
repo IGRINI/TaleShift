@@ -23,6 +23,7 @@ impl WorldAtlas {
         self.settings.width == other.settings.width
             && self.settings.height == other.settings.height
             && self.tiles == other.tiles
+            && self.biomes == other.biomes
     }
 
     pub fn edited(&self, edits: AtlasEdits) -> Result<Self, String> {

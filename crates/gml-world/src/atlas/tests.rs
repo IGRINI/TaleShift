@@ -2,6 +2,77 @@ use std::collections::{BTreeSet, VecDeque};
 
 use super::*;
 
+#[test]
+fn planet_atlas_uses_only_its_palette_and_keeps_unseen_biomes_out_of_player_view() {
+    let make = |id: &str, terrain| AtlasBiome {
+        id: id.into(),
+        name: id.replace('_', " "),
+        description: String::new(),
+        color: "#57cad0".into(),
+        terrain,
+    };
+    let palette = vec![
+        make("void", Biome::Ocean),
+        make("glass", Biome::Plains),
+        make("ashen", Biome::Plains),
+    ];
+    let settings = AtlasSettings {
+        width: 160,
+        height: 120,
+        km_per_hex: 250,
+        site_density: 1,
+        ..Default::default()
+    };
+    let atlas = WorldAtlas::generate_with_biomes(41, settings, palette.clone()).unwrap();
+    atlas.validate().unwrap();
+    assert_eq!(atlas.tiles.len(), 19_200);
+    let seen: BTreeSet<_> = atlas.tiles.iter().map(AtlasTile::biome_id).collect();
+    assert_eq!(seen, BTreeSet::from(["void", "glass", "ashen"]));
+    assert!(!atlas.sites.iter().any(|site| site.kind == SiteKind::Forest));
+    let hex = atlas.start_hex();
+    let mut discovery = AtlasDiscovery::default();
+    discovery.visit_tile(&atlas, hex);
+    let partial = atlas.view(&discovery, true, true);
+    assert_eq!(partial.km_per_hex, 250);
+    assert_eq!(partial.biomes, vec![atlas.biome_at(hex).unwrap().clone()]);
+    let mut plan = AtlasGeneration {
+        settings,
+        seed: Some(41),
+        biomes: palette,
+        illustrate: false,
+    };
+    plan.biomes[0].name = "The between".into();
+    plan.settings.km_per_hex = 400;
+    let revised = atlas.reconfigured(&plan).unwrap();
+    assert_eq!(atlas.sites, revised.sites);
+    assert_eq!(atlas.tiles, revised.tiles);
+    assert_eq!(revised.settings.km_per_hex, 400);
+    assert_eq!(revised.biomes[0].name, "The between");
+    plan.biomes[1].terrain = Biome::Hills;
+    let converted = atlas.reconfigured(&plan).unwrap();
+    assert_eq!(converted.sites, atlas.sites);
+    for (before, after) in atlas.tiles.iter().zip(converted.tiles.iter()) {
+        assert_eq!(before.biome_id(), after.biome_id());
+        if before.biome_id() == "glass" {
+            assert_eq!(after.biome, Biome::Hills);
+        }
+    }
+}
+
+#[test]
+fn old_tiles_and_settings_load_with_the_standard_biomes_and_scale() {
+    let atlas = WorldAtlas::generate(7, Default::default()).unwrap();
+    let mut legacy = serde_json::json!(atlas);
+    legacy.as_object_mut().unwrap().remove("biomes");
+    legacy["settings"]
+        .as_object_mut()
+        .unwrap()
+        .remove("km_per_hex");
+    let restored: WorldAtlas = serde_json::from_value(legacy).unwrap();
+    assert_eq!(restored, atlas);
+    restored.validate().unwrap();
+}
+
 fn continent_count(atlas: &WorldAtlas) -> usize {
     let mut land: BTreeSet<_> = atlas
         .tiles
@@ -143,6 +214,7 @@ fn supported_bounds_keep_bodies_of_land_separate() {
         continents: 8,
         land_percent: 75,
         site_density: 30,
+        ..Default::default()
     };
     for seed in [0, 1, 5, 50, u32::MAX] {
         let atlas = WorldAtlas::generate(seed, min).unwrap();
@@ -194,6 +266,7 @@ fn manual_edits_validate_the_final_terrain_and_site_positions_as_one_change() {
         x: old_city.x,
         y: old_city.y,
         biome: Biome::Ocean,
+        biome_id: None,
     };
     let new = AtlasSite {
         place_id: "atlas_ca0d5e04895f4ea49eb1ed57c15fe3eb".into(),
@@ -250,6 +323,7 @@ fn manual_edits_reject_ambiguous_and_invalid_batches_but_allow_an_empty_catalog(
         x: site.x,
         y: site.y,
         biome: Biome::Ocean,
+        biome_id: None,
     };
     let id = site.place_id.clone();
     let mut invalid_site = site.clone();
