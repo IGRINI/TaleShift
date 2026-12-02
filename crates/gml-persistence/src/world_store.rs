@@ -34,7 +34,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+pub mod atlas;
+
 use rusqlite::{Connection, OptionalExtension};
+use serde::{de::IgnoredAny, Deserialize};
 use serde_json::{json, Map, Value};
 
 use crate::{
@@ -218,7 +221,7 @@ impl WorldStore {
             return Err(StoreError::WorldNotFound(world_id.to_string()));
         }
         let env = self
-            .read_envelope(world_id)?
+            .read_metadata(world_id)?
             .ok_or_else(|| StoreError::WorldNotFound(world_id.to_string()))?;
         Ok(env.version)
     }
@@ -230,7 +233,7 @@ impl WorldStore {
             return Err(StoreError::WorldNotFound(world_id.to_string()));
         }
         let env = self
-            .read_envelope(world_id)?
+            .read_metadata(world_id)?
             .ok_or_else(|| StoreError::WorldNotFound(world_id.to_string()))?;
         Ok(env.to_world_response())
     }
@@ -252,6 +255,7 @@ impl WorldStore {
         let now = now_timestamp()?;
         let env = WorldEnvelope {
             id: world_id.clone(),
+            atlas: atlas::initial_record(&world_id)?,
             version: 1,
             created_at: now.clone(),
             updated_at: now,
@@ -300,6 +304,7 @@ impl WorldStore {
         }
         let env = WorldEnvelope {
             id: existing.id,
+            atlas: existing.atlas,
             version: existing.version.saturating_add(1),
             created_at: existing.created_at,
             updated_at: now_timestamp()?,
@@ -427,6 +432,7 @@ impl WorldStore {
             let payload = normalize_world_payload(payload);
             let env = WorldEnvelope {
                 id: row.world_id.clone(),
+                atlas: atlas::initial_record(&row.world_id)?,
                 version: 1,
                 created_at: row.created_at,
                 updated_at: row.updated_at,
@@ -486,25 +492,44 @@ impl WorldStore {
                 Some(name) => name.to_string(),
                 None => continue,
             };
-            if let Some(env) = self.read_envelope(&dir_name)? {
+            if let Some(env) = self.read_metadata(&dir_name)? {
                 out.push(env);
             }
         }
         Ok(out)
     }
 
+    fn read_metadata(&self, world_id: &str) -> Result<Option<WorldEnvelope>, StoreError> {
+        self.read_manifest(world_id, |_: Option<IgnoredAny>| Value::Null)
+    }
+
     fn read_envelope(&self, world_id: &str) -> Result<Option<WorldEnvelope>, StoreError> {
+        self.read_manifest(world_id, Option::unwrap_or_default)
+    }
+
+    fn read_manifest<T: serde::de::DeserializeOwned>(
+        &self, world_id: &str, atlas: impl FnOnce(Option<T>) -> Value,
+    ) -> Result<Option<WorldEnvelope>, StoreError> {
         let path = self.world_file(world_id);
         let raw = match std::fs::read_to_string(&path) {
             Ok(s) => s,
             Err(ref e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(StoreError::Other(format!("read world {world_id}: {e}"))),
         };
-        let value: Value = serde_json::from_str(&raw)
+        let data: Manifest<T> = serde_json::from_str(&raw)
             .map_err(|e| StoreError::Payload(format!("parse world {world_id}: {e}")))?;
-        // The folder name is the authoritative id (a world is identified by its
-        // directory). Trust it over a possibly-stale `id` field in the file.
-        Ok(Some(WorldEnvelope::from_value(world_id, value)))
+        let mut payload = data.payload.unwrap_or_else(|| Value::Object(Map::new()));
+        if let (Some(object), Some(mode)) = (payload.as_object_mut(), data.ruleset_id) {
+            object.insert("ruleset_id".into(), mode);
+        }
+        Ok(Some(WorldEnvelope {
+            id: world_id.to_owned(),
+            atlas: atlas(data.atlas),
+            version: data.version.as_u64().unwrap_or(1),
+            created_at: data.created_at.as_str().unwrap_or_default().into(),
+            updated_at: data.updated_at.as_str().unwrap_or_default().into(),
+            payload,
+        }))
     }
 
     /// Atomic write: serialize to a temp file in the world's directory, then
@@ -531,50 +556,27 @@ impl WorldStore {
 /// payload object; the surrounding envelope is metadata.
 struct WorldEnvelope {
     id: String,
+    atlas: Value,
     version: u64,
     created_at: String,
     updated_at: String,
     payload: Value,
 }
 
-impl WorldEnvelope {
-    /// Build an envelope from a parsed `world.json`, using `id` (the folder name)
-    /// as the authoritative id. Missing/blank metadata degrades gracefully.
-    fn from_value(id: &str, value: Value) -> Self {
-        let obj = value.as_object();
-        let version = obj
-            .and_then(|m| m.get("version"))
-            .and_then(Value::as_u64)
-            .unwrap_or(1);
-        let created_at = obj
-            .and_then(|m| m.get("created_at"))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let updated_at = obj
-            .and_then(|m| m.get("updated_at"))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let mut payload = obj
-            .and_then(|m| m.get("payload"))
-            .cloned()
-            .unwrap_or(Value::Object(Map::new()));
-        if let (Some(data), Some(mode)) = (
-            payload.as_object_mut(),
-            obj.and_then(|m| m.get("ruleset_id")),
-        ) {
-            data.insert("ruleset_id".into(), mode.clone());
-        }
-        WorldEnvelope {
-            id: id.to_string(),
-            version,
-            created_at,
-            updated_at,
-            payload,
-        }
-    }
+#[derive(Deserialize)]
+struct Manifest<T> {
+    atlas: Option<T>,
+    ruleset_id: Option<Value>,
+    payload: Option<Value>,
+    #[serde(default)]
+    version: Value,
+    #[serde(default)]
+    created_at: Value,
+    #[serde(default)]
+    updated_at: Value,
+}
 
+impl WorldEnvelope {
     /// The on-disk `world.json` value (envelope + payload).
     fn to_file_value(&self) -> Value {
         let title = world_title_from_payload(&self.payload);
@@ -591,6 +593,9 @@ impl WorldEnvelope {
         });
         if let Some(id) = self.payload.get("ruleset_id") {
             envelope["ruleset_id"] = id.clone();
+        }
+        if !self.atlas.is_null() {
+            envelope["atlas"] = self.atlas.clone();
         }
         envelope
     }

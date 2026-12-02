@@ -830,6 +830,10 @@ impl DialogStore {
                 Session::new_bound(client, factory, binding)
             }
         };
+        if session.world.world_canon.atlas.is_none() {
+            let atlas = world_store::atlas::default_campaign_atlas(&session.world)?;
+            session.world.install_atlas(atlas);
+        }
         // Honor env-tuned compaction thresholds (GM_HISTORY_TOKENS, NPC_HISTORY_TOKENS, ...).
         session.compaction = CompactionThresholds::from_config(&self.config);
         let mut runtime = DialogRuntime {
@@ -1379,6 +1383,10 @@ impl DialogStore {
         let (client, factory, binding) = self.client_bundle(&binding)?;
         let mut session = Session::from_payload_bound(session_payload, client, factory, binding)
             .map_err(StoreError::Payload)?;
+        if session.world.world_canon.atlas.is_none() {
+            let atlas = world_store::atlas::default_campaign_atlas(&session.world)?;
+            session.world.restore_legacy_atlas(atlas);
+        }
         // Honor env-tuned compaction thresholds on the loaded session too.
         session.compaction = CompactionThresholds::from_config(&self.config);
         let mut transcript = match data.get("transcript") {

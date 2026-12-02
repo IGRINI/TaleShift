@@ -276,6 +276,10 @@ pub(crate) fn import_check(
     use share::PackageKind::{Character, Story, World};
     let manifest = archive.manifest(kind).ok_or("missing package manifest")?;
     let mode = manifest_rules(&manifest, kind)?;
+    if kind == World && !manifest["atlas"].is_null() {
+        gml_persistence::world_store::atlas::SavedAtlas::from_record(manifest["atlas"].clone())
+            .map_err(|error| error.to_string())?;
+    }
     if selected.is_some_and(|selected| selected != mode) {
         return Err("archive belongs to another ruleset".into());
     }

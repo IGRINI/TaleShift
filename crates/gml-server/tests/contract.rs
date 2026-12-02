@@ -11,6 +11,8 @@
 //!     event sequence and ends with a structured `done` frame
 //!   - unknown route -> 404 {error:"not found"}
 
+#[path = "contract/atlas.rs"]
+mod atlas;
 #[path = "contract/fate_decisions.rs"]
 mod fate_decisions;
 #[path = "contract/deferred_visuals.rs"]

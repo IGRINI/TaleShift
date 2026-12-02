@@ -1,0 +1,133 @@
+use super::{create_saved_world, create_test_character, get, mock_state, post, post_bytes};
+use axum::http::StatusCode;
+use serde_json::{json, Value};
+
+fn body(response: (StatusCode, Vec<u8>)) -> Value {
+    let (status, data) = response;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&data));
+    serde_json::from_slice(&data).unwrap()
+}
+
+#[tokio::test]
+async fn atlas_package_and_discoveries_survive_separate_campaigns_and_regeneration() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let id = create_saved_world(&state, "Tidewater").await;
+    let path = format!("/worlds/{id}/atlas");
+    let initial = body(get(&state, &path).await);
+    let all = &initial["atlas"];
+    let dungeon = all["sites"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["kind"] == "dungeon")
+        .unwrap();
+    let dungeon_id = dungeon["place_id"].as_str().unwrap();
+    let known_hex = format!(
+        "{path}?fog=true&dungeon_fog=true&preview_x={}&preview_y={}",
+        dungeon["x"], dungeon["y"]
+    );
+    assert!(!body(get(&state, &known_hex).await)
+        .to_string()
+        .contains(dungeon_id));
+    let marked = body(get(&state, &format!("{known_hex}&preview_site={dungeon_id}")).await);
+    assert_eq!(marked["atlas"]["sites"][0]["place_id"], dungeon_id);
+    assert_eq!(marked["atlas"]["sites"][0]["floors"], Value::Null);
+
+    let character = create_test_character(&state).await;
+    let launch =
+        json!({"world_id":id, "story_id":"procedural", "character_id":character, "activate":true});
+    let chat = body(post(&state, "/chats", launch.clone()).await);
+    let chat_path = format!("/chats/{}/atlas", chat["active_chat_id"].as_str().unwrap());
+    let player = body(get(&state, &chat_path).await);
+    assert!(player.get("settings").is_none() && player.get("seed").is_none());
+    assert!(!player.to_string().contains(dungeon_id));
+    assert!(!player["current_hex"].is_null());
+    assert!(!player["atlas"]["tiles"].as_array().unwrap().is_empty());
+    assert!(
+        player["atlas"]["tiles"].as_array().unwrap().len() < all["tiles"].as_array().unwrap().len()
+    );
+    let debug = format!("{chat_path}?fog=false&dungeon_fog=false");
+    assert_eq!(body(get(&state, &debug).await)["atlas"], *all);
+    assert_eq!(body(get(&state, &chat_path).await), player);
+    assert!(!body(get(&state, "/state").await)
+        .to_string()
+        .contains(dungeon_id));
+
+    let invalid = post(
+        &state,
+        &format!("{path}/regenerate"),
+        json!({"settings":{"width":50000}}),
+    )
+    .await;
+    assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
+    assert_eq!(body(get(&state, &path).await), initial);
+    let updated = body(
+        post(
+            &state,
+            &format!("{path}/regenerate"),
+            json!({"seed":123, "settings":{"width":30,"height":18}}),
+        )
+        .await,
+    );
+    assert_ne!(updated["atlas"], *all);
+    assert_eq!(body(get(&state, &debug).await)["atlas"], *all);
+    let later = body(post(&state, "/chats", launch).await);
+    let later_path = format!(
+        "/chats/{}/atlas?fog=false&dungeon_fog=false",
+        later["active_chat_id"].as_str().unwrap()
+    );
+    assert_eq!(
+        body(get(&state, &later_path).await)["atlas"],
+        updated["atlas"]
+    );
+    let (_, package) = get(&state, &format!("/worlds/{id}/export")).await;
+    body(
+        post_bytes(
+            &state,
+            "/library/import?overwrite=1",
+            "application/zip",
+            package,
+        )
+        .await,
+    );
+    assert_eq!(body(get(&state, &path).await), updated);
+}
+
+#[tokio::test]
+async fn atlas_legacy_package_backfill_preserves_lore_and_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let id = create_saved_world(&state, "Legacy").await;
+    let path = state.world_store.world_dir(&id).join("world.json");
+    let mut legacy: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(legacy.as_object_mut().unwrap().remove("atlas").is_some());
+    std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let view = body(get(&state, &format!("/worlds/{id}/atlas")).await);
+    assert!(!view["atlas"]["sites"].as_array().unwrap().is_empty());
+    let mut migrated: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(migrated.as_object_mut().unwrap().remove("atlas").is_some());
+    assert_eq!(legacy, migrated);
+
+    let bad = tempfile::tempdir().unwrap();
+    let mut broken = legacy;
+    broken["atlas"] = json!({"map":{"settings":{"width":1000}}});
+    std::fs::write(
+        bad.path().join("world.json"),
+        serde_json::to_vec(&broken).unwrap(),
+    )
+    .unwrap();
+    let archive = gml_server::share::zip_dir(bad.path(), "").unwrap();
+    let rejected = post_bytes(
+        &state,
+        "/library/import?overwrite=1",
+        "application/zip",
+        archive,
+    )
+    .await;
+    assert_eq!(rejected.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body(get(&state, &format!("/worlds/{id}/atlas")).await),
+        view
+    );
+}

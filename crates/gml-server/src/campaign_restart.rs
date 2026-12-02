@@ -21,7 +21,7 @@ pub(crate) fn restart(app: &AppState, previous: &World) -> Result<World, String>
         resolve_story_launch(&store, story_id, locale)?
     };
     let seed = launch.plot.clone();
-    let (mut world, _) = build_story_world(app, launch, locale, previous.dice_seed)?;
+    let (mut world, _, package_atlas) = build_story_world(app, launch, locale, previous.dice_seed)?;
     let selected = previous
         .char_ref
         .as_ref()
@@ -34,6 +34,9 @@ pub(crate) fn restart(app: &AppState, previous: &World) -> Result<World, String>
         world.seed_player_character(hero);
     }
     package_rules::start_campaign(app, previous.ruleset(), &mut world, &seed, hero)?;
+    if let Some(atlas) = previous.world_canon.atlas.clone().or(package_atlas) {
+        world.install_atlas(atlas);
+    }
     world.char_ref = previous.char_ref.clone();
     Ok(world)
 }

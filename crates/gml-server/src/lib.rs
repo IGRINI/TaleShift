@@ -11,6 +11,7 @@
 //! [`RuntimeSettings`] + [`Config`], the sidecar HTTP client, and a per-chat
 //! `tokio::sync::Mutex` held across a streamed `/turn`.
 
+mod atlas;
 mod background;
 mod bestiary;
 pub use bestiary::activity::BestiaryGenerations;
@@ -729,6 +730,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/settings", get(get_settings).post(post_settings))
         .route("/search", get(search::get_search))
         .merge(bestiary::routes())
+        .merge(atlas::routes())
         .route("/transcript", get(get_transcript))
         .route("/stories", get(get_stories).post(post_create_story))
         .route("/stories/{id}/draft", get(get_story_draft))
@@ -1451,19 +1453,15 @@ fn resolve_saved_world_lore(
     state: &AppState,
     world_id: &str,
     spec: &WorldSpec,
-) -> Result<(WorldLore, u64), String> {
+) -> Result<(WorldLore, u64, gml_world::atlas::WorldAtlas), String> {
     let world_id = world_id.trim();
     if world_id.is_empty() {
         return Err("world_id is required".to_string());
     }
-    let mut world = state
+    let (mut world, version, atlas) = state
         .world_store
-        .get_world(world_id)
-        .map_err(|_| format!("world not found: {world_id}"))?;
-    let version = state
-        .world_store
-        .world_version(world_id)
-        .map_err(|_| format!("world not found: {world_id}"))?;
+        .launch_content(world_id)
+        .map_err(|error| error.to_string())?;
     if package_rules::row(&world)? != Ruleset::DndLegacy {
         gml_world::canon::authoring::normalize_world_draft(&mut world)?;
     }
@@ -1481,7 +1479,7 @@ fn resolve_saved_world_lore(
         return Err(format!("world {world_id} lore is empty"));
     }
     lore.normalize_for_worldgen(&spec.seed, &spec.genre, &spec.tone, &spec.scale);
-    Ok((lore, version))
+    Ok((lore, version, atlas))
 }
 
 fn reusable_world_payload_from_body(
@@ -6359,19 +6357,19 @@ fn build_story_world(
     launch: StoryLaunch,
     locale: ContentLocale,
     world_seed: u128,
-) -> Result<(World, Vec<Value>), String> {
+) -> Result<(World, Vec<Value>, Option<gml_world::atlas::WorldAtlas>), String> {
     let story_ref = Some(PackageRef {
         id: launch.story_id.clone(),
         version: launch.story_version,
     });
     let mut warnings: Vec<Value> = Vec::new();
 
-    let mut world = match &launch.world_ref {
+    let (mut world, atlas) = match &launch.world_ref {
         // Self-contained story (the built-ins): the seed carries the whole world.
         None => {
             let world = World::from_seed_with_dice_seed_for_locale(&launch.plot, world_seed, locale);
             // No world_ref: provenance is the story only, no version to compare.
-            return Ok((attach_story_ref(world, story_ref), warnings));
+            return Ok((attach_story_ref(world, story_ref), warnings, None));
         }
         Some(world_ref) => {
             // Resolve the bound world's lore (no-fallback existence check) and a
@@ -6380,7 +6378,7 @@ fn build_story_world(
                 seed: world_seed.to_string(),
                 ..WorldSpec::default()
             };
-            let (lore, world_version) = resolve_saved_world_lore(state, &world_ref.id, &spec)?;
+            let (lore, world_version, atlas) = resolve_saved_world_lore(state, &world_ref.id, &spec)?;
             let world_provenance = PackageRef {
                 id: world_ref.id.clone(),
                 version: world_version,
@@ -6433,11 +6431,11 @@ fn build_story_world(
                     }));
                 }
             }
-            world
+            (world, atlas)
         }
     };
     world.story_ref = story_ref;
-    Ok((world, warnings))
+    Ok((world, warnings, Some(atlas)))
 }
 
 /// Attach a `story_ref` to a world and return it (helper for the self-contained
@@ -6659,6 +6657,7 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
     // `player_character` key — the trigger for the override warning.
     let mut campaign_seed = Value::Null;
     let is_brief = !brief.is_empty();
+    let mut package_atlas = None;
     let (mut world, client, story_carries_pc) = if is_brief {
         // Protagonist gate (design §8): a brief-seeded world never carries an
         // authored PC, so it needs a selected character package. No default hero.
@@ -6691,13 +6690,13 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
         let spec = worldspec_from_body(&data);
         let (world_lore, world_ref) = if !world_id.is_empty() {
             match resolve_saved_world_lore(&state, &world_id, &spec) {
-                Ok((lore, version)) => (
-                    lore,
-                    Some(PackageRef {
+                Ok((lore, version, atlas)) => {
+                    package_atlas = Some(atlas);
+                    (lore, Some(PackageRef {
                         id: world_id.clone(),
                         version,
-                    }),
-                ),
+                    }))
+                }
                 Err(error) => {
                     return json_response(
                         StatusCode::BAD_REQUEST,
@@ -6779,7 +6778,8 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
         }
         let client = bound_client.clone();
         let world = match build_story_world(&state, launch, content_locale, World::new_dice_seed()) {
-            Ok((w, warnings)) => {
+            Ok((w, warnings, atlas)) => {
+                package_atlas = atlas;
                 launch_warnings = warnings;
                 w
             }
@@ -6906,6 +6906,9 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
         return package_rules::bad(error);
     }
 
+    if let Some(atlas) = package_atlas {
+        world.install_atlas(atlas);
+    }
     // Build the session ONCE, choosing the builder by launch shape.
     let session = if is_brief {
         build_session(client, world, &bound_factory, &cfg, binding.clone())
@@ -7475,7 +7478,11 @@ async fn post_cmd(State(state): State<AppState>, body: Bytes) -> Response {
                             .seed_for_locale(&story_id, locale)
                             .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
                         drop(store);
-                        World::from_seed_for_locale(&seed, locale)
+                        let mut world = World::from_seed_for_locale(&seed, locale);
+                        if let Some(atlas) = session.world.world_canon.atlas.clone() {
+                            world.install_atlas(atlas);
+                        }
+                        world
                     };
                     let factory = session.npc_client_factory.clone();
                     let client = factory();
@@ -9164,7 +9171,7 @@ async fn generate_image_once(
     {
         return Err(ImageServiceError::new(
             StatusCode::BAD_GATEWAY,
-            "image provider did not use the character reference",
+            "image provider did not use the supplied reference",
         ));
     }
     if let (Some(object), false) = (generated.as_object_mut(), style.is_empty()) {
