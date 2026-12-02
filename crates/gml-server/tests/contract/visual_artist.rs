@@ -7,6 +7,7 @@ pub(super) struct Artist {
     pub hold_second_species: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     pub gm_calls: Mutex<VecDeque<gml_types::ParsedCall>>,
     pub replies: Mutex<VecDeque<Value>>,
+    pub atlas_translations: Mutex<HashMap<String, String>>,
     pub requests: Mutex<Vec<Value>>,
     pub prompt_calls: Mutex<Vec<(String, String, Option<bool>)>>,
     pub hold_write: Mutex<
@@ -79,7 +80,25 @@ impl Backend for ArtistBackend {
             .find(|msg| msg["role"] == "user")
             .and_then(|msg| msg["content"].as_str())
             .unwrap_or_default();
-        let reply = if system.starts_with("Check the language") {
+        let reply = if system.starts_with("Translate the supplied map terms into English.") {
+            self.artist.requests.lock().unwrap().push(messages.clone());
+            let request: Value = serde_json::from_str(input).unwrap();
+            let dictionary = self.artist.atlas_translations.lock().unwrap();
+            let translations: Map<_, _> = request["terms"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(key, value)| {
+                    let source = value.as_str().unwrap();
+                    let translated = dictionary
+                        .get(source)
+                        .cloned()
+                        .unwrap_or_else(|| format!("Translated term {key}"));
+                    (key.clone(), json!(translated))
+                })
+                .collect();
+            json!({"translations":translations})
+        } else if system.starts_with("Check the language") {
             let checked = serde_json::from_str::<Value>(input).ok();
             let candidate = checked
                 .as_ref()

@@ -15,6 +15,9 @@ mod travel_portraits;
 #[path = "atlas_art.rs"]
 mod atlas_art;
 
+#[path = "atlas_upload.rs"]
+mod atlas_upload;
+
 #[path = "image_progress.rs"]
 mod image_progress;
 

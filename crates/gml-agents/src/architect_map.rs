@@ -67,7 +67,7 @@ pub(crate) fn schema(images: bool) -> Value {
                     "biome_weights":{"type":"object","minProperties":1,"additionalProperties":count(1,100),
                         "description":"Relative shares keyed by land biome IDs from the map's palette. A single ID covers the whole mainland."},
                     "faction_id":{"type":"string","description":"Optional faction ID from the map's faction catalog for this mainland's settlements."},
-                    "visual_style":{"type":"string","maxLength":500,"description":"Visible landscape, colours and architecture for the illustrator to paint specifically on this mainland."}
+                    "visual_style":{"type":"string","maxLength":500,"description":"Concise English direction for this mainland's landscape, colours, vegetation and distinctive landmarks. Its faction profile supplies the settlement architecture."}
                 }
             }},
             "illustrate":{"type":"boolean","description":"For generate: draw the saved map afterwards. Omit to keep the world's saved automatic illustration preference."}

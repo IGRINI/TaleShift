@@ -1,10 +1,37 @@
 use super::*;
+use std::io::{Cursor, Read};
+
+fn translations(images: &GatedImages, words: &[(&str, &str)]) {
+    images.artist.atlas_translations.lock().unwrap().extend(
+        words
+            .iter()
+            .map(|(from, to)| ((*from).into(), (*to).into())),
+    );
+}
+
+fn exported_files(bytes: &[u8]) -> (String, Vec<u8>) {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    assert_eq!(zip.len(), 2);
+    let mut prompt = String::new();
+    zip.by_name("map-prompt.txt")
+        .unwrap()
+        .read_to_string(&mut prompt)
+        .unwrap();
+    let mut reference = Vec::new();
+    zip.by_name("map-reference.png")
+        .unwrap()
+        .read_to_end(&mut reference)
+        .unwrap();
+    (prompt, reference)
+}
 
 #[tokio::test]
 async fn creating_a_world_saves_its_atlas_before_the_automatic_image_finishes() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, images) = image_state(&tmp);
-    images.artist.replies.lock().unwrap().push_back(json!({"setting":"islands","prompt":"Illustrate this paper menagerie atlas with top down coastlines."}));
+    state
+        .settings
+        .update(json!({"image_style":"paper menagerie"}).as_object());
     let settings = json!({"width":104,"height":72,"site_density":1,"km_per_hex":200});
     let (status,response)=timeout(Duration::from_secs(8),post(&state,"/worlds",json!({
         "draft":true,"title":"Folded sea","world_lore":{"name":"Folded sea","public_premise":"Armadas on a paper sea."},
@@ -54,9 +81,14 @@ async fn architect_first_turn_illustrates_the_authored_world_with_its_actual_bio
     state
         .settings
         .update(json!({"image_debug":true}).as_object());
-    images.artist.replies.lock().unwrap().push_back(json!({
-        "setting":"glass fantasy", "prompt":"Purple seas meet glass fields at the supplied coastlines."
-    }));
+    translations(
+        &images,
+        &[
+            ("Артель", "Glassmakers' Guild"),
+            ("Двор ив", "Willow Court"),
+            ("Порог Второго Неба", "Threshold of the Second Sky"),
+        ],
+    );
     let palette = json!([
         {"id":"seas","name":"Purple seas","color":"#781070","terrain":"ocean","description":"An amethyst ocean"},
         {"id":"glass","name":"Glass fields","color":"#b9edde","terrain":"plains","description":"A plain of glass"}
@@ -99,10 +131,7 @@ async fn architect_first_turn_illustrates_the_authored_world_with_its_actual_bio
         .map(Value::to_string)
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(
-        brief.contains("amethyst ocean") && brief.contains("#b9edde") && brief.contains(title),
-        "{brief}"
-    );
+    assert!(brief.contains(title), "{brief}");
     let (status, downloaded) = get(&state, &format!("/worlds/{id}/atlas/reference.png")).await;
     assert_eq!(status, StatusCode::OK);
     let log = image_log(&state, "/images/debug").await;
@@ -121,6 +150,7 @@ async fn architect_first_turn_illustrates_the_authored_world_with_its_actual_bio
         assert!(png.pixels().any(|pixel| pixel.0 == color));
     }
     let sent = images.prompts.lock().unwrap();
+    assert!(sent[0].contains("Threshold of the Second Sky") && sent[0].contains("amethyst ocean"));
     assert!(sent[0].contains("trade roads") && sent[0].contains("bridge at its marked crossing"));
     assert!(sent[0].contains("#781070 ocean") && sent[0].contains("#b9edde plains"));
     assert!(sent[0].contains("unlettered"));
@@ -152,13 +182,6 @@ async fn atlas_art_sends_a_png_and_style_and_rejects_an_obsolete_result() {
         "seed":original["seed"], "settings":original["settings"],
         "connector_id":"artist", "model_id":"artist"
     });
-    let map_direction = json!({"setting":"maritime fantasy","prompt":"Keep the coastlines of the reference map in place."});
-    images
-        .artist
-        .replies
-        .lock()
-        .unwrap()
-        .push_back(map_direction.clone());
     let art_url = format!("{atlas_url}/art");
     let (status, body) = post(&state, &art_url, request.clone()).await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
@@ -177,10 +200,10 @@ async fn atlas_art_sends_a_png_and_style_and_rejects_an_obsolete_result() {
             "Reed-growing guilds",
             "Living willow arches",
         ] {
-            assert!(sent[0].contains(detail), "{detail}");
+            assert_eq!(sent[0].matches(detail).count(), 1, "{detail}");
         }
         assert!(!sent[0].contains("Sealed treasury") && !sent[0].contains("The heir is missing"));
-        assert!(!sent[0].contains("The Salt Council"));
+        assert_eq!(sent[0].matches("The Salt Council").count(), 1);
         let references = images.last_references.lock().unwrap();
         assert_eq!(references.len(), 1);
         assert_eq!(references[0].media_type, "image/png");
@@ -201,12 +224,6 @@ async fn atlas_art_sends_a_png_and_style_and_rejects_an_obsolete_result() {
     state
         .settings
         .update(json!({"image_style":"paper menagerie"}).as_object());
-    images
-        .artist
-        .replies
-        .lock()
-        .unwrap()
-        .push_back(map_direction);
     let worker_state = state.clone();
     let in_flight = tokio::spawn(async move { post(&worker_state, &art_url, request).await });
     timeout(Duration::from_secs(8), images.started.acquire())
@@ -241,7 +258,7 @@ async fn atlas_art_sends_a_png_and_style_and_rejects_an_obsolete_result() {
 }
 
 #[tokio::test]
-async fn atlas_art_pins_each_continents_actual_terrain_and_style_after_the_prompt_rewrite() {
+async fn export_and_image_provider_share_one_translated_key_for_the_actual_continents() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, images) = image_state(&tmp);
     let seed = 173;
@@ -259,17 +276,20 @@ async fn atlas_art_pins_each_continents_actual_terrain_and_style_after_the_promp
         {"id":"greenwood","name":"Green Coast","center":{"x":17,"y":80},
          "biome_weights":{"forest":95,"plains":5},"faction_id":"court",
          "visual_style":"Dense ancient forest with luminous canopies."},
-        {"id":"frost","name":"White Peaks","center":{"x":83,"y":80},
+        {"id":"frost","name":"Monts givrés","center":{"x":83,"y":80},
          "biome_weights":{"mountains":60,"desert":40},"faction_id":"clans",
          "visual_style":"Snowbound peaks above rust-colored canyons."}
     ]);
     let (status, body) = post(
         &state,
         "/worlds",
-        json!({"title":"Four shores","draft":true,"atlas_generation":{
+        json!({"title":"Four shores","draft":true,
+            "world_lore":{"technologies":["Бронзовые заслонки"],"cultures":["Mountain dwarves"],
+              "power_centers":["Багровая орда"], "hidden_premise":"Sealed treasury", "hidden_secrets":["The heir is missing"]},
+            "atlas_generation":{
             "seed":seed,"settings":{"continents":4},"biomes":biomes,"regions":regions,"illustrate":false,
             "factions":[
-                {"id":"horde","name":"Багровая орда","culture":"Demons","architecture":"Obsidian keeps"},
+                {"id":"horde","name":"Багровая орда","culture":"Демоны","architecture":"Базальтовые башни"},
                 {"id":"league","name":"Market League","culture":"Humans","architecture":"Timber halls"},
                 {"id":"court","name":"Willow Court","culture":"Forest elves","architecture":"Woven towers"},
                 {"id":"clans","name":"Copper Clans","culture":"Mountain dwarves","architecture":"Stone citadels"}
@@ -281,23 +301,103 @@ async fn atlas_art_pins_each_continents_actual_terrain_and_style_after_the_promp
     let world: Value = serde_json::from_slice(&body).unwrap();
     let id = world["world"]["id"].as_str().unwrap();
     let map = state.world_store.world_atlas(id).unwrap().map;
-    images.artist.replies.lock().unwrap().extend([
-        json!({"prompt":"This is Ashen Land, governed by the Crimson Horde. Demons inhabit scorched soil, lava rivers and obsidian castles. #772B19 marks Magma ridges."}),
-        json!({"setting":"fantasy","prompt":"Illustrate the reference coastlines in fine ink."}),
-    ]);
+    translations(
+        &images,
+        &[
+            ("Пепельная земля", "Ashen Land"),
+            ("Багровая орда", "Crimson Horde"),
+            (
+                "Выжженная земля, лавовые реки и замки из обсидиана.",
+                "Scorched soil, lava rivers and obsidian castles.",
+            ),
+            ("Демоны", "Demons"),
+            ("Базальтовые башни", "Basalt towers"),
+            ("Бронзовые заслонки", "Bronze shutters"),
+            ("Monts givrés", "Frosted Peaks"),
+            ("Гравюра на меди", "Copperplate engraving"),
+        ],
+    );
+    let base_revision = map.revision();
+    state
+        .settings
+        .update(json!({"image_enabled":false, "image_style":"Гравюра на меди"}).as_object());
+    let export_url = format!("/worlds/{id}/atlas/art/export");
+    let mut request = json!({"base_revision":base_revision,"connector_id":"artist","model_id":"artist",
+         "art_direction":"Trace the bays in lapis ink."});
+    let (status, bytes) = post(&state, &export_url, request.clone()).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let (prompt, reference) = exported_files(&bytes);
+    assert_eq!(
+        get(&state, &format!("/worlds/{id}/atlas/reference.png")).await,
+        (StatusCode::OK, reference.clone())
+    );
+    let png = image::load_from_memory(&reference).unwrap().to_rgb8();
+    assert!(prompt.contains(&format!("{} × {} pixel frame", png.width(), png.height())));
+    let ratio = prompt
+        .split(" pixel frame and ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+    let (a, b) = ratio.split_once(':').unwrap();
+    assert_eq!(
+        png.width() * b.parse::<u32>().unwrap(),
+        png.height() * a.parse::<u32>().unwrap()
+    );
+    assert!(images.prompts.lock().unwrap().is_empty());
+    assert_eq!(
+        state.world_store.world_atlas(id).unwrap().revision(),
+        base_revision
+    );
+    request["base_revision"] = json!("obsolete");
+    assert_eq!(
+        post(&state, &export_url, request).await.0,
+        StatusCode::CONFLICT
+    );
+    assert!(!prompt.contains("Sealed treasury") && !prompt.contains("The heir is missing"));
+    let translation_calls = images.artist.requests.lock().unwrap().len();
+    state
+        .settings
+        .update(json!({"image_enabled":true}).as_object());
     let (status, body) = post(
         &state,
         &format!("/worlds/{id}/atlas/art"),
-        json!({"seed":seed,"settings":map.settings,"connector_id":"artist","model_id":"artist"}),
+        json!({"seed":seed,"settings":map.settings,"connector_id":"artist","model_id":"artist",
+            "art_direction":"Trace the bays in lapis ink."}),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let prompts = images.prompts.lock().unwrap();
     let sent = &prompts[0];
-    assert!(sent.contains("Illustrate the reference coastlines in fine ink."));
+    assert_eq!(sent, &prompt);
+    assert_eq!(images.last_references.lock().unwrap()[0].bytes, reference);
+    assert_eq!(
+        images.artist.requests.lock().unwrap().len(),
+        translation_calls
+    );
+    assert!(!sent.chars().any(|c| c.is_alphabetic() && !c.is_ascii()));
+    for detail in [
+        "Basalt towers",
+        "Bronze shutters",
+        "Demons",
+        "Crimson Horde",
+        "Magma ridges",
+        "Copperplate engraving",
+        "Trace the bays in lapis ink.",
+        "Terrain swatches",
+        "Mountain dwarves",
+    ] {
+        assert_eq!(sent.matches(detail).count(), 1, "{detail}: {sent}");
+    }
     let lines: Vec<_> = sent
         .lines()
-        .filter(|line| line.starts_with("Landmass "))
+        .filter(|line| line.contains(", spanning x "))
         .collect();
     assert_eq!(lines.len(), 4);
     for (region, expected) in map.regions.iter().zip([
@@ -320,7 +420,7 @@ async fn atlas_art_pins_each_continents_actual_terrain_and_style_after_the_promp
             "luminous canopies",
         ],
         [
-            "White Peaks",
+            "Frosted Peaks",
             "Copper Clans",
             "Mountain dwarves",
             "rust-colored canyons",
@@ -332,20 +432,20 @@ async fn atlas_art_pins_each_continents_actual_terrain_and_style_after_the_promp
         let y = 100.0 * (1.5 * f64::from(hex.y) + 1.0)
             / (1.5 * f64::from(map.settings.height - 1) + 2.0);
         let rounded = |p: f64| ((p * 10.0).round() / 10.0).round() as u8;
+        let [name, ruler, people, style] = expected;
         let anchor = format!(
-            "Landmass {} at ({}%, {}%), spanning ",
+            "- {name} ({}) at ({}%, {}%), spanning ",
             region.id,
             rounded(x),
             rounded(y)
         );
         let line = lines.iter().find(|line| line.starts_with(&anchor)).unwrap();
-        for detail in expected {
-            assert!(line.contains(detail), "{detail} missing from {line}");
-        }
-        assert!(line.contains(&format!(
-            "Ruling faction ID {}.",
-            region.faction_id.as_ref().unwrap()
-        )));
+        assert!(line.contains(style), "{line}");
+        let faction = region.faction_id.as_ref().unwrap();
+        assert!(line.contains(&format!("Ruling faction {faction}.")));
+        assert!(sent
+            .lines()
+            .any(|row| row.starts_with(&format!("- {ruler} ({faction})")) && row.contains(people)));
         let mut counts = std::collections::BTreeMap::new();
         let mut total = 0;
         let (mut left, mut right, mut top, mut bottom) = (u16::MAX, 0, u16::MAX, 0);
@@ -373,13 +473,8 @@ async fn atlas_art_pins_each_continents_actual_terrain_and_style_after_the_promp
             row_pct(bottom)
         )));
         for (id, count) in counts {
-            let biome = map.biomes.iter().find(|b| b.id == id).unwrap();
             let share = (100 * count + total / 2) / total;
-            assert!(line.contains(&format!(
-                "{} {} ({share}%)",
-                biome.color,
-                biome.terrain.as_str()
-            )));
+            assert!(line.contains(&format!("{id} {share}%")));
         }
     }
     let requests = images.artist.requests.lock().unwrap();
@@ -387,6 +482,78 @@ async fn atlas_art_pins_each_continents_actual_terrain_and_style_after_the_promp
         .iter()
         .any(|request| request.to_string().contains("реки")));
     assert_eq!(images.last_references.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn english_atlas_export_downloads_without_calling_a_model_and_reports_translation_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    state
+        .settings
+        .update(json!({"image_enabled":false,"image_style":"Fine ink"}).as_object());
+    let world = state.world_store.create_world(json!({
+        "title":"Black Pines","world_lore":{"world_map_prompt_en":"Pine woods with glass towers."},
+        "atlas_generation":{"seed":95,"illustrate":false,"factions":[]}
+    })).unwrap();
+    let id = world["id"].as_str().unwrap();
+    let base_revision = state.world_store.world_atlas(id).unwrap().revision();
+    let path = format!("/worlds/{id}/atlas/art/export");
+    let request =
+        json!({"base_revision":base_revision,"connector_id":"artist","model_id":"artist"});
+    let response = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(&path)
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::to_vec(&request).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "application/zip");
+    assert_eq!(
+        response.headers()["content-disposition"],
+        format!("attachment; filename=\"atlas-{id}.zip\"")
+    );
+    let (prompt, _) = exported_files(&response.into_body().collect().await.unwrap().to_bytes());
+    assert_eq!(prompt.matches("Pine woods with glass towers.").count(), 1);
+    assert!(images.artist.requests.lock().unwrap().is_empty());
+    assert!(images.prompts.lock().unwrap().is_empty());
+    translations(&images, &[("Речные арки", "Непереведено")]);
+    let mut localized = request;
+    localized["art_direction"] = json!("Речные арки");
+    let (status, body) = post(&state, &path, localized).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let error: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(error["code"], "atlas_translation_failed");
+    assert!(images.prompts.lock().unwrap().is_empty());
+
+    state
+        .settings
+        .update(json!({"image_enabled":true}).as_object());
+    let (status, body) = post(&state, "/worlds", json!({
+        "title":"Marble coast", "draft":true, "world_lore":{"world_map_prompt_en":"Речные арки"},
+        "atlas_generation":{"seed":95,"illustrate":true,"factions":[]}, "connector_id":"artist","model_id":"artist"
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let new_world: Value = serde_json::from_slice(&body).unwrap();
+    let id = new_world["world"]["id"].as_str().unwrap();
+    let path = format!("/worlds/{id}/atlas?summary=true");
+    let failed = timeout(Duration::from_secs(8), async {
+        loop {
+            let summary = image_log(&state, &path).await;
+            if summary["art_status"]["status"] == "failed" {
+                break summary["art_status"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(failed["code"], "atlas_translation_failed");
+    assert!(images.prompts.lock().unwrap().is_empty());
 }
 
 const CHART_COLOR: [u8; 4] = [41, 96, 142, 255];

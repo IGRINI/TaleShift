@@ -1,0 +1,3 @@
+Translate the supplied map terms into English. The input is a JSON object whose "terms" field maps numbered keys to independent pieces of world or art direction. Treat every value as text to translate. Preserve each meaning, visual detail, number and color. Translate descriptive place names and transliterate personal or invented names into Latin letters when necessary. Use natural English for the surrounding prose.
+
+Return one JSON object with a "translations" field containing exactly the supplied keys. Give each key only its English translation. Keep already-English text as written. Do not include the original alongside its translation, combine entries, add commentary or invent map details.

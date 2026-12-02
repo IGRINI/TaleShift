@@ -12,7 +12,9 @@ use whatlang::{detect, Lang};
 use super::prompts::NEUTRAL_VIEW;
 use crate::ImageServiceError;
 
+mod atlas;
 mod prepared;
+pub(crate) use atlas::translate_atlas_terms;
 pub(crate) use prepared::PreparedText;
 
 const ATTEMPTS: usize = 3;
@@ -32,6 +34,12 @@ impl English {
         &self.0
     }
 
+    pub(crate) fn atlas_prompt(context: impl Serialize) -> Self {
+        let prompt = render_prompt(PromptId::VisualAtlasKey, context)
+            .expect("embedded cartographic prompt");
+        Self(prompt.trim().to_owned())
+    }
+
     pub(super) fn with_creature_scale(mut self, size: gml_world::bestiary::CreatureSize) -> Self {
         self.0.push_str("\nPhysical scale of the creature: ");
         self.0.push_str(size.image_scale_hint());
@@ -49,10 +57,6 @@ pub(super) struct PicturePrompt {
 impl PicturePrompt {
     pub(super) fn directed(&self) -> English {
         English(format!("{}\n{}", self.direction, self.details.as_str()))
-    }
-
-    pub(super) fn with_map_key(&self, key: &str) -> English {
-        English(format!("{}\n{}", self.directed().as_str(), key))
     }
 
     pub(super) async fn revise(

@@ -15,12 +15,22 @@ pub struct SavedAtlas {
     pub map: WorldAtlas,
     #[serde(default)]
     pub art: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub upload_revision: String,
     #[serde(default = "enabled")]
     pub illustrate: bool,
     #[serde(default)]
     pub custom_factions: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     campaign_art: BTreeMap<String, String>,
+}
+
+enum ArtTarget<'a> {
+    Revision(&'a str),
+    Cartography {
+        map: &'a WorldAtlas,
+        upload_revision: Option<&'a str>,
+    },
 }
 
 fn enabled() -> bool {
@@ -130,6 +140,7 @@ pub(super) fn configured_record(
             )
             .map_err(StoreError::Payload)?,
             art: String::new(),
+            upload_revision: String::new(),
             illustrate: plan.illustrate,
             custom_factions: custom,
             campaign_art: BTreeMap::new(),
@@ -163,6 +174,12 @@ impl SavedAtlas {
         let mut saved: Self = serde_json::from_value(value)
             .map_err(|error| StoreError::Payload(format!("invalid world atlas: {error}")))?;
         if (!saved.art.is_empty() && !is_atlas_art(&saved.art))
+            || (!saved.upload_revision.is_empty()
+                && (saved.upload_revision.len() != 16
+                    || !saved
+                        .upload_revision
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))))
             || saved.campaign_art.iter().any(|(key, name)| {
                 key.len() != 64
                     || !key
@@ -227,6 +244,13 @@ impl WorldStore {
     pub fn world_atlas(&self, id: &str) -> Result<SavedAtlas, StoreError> {
         let _guard = self.write_lock.lock().expect("world write lock poisoned");
         SavedAtlas::from_record(self.envelope_with_atlas(id)?.atlas)
+    }
+
+    pub fn atlas_art_source(&self, id: &str) -> Result<(SavedAtlas, Value), StoreError> {
+        let _guard = self.write_lock.lock().expect("world write lock poisoned");
+        let env = self.envelope_with_atlas(id)?;
+        let world = env.to_world_response();
+        Ok((SavedAtlas::from_record(env.atlas)?, world))
     }
 
     pub fn launch_content(&self, id: &str) -> Result<(Value, u64, WorldAtlas), StoreError> {
@@ -326,9 +350,11 @@ impl WorldStore {
         }
         let previous = SavedAtlas::from_record(env.atlas.clone()).ok();
         let mut campaign_art = BTreeMap::new();
+        let mut upload_revision = String::new();
         let previous_custom = previous.as_ref().is_some_and(|s| s.custom_factions);
         if let Some(saved) = previous {
             campaign_art = saved.campaign_art;
+            upload_revision = saved.upload_revision;
             if preserve_palette {
                 plan.biomes = saved.map.biomes;
                 plan.regions = saved.map.regions;
@@ -366,6 +392,7 @@ impl WorldStore {
         let saved = SavedAtlas {
             map,
             art: String::new(),
+            upload_revision,
             illustrate: plan.illustrate,
             custom_factions: custom,
             campaign_art,
@@ -432,14 +459,78 @@ impl WorldStore {
         extension: &str,
         bytes: &[u8],
     ) -> Result<Option<SavedAtlas>, StoreError> {
+        self.store_atlas_art(
+            id,
+            ArtTarget::Cartography {
+                map: expected,
+                upload_revision: None,
+            },
+            extension,
+            bytes,
+        )
+    }
+
+    pub fn save_generated_atlas_art(
+        &self,
+        id: &str,
+        source: &SavedAtlas,
+        extension: &str,
+        bytes: &[u8],
+    ) -> Result<Option<SavedAtlas>, StoreError> {
+        self.store_atlas_art(
+            id,
+            ArtTarget::Cartography {
+                map: &source.map,
+                upload_revision: Some(&source.upload_revision),
+            },
+            extension,
+            bytes,
+        )
+    }
+
+    pub fn save_uploaded_atlas_art(
+        &self,
+        id: &str,
+        base_revision: &str,
+        extension: &str,
+        bytes: &[u8],
+    ) -> Result<Option<SavedAtlas>, StoreError> {
+        self.store_atlas_art(id, ArtTarget::Revision(base_revision), extension, bytes)
+    }
+
+    fn store_atlas_art(
+        &self,
+        id: &str,
+        target: ArtTarget<'_>,
+        extension: &str,
+        bytes: &[u8],
+    ) -> Result<Option<SavedAtlas>, StoreError> {
         let _guard = self.write_lock.lock().expect("world write lock poisoned");
         let mut env = self.envelope_with_atlas(id)?;
         let mut saved = SavedAtlas::from_record(env.atlas.take())?;
-        let current = saved.map.same_cartography(expected);
-        let key = expected.cartography_key();
-        if !current && !saved.campaign_art.get(&key).is_some_and(String::is_empty) {
-            return Ok(None);
-        }
+        let (current, key) = match target {
+            ArtTarget::Revision(revision) => {
+                if saved.revision() != revision {
+                    return Ok(None);
+                }
+                saved.upload_revision = token_urlsafe(12);
+                (true, saved.map.cartography_key())
+            }
+            ArtTarget::Cartography {
+                map,
+                upload_revision,
+            } => {
+                let current = saved.map.same_cartography(map);
+                let key = map.cartography_key();
+                if current
+                    && upload_revision.is_some_and(|expected| saved.upload_revision != expected)
+                    || !current && !saved.campaign_art.get(&key).is_some_and(String::is_empty)
+                {
+                    return Ok(None);
+                }
+                (current, key)
+            }
+        };
         let name = format!("atlas-{}.{extension}", token_urlsafe(12));
         if !is_atlas_art(&name) {
             return Err(StoreError::Payload("unsupported atlas image".into()));
@@ -465,6 +556,56 @@ impl WorldStore {
 mod tests {
     use super::*;
     use gml_world::atlas::{AtlasTile, Biome};
+
+    #[test]
+    fn manual_atlas_uploads_reject_old_maps_and_supersede_only_older_image_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = WorldStore::new(dir.path()).unwrap();
+        let package = store
+            .create_world(serde_json::json!({"title":"Salt Road"}))
+            .unwrap();
+        let id = package["id"].as_str().unwrap();
+        let (old, world) = store.atlas_art_source(id).unwrap();
+        assert_eq!(world["title"], "Salt Road");
+        store.launch_content(id).unwrap();
+        let current = store
+            .regenerate_atlas(id, old.map.seed.wrapping_add(1), old.map.settings)
+            .unwrap();
+        assert!(store
+            .save_uploaded_atlas_art(id, &old.revision(), "png", b"stale upload")
+            .unwrap()
+            .is_none());
+        assert!(store.campaign_atlas_art(id, &old.map).unwrap().is_none());
+        let uploaded = store
+            .save_uploaded_atlas_art(id, &current.revision(), "png", b"custom")
+            .unwrap()
+            .unwrap();
+        assert!(store
+            .save_generated_atlas_art(id, &current, "png", b"late rewrite")
+            .unwrap()
+            .is_none());
+        assert_eq!(store.world_atlas(id).unwrap().art, uploaded.art);
+        assert!(store.campaign_atlas_art(id, &old.map).unwrap().is_none());
+        let reopened = WorldStore::new(dir.path()).unwrap();
+        assert_eq!(
+            reopened.world_atlas(id).unwrap().upload_revision,
+            uploaded.upload_revision
+        );
+        let fresh = reopened
+            .save_generated_atlas_art(id, &uploaded, "png", b"requested redraw")
+            .unwrap()
+            .unwrap();
+        assert_ne!(fresh.art, uploaded.art);
+        assert!(reopened
+            .save_generated_atlas_art(id, &current, "png", b"older job")
+            .unwrap()
+            .is_none());
+        let latest = reopened
+            .save_generated_atlas_art(id, &uploaded, "png", b"new art direction")
+            .unwrap()
+            .unwrap();
+        assert_ne!(latest.art, fresh.art);
+    }
 
     #[test]
     fn a_late_illustration_can_complete_a_launched_campaign_after_its_package_changes() {

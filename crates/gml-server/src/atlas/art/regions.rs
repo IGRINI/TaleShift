@@ -6,21 +6,21 @@ use serde::Serialize;
 use super::super::reference::{map_bounds, percent_position};
 
 #[derive(Serialize)]
-pub(super) struct RegionGuide<'a> {
-    id: &'a str,
-    name: &'a str,
-    faction_id: Option<&'a str>,
+pub(super) struct RegionGuide {
+    id: String,
+    pub(super) name: String,
+    faction_id: Option<String>,
     anchor: [u8; 2],
     extent: [u8; 4],
     swatches: String,
-    pub(super) appearance: String,
+    pub(super) visual_style: String,
 }
 
-pub(super) fn guides(map: &WorldAtlas) -> Vec<RegionGuide<'_>> {
+pub(super) fn guides(map: &WorldAtlas) -> Vec<RegionGuide> {
     map.regions.iter().filter_map(|r| guide(map, r)).collect()
 }
 
-fn guide<'a>(map: &'a WorldAtlas, region: &'a AtlasRegion) -> Option<RegionGuide<'a>> {
+fn guide(map: &WorldAtlas, region: &AtlasRegion) -> Option<RegionGuide> {
     let anchor = percent_position(&map.settings, map.region_label_hex(region)?);
     let mut west = f64::INFINITY;
     let mut east = 0.0_f64;
@@ -54,41 +54,16 @@ fn guide<'a>(map: &'a WorldAtlas, region: &'a AtlasRegion) -> Option<RegionGuide
                 100 if *count < total => ">99%".into(),
                 n => format!("{n}%"),
             };
-            format!("{} {} ({share})", b.color, b.terrain.as_str())
+            format!("{} {share}", b.id)
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let mut appearance = vec![format!("This is {}.", region.name.trim())];
-    if !region.visual_style.trim().is_empty() {
-        appearance.push(region.visual_style.trim().to_owned());
-    }
-    if let Some(faction) = map
-        .factions
-        .iter()
-        .find(|f| region.faction_id.as_ref() == Some(&f.id))
-    {
-        appearance.push(format!("{} governs it.", faction.name.trim()));
-        if !faction.culture.trim().is_empty() {
-            appearance.push(format!("The local culture is {}.", faction.culture.trim()));
-        }
-        if !faction.architecture.trim().is_empty() {
-            appearance.push(format!(
-                "Buildings feature {}.",
-                faction.architecture.trim()
-            ));
-        }
-    }
-    for (_, biome) in coverage {
-        if !biome.name.trim().is_empty() {
-            appearance.push(format!("{} marks {}.", biome.color, biome.name.trim()));
-        }
-    }
     let (width, height) = map_bounds(&map.settings);
     let half_width = 3.0_f64.sqrt() / 2.0;
     Some(RegionGuide {
-        id: &region.id,
-        name: &region.name,
-        faction_id: region.faction_id.as_deref(),
+        id: region.id.clone(),
+        name: region.name.clone(),
+        faction_id: region.faction_id.clone(),
         anchor: anchor.map(|v| v.round() as u8),
         extent: [
             (west - half_width) * 100.0 / width,
@@ -98,6 +73,6 @@ fn guide<'a>(map: &'a WorldAtlas, region: &'a AtlasRegion) -> Option<RegionGuide
         ]
         .map(|v| v.round().clamp(0.0, 100.0) as u8),
         swatches,
-        appearance: appearance.join(" ").trim().to_owned(),
+        visual_style: region.visual_style.clone(),
     })
 }

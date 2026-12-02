@@ -620,7 +620,7 @@ fn world_architect_tool_schema(options: WorldArchitectOptions) -> Value {
             WORLD_MAP_PROMPT_FIELD.to_string(),
             json!({
                 "type": "string",
-                "description": "English image-generation prompt for a readable world map. Describe map style, geography, regions, borders, settlements, routes, labels/cartography and scale. This is a map, not a scene illustration."
+                "description": "Describe the medium, palette, lighting and finish of the whole map in one or two English sentences. The atlas supplies the geography, regional styles, settlement architecture and routes from world_map. Leave the artwork unlettered so the viewer can overlay its labels."
             }),
         );
     }

@@ -6,13 +6,24 @@ use axum::response::Response;
 use axum::Json;
 use gml_llm::ModelBinding;
 use gml_persistence::world_store::atlas::SavedAtlas;
-use gml_prompts::{render_prompt, PromptId};
-use gml_world::atlas::{AtlasSettings, SiteKind, WorldAtlas};
+use gml_world::atlas::AtlasSettings;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+mod brief;
+mod external;
 mod regions;
+
+pub(super) use external::export;
+
+fn render_error(error: ImageServiceError) -> Response {
+    let mut body = json!({"ok":false, "error":error.message});
+    if let Some(code) = error.code {
+        body["code"] = json!(code);
+    }
+    crate::json_response(error.status, &body)
+}
 
 #[derive(Deserialize)]
 pub(super) struct ArtRequest {
@@ -35,15 +46,8 @@ pub(super) async fn generate(
             "image generation disabled",
         ));
     }
-    let _guard = state
-        .resource_lock(format!("atlas-art/{id}"))
-        .lock_owned()
-        .await;
     let world_id = id.clone();
-    let (saved, mut world) = stored(&state, move |store| {
-        Ok((store.world_atlas(&world_id)?, store.get_world(&world_id)?))
-    })
-    .await?;
+    let (saved, mut world) = stored(&state, move |store| store.atlas_art_source(&world_id)).await?;
     if let Some(direction) = request.art_direction {
         if !world["world_lore"].is_object() {
             world["world_lore"] = json!({});
@@ -66,9 +70,13 @@ pub(super) async fn generate(
         state.store.default_binding(),
     )
     .map_err(|why| error(StatusCode::BAD_REQUEST, why))?;
+    let _guard = state
+        .resource_lock(format!("atlas-art/{id}"))
+        .lock_owned()
+        .await;
     let saved = render(&state, &id, saved, &world, &binding)
         .await
-        .map_err(|why| error(why.status, why.message))?;
+        .map_err(render_error)?;
     Ok(crate::ok_json(
         &studio_response(&state, &id, &saved, &MapQuery::default())
             .map_err(|e| error(StatusCode::BAD_REQUEST, e))?,
@@ -97,77 +105,18 @@ pub(crate) async fn render(
     .await
     .map_err(|e| internal(e.to_string()))?
     .map_err(internal)?;
-    let lore = &world["world_lore"];
-    let public_lore = settlement_lore(lore);
-    let materials = public_lore
-        .get("technologies")
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let mut regions = regions::guides(&saved.map);
-    let mut key = cartographic_key(&saved.map, materials, &[]);
-    let places: Vec<_> = saved
-        .map
-        .sites
-        .iter()
-        .filter(|s| {
-            matches!(
-                s.kind,
-                SiteKind::City
-                    | SiteKind::Temple
-                    | SiteKind::Ruin
-                    | SiteKind::Landmark
-                    | SiteKind::Forest
-            )
-        })
-        .take(64)
-        .map(|s| {
-            json!({"place":s.name,"kind":s.kind,"faction":s.faction_id,
-            "percent_from_left_and_top":reference::percent_position(&saved.map.settings,s.hex())})
-        })
-        .collect();
-    let mut prompt = json!({
-        "art_direction": lore["world_map_prompt_en"].as_str().unwrap_or_default(),
-        "terrain": saved.map.biomes, "settlement_factions":saved.map.factions,
-        "public_settlement_lore":public_lore, "places":places, "reference_key":key,
-    });
-    if !regions.is_empty() {
-        prompt["regions"] = json!(regions);
-    }
-    let setting = [
-        &world["title"],
-        &lore["genre"],
-        &lore["tone"],
-        &lore["public_premise"],
-    ]
-    .into_iter()
-    .filter_map(Value::as_str)
-    .collect::<Vec<_>>()
-    .join(". ");
+    let brief = brief::MapBrief::new(
+        &saved.map,
+        world,
+        None,
+        state.settings.image_style(None),
+        (width, height),
+    );
     let generated = image_debug::track(state, "world_atlas", id, async {
         let writer = visuals::prompt_model::PromptModel::new(state, binding);
-        if !regions.is_empty() {
-            for region in &mut regions {
-                crate::image_content::check_rating(
-                    &region.appearance,
-                    state.settings.image_content_rating(None),
-                )?;
-                let english = visuals::english::PreparedText::Style
-                    .prepare(state, &region.appearance, || writer.client())
-                    .await?;
-                region.appearance = english.as_str().to_owned();
-            }
-            key = cartographic_key(&saved.map, materials, &regions);
-        }
-        visuals::references::render_atlas(
-            state,
-            &writer,
-            &prompt.to_string(),
-            &setting,
-            &key,
-            &reference,
-            (width, height),
-        )
-        .await
+        let prompt = brief.prepare(state, &writer).await?;
+        visuals::references::render_atlas(state, &writer, &prompt, &reference, (width, height))
+            .await
     })
     .await?;
     let asset = crate::dialog_visual_asset(&generated).map_err(upstream)?;
@@ -179,7 +128,7 @@ pub(crate) async fn render(
     let world_id = id.to_owned();
     let store = state.world_store.clone();
     tokio::task::spawn_blocking(move || {
-        store.save_atlas_art(&world_id, &saved.map, extension, &bytes)
+        store.save_generated_atlas_art(&world_id, &saved, extension, &bytes)
     })
     .await
     .map_err(|e| internal(e.to_string()))?
@@ -206,45 +155,4 @@ pub(super) fn settlement_lore(lore: &Value) -> BTreeMap<&'static str, Vec<&str>>
             (!entries.is_empty()).then_some((field, entries))
         })
         .collect()
-}
-
-fn cartographic_key(
-    map: &WorldAtlas,
-    materials: &[&str],
-    regions: &[regions::RegionGuide<'_>],
-) -> String {
-    let terrain: Vec<_> = map
-        .biomes
-        .iter()
-        .map(|b| format!("{} {}", b.color, b.terrain.as_str()))
-        .collect();
-    let mut factions = Vec::new();
-    for (index, faction) in map.factions.iter().enumerate() {
-        if !map
-            .sites
-            .iter()
-            .any(|s| s.faction_id.as_ref() == Some(&faction.id))
-        {
-            continue;
-        }
-        let appearance = if faction.architecture.trim().is_empty() {
-            faction.culture.trim()
-        } else {
-            faction.architecture.trim()
-        };
-        if appearance.is_empty() {
-            continue;
-        }
-        let [r, g, b] = reference::faction_color(index).0;
-        factions.push(format!(
-            "Use this building style at the #{r:02X}{g:02X}{b:02X} settlement marks: {appearance}."
-        ));
-    }
-    render_prompt(
-        PromptId::VisualAtlasKey,
-        json!({
-            "terrain":terrain.join(", "), "factions":factions.join(" "), "materials":materials.join(". "), "regions":regions,
-        }),
-    )
-    .expect("embedded cartographic reference key")
 }

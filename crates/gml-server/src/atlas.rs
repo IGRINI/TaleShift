@@ -3,11 +3,12 @@ pub(crate) mod art;
 mod illustration;
 pub(crate) mod jobs;
 mod reference;
+mod upload;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use gml_persistence::world_store::atlas::SavedAtlas;
 use gml_persistence::{StoreError, WorldStore};
@@ -22,7 +23,13 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/worlds/{id}/atlas", get(studio))
         .route("/worlds/{id}/atlas/edit", post(edit))
         .route("/worlds/{id}/atlas/regenerate", post(regenerate))
-        .route("/worlds/{id}/atlas/art", post(art::generate))
+        .route(
+            "/worlds/{id}/atlas/art",
+            put(upload::put)
+                .layer(DefaultBodyLimit::max(upload::MAX_BYTES))
+                .post(art::generate),
+        )
+        .route("/worlds/{id}/atlas/art/export", post(art::export))
         .route("/worlds/{id}/atlas/reference.png", get(reference::studio))
         .route("/worlds/{id}/atlas/illustration", get(illustration::studio))
         .route(

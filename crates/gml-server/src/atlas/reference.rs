@@ -1,6 +1,5 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::Cursor,
     ops::Range,
 };
 
@@ -12,7 +11,7 @@ use axum::{
 use gml_llm::ImageReference;
 use gml_persistence::StoreError;
 use gml_world::atlas::{AtlasHex, AtlasPathBends, AtlasSettings, RiverSegment, WorldAtlas};
-use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder, ImageReader, Rgb, RgbImage};
+use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder, Rgb, RgbImage};
 
 mod marks;
 mod surface;
@@ -269,18 +268,8 @@ pub(super) fn masked_art(
     if bytes.len() > 64 * 1024 * 1024 {
         return Err("atlas illustration exceeds 64 MiB".into());
     }
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|error| error.to_string())?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    reader.limits(limits);
-    let image = reader
-        .decode()
-        .map_err(|error| error.to_string())?
-        .into_rgba8();
+    let (_, image) = super::upload::decode(bytes)?;
+    let image = image.into_rgba8();
     let (width, height) = image.dimensions();
     let mut out = vec![0; image.as_raw().len()];
     let bounds = map_bounds(settings);
@@ -485,8 +474,14 @@ mod tests {
 
     #[test]
     fn fogged_illustration_rejects_images_above_decoder_limits() {
-        let image = RgbImage::new(4097, 1);
-        let bytes = encode_png(image.as_raw(), 4097, 1, ExtendedColorType::Rgb8).unwrap();
+        let image = RgbImage::new(8193, 1);
+        let bytes = encode_png(
+            image.as_raw(),
+            image.width(),
+            image.height(),
+            ExtendedColorType::Rgb8,
+        )
+        .unwrap();
         assert!(masked_art(&bytes, &AtlasSettings::default(), &[]).is_err());
     }
 }
