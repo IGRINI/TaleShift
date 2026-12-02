@@ -11,6 +11,7 @@
 //! [`RuntimeSettings`] + [`Config`], the sidecar HTTP client, and a per-chat
 //! `tokio::sync::Mutex` held across a streamed `/turn`.
 
+mod architect;
 mod atlas;
 mod background;
 mod bestiary;
@@ -977,6 +978,9 @@ fn localize_error_value(value: &mut Value, status: StatusCode, locale: UiLocale)
     };
     let code = object.get("code").and_then(Value::as_str);
     let localized = localized_http_error(locale, code, &raw, status);
+    if status.is_client_error() && code.is_none() && !raw.is_empty() && raw != localized {
+        object.entry("reason").or_insert_with(|| json!(raw));
+    }
     if !raw.is_empty() && raw != localized && !object.contains_key("detail") {
         object.insert("detail".to_string(), Value::String(raw));
     }
@@ -2954,14 +2958,7 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
         let (mut world, mut worlds) = match content_result {
             Ok(saved) => saved,
             Err(resp) => {
-                let status = resp.status();
-                let detail = axum::body::to_bytes(resp.into_body(), 65536).await.ok()
-                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-                let _ = tx.send(json!({
-                    "kind": "architect_error",
-                    "data": detail.as_ref().and_then(|body| body["error"].as_str()).unwrap_or("Failed to save the world draft."),
-                    "status":status.as_u16(),
-                }));
+                let _ = tx.send(architect::save_error(resp, "architect_world_save_failed", json!({})).await);
                 return;
             }
         };
@@ -3089,14 +3086,12 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
                             world = saved_world;
                             worlds = saved_worlds;
                         }
-                        Err(_resp) => {
-                            let _ = tx.send(json!({
-                                "kind": "architect_error",
-                                "data": "Failed to save the world.",
+                        Err(resp) => {
+                            let _ = tx.send(architect::save_error(resp, "architect_world_save_failed", json!({
                                 "world": world,
                                 "worlds": worlds,
                                 "world_id": persisted_world_id,
-                            }));
+                            })).await);
                             return;
                         }
                     }
@@ -3105,8 +3100,8 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
                     if map.changed && output.draft.is_none() {
                         match fetch_world_and_list(&app, &persisted_world_id).await {
                             Ok(updated) => (world, worlds) = updated,
-                            Err(_) => {
-                                let _ = tx.send(json!({"kind":"architect_error", "data":"The map was saved, but its world could not be reloaded.", "world_id":persisted_world_id}));
+                            Err(resp) => {
+                                let _ = tx.send(architect::save_error(resp, "architect_load_failed", json!({"world_id":persisted_world_id})).await);
                                 return;
                             }
                         }
@@ -3360,11 +3355,8 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
         .await
         {
             Ok(saved) => saved,
-            Err(_resp) => {
-                let _ = tx.send(json!({
-                    "kind": "architect_error",
-                    "data": "Failed to save the story draft.",
-                }));
+            Err(resp) => {
+                let _ = tx.send(architect::save_error(resp, "architect_story_save_failed", json!({})).await);
                 return;
             }
         };
@@ -3500,14 +3492,12 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
                             story = saved_story;
                             stories = saved_stories;
                         }
-                        Err(_resp) => {
-                            let _ = tx.send(json!({
-                                "kind": "architect_error",
-                                "data": "Failed to save the story.",
+                        Err(resp) => {
+                            let _ = tx.send(architect::save_error(resp, "architect_story_save_failed", json!({
                                 "story": story,
                                 "stories": stories,
                                 "story_id": persisted_story_id,
-                            }));
+                            })).await);
                             return;
                         }
                     }
@@ -4228,11 +4218,8 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
         .await
         {
             Ok(saved) => saved,
-            Err(_resp) => {
-                let _ = tx.send(json!({
-                    "kind": "architect_error",
-                    "data": "Failed to save the character draft.",
-                }));
+            Err(resp) => {
+                let _ = tx.send(architect::save_error(resp, "architect_character_save_failed", json!({})).await);
                 return;
             }
         };
@@ -4328,13 +4315,13 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
             Ruleset::Narrative => Some(gml_agents::narrative_architect::public_character(&draft)),
             Ruleset::DndLegacy => None,
         };
-        let result = if let Some(sheet) = &public_sheet {
+        let result = if mode == Ruleset::Narrative {
             gml_agents::narrative_architect::turn(
                 gml_agents::narrative_architect::NativeStudio::Character,
                 client.as_ref(),
                 &history,
                 &base.context_blocks,
-                sheet,
+                &draft,
                 &message,
                 architect_options.creative_mode,
                 &mut sink,
@@ -4370,14 +4357,12 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
                         Ok((_id, saved_char, _saved_chars)) => {
                             character = saved_char;
                         }
-                        Err(_resp) => {
-                            let _ = tx.send(json!({
-                                "kind": "architect_error",
-                                "data": "Failed to save the character.",
+                        Err(resp) => {
+                            let _ = tx.send(architect::save_error(resp, "architect_character_save_failed", json!({
                                 "character": character,
                                 "characters": characters,
                                 "character_id": persisted_id,
-                            }));
+                            })).await);
                             return;
                         }
                     }
@@ -4434,12 +4419,16 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
                     }));
                     return;
                 }
+                let draft = match mode {
+                    Ruleset::Narrative => output.draft.as_ref().map(gml_agents::narrative_architect::public_character),
+                    Ruleset::DndLegacy => output.draft,
+                };
                 let _ = tx.send(json!({
                     "kind": "architect_done",
                     "data": {
                         "ok": true,
                         "reply": output.reply,
-                        "draft": output.draft,
+                        "draft": draft,
                         "user_message": output.user_msg,
                         "assistant_history_message": output.assistant_msg.clone(),
                         "assistant_message": output.assistant_msg,

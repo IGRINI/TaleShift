@@ -177,14 +177,27 @@ fn ratings(input: BTreeMap<String, u8>, abilities: bool) -> Result<BTreeMap<Stri
     let mut out = BTreeMap::new();
     for (name, value) in input {
         let name = normalized(&name);
-        let valid = if abilities {
-            ABILITIES.contains(&name.as_str()) && (1..=30).contains(&value)
-        } else {
-            skill_name(&name) && value <= 10
-        };
-        if !valid || out.insert(name, value).is_some() {
-            return Err("invalid or duplicate rating".into());
+        let field = if abilities { "abilities" } else { "skills" };
+        if abilities && !ABILITIES.contains(&name.as_str()) {
+            return Err(format!(
+                "Unknown ability {name:?}. Use str, dex, con, int, wis or cha."
+            ));
         }
+        if !abilities && !skill_name(&name) {
+            return Err(format!("Invalid skill name {name:?}."));
+        }
+        let range = if abilities { 1..=30 } else { 0..=10 };
+        if !range.contains(&value) {
+            return Err(format!(
+                "{field}.{name} = {value}. Expected {}–{}.",
+                range.start(),
+                range.end()
+            ));
+        }
+        if out.contains_key(&name) {
+            return Err(format!("Duplicate rating {field}.{name}."));
+        }
+        out.insert(name, value);
     }
     Ok(out)
 }
@@ -208,7 +221,7 @@ pub(super) fn sheet_facts(sheet: &Value, id: &str) -> Result<Vec<Fact>> {
             let fact: Fact = serde_json::from_value(value).map_err(|e| e.to_string())?;
             fact.validate()?;
             if !keys.insert(fact.key.clone()) {
-                return Err("duplicate fact key on sheet".into());
+                return Err(format!("Duplicate character fact key {:?}.", fact.key));
             }
             Ok(fact)
         })

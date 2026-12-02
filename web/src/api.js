@@ -480,7 +480,7 @@ async function streamArchitectAt(endpoint, body, onEvent) {
       // non-JSON error body — fall through to the status line
     }
     throw createServerMessageError(
-      payload || { code: "architect_turn_failed", status: resp.status }
+      { ...(payload || { code: "architect_turn_failed" }), status: resp.status }
     );
   }
   await readArchitectStream(resp, onEvent);
@@ -488,9 +488,12 @@ async function streamArchitectAt(endpoint, body, onEvent) {
 
 // Shared SSE reader for architect turn streams (live POST and re-attach GET).
 async function readArchitectStream(resp, onEvent) {
+  let terminal = false;
   await readSseEvents(resp, event => {
+    if (["architect_done", "architect_error", "architect_cancelled"].includes(event.kind)) terminal = true;
     if (event.kind !== "done") onEvent(event);
   });
+  if (!terminal) throw createServerMessageError({ code: "architect_stream_interrupted" });
 }
 
 async function bestiaryRequest(path, body, onProgress) {
@@ -576,7 +579,7 @@ export async function attachArchitect(kind, id, onEvent) {
       // non-JSON error body — fall through to the status line
     }
     throw createServerMessageError(
-      payload || { code: "architect_turn_failed", status: resp.status }
+      { ...(payload || { code: "architect_turn_failed" }), status: resp.status }
     );
   }
   await readArchitectStream(resp, onEvent);

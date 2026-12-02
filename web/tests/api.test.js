@@ -261,7 +261,7 @@ test("streamTurn sends a staged history mutation", async (t) => {
   });
 });
 
-test("streamTurn hides raw server detail behind a localized safe fallback", async (t) => {
+test("streamTurn shows the server's reported cause of a retryable failure", async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
@@ -276,8 +276,7 @@ test("streamTurn hides raw server detail behind a localized safe fallback", asyn
     streamTurn("Иду", "9e4b507d-8f55-4570-91f6-1c77ae4dc0a8", () => {}),
     (error) =>
       error.retryable === true &&
-      /The turn failed/.test(error.message) &&
-      !/Сервис временно недоступен/.test(error.message)
+      /Сервис временно недоступен/.test(error.message)
   );
 });
 
@@ -296,8 +295,7 @@ test("streamTurn marks ordinary client errors as non-retryable", async (t) => {
     streamTurn("Иду", "9e4b507d-8f55-4570-91f6-1c77ae4dc0a8", () => {}),
     (error) =>
       error.retryable === false &&
-      /The turn failed/.test(error.message) &&
-      !/Некорректный ход/.test(error.message)
+      /Некорректный ход/.test(error.message)
   );
 });
 

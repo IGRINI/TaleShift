@@ -33,6 +33,7 @@ const KNOWN_CODES = new Set([
   "architect_story_save_failed",
   "architect_character_save_failed",
   "architect_not_running",
+  "architect_stream_interrupted",
   "world_lore_required",
   "world_version_drift",
   "protagonist_required",
@@ -119,7 +120,7 @@ function rawMessage(value) {
   if (typeof value === "string") return value.trim();
   if (!isObject(value)) return "";
   if (value instanceof ServerMessageError) return rawMessage(value.payload);
-  for (const key of ["detail", "error", "message", "data", "serverMessage", "server_message"]) {
+  for (const key of ["serverDetail", "detail", "reason", "error", "message", "data", "serverMessage", "server_message"]) {
     const nested = rawMessage(value[key]);
     if (nested) return nested;
   }
@@ -164,15 +165,18 @@ export function createServerMessageError(payload) {
   return payload instanceof ServerMessageError ? payload : new ServerMessageError(payload);
 }
 
-/** Return unlocalized server detail only when a developer-facing view requests it. */
 export function serverMessageDetail(value) {
   return rawMessage(value);
 }
 
-/**
- * Resolve a structured `{code, params}` payload or a legacy server string to a
- * localized, user-safe message. Unknown raw details are deliberately hidden.
- */
+function displayReason(value) {
+  return String(value || "").trim()
+    .replace(/\b(Bearer|Basic)\s+[\w.+/=-]+/gi, "$1 [redacted]")
+    .replace(/(["']?(?:api[_-]?key|access_token|refresh_token|client_secret|authorization)["']?\s*[:=]\s*["']?)[^"'\s&,}]+/gi, "$1[redacted]")
+    .replace(/\b(?:sk|xai)-[a-zA-Z0-9_-]{12,}/g, "[redacted]")
+    .slice(0, 1000);
+}
+
 export function localizeServerMessage(
   value,
   t,
@@ -183,9 +187,25 @@ export function localizeServerMessage(
   const structuredCode = cleanCode(payload?.code || (isObject(source) ? source.code : ""));
   const legacy = legacyCode(source);
   const recognized = KNOWN_CODES.has(structuredCode) || Boolean(legacy);
-  if (!recognized && fallbackText) return String(fallbackText);
   const code = KNOWN_CODES.has(structuredCode)
     ? structuredCode
     : legacy || (KNOWN_CODES.has(cleanCode(fallbackCode)) ? cleanCode(fallbackCode) : "generic");
-  return t(`${MESSAGE_NAMESPACE}.${code}`, payloadParams(payload, params));
+  const label = !recognized && fallbackText ? String(fallbackText)
+    : t(`${MESSAGE_NAMESPACE}.${code}`, payloadParams(payload, params));
+  const architect = code.startsWith("architect_") || source?.kind === "architect_error";
+  let reason = payload?.reason || source?.reason;
+  if (!reason && architect) {
+    const raw = rawMessage(source);
+    if (!legacy) reason = raw;
+    else if (legacy.startsWith("architect_") || legacy === "model_call_failed") {
+      reason = raw.match(/^[^:\n]+:\s*([\s\S]+)$/)?.[1];
+    }
+  }
+  if (!reason && !recognized) reason = source?.error;
+  const detail = typeof reason === "string" ? displayReason(reason) : "";
+  if (detail && detail !== label && !KNOWN_CODES.has(cleanCode(detail))) {
+    return !recognized && !architect ? detail : `${label} ${detail}`;
+  }
+  const status = source?.status || source?.httpStatus;
+  return !detail && architect && status ? `${label} (HTTP ${status})` : label;
 }

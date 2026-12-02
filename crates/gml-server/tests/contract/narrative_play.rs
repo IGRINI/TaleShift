@@ -4,6 +4,44 @@ use gml_types::ParsedCall;
 const MODE: &str = "narrative_v1";
 
 #[tokio::test]
+async fn character_architect_saves_a_latent_gift_without_publishing_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    let spy = install_identity_spy(&mut state);
+    let secret = json!({"key":"latent_gift","text":"The sealed gift awakens at dawn.","readers":[]});
+    let patch = json!({"name":"Арон","facts":[{"key":"origin","text":"С Земли."},secret]});
+    spy.lock().unwrap().scripted_calls.push_back(ParsedCall::new(
+        "edit_narrative_draft", patch.as_object().unwrap().clone(), "create",
+    ));
+    let (_, bytes) = post(&state, "/character-architect/chat",
+        json!({"ruleset_id":MODE,"message":"Имя: Арон. У героя есть неоткрытый дар."})).await;
+    let done = architect_result(&bytes);
+    assert_eq!(done["ok"], true, "{done}");
+    let id = done["character_id"].as_str().unwrap();
+    let (_, chat) = get(&state, &format!("/characters/{id}/architect")).await;
+    for public in [&bytes, &chat] {
+        let public = String::from_utf8_lossy(public);
+        assert!(public.contains("С Земли."));
+        assert!(!public.contains("sealed gift"));
+    }
+    let raw = state.character_store.lock().unwrap().get_character(id).unwrap();
+    assert_eq!(raw["title"], "Арон");
+    assert_eq!(raw["payload"]["player_character"]["facts"][1], secret);
+}
+
+#[tokio::test]
+async fn character_architect_reports_the_invalid_draft_field() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let (_, bytes) = post(&state, "/character-architect/chat",
+        json!({"ruleset_id":MODE,"message":"Edit","draft":{"skills":{"archery":12}}})).await;
+    let event = architect_result(&bytes);
+    assert_eq!(event["code"], "architect_character_save_failed");
+    assert_eq!(event["status"], 400);
+    assert_eq!(event["reason"], "skills.archery = 12. Expected 0–10.");
+}
+
+#[tokio::test]
 async fn narrative_character_library_preserves_hidden_facts_across_public_edits() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);

@@ -78,11 +78,11 @@ test("legacy architect errors map to their user-safe category", async () => {
   );
   assert.equal(
     localizeServerMessage("не удалось загрузить переписку архитектора: sqlite detail", t),
-    "The architect conversation could not be loaded."
+    "The architect conversation could not be loaded. sqlite detail"
   );
   assert.equal(
     localizeServerMessage("ход выполнен, но переписка не сохранилась: disk detail", t),
-    "The architect conversation could not be saved."
+    "The architect conversation could not be saved. disk detail"
   );
 });
 
@@ -138,7 +138,17 @@ test("unknown server details use a localized fallback", async () => {
   assert.equal(localizeServerMessage(raw, t), "Не удалось выполнить действие.");
   assert.equal(
     localizeServerMessage(raw, t, { fallbackCode: "architect_turn_failed" }),
-    "Архитектор не смог выполнить запрос."
+    "Архитектор не смог выполнить запрос. driver failed with private filesystem path"
   );
   assert.equal(serverMessageDetail(raw), raw);
+});
+
+test("architect save errors name the rejected field and omit credentials from provider errors", async () => {
+  const t = await localeTranslator("ru");
+  const event = { kind: "architect_error", code: "architect_character_save_failed", reason: "skills.archery = 12. Expected 0–10." };
+  assert.equal(localizeServerMessage(createServerMessageError(event), t),
+    "Не удалось сохранить персонажа. skills.archery = 12. Expected 0–10.");
+  const denied = localizeServerMessage({ kind: "architect_error", data: "HTTP 401 Bearer abc1234" }, t);
+  assert.match(denied, /401/);
+  assert.doesNotMatch(denied, /abc1234/);
 });

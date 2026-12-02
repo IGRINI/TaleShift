@@ -137,18 +137,25 @@ pub fn merge_character(
         }
         if key == "facts" {
             let mut rows = value.as_array().ok_or("facts must be an array")?.clone();
-            if rows.iter().any(|f| !player_knows(f)) {
+            if before.is_none() && rows.iter().any(|f| !player_knows(f)) {
                 return Err("only player-visible personal facts may be authored here".into());
             }
             for previous in stored["facts"].as_array().into_iter().flatten() {
                 let updated = rows.iter_mut().find(|f| f["key"] == previous["key"]);
                 if !player_knows(previous) {
                     if updated.is_some() {
-                        return Err("duplicate personal fact key".into());
+                        return Err(format!(
+                            "Personal fact key {} is already in use. Choose a different key.",
+                            previous["key"]
+                        ));
                     }
                     rows.push(previous.clone());
-                } else if let (Some(row), Some(audience)) = (updated, previous.get("readers")) {
-                    row["readers"] = audience.clone();
+                } else if let Some(row) = updated {
+                    if let Some(audience) = previous.get("readers") {
+                        row["readers"] = audience.clone();
+                    } else if !player_knows(row) {
+                        row["readers"] = json!(["player"]);
+                    }
                 }
             }
             for row in &mut rows {
@@ -175,6 +182,7 @@ pub fn merge_character(
 
 struct Author<'a> {
     kind: NativeStudio,
+    source: &'a Value,
     instructions: String,
     references: &'a [String],
     creative_mode: bool,
@@ -201,6 +209,9 @@ impl ArchitectConfig for Author<'_> {
         ]
     }
     fn normalize_draft(&self, value: &Value) -> Value {
+        if matches!(self.kind, NativeStudio::Character) {
+            return public_character(value);
+        }
         let allowed = fields(self.kind);
         let mut data = value.as_object().cloned().unwrap_or_default();
         data.retain(|key, _| allowed.get(key).is_some());
@@ -216,22 +227,30 @@ impl ArchitectConfig for Author<'_> {
         draft: &mut Value,
     ) -> ToolApplication {
         let mut changed = false;
+        let patch = Value::Object(args.clone());
+        let visible_args = if matches!(self.kind, NativeStudio::Character) {
+            public_character(&patch)
+        } else {
+            patch.clone()
+        };
         let result = match name {
             "read_narrative_draft" => draft.to_string(),
             "edit_narrative_draft" => {
                 let allowed = fields(self.kind);
                 if let Some(key) = args.keys().find(|key| allowed.get(*key).is_none()) {
                     return ToolApplication {
-                        args: Value::Object(args.clone()),
+                        args: visible_args,
                         changed: false,
                         result: format!("Unsupported Narrative draft field: {key}. Correct the fields and retry."),
                     };
                 }
                 let mut next = draft.clone();
-                let patch = Value::Object(args.clone());
                 merge(&mut next, &patch, "");
                 let checked = match self.kind {
-                    NativeStudio::Character => gml_world::narrative_setup::validate_draft(&next),
+                    NativeStudio::Character => {
+                        merge_character(self.source, Some(&public_character(self.source)), &next)
+                            .map(|_| ())
+                    }
                     NativeStudio::Story => gml_world::narrative_setup::validate_story(&next),
                 };
                 match checked {
@@ -251,7 +270,7 @@ impl ArchitectConfig for Author<'_> {
             _ => "Unknown tool.".into(),
         };
         ToolApplication {
-            args: Value::Object(args.clone()),
+            args: visible_args,
             changed,
             result,
         }
@@ -293,6 +312,7 @@ pub async fn turn(
     architect_turn(
         &Author {
             kind,
+            source: draft,
             instructions,
             references: refs,
             creative_mode,
