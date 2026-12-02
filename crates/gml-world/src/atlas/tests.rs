@@ -181,3 +181,126 @@ fn imports_reject_stale_coordinates_duplicate_ids_and_invalid_site_metadata() {
     atlas.sites[1].floors = Some(6);
     assert!(atlas.validate().is_err());
 }
+
+#[test]
+fn manual_edits_validate_the_final_terrain_and_site_positions_as_one_change() {
+    let atlas = WorldAtlas::generate(42, Default::default()).unwrap();
+    let mut city = atlas.sites[0].clone();
+    let village = atlas.sites[1].clone();
+    city.x = village.x;
+    city.y = village.y;
+    let old_city = atlas.sites[0].hex();
+    let flooded = AtlasTile {
+        x: old_city.x,
+        y: old_city.y,
+        biome: Biome::Ocean,
+    };
+    let new = AtlasSite {
+        place_id: "atlas_ca0d5e04895f4ea49eb1ed57c15fe3eb".into(),
+        name: "Waystone".into(),
+        kind: SiteKind::Shrine,
+        x: atlas.start_hex().x,
+        y: atlas.start_hex().y,
+        buildings: Vec::new(),
+        floors: None,
+    };
+    let edits = AtlasEdits {
+        tiles: vec![flooded.clone()],
+        sites: vec![city.clone(), new.clone()],
+        removed_sites: vec![village.place_id.clone()],
+    };
+    let changed = atlas.edited(edits).unwrap();
+    assert_eq!(changed.site(&city.place_id), Some(&city));
+    assert_eq!(changed.site(&new.place_id), Some(&new));
+    assert!(changed.site(&village.place_id).is_none());
+    assert_eq!(changed.tile(old_city), Some(&flooded));
+    assert_ne!(changed.revision(), atlas.revision());
+    assert!(!changed.same_terrain(&atlas));
+
+    let mut swap_city = city.clone();
+    swap_city.name = "Coastal City".into();
+    let mut swap_village = village;
+    swap_village.x = old_city.x;
+    swap_village.y = old_city.y;
+    let swap = atlas
+        .edited(AtlasEdits {
+            sites: vec![swap_city.clone(), swap_village.clone()],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(swap.sites[..2], [swap_city.clone(), swap_village]);
+    assert!(swap.same_terrain(&atlas));
+    assert_ne!(atlas.revision(), swap.revision());
+    assert_eq!(
+        swap.edited(AtlasEdits {
+            sites: vec![swap_city],
+            ..Default::default()
+        })
+        .unwrap()
+        .revision(),
+        swap.revision()
+    );
+}
+
+#[test]
+fn manual_edits_reject_ambiguous_and_invalid_batches_but_allow_an_empty_catalog() {
+    let atlas = WorldAtlas::generate(7, Default::default()).unwrap();
+    let site = &atlas.sites[0];
+    let water = AtlasTile {
+        x: site.x,
+        y: site.y,
+        biome: Biome::Ocean,
+    };
+    let id = site.place_id.clone();
+    let mut invalid_site = site.clone();
+    invalid_site.x = atlas.settings.width;
+    for edits in [
+        AtlasEdits {
+            tiles: vec![water.clone(), water.clone()],
+            ..Default::default()
+        },
+        AtlasEdits {
+            tiles: vec![water.clone()],
+            ..Default::default()
+        },
+        AtlasEdits {
+            tiles: vec![AtlasTile {
+                x: atlas.settings.width,
+                ..water
+            }],
+            ..Default::default()
+        },
+        AtlasEdits {
+            sites: vec![site.clone(), site.clone()],
+            ..Default::default()
+        },
+        AtlasEdits {
+            sites: vec![invalid_site],
+            ..Default::default()
+        },
+        AtlasEdits {
+            sites: vec![site.clone()],
+            removed_sites: vec![id.clone()],
+            ..Default::default()
+        },
+        AtlasEdits {
+            removed_sites: vec![id.clone(), id],
+            ..Default::default()
+        },
+        AtlasEdits {
+            removed_sites: vec!["atlas_missing".into()],
+            ..Default::default()
+        },
+    ] {
+        assert!(atlas.edited(edits).is_err());
+    }
+
+    let empty = atlas
+        .edited(AtlasEdits {
+            removed_sites: atlas.sites.iter().map(|s| s.place_id.clone()).collect(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(empty.sites.is_empty());
+    assert!(empty.tile(empty.start_hex()).unwrap().biome.is_land());
+}

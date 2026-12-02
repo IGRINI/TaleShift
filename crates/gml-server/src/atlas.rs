@@ -9,7 +9,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use gml_persistence::world_store::atlas::SavedAtlas;
 use gml_persistence::{StoreError, WorldStore};
-use gml_world::atlas::{AtlasDiscovery, AtlasHex, AtlasSettings, SiteKind, WorldAtlas};
+use gml_world::atlas::{AtlasDiscovery, AtlasEdits, AtlasHex, AtlasSettings, SiteKind, WorldAtlas};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -18,6 +18,7 @@ use crate::{json_response, ok_json, with_chat, AppState};
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/worlds/{id}/atlas", get(studio))
+        .route("/worlds/{id}/atlas/edit", post(edit))
         .route("/worlds/{id}/atlas/regenerate", post(regenerate))
         .route("/worlds/{id}/atlas/art", post(art::generate))
         .route("/worlds/{id}/atlas/illustration", get(illustration::studio))
@@ -30,6 +31,15 @@ pub(super) fn routes() -> Router<AppState> {
 
 fn error(status: StatusCode, message: impl ToString) -> Response {
     json_response(status, &json!({"ok":false,"error":message.to_string()}))
+}
+
+fn revision_conflict() -> Response {
+    json_response(
+        StatusCode::CONFLICT,
+        &json!({
+            "ok": false, "code": "atlas_revision_conflict", "error": "The world map has changed"
+        }),
+    )
 }
 
 async fn stored<T: Send + 'static>(
@@ -98,11 +108,15 @@ fn studio_response(id: &str, saved: &SavedAtlas, query: &MapQuery) -> Result<Val
     let discovery = studio_discovery(map, query)?;
     let fog = query.fog.unwrap_or(false);
     let dungeon_fog = query.dungeon_fog.unwrap_or(false);
-    Ok(json!({
+    let mut result = json!({
         "ok":true, "atlas":map.view(&discovery, fog, dungeon_fog),
         "seed":map.seed, "settings":map.settings,
         "art_url":illustration::url(id, None, &saved.art, query)
-    }))
+    });
+    if !fog && !dungeon_fog {
+        result["revision"] = json!(saved.revision());
+    }
+    Ok(result)
 }
 
 async fn studio(
@@ -121,6 +135,7 @@ async fn studio(
 struct GenerateRequest {
     seed: Option<u32>,
     settings: AtlasSettings,
+    base_revision: Option<String>,
 }
 
 async fn regenerate(
@@ -132,11 +147,45 @@ async fn regenerate(
         .seed
         .unwrap_or_else(|| uuid::Uuid::new_v4().as_u128() as u32);
     let view = stored(&state, move |store| {
-        let saved = store.regenerate_atlas(&id, seed, request.settings)?;
-        studio_response(&id, &saved, &MapQuery::default()).map_err(StoreError::Payload)
+        let saved = store.regenerate_atlas_if_current(
+            &id,
+            seed,
+            request.settings,
+            request.base_revision.as_deref(),
+        )?;
+        changed_view(&id, saved)
     })
     .await?;
-    Ok(ok_json(&view))
+    view.as_ref().map(ok_json).ok_or_else(revision_conflict)
+}
+
+fn changed_view(id: &str, saved: Option<SavedAtlas>) -> Result<Option<Value>, StoreError> {
+    saved
+        .map(|atlas| studio_response(id, &atlas, &MapQuery::default()))
+        .transpose()
+        .map_err(StoreError::Payload)
+}
+
+#[derive(Deserialize)]
+struct EditRequest {
+    base_revision: String,
+    #[serde(flatten)]
+    edits: AtlasEdits,
+}
+
+async fn edit(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: bytes::Bytes,
+) -> Result<Response, Response> {
+    let request: EditRequest =
+        serde_json::from_slice(&body).map_err(|why| error(StatusCode::BAD_REQUEST, why))?;
+    let view = stored(&state, move |store| {
+        let saved = store.edit_atlas(&id, &request.base_revision, request.edits)?;
+        changed_view(&id, saved)
+    })
+    .await?;
+    view.as_ref().map(ok_json).ok_or_else(revision_conflict)
 }
 
 async fn campaign(

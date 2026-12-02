@@ -1,5 +1,5 @@
 use super::{now_timestamp, token_urlsafe, StoreError, WorldEnvelope, WorldStore};
-use gml_world::atlas::{AtlasSettings, WorldAtlas};
+use gml_world::atlas::{AtlasEdits, AtlasSettings, WorldAtlas};
 use gml_world::canon::ids::hash_parts;
 use gml_world::World;
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,10 @@ pub(super) fn initial_record(id: &str) -> Result<Value, StoreError> {
 }
 
 impl SavedAtlas {
+    pub fn revision(&self) -> String {
+        self.map.revision()
+    }
+
     pub fn from_record(value: Value) -> Result<Self, StoreError> {
         let saved: Self = serde_json::from_value(value)
             .map_err(|error| StoreError::Payload(format!("invalid world atlas: {error}")))?;
@@ -112,21 +116,75 @@ impl WorldStore {
         seed: u32,
         settings: AtlasSettings,
     ) -> Result<SavedAtlas, StoreError> {
+        self.regenerate_atlas_if_current(id, seed, settings, None)?
+            .ok_or_else(|| StoreError::Other("unexpected world atlas conflict".into()))
+    }
+
+    pub fn regenerate_atlas_if_current(
+        &self,
+        id: &str,
+        seed: u32,
+        settings: AtlasSettings,
+        expected: Option<&str>,
+    ) -> Result<Option<SavedAtlas>, StoreError> {
         let map = WorldAtlas::generate(seed, settings).map_err(StoreError::Payload)?;
         let _guard = self.write_lock.lock().expect("world write lock poisoned");
         let mut env = self.atlas_envelope(id)?;
+        if let Some(revision) = expected {
+            if env.atlas.is_null() {
+                env.atlas = initial_record(id)?;
+            }
+            if SavedAtlas::from_record(env.atlas.clone())?.revision() != revision {
+                return Ok(None);
+            }
+        }
+        let saved = SavedAtlas {
+            map,
+            art: String::new(),
+        };
+        self.write_changed_atlas(env, saved).map(Some)
+    }
+
+    pub fn edit_atlas(
+        &self,
+        id: &str,
+        base_revision: &str,
+        edits: AtlasEdits,
+    ) -> Result<Option<SavedAtlas>, StoreError> {
+        let _guard = self.write_lock.lock().expect("world write lock poisoned");
+        let env = self.envelope_with_atlas(id)?;
+        let mut saved = SavedAtlas::from_record(env.atlas.clone())?;
+        if saved.revision() != base_revision {
+            return Ok(None);
+        }
+        let map = saved.map.edited(edits).map_err(StoreError::Payload)?;
+        if map == saved.map {
+            return Ok(Some(saved));
+        }
+        if !saved.map.same_terrain(&map) {
+            saved.art.clear();
+        }
+        saved.map = map;
+        self.write_changed_atlas(env, saved).map(Some)
+    }
+
+    fn write_changed_atlas(
+        &self,
+        mut env: WorldEnvelope,
+        saved: SavedAtlas,
+    ) -> Result<SavedAtlas, StoreError> {
         let old_art = env.atlas["art"]
             .as_str()
-            .filter(|name| is_atlas_art(name))
+            .filter(|name| *name != saved.art && is_atlas_art(name))
             .map(str::to_owned);
-        env.atlas = record(map)?;
+        env.atlas = serde_json::to_value(&saved).map_err(|e| StoreError::Payload(e.to_string()))?;
         env.version = env.version.saturating_add(1);
         env.updated_at = now_timestamp()?;
         self.write_envelope(&env)?;
         if let Some(name) = old_art {
-            let _ = std::fs::remove_file(self.asset_path(id, &name));
+            let _ = std::fs::remove_file(self.asset_path(&env.id, &name));
         }
-        SavedAtlas::from_record(env.atlas)
+        Ok(saved)
     }
 
     pub fn save_atlas_art(
@@ -139,7 +197,7 @@ impl WorldStore {
         let _guard = self.write_lock.lock().expect("world write lock poisoned");
         let mut env = self.atlas_envelope(id)?;
         let mut saved = SavedAtlas::from_record(env.atlas.take())?;
-        if saved.map != *expected {
+        if !saved.map.same_terrain(expected) {
             return Ok(None);
         }
         let name = format!("atlas-{}.{extension}", token_urlsafe(12));
@@ -157,5 +215,95 @@ impl WorldStore {
             let _ = std::fs::remove_file(self.asset_path(id, &old_art));
         }
         Ok(Some(saved))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gml_world::atlas::{AtlasTile, Biome};
+
+    #[test]
+    fn atlas_edits_are_atomic_versioned_and_keep_only_matching_terrain_art() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = WorldStore::new(dir.path()).unwrap();
+        let package = store
+            .create_world(serde_json::json!({"title":"Waystone"}))
+            .unwrap();
+        let id = package["id"].as_str().unwrap();
+        let original = store.world_atlas(id).unwrap();
+        let base = original.revision();
+        let art = store
+            .save_atlas_art(id, &original.map, "png", b"picture")
+            .unwrap()
+            .unwrap()
+            .art;
+        let version = store.world_version(id).unwrap();
+        let existing = original.map.sites[0].clone();
+        let unchanged = AtlasEdits {
+            sites: vec![existing.clone()],
+            ..Default::default()
+        };
+        assert_eq!(
+            store.edit_atlas(id, &base, unchanged).unwrap().unwrap().art,
+            art
+        );
+        assert_eq!(store.world_version(id).unwrap(), version);
+
+        let mut renamed = existing.clone();
+        renamed.name = "Changed name".into();
+        let edits = AtlasEdits {
+            sites: vec![renamed.clone()],
+            ..Default::default()
+        };
+        let saved = store.edit_atlas(id, &base, edits.clone()).unwrap().unwrap();
+        assert_eq!(saved.art, art);
+        assert!(store.has_asset(id, &art));
+        assert!(store.edit_atlas(id, &base, edits).unwrap().is_none());
+        assert!(store
+            .regenerate_atlas_if_current(id, 4, Default::default(), Some(&base))
+            .unwrap()
+            .is_none());
+        assert_eq!(store.world_version(id).unwrap(), version + 1);
+        let rerender = store
+            .save_atlas_art(id, &original.map, "png", b"new picture")
+            .unwrap()
+            .unwrap();
+        assert_eq!(rerender.revision(), saved.revision());
+        assert_eq!(rerender.map.site(&renamed.place_id), Some(&renamed));
+        let flooded = AtlasTile {
+            x: existing.x,
+            y: existing.y,
+            biome: Biome::Ocean,
+        };
+        let invalid = AtlasEdits {
+            tiles: vec![flooded.clone()],
+            ..Default::default()
+        };
+        assert!(matches!(
+            store.edit_atlas(id, &saved.revision(), invalid),
+            Err(StoreError::Payload(_))
+        ));
+        assert!(store.has_asset(id, &rerender.art));
+        assert_eq!(store.world_version(id).unwrap(), version + 1);
+
+        let edits = AtlasEdits {
+            tiles: vec![flooded],
+            removed_sites: vec![existing.place_id],
+            ..Default::default()
+        };
+        let changed = store
+            .edit_atlas(id, &saved.revision(), edits)
+            .unwrap()
+            .unwrap();
+        assert!(changed.art.is_empty());
+        assert!(!store.has_asset(id, &rerender.art));
+        assert!(store
+            .save_atlas_art(id, &saved.map, "png", b"stale picture")
+            .unwrap()
+            .is_none());
+        let reopened = WorldStore::new(dir.path()).unwrap();
+        assert_eq!(reopened.launch_content(id).unwrap().2, changed.map);
+        assert_eq!(reopened.world_version(id).unwrap(), version + 2);
     }
 }

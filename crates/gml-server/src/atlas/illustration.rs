@@ -40,7 +40,7 @@ pub(super) fn campaign_art(
 ) -> Option<(String, String)> {
     let id = &world.world_ref.as_ref()?.id;
     let saved = store.world_atlas(id).ok()?;
-    (!saved.art.is_empty() && saved.map == *atlas).then(|| (id.clone(), saved.art))
+    (!saved.art.is_empty() && saved.map.same_terrain(atlas)).then(|| (id.clone(), saved.art))
 }
 
 struct ImageMask {

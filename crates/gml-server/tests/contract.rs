@@ -13,6 +13,8 @@
 
 #[path = "contract/atlas.rs"]
 mod atlas;
+#[path = "contract/atlas_edits.rs"]
+mod atlas_edits;
 #[path = "contract/fate_decisions.rs"]
 mod fate_decisions;
 #[path = "contract/deferred_visuals.rs"]

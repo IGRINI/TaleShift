@@ -1,4 +1,4 @@
-use super::{error, reference, stored, studio_response, MapQuery};
+use super::{error, reference, revision_conflict, stored, studio_response, MapQuery};
 use crate::{image_debug, visuals, AppState};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 pub(super) struct ArtRequest {
     seed: u32,
     settings: AtlasSettings,
+    base_revision: Option<String>,
     connector_id: Option<String>,
     model_id: Option<String>,
 }
@@ -32,8 +33,14 @@ pub(super) async fn generate(
         Ok((store.world_atlas(&world_id)?, store.get_world(&world_id)?))
     })
     .await?;
-    if saved.map.seed != request.seed || saved.map.settings != request.settings {
-        return Err(error(StatusCode::CONFLICT, "the world map has changed"));
+    if saved.map.seed != request.seed
+        || saved.map.settings != request.settings
+        || request
+            .base_revision
+            .as_ref()
+            .is_some_and(|revision| *revision != saved.revision())
+    {
+        return Err(revision_conflict());
     }
     let (saved, reference, width, height) = tokio::task::spawn_blocking(move || {
         let (image, width, height) = reference::reference(&saved.map)?;

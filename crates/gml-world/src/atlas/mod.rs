@@ -1,5 +1,8 @@
+mod edits;
 mod generator;
 mod sites;
+
+pub use edits::AtlasEdits;
 
 use std::collections::BTreeSet;
 
@@ -231,8 +234,8 @@ impl WorldAtlas {
             .iter()
             .filter(|tile| tile.biome.is_land())
             .count();
-        if self.sites.len() >= land_count || land_count == total || self.sites.is_empty() {
-            return Err("atlas must have water, sites and unoccupied land".into());
+        if self.sites.len() >= land_count {
+            return Err("the world map needs at least one unoccupied land hex".into());
         }
         let mut ids = BTreeSet::new();
         let mut hexes = BTreeSet::new();
@@ -243,13 +246,22 @@ impl WorldAtlas {
                     && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
             });
             let settlement = matches!(site.kind, SiteKind::City | SiteKind::Village);
-            if !valid_id
-                || !ids.insert(&site.place_id)
-                || !hexes.insert(site.hex())
-                || !self
-                    .tile(site.hex())
-                    .is_some_and(|tile| tile.biome.is_land())
-                || site.name.trim().is_empty()
+            if !valid_id || !ids.insert(&site.place_id) {
+                return Err("invalid or duplicate atlas site id".into());
+            }
+            if !hexes.insert(site.hex()) {
+                return Err(format!(
+                    "more than one place occupies hex ({}, {})",
+                    site.x, site.y
+                ));
+            }
+            if !self
+                .tile(site.hex())
+                .is_some_and(|tile| tile.biome.is_land())
+            {
+                return Err(format!("place {} must occupy a land hex", site.place_id));
+            }
+            if site.name.trim().is_empty()
                 || site.name.len() > 200
                 || (site.kind == SiteKind::Dungeon) != site.floors.is_some()
                 || site.floors == Some(0)
@@ -260,7 +272,10 @@ impl WorldAtlas {
                     .iter()
                     .any(|b| b.trim().is_empty() || b.len() > 200)
             {
-                return Err("invalid atlas site id, position or metadata".into());
+                return Err(format!(
+                    "invalid name, buildings or floor count for place {}",
+                    site.place_id
+                ));
             }
         }
         Ok(())
