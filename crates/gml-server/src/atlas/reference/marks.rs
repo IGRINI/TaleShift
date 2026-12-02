@@ -76,7 +76,7 @@ pub(super) fn draw_routes(
     }
 }
 
-pub(super) fn site_radius(scale: f64, kind: SiteKind) -> f64 {
+fn site_radius(scale: f64, kind: SiteKind) -> f64 {
     let factor = if kind == SiteKind::City { 0.62 } else { 0.44 };
     (scale * factor).min(25.0)
 }

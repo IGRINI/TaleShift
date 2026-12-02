@@ -96,10 +96,36 @@ pub(crate) async fn render(
     .map_err(|e| internal(e.to_string()))?
     .map_err(internal)?;
     let lore = &world["world_lore"];
-    let key = cartographic_key(&saved.map, lore);
+    let public_lore = settlement_lore(lore);
+    let materials = public_lore
+        .get("technologies")
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let key = cartographic_key(&saved.map, materials);
+    let places: Vec<_> = saved
+        .map
+        .sites
+        .iter()
+        .filter(|s| {
+            matches!(
+                s.kind,
+                SiteKind::City
+                    | SiteKind::Temple
+                    | SiteKind::Ruin
+                    | SiteKind::Landmark
+                    | SiteKind::Forest
+            )
+        })
+        .take(64)
+        .map(|s| {
+            json!({"place":s.name,"kind":s.kind,"faction":s.faction_id,
+            "percent_from_left_and_top":reference::percent_position(&saved.map.settings,s.hex())})
+        })
+        .collect();
     let prompt = json!({
         "art_direction": lore["world_map_prompt_en"].as_str().unwrap_or_default(),
-        "terrain": saved.map.biomes, "reference_key": key,
+        "terrain": saved.map.biomes, "settlement_factions":saved.map.factions,
+        "public_settlement_lore":public_lore, "places":places, "reference_key":key,
     })
     .to_string();
     let setting = [
@@ -165,58 +191,38 @@ pub(super) fn settlement_lore(lore: &Value) -> BTreeMap<&'static str, Vec<&str>>
         .collect()
 }
 
-fn cartographic_key(map: &WorldAtlas, lore: &Value) -> String {
+fn cartographic_key(map: &WorldAtlas, materials: &[&str]) -> String {
     let terrain: Vec<_> = map
         .biomes
         .iter()
-        .map(|b| json!([b.color, b.terrain, b.name]))
+        .map(|b| format!("{} {}", b.color, b.terrain.as_str()))
         .collect();
     let mut factions = Vec::new();
     for (index, faction) in map.factions.iter().enumerate() {
-        let mut sites = map
+        if !map
             .sites
             .iter()
-            .filter(|s| s.faction_id.as_ref() == Some(&faction.id))
-            .peekable();
-        if sites.peek().is_none() {
+            .any(|s| s.faction_id.as_ref() == Some(&faction.id))
+        {
             continue;
         }
-        let examples: Vec<_> = sites
-            .filter(|s| s.kind == SiteKind::City)
-            .take(4)
-            .map(|s| {
-                let [x, y] = reference::percent_position(&map.settings, s.hex());
-                json!([s.name, x, y])
-            })
-            .collect();
+        let appearance = if faction.architecture.trim().is_empty() {
+            faction.culture.trim()
+        } else {
+            faction.architecture.trim()
+        };
+        if appearance.is_empty() {
+            continue;
+        }
         let [r, g, b] = reference::faction_color(index).0;
-        factions.push(json!({
-            "ink": format!("#{r:02X}{g:02X}{b:02X}"), "faction": faction.name,
-            "culture": faction.culture, "architecture": faction.architecture, "cities": examples,
-        }));
+        factions.push(format!(
+            "Use this building style at the #{r:02X}{g:02X}{b:02X} settlement marks: {appearance}."
+        ));
     }
-    let public_lore = settlement_lore(lore);
-    let landmarks: Vec<_> = map
-        .sites
-        .iter()
-        .filter(|s| {
-            matches!(
-                s.kind,
-                SiteKind::Temple | SiteKind::Ruin | SiteKind::Landmark | SiteKind::Forest
-            )
-        })
-        .take(24)
-        .map(|s| {
-            let [x, y] = reference::percent_position(&map.settings, s.hex());
-            json!([s.name, s.kind, x, y])
-        })
-        .collect();
     render_prompt(
         PromptId::VisualAtlasKey,
         json!({
-            "terrain":json!(terrain).to_string(), "factions":json!(factions).to_string(),
-            "landmarks":json!(landmarks).to_string(),
-            "public_lore":(!public_lore.is_empty()).then(|| json!(public_lore).to_string()),
+            "terrain":terrain.join(", "), "factions":factions.join(" "), "materials":materials.join(". "),
         }),
     )
     .expect("embedded cartographic reference key")

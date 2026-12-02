@@ -143,7 +143,7 @@
   "generating": "Generating the map…",
   "draw": "Draw from hex map",
   "artReference": "View generation reference",
-  "artHint": "The reference includes cities, place names, roads and bridges. The map displays the original names over the finished illustration.",
+  "artHint": "The reference marks places, roads and bridges. The map adds city and region names over the finished illustration.",
   "artFogHint": "Turn off both fog settings to draw a new illustration. With terrain fog on, artwork appears at discovered places.",
   "artDisabled": "Enable image generation in Settings to draw the illustrated map.",
   "legend": "Map legend",

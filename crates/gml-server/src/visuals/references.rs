@@ -333,7 +333,7 @@ pub(crate) async fn render_atlas(
     let writer = PromptModel::new(state, binding);
     let prompt = english::compose(
         writer.client()?,
-        Shot::Scene("A readable world map"),
+        Shot::Scene("An illustrated world map viewed directly from above, with continuous natural terrain and no lettering"),
         source,
         setting,
     )

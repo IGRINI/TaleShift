@@ -14,8 +14,8 @@ use gml_persistence::StoreError;
 use gml_world::atlas::{AtlasHex, AtlasPathBends, AtlasSettings, RiverSegment, WorldAtlas};
 use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder, ImageReader, Rgb, RgbImage};
 
-mod labels;
 mod marks;
+mod surface;
 
 fn color(hex: &str) -> Rgb<u8> {
     let rgb = u32::from_str_radix(&hex[1..], 16)
@@ -167,11 +167,6 @@ fn encode_png(
 
 fn terrain(atlas: &WorldAtlas, width: u32, height: u32, bends: &AtlasPathBends) -> RgbImage {
     let bounds = map_bounds(&atlas.settings);
-    let palette: std::collections::BTreeMap<_, _> = atlas
-        .biomes
-        .iter()
-        .map(|b| (b.id.as_str(), color(&b.color)))
-        .collect();
     let background = color(
         &atlas
             .biomes
@@ -180,22 +175,8 @@ fn terrain(atlas: &WorldAtlas, width: u32, height: u32, bends: &AtlasPathBends) 
             .expect("validated water biome")
             .color,
     );
-    let mut image = RgbImage::from_pixel(width, height, background);
+    let mut image = surface::draw(atlas, width, height, background);
     let paper = Rgb([255; 3]);
-    for tile in &atlas.tiles {
-        let mut tile_color = palette[tile.biome_id()];
-        if atlas.geography.is_lake(tile.hex()) {
-            tile_color = blend(tile_color, paper, 0.18);
-        }
-        if tile_color == background {
-            continue;
-        }
-        for (py, row) in hex_rows(tile.hex(), bounds, width, height) {
-            for px in row {
-                image.put_pixel(px, py, tile_color);
-            }
-        }
-    }
     let water = atlas.river_color().map_or(background, color);
     let ink = blend(water, paper, 0.30);
     let projection = Projection::new(bounds, width, height);
@@ -238,7 +219,6 @@ pub(super) fn reference(atlas: &WorldAtlas) -> Result<(ImageReference, u32, u32)
     let projection = Projection::new(bounds, width, height);
     marks::draw_routes(&mut image, atlas, projection, &bends);
     marks::draw_sites(&mut image, atlas, projection);
-    labels::draw(&mut image, atlas, projection);
     let bytes = encode_png(image.as_raw(), width, height, ExtendedColorType::Rgb8)?;
     Ok((
         ImageReference {
@@ -396,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn city_reference_anchors_the_faction_symbol_and_cyrillic_name_to_its_hex() {
+    fn city_symbols_stay_anchored_and_labels_are_reserved_for_the_viewer() {
         let mut map = WorldAtlas::generate(
             6,
             AtlasSettings {
@@ -417,26 +397,22 @@ mod tests {
         map.sites[city].name = "Ёжик".into();
         let second = reference(&map).unwrap().0;
         let a = image::load_from_memory(&first.bytes).unwrap().to_rgb8();
-        let b = image::load_from_memory(&second.bytes).unwrap().to_rgb8();
+        assert_eq!(first, second);
         let projection = Projection::new(map_bounds(&map.settings), w, h);
         let (cx, cy) = projection.pixel(hex.center());
-        let mut text_pixels = 0;
         let mut faction_ink = 0;
         for (x, y, color) in a.enumerate_pixels() {
-            if color != b.get_pixel(x, y) {
-                assert!((f64::from(x) - cx).abs() < 130.0 && (f64::from(y) - cy).abs() < 70.0);
-                text_pixels += 1;
-            }
             if (f64::from(x) - cx).hypot(f64::from(y) - cy) < projection.scale()
                 && *color == faction_color(0)
             {
                 faction_ink += 1;
             }
         }
-        assert!(
-            text_pixels > 60 && faction_ink > 30,
-            "{text_pixels} text, {faction_ink} faction"
-        );
+        assert!(faction_ink > 30);
+        assert!(map
+            .map_labels(&map.tiles, &map.sites)
+            .iter()
+            .any(|label| label.hex == hex && label.text == "Ёжик"));
         let dungeon = map
             .sites
             .iter_mut()

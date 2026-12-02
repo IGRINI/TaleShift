@@ -35,7 +35,7 @@ Return one JSON object with string fields "setting", "sex", "species", "age", "h
 "build" and "prompt". Put the remaining visible details in "prompt".
 <% else %>
 Follow the requested shot, action, edit and composition. Use the source's visible details
-as they appear at this moment. Preserve requested map features and labels for a map.
+as they appear at this moment. For an unlettered map, describe named places by their appearance and position. Omit their written names from the image prompt.
 Return one JSON object with string fields "setting" and "prompt".
 <% endif %>
 Keep the prompt concise and concrete. Output the finished description without notes or alternatives.

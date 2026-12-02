@@ -20,10 +20,6 @@ them directly from the sources below; they are not relicensed by TaleShift.
 The complete machine-readable list, file names, sizes and SHA-256 values is in
 [`sidecar/models.json`](sidecar/models.json).
 
-The map renderer embeds DejaVu Serif to print place names, including Cyrillic, in
-the image reference. Its upstream notices are distributed with the font.
-[DejaVu font license](crates/gml-server/src/atlas/fonts/LICENSE_DEJAVU)
-
 ## Important restrictions
 
 Historical design notes in `docs/narrative-rules` discuss the rules of *Fate Condensed*, a product of Evil Hat

@@ -122,15 +122,14 @@ async fn architect_first_turn_illustrates_the_authored_world_with_its_actual_bio
     }
     let sent = images.prompts.lock().unwrap();
     assert!(sent[0].contains("trade roads") && sent[0].contains("bridge at its marked crossing"));
-    assert!(sent[0].contains("Purple seas") && sent[0].contains("Glass fields"));
-    assert!(sent[0].contains("viewer sets the original names"));
-    for canon in [
-        "Артель",
-        "faceted glass turrets",
-        "Двор ив",
-        "woven willow spires",
+    assert!(sent[0].contains("#781070 ocean") && sent[0].contains("#b9edde plains"));
+    assert!(sent[0].contains("unlettered"));
+    for (name, architecture) in [
+        ("Артель", "faceted glass turrets"),
+        ("Двор ив", "woven willow spires"),
     ] {
-        assert!(sent[0].contains(canon), "{canon}");
+        assert!(brief.contains(name) && sent[0].contains(architecture));
+        assert!(!sent[0].contains(name));
     }
 }
 
@@ -177,11 +176,11 @@ async fn atlas_art_sends_a_png_and_style_and_rejects_an_obsolete_result() {
             "Lagoon elves",
             "Reed-growing guilds",
             "Living willow arches",
-            "The Salt Council",
         ] {
             assert!(sent[0].contains(detail), "{detail}");
         }
         assert!(!sent[0].contains("Sealed treasury") && !sent[0].contains("The heir is missing"));
+        assert!(!sent[0].contains("The Salt Council"));
         let references = images.last_references.lock().unwrap();
         assert_eq!(references.len(), 1);
         assert_eq!(references[0].media_type, "image/png");
