@@ -116,14 +116,14 @@ impl CharacterLook {
             {
                 return tags(&[
                     &place.name,
-                    &world.observed_place_description(&place.place_id, &place.default_description),
+                    &super::scene::description(world, &place.place_id, &place.default_description),
                     lighting,
                 ]);
             }
         }
         tags(&[
             &world.scene.title,
-            &world.observed_place_description(&world.scene.location_id, &world.scene.description),
+            &super::scene::description(world, &world.scene.location_id, &world.scene.description),
             lighting,
         ])
     }
@@ -285,7 +285,7 @@ pub(crate) fn location_prompt(world: &World, phase: TimePhase) -> String {
         .join(", ");
     scene_prompt(
         &scene.title,
-        &world.observed_place_description(&scene.location_id, &scene.description),
+        &super::scene::description(world, &scene.location_id, &scene.description),
         &items,
         phase,
     )

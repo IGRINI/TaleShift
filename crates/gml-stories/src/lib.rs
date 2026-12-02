@@ -14,7 +14,7 @@
 //! There is deliberately NO process-global default-rooted store and NO free
 //! `story_seed` / `story_ids` / `story_metadata` / `list_stories` /
 //! `default_story_seed` function surface. Constructing a [`StoryStore`]
-//! MATERIALIZES the three built-in packages into its root on first run (see
+//! MATERIALIZES the built-in packages into its root on first run (see
 //! [`StoryStore::new`]); a global default-rooted one would silently write those
 //! builtins into the real user library (`GM_PACKAGES_DIR` unset ->
 //! [`StoryStore::default_root`] = the app-data `library`). Removing it makes
@@ -35,20 +35,19 @@
 //!
 //! Story data is read ONLY from runtime FILE PACKAGES under
 //! `<root>/stories/<story_id>/story.json` (scanned by [`StoryStore`]). A user
-//! can add a story by dropping a folder — no recompile. The three built-in
-//! stories (`frozen-harbor`, `glass-garden`, `turnvale-murder`) ship as DEFAULT
+//! can add a story by dropping a folder — no recompile. The built-in
+//! stories (`narrative-ferry`, `frozen-harbor`, `glass-garden`, `turnvale-murder`) ship as DEFAULT
 //! packages materialized on first run.
 //!
-//! The embedded [`CATALOG_JSON`] exists ONLY as the SOURCE used to materialize
-//! those three defaults — it is NEVER a live read path.
+//! The embedded catalogs provide the source for materializing the default packages.
 
 mod story_store;
 pub use story_store::{StoryStore, StoryStoreError, StoryWorldRef, STORY_FORMAT};
 
-/// `DEFAULT_STORY_ID = "turnvale-murder"`.
-pub const DEFAULT_STORY_ID: &str = "turnvale-murder";
+/// The Narrative starter campaign.
+pub const DEFAULT_STORY_ID: &str = "narrative-ferry";
 
-/// Embedded catalog of the three built-in default stories. Each element is an
+/// Embedded catalog of the three built-in D&D stories. Each element is an
 /// object `{id, title, description, seed}`.
 ///
 /// This is NOT a live read path: it is consumed solely by [`StoryStore`] to
@@ -110,10 +109,9 @@ mod tests {
     #[test]
     fn expected_number_of_stories() {
         let (_dir, store) = temp_store();
-        // The library ships exactly three built-in scenarios.
-        assert_eq!(store.story_ids().len(), 3);
-        assert_eq!(store.list_stories().len(), 3);
-        let expected: BTreeSet<String> = ["frozen-harbor", "glass-garden", "turnvale-murder"]
+        assert_eq!(store.story_ids().len(), 4);
+        assert_eq!(store.list_stories().len(), 4);
+        let expected: BTreeSet<String> = ["frozen-harbor", "glass-garden", "turnvale-murder", DEFAULT_STORY_ID]
             .iter()
             .map(|s| s.to_string())
             .collect();
@@ -196,9 +194,21 @@ mod tests {
     fn default_seed_round_trips_into_world() {
         let (_dir, store) = temp_store();
         let seed = store.default_seed();
+        assert_eq!(seed["ruleset_id"], gml_types::Ruleset::default().id());
+        let mut world = World::from_seed_with_dice_seed(&seed, 424242);
+        world.activate_narrative(&seed).unwrap();
+        assert_eq!(world.story_id, store.default_story_id());
+        assert_eq!(world.ruleset(), gml_types::Ruleset::Narrative);
+        assert!(world.npcs.is_empty());
+    }
+
+    #[test]
+    fn turnvale_seed_round_trips_into_world() {
+        let (_dir, store) = temp_store();
+        let seed = store.seed("turnvale-murder").unwrap();
         let world = World::from_seed_with_dice_seed(&seed, 424242);
         // The seed builds a real World: story identity and roster populate.
-        assert_eq!(world.story_id, DEFAULT_STORY_ID);
+        assert_eq!(world.story_id, "turnvale-murder");
         assert_eq!(world.story_title, "Убийство в Тёрнвейле");
         assert!(world.story_brief.contains("Дарра"));
         assert_eq!(world.time.absolute_minutes, 480);
@@ -273,8 +283,8 @@ mod tests {
     fn deep_clone_isolation_across_sessions() {
         let (_dir, store) = temp_store();
         // Two independent sessions from the same story.
-        let seed_a = store.seed(DEFAULT_STORY_ID).expect("seed a");
-        let seed_b = store.seed(DEFAULT_STORY_ID).expect("seed b");
+        let seed_a = store.seed("turnvale-murder").expect("seed a");
+        let seed_b = store.seed("turnvale-murder").expect("seed b");
 
         let mut world_a = World::from_seed_with_dice_seed(&seed_a, 1);
         let world_b = World::from_seed_with_dice_seed(&seed_b, 1);
@@ -290,7 +300,7 @@ mod tests {
         assert!(world_b.npcs.contains_key("borin"));
 
         // The store seed Value itself is untouched by either session.
-        let fresh = store.seed(DEFAULT_STORY_ID).expect("fresh seed");
+        let fresh = store.seed("turnvale-murder").expect("fresh seed");
         assert_eq!(fresh, seed_b);
     }
 
@@ -310,13 +320,13 @@ mod tests {
             store
                 .story_metadata(DEFAULT_STORY_ID)
                 .expect("Russian metadata")["title"],
-            "Убийство в Тёрнвейле"
+            "Переправа у Чёрного леса"
         );
         assert_eq!(
             store
                 .story_metadata_for_locale(DEFAULT_STORY_ID, gml_types::ContentLocale::English)
                 .expect("English metadata")["title"],
-            "Murder in Turnvale"
+            "The Blackwood Crossing"
         );
         assert_eq!(
             store

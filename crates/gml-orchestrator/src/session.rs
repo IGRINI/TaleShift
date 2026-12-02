@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 
 use gml_llm::{Backend, ConnectorId, ModelBinding, SessionIdentity};
 use gml_types::{ContentLocale, NpcBeat};
-use gml_world::{MemoryTier, MemoryTruthStatus, MemoryUnit, World, WorldEvent, WorldSpec};
+use gml_world::{MemoryTier, MemoryTruthStatus, MemoryUnit, World, WorldEvent};
 
 use crate::compact::{empty_usage, usage_from_payload};
 use crate::pictures::PictureRequest;
@@ -900,7 +900,7 @@ impl Session {
     /// Reuses the supplied backend for compatibility. Production code uses
     /// [`Session::new_bound`] so each child client comes from the connector.
     pub fn new(client: Arc<dyn Backend>) -> Self {
-        let world = World::from_worldgen(&WorldSpec::default());
+        let world = World::new_campaign_for_locale(ContentLocale::Russian);
         let factory = default_client_factory(client.clone());
         Self::with_world(client, world, factory)
     }
@@ -924,7 +924,7 @@ impl Session {
         model_binding: ModelBinding,
         content_locale: ContentLocale,
     ) -> Self {
-        let world = World::from_worldgen_for_locale(&WorldSpec::default(), content_locale);
+        let world = World::new_campaign_for_locale(content_locale);
         Self::with_world_binding(client, world, npc_client_factory, model_binding)
     }
 
@@ -1026,7 +1026,14 @@ impl Session {
     /// default (`include_player_options_tool=False`). We mirror that, but the
     /// canonical initial set is recomputed against the actual setting at use.
     pub fn ensure_initial_tools(&mut self, include_player_options_tool: bool) {
-        if self.loaded_gm_tools.is_empty() {
+        if self.world.narrative.is_some() {
+            if self.loaded_gm_tools.is_empty() || self.loaded_gm_tools.contains("ask_player") != include_player_options_tool {
+                self.loaded_gm_tools = gml_agents::rules::tools(self.world.ruleset(), false, None, include_player_options_tool, false)
+                    .iter()
+                    .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_owned))
+                    .collect();
+            }
+        } else if self.loaded_gm_tools.is_empty() {
             self.loaded_gm_tools = gml_agents::initial_gm_tool_names(include_player_options_tool);
         }
     }
@@ -1120,6 +1127,9 @@ impl Session {
     ///     first turn still inside the retained keep-window). A record at or past
     ///     that turn means the tool was used/loaded recently, so it is kept.
     pub fn prune_stale_loaded_tools(&mut self, oldest_retained_turn: i64) {
+        if self.world.narrative.is_some() {
+            return;
+        }
         // The superset (player options included) is the "initial" set: ask_player
         // and the other defaults must never be pruned regardless of the toggle.
         let initial = gml_agents::initial_gm_tool_names(true);
@@ -1408,7 +1418,13 @@ impl Session {
             _ => &Value::Object(Map::new()),
         };
         if let Some(fields) = data.get("fields").filter(|v| v.is_object()) {
-            self.world.validate_character_fields(fields)?;
+            let mut shared_fields = fields.clone();
+            if let Some(checked) = shared_fields.as_object_mut() {
+                for key in ["color", "knowledge", "secret"] {
+                    checked.remove(key);
+                }
+            }
+            self.world.validate_character_fields(&shared_fields)?;
             if !self.world.update_npc(npc_id, fields) {
                 return Err(format!("Invalid identity fields for NPC {npc_id}."));
             }

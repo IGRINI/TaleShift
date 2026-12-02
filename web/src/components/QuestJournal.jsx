@@ -50,7 +50,7 @@ function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, on
   );
 }
 
-export default function QuestJournal({ quests, busy, fateDecisionPending, currentLocation, onTurn, onTravel }) {
+export default function QuestJournal({ quests, busy, currentLocation, onTurn, onTravel }) {
   const { t } = useTranslation("game", { keyPrefix: "questJournal" });
   const dialog = useRef(null);
   const titleId = useId();
@@ -58,7 +58,6 @@ export default function QuestJournal({ quests, busy, fateDecisionPending, curren
   const offered = quests.filter((quest) => quest.status === "offered");
   const archive = quests.filter((quest) => quest.status === "completed" || quest.status === "failed");
   const openQuests = [...active, ...offered];
-  const disabled = busy || fateDecisionPending;
 
   function send(text) {
     dialog.current.close();
@@ -77,7 +76,7 @@ export default function QuestJournal({ quests, busy, fateDecisionPending, curren
 
   function entry(quest, initiallyOpen = false) {
     return <QuestEntry key={quest.id} quest={quest} initiallyOpen={initiallyOpen}
-      actionsDisabled={disabled} currentLocation={currentLocation} onAccept={accept} onTravel={travel} />;
+      actionsDisabled={busy} currentLocation={currentLocation} onAccept={accept} onTravel={travel} />;
   }
 
   return (
@@ -105,8 +104,7 @@ export default function QuestJournal({ quests, busy, fateDecisionPending, curren
             </details>}
           </div>
           <footer>
-            {fateDecisionPending && <p>{t("resolveFate")}</p>}
-            <button type="button" className="btn" disabled={disabled} onClick={() => send(t("askIntent"))}>
+            <button type="button" className="btn" disabled={busy} onClick={() => send(t("askIntent"))}>
               <Icon name="message" size={15} />{t("ask")}
             </button>
           </footer>

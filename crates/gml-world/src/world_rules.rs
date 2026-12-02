@@ -1,9 +1,33 @@
-use gml_types::Ruleset;
+use gml_types::{ContentLocale, Ruleset};
 use serde_json::{json, Value};
 
-use crate::{fate::FateState, PlayerCharacter, World};
+use crate::{PlayerCharacter, World};
 
 impl World {
+    pub fn new_campaign_for_locale(locale: ContentLocale) -> Self {
+        let mut world = Self::from_worldgen_for_locale(&crate::WorldSpec::default(), locale);
+        let mut hero = world.character_identity();
+        hero["abilities"] = json!(world.player_character.abilities);
+        hero["skills"] = json!(world.player_character.skills);
+        let npcs: Vec<_> = world
+            .npcs
+            .values()
+            .map(|npc| json!({"id":npc.npc_id,"name":npc.name}))
+            .collect();
+        world
+            .activate_narrative(&json!({"player_character":hero,"npcs":npcs}))
+            .expect("generated starting characters have valid Narrative sheets");
+        world
+    }
+
+    pub fn visual_appearance(&self, id: &str, baseline: &str) -> String {
+        self.narrative
+            .as_ref()
+            .and_then(|state| state.appearance(id))
+            .unwrap_or(baseline)
+            .to_owned()
+    }
+
     pub fn validate_character_fields(&self, value: &Value) -> Result<(), String> {
         let ruleset = self.ruleset();
         let Some(action) = ruleset.action_tool() else {
@@ -25,15 +49,17 @@ impl World {
         ))
     }
 
-    pub(crate) fn update_native_identity(&mut self, id: &str, fields: &Value) -> Result<(), String> {
+    pub(crate) fn update_native_identity(
+        &mut self,
+        id: &str,
+        fields: &Value,
+    ) -> Result<(), String> {
         if self.ruleset() == Ruleset::DndLegacy {
             return Ok(());
         }
         if let Some(name) = fields.get("name") {
             if let Some(state) = &mut self.narrative {
                 state.rename_actor(id, name)?;
-            } else if let Some(state) = &mut self.fate {
-                state.rename_actor(id, fields)?;
             }
         }
         if let Some(actor) = self.world_canon.actors.get_mut(id) {
@@ -47,8 +73,6 @@ impl World {
     pub fn ruleset(&self) -> Ruleset {
         if self.narrative.is_some() {
             Ruleset::Narrative
-        } else if self.fate.is_some() {
-            Ruleset::FateCondensed
         } else {
             Ruleset::DndLegacy
         }
@@ -56,23 +80,6 @@ impl World {
 
     pub fn ruleset_id(&self) -> &'static str {
         self.ruleset().id()
-    }
-
-    pub fn activate_fate(&mut self, seed: &Value) -> Result<(), String> {
-        let fate = FateState::from_seed(seed)?;
-        if let Some(story) = &self.story_ref {
-            self.story_id = story.id.clone();
-        }
-        let view = fate.player_view();
-        let seed = seed.get("fate").unwrap_or(seed);
-        let sheet = seed
-            .get("player_character")
-            .or_else(|| seed.get("player"))
-            .unwrap_or(&Value::Null);
-        self.set_native_identity(sheet, view["player_character"]["name"].as_str().unwrap_or_default());
-        self.narrative = None;
-        self.fate = Some(fate);
-        Ok(())
     }
 
     pub(crate) fn set_native_identity(&mut self, sheet: &Value, name: &str) {
@@ -102,7 +109,7 @@ impl World {
             gm_notes: text("gm_notes"),
             inventory: list("inventory"),
             equipment: list("equipment"),
-            card_revision: 0,
+            card_revision: sheet["card_revision"].as_i64().unwrap_or(0).max(0),
             class_role: String::new(),
             level: None,
             abilities: Default::default(),
@@ -122,14 +129,7 @@ impl World {
         };
     }
 
-    pub fn fate_character_export(&self) -> Value {
-        let mut result = self.fate_character_baseline();
-        result["current_appearance"] =
-            json!(self.visual_appearance("player", &self.player_character.current_appearance));
-        result
-    }
-
-    pub fn fate_character_baseline(&self) -> Value {
+    pub fn character_identity(&self) -> Value {
         let pc = &self.player_character;
         json!({
             "name": pc.name, "pronouns": pc.pronouns, "background": pc.background,

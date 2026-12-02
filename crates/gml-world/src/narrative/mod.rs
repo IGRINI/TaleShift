@@ -237,11 +237,26 @@ impl NarrativeState {
             .collect()
     }
 
+    pub(crate) fn visible_facts<'a>(&'a self, reader: &'a str) -> impl Iterator<Item = &'a Fact> {
+        self.facts.values().filter(move |fact| fact.visible(reader))
+    }
+
     pub fn appearance(&self, subject: &str) -> Option<&str> {
         self.facts
             .get(&format!("{subject}/appearance"))
             .filter(|f| f.visible("player"))
             .map(|f| f.text.as_str())
+    }
+
+    pub(crate) fn npc_profile_field(&self, id: &str, field: &str) -> Option<Value> {
+        match field {
+            "abilities" => self.actors.get(id).map(|s| json!(s.abilities)),
+            "skills" => self.actors.get(id).map(|s| json!(s.skills)),
+            "current_appearance" => self.appearance(id).map(Value::from),
+            "condition" => self.facts.get(&format!("{id}/condition"))
+                .filter(|f| f.visible("player")).map(|f| json!(f.text)),
+            _ => None,
+        }
     }
 
     pub fn is_taken_out(&self, subject: &str) -> bool {
@@ -431,7 +446,6 @@ impl World {
         if let Some(story) = &self.story_ref {
             self.story_id.clone_from(&story.id);
         }
-        self.fate = None;
         self.narrative = Some(state);
         Ok(())
     }
@@ -441,7 +455,7 @@ impl World {
             return Value::Null;
         };
         let mut sheet = state.character_package();
-        let identity = self.fate_character_baseline();
+        let identity = self.character_identity();
         sheet
             .as_object_mut()
             .unwrap()
@@ -456,7 +470,7 @@ impl World {
         let Some(state) = &self.narrative else {
             return Value::Null;
         };
-        let mut sheet = self.fate_character_baseline();
+        let mut sheet = self.character_identity();
         sheet
             .as_object_mut()
             .unwrap()

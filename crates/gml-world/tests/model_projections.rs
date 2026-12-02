@@ -11,6 +11,28 @@ use gml_world::{
 };
 use serde_json::{json, Map, Value};
 
+#[test]
+fn narrative_facts_reach_lexical_and_vector_search_for_their_readers_only() {
+    let mut world = World::new_campaign_for_locale(ContentLocale::English);
+    for (key, text, readers) in [
+        ("public_chart", "The chart points west", json!(["public"])),
+        ("private_chart", "The chart hides gold", json!(["player"])),
+    ] {
+        world.narrative_action("record_fact", key, &json!({
+            "fact":{"subject":"world","key":key,"text":text,"readers":readers},
+            "reason":"The chart was examined"
+        }), 1).unwrap();
+    }
+    for (actor, sees_private) in [("player", true), ("borin", false)] {
+        let hit = world.fact("chart", actor, None);
+        assert!(hit.text.contains("points west"));
+        assert_eq!(hit.text.contains("hides gold"), sees_private);
+        let docs = world.retrieval_documents(actor);
+        assert!(docs.iter().any(|d| d.text == "The chart points west"));
+        assert_eq!(docs.iter().any(|d| d.text == "The chart hides gold"), sees_private);
+    }
+}
+
 fn sample_seed() -> Value {
     json!({
         "id": "test_story",

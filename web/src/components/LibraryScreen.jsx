@@ -1,6 +1,4 @@
 import Icon from "./Icon.jsx";
-import { FATE } from "./RulesetPicker.jsx";
-import { fateConcept } from "../fateStudio.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import SearchField from "./SearchField.jsx";
@@ -76,9 +74,6 @@ function characterPc(character) {
 
 function characterMeta(character, t) {
   const pc = characterPc(character);
-  if (character.ruleset_id === FATE) {
-    return fateConcept(pc.aspects);
-  }
   const role = textValue(pc.class_role);
   const level = pc.level;
   const parts = [];

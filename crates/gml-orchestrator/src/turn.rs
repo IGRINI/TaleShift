@@ -302,9 +302,6 @@ async fn drive(
             journal_turn_state = Some(TurnToolState::new(session));
             ("Quest", quests::player_input(&mut session.world, raw).map(Some))
         }
-        (TurnEntry::Fresh, None) if session.world.fate.is_some() => {
-            ("Fate", crate::fate_turn::player_input(&mut session.world, player_text))
-        }
         _ => ("", Ok(None)),
     };
     let decision = match selection {
@@ -371,8 +368,7 @@ async fn drive(
             narrative::note_conditions(session);
             session.gm_messages.push(gml_agents::gm_user_message(player_text));
             if let Some((_, result)) = &decision {
-                let header = if source == "Quest" { "Accepted quest" } else { "Confirmed Fate decision" };
-                session.gm_messages.push(json!({"role":"user","content":format!("{header}: {result}")}));
+                session.gm_messages.push(json!({"role":"user","content":format!("Accepted quest: {result}")}));
             }
             sink.emit(ev(
                 event_kind::PLAYER,
@@ -1113,10 +1109,6 @@ async fn run_tool(
         }
         return tool_error(name, &message, None, "wrong_ruleset", &[]);
     }
-    if session.world.fate.as_ref().is_some_and(|f| f.has_open_decision())
-        && !crate::fate_turn::permitted_while_pending(name, args) {
-        return tool_error(name, "Use fate_action inspect to see whose decision is pending. Continue NPC dialogue and scene changes after it is resolved.", None, "pending_decision", &[]);
-    }
     let args = if args.is_object() {
         args.clone()
     } else {
@@ -1170,21 +1162,6 @@ async fn run_executable_tool(
         "world_atlas" => atlas::execute(&mut session.world.world_canon, args),
         "quest" => quests::execute(&mut session.world, args),
         "narrative_action" => narrative::execute(session, &args, sink),
-        "fate_action" => {
-            let op = arg_str(args, "op");
-            let mut input = args.get("args").cloned().unwrap_or_else(|| json!({}));
-            if !input.is_object() {
-                return tool_error(name, "args must be an object", None, "invalid_arguments", &[]);
-            }
-            if op != "inspect" {
-                let id = input.get("request_id").and_then(Value::as_str).or(sink.call_id()).unwrap_or(op);
-                input["request_id"] = json!(format!("gm:{}:{id}", session.turn));
-            }
-            match session.world.fate_action(false, op, &input) {
-                Ok(result) => tool_result("Fate", Some(&result.to_string()), None, false),
-                Err(reason) => tool_error(name, &reason, None, "invalid_fate_action", &[]),
-            }
-        }
         "tool_search" => run_tool_search(session, args, sink),
         "load_tool_schema" => run_load_tool_schema(session, args, sink),
         "ask_player" => run_ask_player(args, sink),
@@ -1650,7 +1627,9 @@ fn run_get_npc_profile(session: &mut Session, args: &Value, sink: &Sink) -> Tool
         args.get("fields").unwrap_or(&Value::Null),
     ) {
         Ok(p) => {
-            sink.emit(ev(event_kind::NPC_PROFILE, Some("GM"), p.clone(), None));
+            if session.world.narrative.is_none() {
+                sink.emit(ev(event_kind::NPC_PROFILE, Some("GM"), p.clone(), None));
+            }
             p
         }
         Err(e) => {
@@ -2805,7 +2784,7 @@ async fn run_travel_to(session: &mut Session, args: &Value, sink: &Sink) -> Trav
         &destination_place_id,
         network_id.as_deref(),
     );
-    if initial_plan.is_err() && session.world.direct_fate_air_route(&destination_place_id) {
+    if initial_plan.is_err() && session.world.direct_air_route(&destination_place_id) {
         return reject_travel_to(&destination_place_id,"use_air_transition","Use move_player for this local crossing. No existing travel network reaches this destination from here.",sink);
     }
     let mut candidate_canon = session.world.world_canon.clone();
@@ -3441,7 +3420,7 @@ from the player's current place.";
                 && route.blocked_by.is_empty()
         })
     {
-        if let Err(reason) = session.world.fate_flight_access(&transition_id,args.get("flight_method").and_then(Value::as_str)) {
+        if let Err(reason) = session.world.flight_access(&transition_id,args.get("flight_method").and_then(Value::as_str)) {
             return reject_dynamic_passage_tool("move_player","flight_required",reason,sink,&[("transition_id",json!(transition_id))]);
         }
         let has_exact_risk = gml_world::canon::travel::TravelRisk::parse(&route.risk).is_some();
@@ -3724,12 +3703,14 @@ fn run_world_debug(session: &mut Session, args: &Value, sink: &Sink) -> ToolExec
         })
     };
 
-    sink.emit(ev(
-        event_kind::WORLD_DEBUG,
-        Some("GM"),
-        json!({"world_debug": true, "causal_log": causal}),
-        None,
-    ));
+    if session.world.narrative.is_none() {
+        sink.emit(ev(
+            event_kind::WORLD_DEBUG,
+            Some("GM"),
+            json!({"world_debug": true, "causal_log": causal}),
+            None,
+        ));
+    }
     let model = format!(
         "Canon snapshot: places={}, transitions={}, actors={}, events={}.",
         canon.places.len(),
@@ -4961,7 +4942,7 @@ fn commit_generated_location(
     let mut committed_events = Vec::new();
     for (action, reason) in actions {
         if let Action::MovePlayer { transition_id } = &action {
-            if let Err(reason) = session.world.fate_flight_access(transition_id,args.get("flight_method").and_then(Value::as_str)) {
+            if let Err(reason) = session.world.flight_access(transition_id,args.get("flight_method").and_then(Value::as_str)) {
                 return json!({"ok":false,"status":"rejected","committed":false,"code":"flight_required","reason":reason,"place_id":place_id});
             }
         }
@@ -5519,16 +5500,6 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
         sheet["name"]=json!(name);
         if let Err(reason)=state.add_npc(&npc_id,&sheet) {return json!({"ok":false,"committed":false,"reason":reason});}
     }
-    if let Some(fate) = &mut session.world.fate {
-        let mut sheet = generated.get("fate").cloned().unwrap_or_else(|| json!({}));
-        if !sheet.is_object() {
-            return json!({"ok":false,"committed":false,"reason":"invalid Fate NPC sheet"});
-        }
-        sheet["name"] = json!(name);
-        if let Err(reason) = fate.add_npc(&npc_id, &sheet) {
-            return json!({"ok":false,"committed":false,"reason":reason});
-        }
-    }
     session.world.world_canon = staged;
 
     // Insert the full NPC card (world-model state, direct insert — the established
@@ -6070,9 +6041,6 @@ only absence, travel/search, or generic scene response."
     let npc = session.world.npcs[&resolved].clone();
     let constraints = session.world.constraints.clone();
     let mut scene_slice = session.world.npc_scene_slice(&resolved);
-    if let Some(fate) = &session.world.fate {
-        scene_slice.push_str(&format!("\nFate: {}", fate.npc_view(&resolved)));
-    }
     if let Some(narrative) = &session.world.narrative {
         scene_slice.push_str(&format!("\nNarrative: {}", narrative.npc_context(&session.world,&resolved)));
     }
@@ -6400,8 +6368,8 @@ mod tests {
             (ContentLocale::English, "long rest"),
         ] {
             let client: Arc<dyn Backend> = Arc::new(MockClient::new());
-            let mut session = Session::new(client);
-            session.world.world_canon.content_locale = locale;
+            let world = gml_world::World::from_worldgen_for_locale(&gml_world::WorldSpec::default(), locale);
+            let mut session = Session::with_world(client.clone(), world, crate::session::default_client_factory(client));
             let (tx, _rx) = mpsc::unbounded_channel();
             let sink = Sink::root(tx);
             let mut metas = Vec::new();

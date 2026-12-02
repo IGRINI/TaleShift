@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use gml_agents::fate_architect::{fate_architect_turn, FateAuthor};
+use gml_agents::narrative_architect::{self, NativeStudio};
 use gml_agents::{self as agents, NullArchitectStream};
 use gml_config::{Config, RuntimeSettings};
 use gml_llm::{
@@ -132,13 +132,13 @@ impl Backend for Recorder {
     }
 }
 
-async fn request_roleplay_content(session: &mut Session, fate: &mut World) {
+async fn request_roleplay_content(session: &mut Session, narrative: &mut World) {
     let client = session.client.clone();
     let client = client.as_ref();
     let input = "Describe the river crossing.";
     let history = [agents::gm_user_message(input)];
     let draft = json!({});
-    for world in [&mut session.world, fate] {
+    for world in [&mut session.world, narrative] {
         agents::gm_turn(client, world, &history, "", None, false)
             .await
             .unwrap();
@@ -193,12 +193,8 @@ async fn request_roleplay_content(session: &mut Session, fate: &mut World) {
     agents::character_architect_turn(client, &[], &[], &draft, input, &mut stream)
         .await
         .unwrap();
-    for author in [
-        FateAuthor::World(Default::default()),
-        FateAuthor::Story(Default::default()),
-        FateAuthor::Character(Default::default()),
-    ] {
-        fate_architect_turn(author, client, &[], &[], &draft, input, &mut stream)
+    for author in [NativeStudio::Story, NativeStudio::Character] {
+        narrative_architect::turn(author, client, &[], &[], &draft, input, false, &mut stream)
             .await
             .unwrap();
     }
@@ -219,9 +215,8 @@ async fn existing_clients_apply_live_style_to_authored_content_only() {
     ));
     let seed = StoryStore::new(dir.path().join("stories"))
         .unwrap()
-        .default_seed();
-    let mut fate = World::from_seed(&seed);
-    fate.activate_fate(&json!({})).unwrap();
+        .seed("turnvale-murder").expect("Turnvale D&D fixture");
+    let mut narrative = World::new_campaign_for_locale(gml_types::ContentLocale::English);
     let mut session = Session::with_world(
         client.clone(),
         World::from_seed(&seed),
@@ -232,7 +227,7 @@ async fn existing_clients_apply_live_style_to_authored_content_only() {
         settings.0.update(
             json!({"narration_style":selection, "narration_style_prompt":CUSTOM}).as_object(),
         );
-        request_roleplay_content(&mut session, &mut fate).await;
+        request_roleplay_content(&mut session, &mut narrative).await;
         recorder.assert_style(&instruction, selection == "custom");
         agents::extract_scene_delta(client.as_ref(), &mut session.world, "The ferryman left.")
             .await

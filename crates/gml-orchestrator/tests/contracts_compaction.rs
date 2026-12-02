@@ -635,8 +635,9 @@ fn gm_compaction_strips_stale_snapshot_from_retained_tail() {
 #[test]
 fn gm_compaction_prunes_only_stale_searched_tools() {
     let client: Arc<dyn Backend> = Arc::new(MarkerCompactClient::new());
-    let mut s = session();
-    s.client = client.clone();
+    let world = gml_world::World::from_worldgen(&gml_world::WorldSpec::default());
+    let factory = gml_orchestrator::session::default_client_factory(client.clone());
+    let mut s = Session::with_world(client.clone(), world, factory);
     s.compaction.gm_history_tokens = 1;
     s.compaction.gm_keep_turns = 2;
     s.turn = 10; // oldest_retained_turn = 10 - 2 + 1 = 9

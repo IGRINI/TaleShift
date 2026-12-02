@@ -50,7 +50,7 @@ fn dumps_compact(value: &Value) -> String {
 fn default_seed() -> serde_json::Value {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = gml_stories::StoryStore::new(dir.path()).expect("open store");
-    store.default_seed()
+    store.seed("turnvale-murder").expect("Turnvale D&D fixture")
 }
 
 fn build_world() -> World {

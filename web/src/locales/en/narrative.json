@@ -1,6 +1,6 @@
 {
   "title": "Narrative",
-  "summary": "Capabilities, preparation and resistance determine outcomes. No dice or fate points.",
+  "summary": "Capabilities, preparation and resistance determine outcomes.",
   "facts": "Established facts",
   "subject": "Subject",
   "key": "Property key",
@@ -19,6 +19,7 @@
   "skillName": "New skill",
   "add": "Add",
   "journal": "Why it happened",
+  "worldSaveNote": "Give the world a name and a premise or at least one piece of lore. Genre, tone, size and population are optional.",
   "worldIntro": "What shapes this world, and which creatures live there?",
   "storyIntro": "Where does this story begin and what can the hero change?",
   "characterIntro": "Who is the hero? Describe what they can do and where they learned it. {{closing}}",

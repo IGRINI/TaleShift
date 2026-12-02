@@ -26,8 +26,20 @@ pub(crate) fn needs_art(assets: &DialogVisualAssets, key: &str, phase: TimePhase
     arrived && stale
 }
 
+pub(super) fn description(world: &World, place: &str, baseline: &str) -> String {
+    let mut environment = world.narrative_environment_at(place);
+    let description = environment
+        .remove("description")
+        .unwrap_or_else(|| baseline.to_owned());
+    std::iter::once(description)
+        .chain(environment.into_values())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(". ")
+}
+
 pub(super) fn variant(world: &World, place: &str, phase: TimePhase) -> String {
-    let details = world.fate_environment(place);
+    let details = world.narrative_environment_at(place);
     if details.is_empty() {
         return phase.as_str().into();
     }
@@ -148,25 +160,22 @@ pub(crate) fn art_input(
         guide: image_guide(image_model).to_string(),
         style: style.trim().to_string(),
     };
-    if world.fate.is_some() {
-        let id = scene.location_id.as_str();
-        input.location = clip(
-            &format!(
-                "{}. {}",
-                scene.title,
-                world.observed_place_description(id, &scene.description)
-            ),
-            900,
-        );
-        input.story = clip(&world.story_title, 120);
-        input.hidden_truth.clear();
-        input.hidden_events.clear();
-        input.hidden_items.clear();
-        input.features = world
-            .fate_environment(id)
-            .into_values()
-            .collect::<Vec<_>>()
-            .join(", ");
+    if world.narrative.is_some() {
+        let mut environment = world.narrative_environment();
+        if let Some(description) = environment.remove("description") {
+            input.location = clip(&format!("{}. {}", scene.title, description), 900);
+        }
+        let details = environment.into_values().collect::<Vec<_>>().join(", ");
+        if !details.is_empty() {
+            input.features = clip(
+                &[input.features.as_str(), &details]
+                    .into_iter()
+                    .filter(|value| !value.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                600,
+            );
+        }
     }
     input
 }

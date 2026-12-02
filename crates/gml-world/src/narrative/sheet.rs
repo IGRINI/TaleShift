@@ -96,6 +96,12 @@ impl Sheet {
                 "class_role",
                 "saving_throws",
                 "concentration",
+                "spells",
+                "features",
+                "speed",
+                "senses",
+                "languages",
+                "passive_perception",
             ]
             .iter()
             .any(|key| value.get(key).is_some())

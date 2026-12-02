@@ -121,7 +121,6 @@ export default function GameContextBar({
   story = null,
   world = null,
   procedural = false,
-  fateSheet,
   narrativeSheet,
   playerCharacter = null,
   scene = null,
@@ -290,7 +289,6 @@ export default function GameContextBar({
       {detail === "character" && (
         <WorldDetailModal
           kind="character"
-          fateSheet={fateSheet}
           narrativeSheet={narrativeSheet}
           playerCharacter={playerCharacter}
           onRegenerate={onRegenerate}

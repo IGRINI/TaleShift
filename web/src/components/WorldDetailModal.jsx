@@ -1,5 +1,4 @@
 import { NarrativeProfile } from "./NarrativeSheet.jsx";
-import FateActorSheet from "./FateActorSheet.jsx";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { ZoomableImage } from "./ImagePreview.jsx";
@@ -412,7 +411,7 @@ function LocationDetail({ scene, sceneFacts, npcs, statusLabels, onRegenerate })
   );
 }
 
-function CharacterDetail({ pc, fateSheet, narrativeSheet, onRegenerate, basePortraitActions }) {
+function CharacterDetail({ pc, narrativeSheet, onRegenerate, basePortraitActions }) {
   const { t } = useTranslation("studio");
   const regen = typeof onRegenerate === "function" ? (body) => () => onRegenerate(body) : () => undefined;
   const pronounCode = String(pc?.pronouns || "").toUpperCase();
@@ -447,9 +446,6 @@ function CharacterDetail({ pc, fateSheet, narrativeSheet, onRegenerate, basePort
       )}
       <CharacterReference character={pc} characterId="player" actions={basePortraitActions} />
       {narrativeSheet && <Section title={t("narrative:title")}><NarrativeProfile sheet={narrativeSheet} /></Section>}
-      {fateSheet && <Section title={t("game:fate.points", { n: fateSheet.points })}>
-        <FateActorSheet actor={fateSheet} />
-      </Section>}
       {hasVitals && (
         <div className="wd-vitals">
           <Vital label={t("worldDetail.character.armorClass")} value={ac} tone="blue" />
@@ -484,7 +480,7 @@ function CharacterDetail({ pc, fateSheet, narrativeSheet, onRegenerate, basePort
         <StatBlocks data={pc?.abilities} />
       </Section>
 
-      <Section title={t("worldDetail.character.skills")} when={!narrativeSheet && !fateSheet && statEntries(pc?.skills).length > 0} tone="teal">
+      <Section title={t("worldDetail.character.skills")} when={!narrativeSheet && statEntries(pc?.skills).length > 0} tone="teal">
         <BonusChips data={pc?.skills} kind="skill" />
       </Section>
 
@@ -532,7 +528,6 @@ export default function WorldDetailModal({
   kind,
   scene,
   sceneFacts = [],
-  fateSheet,
   narrativeSheet,
   playerCharacter,
   npcs,
@@ -585,7 +580,6 @@ export default function WorldDetailModal({
       >
         <CharacterDetail
           pc={pc}
-          fateSheet={fateSheet}
           narrativeSheet={narrativeSheet}
           onRegenerate={onRegenerate}
           basePortraitActions={basePortraitActions}

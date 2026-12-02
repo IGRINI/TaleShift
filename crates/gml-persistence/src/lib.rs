@@ -2,8 +2,8 @@
 //!
 //! Faithful port of `gm-lab/dialog_store.py` (PORT_PLAN §6). Preserves the
 //! schema (table/column/index/PK names), the on-disk JSON payload (field names,
-//! key order, compact `(",",":")` separators, raw UTF-8), `SCHEMA_VERSION = 1`
-//! hard-check, `datetime('now')` timestamps, the `(updated_at DESC, created_at
+//! key order, compact `(",",":")` separators, raw UTF-8), ruleset-specific
+//! schema checks, `datetime('now')` timestamps, the `(updated_at DESC, created_at
 //! DESC, chat_id DESC)` ordering, and the per-connection PRAGMAs
 //! (`busy_timeout=10000`, `journal_mode=WAL`, `synchronous=NORMAL`).
 //!
@@ -40,7 +40,7 @@ pub use chat_search::{
 pub use visual_assets::{DialogVisualAsset, DialogVisualAssets, LocationArtMeta};
 pub use world_store::{WorldStore, ASSETS_DIR as ASSETS_DIR_NAME};
 
-/// `SCHEMA_VERSION = 1` — hard-checked on load (no migrations exist).
+/// Schema version for legacy D&D dialog snapshots.
 pub const SCHEMA_VERSION: i64 = 1;
 /// `DEFAULT_CHAT_TITLE`.
 pub const DEFAULT_CHAT_TITLE: &str = "New Chat";
@@ -103,7 +103,7 @@ impl DialogRuntime {
     /// transcript}`.
     pub fn to_payload(&self) -> Value {
         let mut payload = json!({
-            "schema_version": match self.session.world.ruleset_id() { "fate_condensed_v1" => 2, "narrative_v1" => 3, _ => SCHEMA_VERSION },
+            "schema_version": if self.session.world.narrative.is_some() { 3 } else { SCHEMA_VERSION },
             "turn_count": self.turn_count,
             "session": self.session.to_payload(),
             "transcript": Value::Array(self.transcript.clone()),

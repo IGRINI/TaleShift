@@ -22,6 +22,9 @@ use gml_llm::{
     channel, Backend, BackendError, ChatOutput, ChatStreamOutput, DeltaSink, JsonStreamOutput,
 };
 
+#[path = "narrative.rs"]
+mod narrative;
+
 /// Deterministic telemetry returned by the mock connector.
 pub fn mock_stats() -> Map<String, Value> {
     let mut stats = Map::new();
@@ -82,6 +85,9 @@ impl MockClient {
     fn chat_impl(&self, messages: &Value) -> ChatOutput {
         self.remember("chat");
         let system_text = primary_system_prompt(messages);
+        if let Some(output) = narrative::chat(system_text, messages) {
+            return output;
+        }
         if system_text.contains("TaleShift world architect") {
             // Agent loop: first hop drafts the bible (tool call); once the draft
             // result is fed back, finish with a chat reply (no tool) so the loop
@@ -176,6 +182,9 @@ impl MockClient {
     fn chat_json_impl(&self, messages: &Value) -> Map<String, Value> {
         self.remember("chat_json");
         let system_text = primary_system_prompt(messages);
+        if let Some(output) = narrative::json_reply(system_text) {
+            return output;
+        }
         if system_text.contains("the TaleShift bestiary author") {
             return crate::bestiary::generate(messages);
         }

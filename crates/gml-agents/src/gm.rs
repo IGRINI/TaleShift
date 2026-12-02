@@ -104,13 +104,7 @@ pub fn gm_world_snapshot(
         .collect::<Vec<_>>()
         .join("\n");
     let time_state = world.time_context();
-    let player_card = match &world.fate {
-        Some(fate) => {
-            let place=if world.world_canon.player_place_id.is_empty() {&world.scene.location_id} else {&world.world_canon.player_place_id};
-            fate.gm_scene_context(place).to_string()
-        }
-        None => world.player_character_context(),
-    };
+    let player_card = world.player_character_context();
     let scene_context = world.scene_context();
     let entity_refs = world.entity_reference_context();
     let options_state = if include_player_options_tool {
@@ -224,10 +218,7 @@ pub fn gm_policy_request_messages(
     policy: GmRequestPolicy,
 ) -> Value {
     let mut messages = gm_request_messages(world, gm_messages, summary);
-    if world.fate.is_some() && policy.creative_mode {
-        messages.splice(1..1, [gm_content_rating_message(policy.content_rating),
-            json!({"role":"system","content":"Collaborate with the player's proposed world details. Use Fate's normal rules for compels, paid invocations and the player's decisions."})]);
-    } else if world.narrative.is_some() && policy.creative_mode {
+    if world.narrative.is_some() && policy.creative_mode {
         messages.splice(1..1,[gm_content_rating_message(policy.content_rating),json!({"role":"system","content":"Collaborate with the player's worldbuilding. Apply established Narrative facts consistently to contested actions."})]);
     } else {
         messages.splice(1..1, gm_policy_messages(policy));

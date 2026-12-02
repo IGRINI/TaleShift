@@ -172,30 +172,3 @@ fn world_chance_can_change_the_species_yield_and_never_duplicates_the_same_hide(
     assert_eq!(second_defeat["loot"]["items"], json!([]));
     assert_eq!(world.scene.items.len(), 2);
 }
-
-#[test]
-fn active_fate_contestants_must_settle_conflict_before_granting_loot() {
-    let mut world = world();
-    spawn(
-        &mut world,
-        "doe",
-        4,
-        LootQuality::Rare,
-        LootType::NaturalTrophy,
-    );
-    world
-        .activate_fate(&json!({"npcs":{"doe":{"name":"Deer"}}}))
-        .unwrap();
-    world
-        .fate_action(
-            false,
-            "begin_conflict",
-            &json!({"request_id":"duel",
-        "participants":["player","doe"], "first":"doe","goal":"Drive out the intruder"}),
-        )
-        .unwrap();
-    assert!(world
-        .defeat_creature("doe", &json!({"items":[hide()]}))
-        .is_err());
-    assert!(world.present_creature("doe").is_some());
-}

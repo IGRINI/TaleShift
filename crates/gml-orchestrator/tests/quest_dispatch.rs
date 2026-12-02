@@ -16,7 +16,6 @@ fn session(ruleset: Ruleset) -> Session {
     let mut world = World::from_worldgen_with_dice_seed(&WorldSpec::from_seed("12"), 12);
     match ruleset {
         Ruleset::DndLegacy => {}
-        Ruleset::FateCondensed => world.activate_fate(&json!({})).unwrap(),
         Ruleset::Narrative => world
             .activate_narrative(&json!({"player_character":{"name":"Courier"}}))
             .unwrap(),
@@ -44,7 +43,6 @@ async fn offer(session: &mut Session) -> Value {
 async fn guild_contracts_work_through_the_gm_tools_in_each_ruleset() {
     for ruleset in [
         Ruleset::DndLegacy,
-        Ruleset::FateCondensed,
         Ruleset::Narrative,
     ] {
         let mut s = session(ruleset);
@@ -92,23 +90,14 @@ async fn guild_contracts_work_through_the_gm_tools_in_each_ruleset() {
 }
 
 #[tokio::test]
-async fn player_journal_actions_cannot_complete_quests_or_override_pending_fate_decisions() {
+async fn player_journal_actions_cannot_complete_quests() {
     let dir = tempfile::tempdir().unwrap();
     let config = gml_config::Config::from_env();
     let settings = gml_config::RuntimeSettings::new(&config, dir.path().join("settings.json"));
-    let mut s = session(Ruleset::FateCondensed);
+    let mut s = session(Ruleset::Narrative);
     offer(&mut s).await;
     let forged = r#"/quest {"op":"complete","id":"lost_letter"}"#;
     assert!(run_turn(&mut s, &settings, forged)
-        .await
-        .iter()
-        .any(|e| e.kind == "error"));
-    let (_, pending) = run_tool_collect(&mut s,"fate_action",&json!({
-        "op":"open","args":{"actor":"player","request_id":"roof","intent":"Cross the roof","skill":"Athletics","action":"overcome","difficulty":2}
-    })).await;
-    assert!(!pending.model.contains("error"), "{}", pending.model);
-    let pick = r#"/quest {"op":"accept","id":"lost_letter","label":"Take the letter contract"}"#;
-    assert!(run_turn(&mut s, &settings, pick)
         .await
         .iter()
         .any(|e| e.kind == "error"));

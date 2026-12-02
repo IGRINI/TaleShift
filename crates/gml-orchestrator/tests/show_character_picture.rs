@@ -14,7 +14,7 @@ fn session() -> Session {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = gml_stories::StoryStore::new(dir.path()).expect("open store");
     let client: Arc<dyn Backend> = Arc::new(MockClient::new());
-    let world = gml_world::World::from_seed(&store.default_seed());
+    let world = gml_world::World::from_seed(&store.seed("turnvale-murder").expect("Turnvale D&D fixture"));
     Session::with_world(
         client,
         world,

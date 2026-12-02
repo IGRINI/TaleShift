@@ -55,9 +55,6 @@ pub(super) fn player_input(world: &mut World, raw: &str) -> Result<(String, Valu
     if action.op != "accept" {
         return Err("The player can only accept an offered quest from the journal".into());
     }
-    if world.fate.as_ref().is_some_and(|f| f.has_open_decision()) {
-        return Err("Resolve the pending Fate decision before accepting a quest".into());
-    }
     let quest = world.accept_quest(&action.id)?;
     let label = action
         .label

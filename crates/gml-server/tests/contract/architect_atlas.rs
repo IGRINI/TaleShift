@@ -43,7 +43,7 @@ async fn architect_configure_relabels_biomes_and_rescales_the_map_in_place() {
 
 #[tokio::test]
 async fn world_architect_operates_the_new_package_map_across_rulesets() {
-    for mode in ["dnd_legacy", "fate_condensed_v1", "narrative_v1"] {
+    for mode in ["dnd_legacy", "narrative_v1"] {
         let tmp = tempfile::tempdir().unwrap();
         let mut state = mock_state(&tmp);
         let spy = install_identity_spy(&mut state);

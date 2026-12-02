@@ -21,7 +21,7 @@ async fn defeated_enemy_leaves_world_granted_loot_in_the_playable_scene_once() {
     let (_, response) = post(
         &state,
         "/chats",
-        json!({"ruleset_id":"fate_condensed_v1","story_id":"fate-ash-harbor","activate":true}),
+        json!({"ruleset_id":"dnd_legacy","story_id":"turnvale-murder","activate":true}),
     )
     .await;
     let chat = serde_json::from_slice::<Value>(&response).unwrap()["chat"]["id"]
@@ -93,7 +93,7 @@ async fn encounter_art_is_immutable_replayable_and_available_only_after_observat
     let (_, response) = post(
         &state,
         "/chats",
-        json!({"ruleset_id":"fate_condensed_v1","story_id":"fate-ash-harbor","activate":true}),
+        json!({"ruleset_id":"dnd_legacy","story_id":"turnvale-murder","activate":true}),
     )
     .await;
     let chat = serde_json::from_slice::<Value>(&response).unwrap()["chat"]["id"]
@@ -284,7 +284,7 @@ async fn architect_and_gm_share_scoped_templates_and_creatures_survive_replay() 
     template.facts = vec!["The GM knows the herd belongs to the sleeping queen.".into()];
     call(&spy, json!({"op":"publish","creatures":[template]}));
     let (_,response)=post(&state,"/world-architect/chat",json!({
-        "ruleset_id":"fate_condensed_v1","message":"Author a deer for this island",
+        "ruleset_id":"narrative_v1","message":"Author a deer for this island",
         "draft":{"title":"Silver Island","world_lore":{"name":"Silver Island","public_premise":"Fog covers the hill."}}
     })).await;
     let world = architect_result(&response);
@@ -318,8 +318,8 @@ async fn architect_and_gm_share_scoped_templates_and_creatures_survive_replay() 
         json!({"op":"search","query":{"biome":"forest","size":"small"}}),
     );
     let (_,response)=post(&state,"/story-architect/chat",json!({
-        "ruleset_id":"fate_condensed_v1","world_id":world_id,"message":"Find the local creatures",
-        "draft":{"title":"The herd","story_brief":"Find the ford","player_character":{"name":"Scout","aspects":["Ferry scout"]}}
+        "ruleset_id":"narrative_v1","world_id":world_id,"message":"Find the local creatures",
+        "draft":{"title":"The herd","story_brief":"Find the ford","player_character":{"name":"Scout","background":"Ferry scout"}}
     })).await;
     let story = architect_result(&response);
     assert!(spy
@@ -334,7 +334,7 @@ async fn architect_and_gm_share_scoped_templates_and_creatures_survive_replay() 
         &state,
         "/chats",
         json!({
-            "ruleset_id":"fate_condensed_v1","story_id":story["story_id"],"activate":true
+            "ruleset_id":"narrative_v1","story_id":story["story_id"],"activate":true
         }),
     )
     .await;
@@ -375,13 +375,9 @@ async fn architect_and_gm_share_scoped_templates_and_creatures_survive_replay() 
     );
     assert!(world.spawn_creatures(&json!([{"id":"third","template_id":"silver_deer"},{"id":"absent","template_id":"missing"}]),state.store.as_ref()).is_err());
     assert!(!world.creatures.contains_key("third"));
-    let create_check = |opponent: &str| json!({"request_id":"hesitate","action":"overcome","actor":"player","skill":"Notice","intent":"Listen for the animal","opponent":opponent});
-    assert!(world
-        .fate_action(false, "open", &create_check("fawn"))
-        .is_err());
-    assert!(world
-        .fate_action(false, "open", &create_check("doe"))
-        .is_ok());
+    let check = |opponent: &str| json!({"intent":"Listen for the animal","approach":"Watch its movement","ability":"wis","opponent":opponent,"opposition_ability":"dex"});
+    assert!(world.narrative_action("resolve", "listen", &check("absent"), 1).is_err());
+    assert!(world.narrative_action("resolve", "listen", &check("doe"), 1).is_ok());
     world.world_canon.player_place_id = "other_location".into();
     assert!(world.local_creatures(false).is_empty());
     assert!(world
@@ -389,14 +385,14 @@ async fn architect_and_gm_share_scoped_templates_and_creatures_survive_replay() 
         .is_err());
     call(
         &spy,
-        json!({"op":"update","changes":[{"id":"doe","condition":"startled"},{"id":"fawn","visible":true}]}),
+        json!({"op":"update","changes":[{"id":"fawn","transition":"reveal"}]}),
     );
     let (_, result) = post_turn_request(&state, "Stay back", Some("observe-deer")).await;
     assert_successful_done(&result);
     let (_, body) = get(&state, "/state").await;
     let public = serde_json::from_slice::<Value>(&body).unwrap();
     assert_eq!(public["scene"]["creatures"].as_array().unwrap().len(), 2);
-    assert_eq!(public["scene"]["creatures"][0]["condition"], "startled");
+    assert!(public["scene"]["creatures"].as_array().unwrap().iter().any(|row| row["id"] == "fawn"));
     assert_eq!(public["scene"]["creatures"][0]["size"], "small");
     let messages = spy.lock().unwrap().messages.last().unwrap().to_string();
     assert!(messages.contains("CURRENT ENCOUNTER") && messages.contains("silver_deer"));

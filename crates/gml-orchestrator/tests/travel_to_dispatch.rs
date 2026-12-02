@@ -146,7 +146,7 @@ fn client() -> Arc<dyn Backend> {
 fn default_story_seed() -> Value {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = StoryStore::new(dir.path()).expect("open story store");
-    store.default_seed()
+    store.seed("turnvale-murder").expect("Turnvale D&D fixture")
 }
 
 fn block_on<F: std::future::Future>(future: F) -> F::Output {

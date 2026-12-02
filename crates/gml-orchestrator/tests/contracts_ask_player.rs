@@ -59,7 +59,9 @@ fn settings_with(suggest_options: bool) -> RuntimeSettings {
 }
 
 fn session(client: Arc<dyn Backend>) -> Session {
-    Session::new(client)
+    let world = gml_world::World::from_worldgen(&gml_world::WorldSpec::default());
+    let factory = gml_orchestrator::session::default_client_factory(client.clone());
+    Session::with_world(client, world, factory)
 }
 
 /// A scripted GM backend driven by a list of "moves", one per `chat_stream`
@@ -473,7 +475,7 @@ fn run_turn_bare_ask_player_emits_prelude_before_options() {
         ],
         Some("Ты задерживаешь взгляд на сцене и видишь несколько безопасных ходов."),
     ));
-    let mut s = Session::new(client.clone());
+    let mut s = session(client.clone());
     let settings = settings_options_on();
     settings.update(json!({"gm_content_rating": "adult"}).as_object());
     let events = tokio_block_on(run_turn(&mut s, &settings, "Что можно сделать?"));
@@ -615,7 +617,7 @@ fn run_turn_adds_the_creative_mode_policy_only_when_enabled() {
             vec![Move::Final("Ты осматриваешь площадь.".to_string())],
             None,
         ));
-        let mut s = Session::new(client.clone());
+        let mut s = session(client.clone());
         let settings = settings_with_creative_mode(creative_mode);
         let events = tokio_block_on(run_turn(&mut s, &settings, "Осматриваюсь."));
         assert!(events.iter().all(|event| event.kind != "error"));

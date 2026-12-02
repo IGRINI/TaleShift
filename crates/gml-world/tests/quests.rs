@@ -108,17 +108,11 @@ fn named_current_location_is_reached_when_the_player_accepts() {
 
 #[test]
 fn newly_generated_destination_requires_actual_arrival_and_pays_once_in_each_ruleset() {
-    for mode in ["dnd", "fate", "narrative"] {
+    for mode in ["dnd", "narrative"] {
         let mut world = world();
         let hero = json!({"player_character":{"name":"Reed","inventory":["Rope"]}});
-        match mode {
-            "narrative" => world.activate_narrative(&hero).unwrap(),
-            "fate" => {
-                let mut fate_hero = hero.clone();
-                fate_hero["player_character"]["aspects"] = json!(["Harbor pilot"]);
-                world.activate_fate(&fate_hero).unwrap()
-            }
-            _ => {}
+        if mode == "narrative" {
+            world.activate_narrative(&hero).unwrap();
         }
         let start = world.player_character.card_revision;
         let offered = offer();
@@ -164,12 +158,6 @@ fn newly_generated_destination_requires_actual_arrival_and_pays_once_in_each_rul
         if mode == "narrative" {
             assert_eq!(
                 world.narrative_character_package()["inventory"],
-                character["inventory"]
-            );
-        }
-        if mode == "fate" {
-            assert_eq!(
-                world.fate_character_baseline()["inventory"],
                 character["inventory"]
             );
         }

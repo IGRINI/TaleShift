@@ -10,7 +10,7 @@ use gml_world::World;
 fn world() -> World {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = gml_stories::StoryStore::new(dir.path()).expect("open store");
-    World::from_seed_with_dice_seed(&store.default_seed(), 424242)
+    World::from_seed_with_dice_seed(&store.seed("turnvale-murder").expect("Turnvale D&D fixture"), 424242)
 }
 
 fn content(message: &Value) -> &str {

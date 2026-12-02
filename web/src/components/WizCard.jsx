@@ -1,6 +1,5 @@
 import Icon from "./Icon.jsx";
 import Tooltip from "./Tooltip.jsx";
-import { fateConcept } from "../fateStudio.js";
 
 // WizCard — the shared selection card of the New-Game wizard and the
 // BasePickerModal (they used to carry identical local copies). Besides the card
@@ -61,7 +60,6 @@ export function storyPc(story) {
 // sheets are NOT server-whitelisted (LLM-authored/imported), so only scalar
 // levels render — an object would stringify to «ур. [object Object]».
 export function pcMeta(pc, t) {
-  if (Array.isArray(pc?.aspects)) return fateConcept(pc.aspects);
   const parts = [];
   const role = textValue(pc?.class_role);
   if (role) parts.push(role);

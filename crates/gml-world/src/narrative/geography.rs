@@ -85,7 +85,10 @@ impl NarrativeState {
 
 impl World {
     pub(super) fn narrative_scopes(&self) -> Vec<&str> {
-        let current = super::place(self);
+        self.narrative_scopes_at(super::place(self))
+    }
+
+    fn narrative_scopes_at<'a>(&'a self, current: &'a str) -> Vec<&'a str> {
         let mut place = current;
         let mut walked = BTreeSet::new();
         let mut scopes = Vec::new();
@@ -111,15 +114,89 @@ impl World {
     }
 
     pub fn narrative_environment(&self) -> BTreeMap<String, String> {
+        self.narrative_environment_at(super::place(self))
+    }
+
+    pub fn narrative_environment_at(&self, place: &str) -> BTreeMap<String, String> {
         let Some(state) = &self.narrative else {
             return BTreeMap::new();
         };
         let mut result = BTreeMap::new();
-        for scope in self.narrative_scopes() {
+        for scope in self.narrative_scopes_at(place) {
             for (key, value) in state.known_environment(scope) {
                 result.entry(key).or_insert(value);
             }
         }
         result
+    }
+
+    pub fn air_route(&self, id: &str) -> bool {
+        self.narrative.as_ref().is_some_and(|s| s.air_route(id))
+    }
+
+    pub fn flight_access(
+        &self,
+        id: &str,
+        method: Option<&str>,
+    ) -> Result<Option<(&'static str, &str)>, String> {
+        match self.narrative.as_ref().filter(|s| s.air_route(id)) {
+            Some(state) => state.flight_source(method).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub fn direct_air_route(&self, destination: &str) -> bool {
+        self.world_canon
+            .exits_from(&self.world_canon.player_place_id)
+            .into_iter()
+            .any(|edge| {
+                edge.visible && edge.to_place == destination && self.air_route(&edge.transition_id)
+            })
+    }
+
+    pub fn relocation_basis(&self, destination: &str, fact_id: &str) -> bool {
+        self.narrative
+            .as_ref()
+            .is_some_and(|s| s.relocation_basis(destination, fact_id))
+    }
+
+    pub(crate) fn show_air_edges(&self, graph: &mut Value) {
+        for edge in graph["edges"].as_array_mut().into_iter().flatten() {
+            if let Some(id) = edge["id"].as_str().map(str::to_owned) {
+                self.show_air_edge(edge, &id);
+            }
+        }
+        for node in graph["nodes"].as_array_mut().into_iter().flatten() {
+            if let Some(place) = node["id"].as_str().map(str::to_owned) {
+                self.show_air_exits(&mut node["scene"], &place, true);
+            }
+        }
+    }
+
+    pub(crate) fn show_air_exits(&self, scene: &mut Value, place: &str, visible_only: bool) {
+        for (row, edge) in scene["exits"].as_array_mut().into_iter().flatten().zip(
+            self.world_canon
+                .exits_from(place)
+                .into_iter()
+                .filter(|edge| edge.visible || !visible_only),
+        ) {
+            if edge.visible
+                && (row["exit_id"] == edge.source_exit_id || row["exit_id"] == edge.transition_id)
+            {
+                self.show_air_edge(row, &edge.transition_id);
+            }
+        }
+    }
+
+    fn show_air_edge(&self, row: &mut Value, id: &str) {
+        if self
+            .world_canon
+            .transition(id)
+            .is_some_and(|edge| edge.from_place == self.world_canon.player_place_id)
+        {
+            if let Some(state) = &self.narrative {
+                state.show_air_edge(row, id);
+            }
+        }
     }
 }

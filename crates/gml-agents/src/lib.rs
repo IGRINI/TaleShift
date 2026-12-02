@@ -31,7 +31,6 @@ pub mod bestiary_revision;
 pub mod bestiary_tools;
 pub mod atlas_tools;
 mod quests;
-pub mod fate_architect;
 pub mod narrative_architect;
 pub mod character;
 pub mod architect_map;
@@ -176,7 +175,7 @@ pub async fn gm_turn_stream(
         policy.pictures,
     );
     if policy.bestiary {
-        tools.push(bestiary_tools::schema(false));
+        tools.push(bestiary_tools::schema(Some(world.ruleset())));
     }
     if world.world_canon.atlas.is_some() {
         tools.push(atlas_tools::schema());

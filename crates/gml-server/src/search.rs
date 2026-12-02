@@ -558,7 +558,7 @@ fn story_item(
         id: id.clone(),
         item_type: "story".to_string(),
         ruleset_id: Some(
-            super::package_rules::read(story.get("ruleset_id"))
+            super::package_rules::stored_ruleset(story.get("ruleset_id"))
                 .ok()?
                 .id()
                 .into(),

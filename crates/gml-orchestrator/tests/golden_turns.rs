@@ -28,7 +28,7 @@ const FIXED_DICE_SEED: u128 = 20260622;
 fn default_story_seed() -> serde_json::Value {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = StoryStore::new(dir.path()).expect("open store");
-    store.default_seed()
+    store.seed("turnvale-murder").expect("Turnvale D&D fixture")
 }
 
 fn reference_dir() -> std::path::PathBuf {

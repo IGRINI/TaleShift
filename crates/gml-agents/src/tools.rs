@@ -481,6 +481,9 @@ fn build_gm_tools_for_ruleset(ruleset: Ruleset) -> Vec<Value> {
                         "description": "What established this: witness, public lore, scene result, etc."},
         }, "required": ["npc_id", "status"], "additionalProperties": false},
     }});
+    let profile_fields: Vec<_> = NPC_PROFILE_FIELDS.into_iter()
+        .filter(|field| ruleset.allows_npc_profile_field(field))
+        .collect();
     let get_npc_profile = json!({"type": "function", "function": {
         "name": "get_npc_profile",
         "description":
@@ -496,7 +499,7 @@ fn build_gm_tools_for_ruleset(ruleset: Ruleset) -> Vec<Value> {
                        "enum": ["visible", "social", "mechanics", "status", "identity"],
                        "description": "Common field group. Omit for visible."},
             "fields": {"type": "array",
-                       "items": {"type": "string", "enum": NPC_PROFILE_FIELDS.to_vec()},
+                       "items": {"type": "string", "enum": profile_fields},
                        "description": "Optional exact fields to union with preset."},
         }, "required": ["npc_id"], "additionalProperties": false},
     }});

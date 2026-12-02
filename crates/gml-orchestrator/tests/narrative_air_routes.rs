@@ -14,10 +14,10 @@ fn client() -> Arc<dyn Backend> {
 fn fact(session: &mut Session, id: &str, subject: &str, key: &str) {
     session
         .world
-        .fate_action(
-            false,
-            "record_fact",
-            &json!({"request_id":id,"subject":subject,"key":key,"text":id,"readers":["player"]}),
+        .narrative_action(
+            "record_fact", id,
+            &json!({"reason":"Established in the scene","fact":{"subject":subject,"key":key,"text":id,"readers":["player"]}}),
+            1,
         )
         .unwrap();
 }
@@ -30,7 +30,9 @@ async fn flight_belongs_to_a_local_path_and_live_sources_survive_loading() {
     let seed = json!({"id":"harbor","title":"Harbor","public_intro":"Rising tide","public_facts":["The tide is rising"],
         "scene":{"id":"courtyard","location_id":"courtyard","title":"Courtyard","description":"A complete courtyard","items":[],"exits":[]}});
     let mut world = World::from_seed_with_dice_seed(&seed, 43);
-    world.activate_fate(&json!({})).unwrap();
+    world
+        .activate_narrative(&json!({"player_character":{"name":"Courier"}}))
+        .unwrap();
     let factory: ClientFactory = Arc::new(client);
     let mut s = Session::with_world(client(), world, factory.clone());
     let origin = s.world.world_canon.player_place_id.clone();
@@ -67,11 +69,7 @@ async fn flight_belongs_to_a_local_path_and_live_sources_survive_loading() {
     s.world.refresh_scene_from_canon();
     assert!(s
         .world
-        .fate_action(
-            false,
-            "record_fact",
-            &json!({"request_id":"bad","key":"route.flight","subject":"missing","text":"gap"})
-        )
+        .narrative_action("record_fact", "bad", &json!({"reason":"crossing","fact":{"key":"route.flight","subject":"missing","text":"gap","readers":["player"]}}), 1)
         .is_err());
     fact(&mut s, "crossing", "air", "route.flight");
     let before = s.world.player_state_export();
@@ -82,7 +80,7 @@ async fn flight_belongs_to_a_local_path_and_live_sources_survive_loading() {
         .find(|r| r["transition_id"] == "air")
         .unwrap();
     assert_eq!(air["passable"], false);
-    assert!(!air["blocked_by"].as_str().unwrap().is_empty());
+    assert_eq!(air["requires_flight"], true);
     let (_, blocked) = run_tool_collect(&mut s, "move_player", &move_args("air")).await;
     assert!(
         blocked.model.contains("flight_required"),
@@ -116,18 +114,20 @@ async fn flight_belongs_to_a_local_path_and_live_sources_survive_loading() {
     let mut rescued = Session::from_payload(&s.to_payload(), client(), factory.clone()).unwrap();
     fact(&mut rescued, "crane", "roof", "relocation.player");
     let (_,lift)=run_tool_collect(&mut rescued,"relocate_player",&json!({
-        "destination_place_id":"roof","elapsed_minutes":1,"reason":"The crane lifts the hero","cause_fact_id":"crane"
+        "destination_place_id":"roof","elapsed_minutes":1,"reason":"The crane lifts the hero","cause_fact_id":"roof/relocation.player"
     })).await;
     assert_eq!(
         rescued.world.world_canon.player_place_id, "roof",
         "{}",
         lift.model
     );
-    assert!(!rescued.world.fate_relocation_basis("roof", "crane"));
+    assert!(!rescued
+        .world
+        .relocation_basis("roof", "roof/relocation.player"));
     fact(&mut s, "ritual", "player", "ability.flight.wings.ritual");
     assert_eq!(
-        s.world.fate_flight_access("air", None).unwrap(),
-        Some(("wings", "ritual"))
+        s.world.flight_access("air", None).unwrap(),
+        Some(("wings", "player/ability.flight.wings.ritual"))
     );
     fact(&mut s, "injury", "player", "restriction.flight.wings");
     fact(&mut s, "levitate", "player", "ability.flight.magic");
@@ -144,13 +144,10 @@ async fn flight_belongs_to_a_local_path_and_live_sources_survive_loading() {
         .unwrap()
         .get("requires_flight")
         .is_none());
-    assert!(loaded
-        .world
-        .fate_flight_access("air", Some("wings"))
-        .is_err());
+    assert!(loaded.world.flight_access("air", Some("wings")).is_err());
     assert_eq!(
-        loaded.world.fate_flight_access("air", None).unwrap(),
-        Some(("magic", "levitate"))
+        loaded.world.flight_access("air", None).unwrap(),
+        Some(("magic", "player/ability.flight.magic"))
     );
     let mut args = move_args("air");
     args["flight_method"] = json!("magic");

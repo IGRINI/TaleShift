@@ -1,35 +1,4 @@
 {
-  "fateStudio": {
-    "worldIntro": "What makes this Fate world distinct? Describe a place, an ongoing conflict, or a truth known only to the GM.",
-    "worldSaveNote": "Give the world a name and a premise or at least one piece of lore. Genre, tone, size and population are optional.",
-    "storySaveNote": "Save a named draft at any time. To play, add a story brief and public introduction. Save your changes before launching or exporting the protagonist.",
-    "characterSaveNote": "You can save an unfinished sheet. To play, give the hero a name and at least one aspect, then save the changes.",
-    "saveStory": "Save story",
-    "storySaveFailed": "Could not save the story.",
-    "publicFacts": "Public opening facts",
-    "publicFactsHelp": "Write what the player can already know at the beginning of the story.",
-    "seedFacts": "Starting Fate facts",
-    "seedFactsHelp": "Give each fact a subject and key. For readers, enter public, player or NPC IDs separated by commas. Leave readers empty for a GM secret.",
-    "personalFacts": "Personal facts",
-    "personalFactsHelp": "These facts travel with this hero. Give each fact a distinct key, such as appearance or heritage.",
-    "subject": "Subject ID",
-    "key": "Fact key",
-    "factText": "Fact",
-    "aspect": "Associated aspect (optional)",
-    "readers": "Who knows",
-    "techniques": "Techniques",
-    "skillColumns": "Use each skill once, with a rating from 0 to 8. At every rating above +1 you need at least as many skills at the rating directly below it.",
-    "school": "School",
-    "effect": "Effect",
-    "permission": "Required permission",
-    "targets": "Targets",
-    "conditions": "Conditions",
-    "characterIntro": "Who would you like to play in Fate Condensed? Tell me what your hero is known for, what gets them into trouble, and what they do best. We can turn that into aspects, skills, and stunts.\n\n{{closing}}",
-    "characterHelp": "Build a Fate Condensed character sheet with aspects, skills, and stunts. You can play this hero in other Fate stories.",
-    "standalone": "Your character will be available in Fate Condensed stories.",
-    "storyIntro": "Describe the opening situation, what the hero knows, and what only the GM knows. If the story has a protagonist, give them Fate aspects, skills, and stunts.",
-    "protagonistHint": "The protagonist for this story. Give them a high concept and trouble, then choose skills and stunts."
-  },
   "common": {
     "untitled": "Untitled"
   },
@@ -360,7 +329,9 @@
       "saveProtagonist": "Save protagonist as package",
       "play": "▶ Launch story"
     },
-    "saveNote": "The draft is saved automatically after every architect response. A story brief and public introduction are required to launch. Launching opens the game chat for this story."
+    "saveNote": "Save a named draft at any time. To play, add a story brief and public introduction. Save your changes before launching or exporting the protagonist.",
+    "save": "Save story",
+    "saveFailed": "Could not save the story."
   },
   "character": {
     "defaultTitle": "Character",

@@ -22,10 +22,9 @@ The complete machine-readable list, file names, sizes and SHA-256 values is in
 
 ## Important restrictions
 
-The Fate module adapts the rules of *Fate Condensed*, a product of Evil Hat
+Historical design notes in `docs/narrative-rules` discuss the rules of *Fate Condensed*, a product of Evil Hat
 Productions, LLC, developed, authored and edited by PK Sullivan, Lara Turner,
-Fred Hicks, Richard Bellingham, Robert Hanz and Sophie Lagacé. TaleShift adds
-its own software, setting, examples and adaptations for solo play.
+Fred Hicks, Richard Bellingham, Robert Hanz and Sophie Lagacé. The notes include TaleShift examples for solo play.
 [Fate Condensed](https://evilhat.com/product/fate-condensed/) ·
 [Fate SRD](https://fate-srd.com/fate-condensed) ·
 [Creative Commons Attribution 3.0 Unported](https://creativecommons.org/licenses/by/3.0/).

@@ -19,8 +19,6 @@ mod atlas_waters;
 mod architect_atlas;
 #[path = "contract/atlas_edits.rs"]
 mod atlas_edits;
-#[path = "contract/fate_decisions.rs"]
-mod fate_decisions;
 #[path = "contract/deferred_visuals.rs"]
 mod deferred_visuals;
 #[path = "contract/bestiary_encounters.rs"]
@@ -30,10 +28,6 @@ mod visual_artist;
 #[path = "contract/bestiary_library.rs"]
 mod bestiary_library;
 
-#[path = "contract/fate_packages.rs"]
-mod fate_packages;
-#[path = "contract/fate_character_edits.rs"]
-mod fate_character_edits;
 #[path = "contract/narrative_play.rs"]
 mod narrative_play;
 #[path = "contract/quest_journal.rs"]
@@ -1080,14 +1074,17 @@ async fn get_settings_matches_reference() {
 }
 
 #[tokio::test]
-async fn get_stories_matches_reference_exactly() {
+async fn dnd_stories_match_the_legacy_reference() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);
-    let (status, body) = get(&state, "/stories").await;
+    let (status, body) = get(&state, "/stories?ruleset_id=dnd_legacy").await;
     assert_eq!(status, StatusCode::OK);
     let got: Value = serde_json::from_slice(&body).unwrap();
-    let want = reference("stories.json");
-    assert_eq!(got, want, "/stories must match exactly");
+    let mut want = reference("stories.json");
+    for row in want["stories"].as_array_mut().unwrap() {
+        row["ruleset_id"] = json!("dnd_legacy");
+    }
+    assert_eq!(got, want);
 }
 
 #[tokio::test]
@@ -2898,7 +2895,7 @@ async fn procedural_story_with_plot_pc_seeds_it_without_character() {
             "title": "Процедурная с героем",
             "plot": {
                 "story_brief": "Процедурный пролог со своим героем.",
-                "player_character": {"name": "Икс Плотовой", "class_role": "следопыт"}
+                "player_character": {"name": "Икс Плотовой", "background": "следопыт"}
             }
         }),
     )
@@ -3586,10 +3583,10 @@ async fn world_architect_chat_tools_follow_image_generation_flag() {
 
 #[tokio::test]
 async fn creative_mode_setting_reaches_every_architect_as_the_last_system_block() {
-    for creative_mode in [false, true] {
+    for (mode, creative_mode) in [("dnd_legacy",false), ("dnd_legacy",true), ("narrative_v1",false), ("narrative_v1",true)] {
         let tmp = tempfile::tempdir().unwrap();
         let mut state = mock_state(&tmp);
-        let world_id = create_saved_world(&state, "Порог Второго Неба").await;
+        let world_id = create_world_for_ruleset(&state, "Порог Второго Неба", mode).await;
         let spy = install_identity_spy(&mut state);
 
         let (status, body) = post(
@@ -3664,7 +3661,7 @@ async fn creative_mode_setting_reaches_every_architect_as_the_last_system_block(
 async fn story_architect_chat_creates_bound_story_and_persists_meta() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);
-    let world_id = create_saved_world(&state, "Порог Второго Неба").await;
+    let world_id = create_world_for_ruleset(&state, "Порог Второго Неба", "dnd_legacy").await;
 
     // First turn with NO story_id: the handler creates a world-bound authored
     // story BEFORE the model call, then folds the drafted plot in. The chat
@@ -3805,7 +3802,7 @@ async fn character_architect_chat_creates_package_and_persists_chat() {
     let (status, body) = post(
         &state,
         "/character-architect/chat",
-        json!({"message": "Сделай следопытку с луком."}),
+        json!({"ruleset_id":"dnd_legacy","message": "Сделай следопытку с луком."}),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -3859,7 +3856,7 @@ async fn character_architect_chat_creates_package_and_persists_chat() {
         .contains("Кара Вент"));
 
     // The /characters list stays chat-free.
-    let (status, body) = get(&state, "/characters").await;
+    let (status, body) = get(&state, "/characters?ruleset_id=dnd_legacy").await;
     assert_eq!(status, StatusCode::OK);
     let listed: Value = serde_json::from_slice(&body).unwrap();
     let row = &listed["characters"][0];
@@ -3915,7 +3912,7 @@ async fn get_character_architect_unknown_is_404() {
 async fn save_protagonist_creates_character_from_story_draft() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);
-    let world_id = create_saved_world(&state, "Мир для протагониста").await;
+    let world_id = create_world_for_ruleset(&state, "Мир для протагониста", "dnd_legacy").await;
 
     // Author a story via the architect (the mock drafts a player_character "Мира").
     let (status, body) = post(
@@ -3955,7 +3952,7 @@ async fn save_protagonist_creates_character_from_story_draft() {
         .get("abilities")
         .is_some());
     // The new package appears in the library.
-    let (status, body) = get(&state, "/characters").await;
+    let (status, body) = get(&state, "/characters?ruleset_id=dnd_legacy").await;
     assert_eq!(status, StatusCode::OK);
     let listed: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(listed["characters"].as_array().unwrap().len(), 1);
@@ -4595,7 +4592,7 @@ async fn character_portrait_is_served_and_copied_into_new_chat_history() {
         id
     };
 
-    let (status, body) = get(&state, "/characters").await;
+    let (status, body) = get(&state, "/characters?ruleset_id=dnd_legacy").await;
     assert_eq!(status, StatusCode::OK);
     let characters: Value = serde_json::from_slice(&body).unwrap();
     let portrait_url = format!("/character-assets/{character_id}/portrait_fixture.png");
@@ -4669,10 +4666,15 @@ async fn character_portrait_is_served_and_copied_into_new_chat_history() {
 
 /// Create a saved WORLD package via POST /worlds and return its id.
 async fn create_saved_world(state: &AppState, title: &str) -> String {
+    create_world_for_ruleset(state, title, "narrative_v1").await
+}
+
+async fn create_world_for_ruleset(state: &AppState, title: &str, mode: &str) -> String {
     let (status, body) = post(
         state,
         "/worlds",
         json!({
+            "ruleset_id": mode,
             "title": title,
             "atlas_generation": {"illustrate":false},
             "genre": "fantasy isekai",
@@ -4902,7 +4904,7 @@ async fn create_and_launch_authored_story_composes_world_and_plot() {
                 "story_brief": "Ты пришёл в деревню, где дорога просыпается по ночам.",
                 "public_intro": "Деревня живёт по правилам дороги.",
                 "hidden_truth": "Староста скормил дороге собственного сына ради урожая.",
-                "player_character": {"name": "Мира", "class_role": "странствующий писец"},
+                "player_character": {"name": "Мира", "background": "странствующий писец"},
                 "proper_nouns": ["Живая Дорога"],
                 "npcs": [
                     {"id": "starosta", "name": "Старый Гедд", "role": "староста",
@@ -5026,11 +5028,10 @@ async fn create_story_with_missing_world_id_errors_and_writes_no_package() {
         .unwrap_or_default()
         .contains("nope-world"));
 
-    // No story package written: GET /stories still has exactly the 3 builtins +
-    // the procedural pseudo-entry.
+    // The default catalog still contains just the Narrative starter and procedural entry.
     let (_s, sbody) = get(&state, "/stories").await;
     let stories: Value = serde_json::from_slice(&sbody).unwrap();
-    assert_eq!(stories["stories"].as_array().unwrap().len(), 3 + 1);
+    assert_eq!(stories["stories"].as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -5582,7 +5583,7 @@ async fn import_baked_story_rewrites_world_ref_to_imported_world() {
     );
 
     // The referenced world exists in the library.
-    let (_s, wbody) = get(&state, "/worlds").await;
+    let (_s, wbody) = get(&state, "/worlds?ruleset_id=dnd_legacy").await;
     let worlds: Value = serde_json::from_slice(&wbody).unwrap();
     assert!(
         worlds["worlds"]
@@ -5798,6 +5799,7 @@ async fn launch_unpinned_story_ref_records_no_pin_and_no_warning() {
     std::fs::create_dir_all(&story_dir).unwrap();
     let manifest = json!({
         "format": "gmlab.story/1",
+        "ruleset_id":"narrative_v1",
         "id": story_id,
         "version": 1,
         "kind": "procedural",
@@ -5864,10 +5866,14 @@ async fn launch_unpinned_story_ref_records_no_pin_and_no_warning() {
 /// Create a character via `POST /characters` and return its id. `payload` is
 /// always sent (design §8: no default hero — a package must carry a PC).
 async fn create_character_via_api(state: &AppState, title: &str, payload: Value) -> String {
+    create_character_in_ruleset(state, title, payload, "narrative_v1").await
+}
+
+async fn create_character_in_ruleset(state: &AppState, title: &str, payload: Value, mode: &str) -> String {
     let (status, resp) = post(
         state,
         "/characters",
-        json!({ "title": title, "payload": payload }),
+        json!({"ruleset_id":mode, "title": title, "payload": payload }),
     )
     .await;
     assert_eq!(
@@ -5990,12 +5996,7 @@ async fn character_draft_save_snapshots_sheet_and_follows_title() {
     let state = mock_state(&tmp);
 
     // Create a character: version 1, title == hero name "Старое имя".
-    let id = create_character_via_api(
-        &state,
-        "Старое имя",
-        json!({"player_character": {"name": "Старое имя"}}),
-    )
-    .await;
+    let id = create_character_in_ruleset(&state, "Old name", json!({"player_character":{"name":"Old name"}}), "dnd_legacy").await;
 
     // Seed an architect conversation for this character in the dialogs DB — a
     // draft save must leave it byte-for-byte intact (it never touches the chat).

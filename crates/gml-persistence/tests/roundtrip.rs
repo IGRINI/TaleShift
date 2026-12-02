@@ -74,6 +74,43 @@ fn runtime_from_payload_value(payload: &Value) -> DialogRuntime {
 }
 
 #[test]
+fn legacy_fate_dialog_resumes_as_narrative_and_saves_as_version_three() {
+    let (store, _dir) = temp_store();
+    let mut payload: Value = serde_json::from_str(&read_compact()).unwrap();
+    payload["schema_version"] = json!(2);
+    payload["transcript"] = json!([{"turn":1,"event":{"kind":"gm","data":"A foggy morning."}}]);
+    let world = &mut payload["session"]["world"];
+    world["ruleset_id"] = json!("fate_condensed_v1");
+    world["player_character"]["name"] = json!("Mira");
+    world["fate"] = json!({
+        "version":1,"actors":{"player":{"name":"Mira","skills":{"Sailing":3}}},
+        "facts":{
+            "open":{"subject":"player","key":"appearance","text":"A wet coat","readers":["player"]},
+            "secret":{"subject":"player","key":"secret","text":"Private history","readers":[]},
+            "past":{"subject":"player","key":"appearance","text":"Old clothes","readers":["public"],"until":1}
+        },
+        "aspects":{"mira":{"active":true,"owner":"player","label":"Pilot","kind":"concept","readers":["player"]}},
+        "pending":{"stage":"before_roll"}
+    });
+    let mut runtime = store.runtime_from_payload("g", "legacy", &payload.to_string(),
+        String::new(), String::new(), String::new(), String::new(), 1).unwrap();
+    assert_eq!(runtime.transcript, payload["transcript"].as_array().unwrap().clone());
+    assert_eq!(runtime.session.world.ruleset_id(), "narrative_v1");
+    let sheet = runtime.session.world.player_character_export(true);
+    assert_eq!(sheet["current_appearance"], "A wet coat");
+    assert_eq!(sheet["skills"]["sailing"], 3);
+    assert!(sheet.to_string().contains("Pilot"));
+    assert!(!sheet.to_string().contains("Private history"));
+    let saved = runtime.to_payload();
+    assert_eq!(saved["schema_version"], 3);
+    assert!(saved.pointer("/session/world/fate").is_none());
+    assert!(saved.pointer("/session/world/narrative/facts/player~1secret").is_some());
+    store.save(&mut runtime).unwrap();
+    let restored = store.load_chat("g", "legacy").unwrap();
+    assert_eq!(restored.session.world.player_character_export(true), sheet);
+}
+
+#[test]
 fn visual_assets_roundtrip_with_dialog_history() {
     let (store, _dir) = temp_store();
     let chat_id = store
@@ -119,7 +156,7 @@ fn regen_chat_payload_fixture() {
     // fixture never writes the builtins into the real user library.
     let dir = tempfile::tempdir().expect("tempdir");
     let store = StoryStore::new(dir.path()).expect("open store");
-    let world = World::from_seed_with_dice_seed(&store.default_seed(), 20260622);
+    let world = World::from_seed_with_dice_seed(&store.seed("turnvale-murder").unwrap(), 20260622);
     let session = Session::with_world(client(), world, factory());
 
     let payload = json!({

@@ -185,7 +185,7 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
                     variant: super::scene::variant(world, &key, phase),
                     prompt: place_prompt(
                         &place.name,
-                        &world.observed_place_description(&key, &place.default_description),
+                        &super::scene::description(world, &key, &place.default_description),
                         phase,
                     ),
                     input: None,

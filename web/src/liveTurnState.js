@@ -125,10 +125,6 @@ export function applyStateSyncEvent(current, event) {
     next.narrative = state.narrative;
     changed = true;
   }
-  if (hasOwn(state, "fate")) {
-    next.fate = state.fate;
-    changed = true;
-  }
 
   if (hasOwn(state, "time")) {
     next.time = state.time;

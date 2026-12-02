@@ -2,20 +2,31 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Ruleset {
-    #[default]
     #[serde(rename = "dnd_legacy")]
     DndLegacy,
-    #[serde(rename = "fate_condensed_v1")]
-    FateCondensed,
+    #[default]
     #[serde(rename = "narrative_v1")]
     Narrative,
 }
 
 impl Ruleset {
+    pub fn allows_npc_profile_field(self, field: &str) -> bool {
+        self == Self::DndLegacy
+            || !matches!(
+                field,
+                "saving_throws"
+                    | "passive_perception"
+                    | "ac"
+                    | "hp"
+                    | "speed"
+                    | "senses"
+                    | "languages"
+            )
+    }
+
     pub fn action_tool(self) -> Option<&'static str> {
         match self {
             Self::DndLegacy => None,
-            Self::FateCondensed => Some("fate_action"),
             Self::Narrative => Some("narrative_action"),
         }
     }
@@ -25,7 +36,6 @@ impl Ruleset {
             return true;
         }
         match field {
-            "life_status" | "life_status_note" | "condition" => self == Self::FateCondensed,
             "name"
             | "public_label"
             | "pronouns"
@@ -59,7 +69,6 @@ impl Ruleset {
     pub fn id(self) -> &'static str {
         match self {
             Self::DndLegacy => "dnd_legacy",
-            Self::FateCondensed => "fate_condensed_v1",
             Self::Narrative => "narrative_v1",
         }
     }
@@ -67,7 +76,6 @@ impl Ruleset {
     pub fn parse(id: &str) -> Result<Self, String> {
         match id {
             "dnd_legacy" => Ok(Self::DndLegacy),
-            "fate_condensed_v1" => Ok(Self::FateCondensed),
             "narrative_v1" => Ok(Self::Narrative),
             _ => Err(format!("Unsupported ruleset: {id}")),
         }

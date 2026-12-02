@@ -19,7 +19,7 @@ pub(crate) fn instances_schema() -> Value {
     }}})
 }
 
-pub fn schema(architect: bool) -> Value {
+pub fn schema(campaign: Option<gml_types::Ruleset>) -> Value {
     let creature = creature_schema();
     let text = json!({"type":"string"});
     let number = json!({"type":"integer"});
@@ -34,7 +34,7 @@ pub fn schema(architect: bool) -> Value {
             "min_strength":number,"max_strength":number,"offset":number,"limit":number}},
         "creatures":{"type":"array","description":"Author one species or a whole pack. Use stable ids. Use public physical details for description, and GM knowledge in facts.","items":creature}
     });
-    let description = if architect {
+    let description = if campaign.is_none() {
         ops.push("attach");
         fields["ids"] = list;
         fields["entire_library"] = json!({"type":"boolean","description":"Search all world libraries for templates to attach to this world."});
@@ -43,10 +43,16 @@ pub fn schema(architect: bool) -> Value {
         ops.extend(["spawn", "encounter", "update", "defeat"]);
         fields["loot"] = defeat_loot_schema();
         fields["instances"] = instances_schema();
-        fields["changes"] = json!({"type":"array","items":{"type":"object","additionalProperties":false,"required":["id"],"properties":{
-            "id":text,"visible":{"type":"boolean"},"active":{"type":"boolean"},"condition":text,
-            "transition":{"type":"string","enum":["hide","reveal","withdraw","return","taken_out"]}
-        }},"description":"In Narrative use only id and transition. For aggression 2+ establish condition.hidden or condition.withdrawal with a resolved exchange before hiding or withdrawal. A taken_out transition requires its decisive opposed result. Record injuries as Narrative consequences. In DnD and Fate use visible, active and condition for movement or injury. For a kill or defeated enemy with spoils, use defeat directly while the instance is still present."});
+        let (properties, required, instructions) = if campaign == Some(gml_types::Ruleset::Narrative) {
+            (json!({"id":text,"transition":{"type":"string","enum":["hide","reveal","withdraw","return","taken_out"]}}),
+             json!(["id","transition"]),
+             "For aggression 2+ establish condition.hidden or condition.withdrawal with a resolved exchange before hiding or withdrawal. A taken_out transition requires its decisive opposed result. Record injuries as Narrative consequences.")
+        } else {
+            (json!({"id":text,"visible":{"type":"boolean"},"active":{"type":"boolean"},"condition":text}),
+             json!(["id"]), "Change visibility, activity or condition after movement or injury.")
+        };
+        fields["changes"] = json!({"type":"array","description":instructions,
+            "items":{"type":"object","additionalProperties":false,"required":required,"properties":properties}});
         "Use this library for ordinary creatures, enemies and packs. Search by environment, type, faction, group, strength or aggression, then spawn local instances. If a fitting species is missing, consult creature_types and publish its reusable template first. Encounter shows local instances and can inspect one by id. Size describes physical bulk, with Medium roughly an adult human. Use size and anatomy when judging passage, reach and available cover. Narrate reactions directly when the player is present: aggression expresses hostility; initiative expresses readiness to act first. Respect behavior, intelligence and can_speak. Keep hidden creatures out of narration until observed. These creatures have no NPC client or offscreen turns. On a defeated enemy with recoverable remains or possessions, use defeat with its id and loot before narrating rewards; also use defeat for a kill with no loot. Resolve combat first (Narrative requires taken_out). Use update for a withdrawal or surrender without recoverable spoils. Only narrate items returned by defeat. Use take_item when the player picks one up."
     };
     fields["op"] = json!({"type":"string","enum":ops});

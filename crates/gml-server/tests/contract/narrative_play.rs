@@ -55,13 +55,13 @@ async fn narrative_library_launches_comparative_encounters_and_restores_the_deci
     let tmp = tempfile::tempdir().unwrap();
     let mut state = mock_state(&tmp);
     let spy = install_identity_spy(&mut state);
-    let (_, bytes) = get(&state, "/stories?ruleset_id=narrative_v1").await;
+    let (_, bytes) = get(&state, "/stories").await;
     let catalog: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(catalog["default_story_id"], "narrative-ferry");
     let start = request(
         &state,
         "/chats",
-        json!({"ruleset_id":MODE,"story_id":"narrative-ferry","activate":true}),
+        json!({"story_id":"narrative-ferry","activate":true}),
     )
     .await;
     assert_eq!(start["state"]["ruleset_id"], MODE);
@@ -120,7 +120,7 @@ async fn narrative_library_launches_comparative_encounters_and_restores_the_deci
     let (code, _) = post(
         &state,
         "/chats",
-        json!({"ruleset_id":"fate_condensed_v1","story_id":"fate-ash-harbor","character_id":cid}),
+        json!({"ruleset_id":"dnd_legacy","story_id":"turnvale-murder","character_id":cid}),
     )
     .await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
@@ -201,4 +201,50 @@ async fn narrative_studios_author_a_playable_world_story_and_hero() {
         5
     );
     assert_eq!(start["state"]["scene"]["creatures"][0]["id"], "doe");
+}
+
+#[tokio::test]
+async fn omitted_ruleset_creates_narrative_and_retired_packages_import_into_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let character = request(&state, "/characters", json!({
+        "title":"Scout","payload":{"player_character":{"name":"Scout"}}
+    })).await;
+    assert_eq!(character["character"]["ruleset_id"], MODE);
+    assert_eq!(post(&state, "/chats", json!({"ruleset_id":"fate_condensed_v1"})).await.0,
+        StatusCode::BAD_REQUEST);
+    let archive = build_character_zip(json!({"format":"gmlab.character/1","id":"old-pilot","title":"Old pilot",
+        "ruleset_id":"fate_condensed_v1","payload":{"player_character":{"name":"Pilot","aspects":["Ferry pilot"],"refresh":3}}}));
+    let (status, body) = post_bytes(&state, "/library/import?ruleset_id=narrative_v1", "application/zip", archive).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let campaign = request(&state, "/chats", json!({"story_id":"narrative-ferry","character_id":"old-pilot"})).await;
+    assert_eq!(campaign["state"]["ruleset_id"], MODE);
+    assert_eq!(campaign["state"]["player_character"]["name"], "Pilot");
+    let debug = request(&state, "/debug/player", json!({"fields":{"name":"Reed","gm_notes":"Quiet plan"}})).await;
+    assert_eq!(debug["player_character"]["gm_notes"], "Quiet plan");
+    assert_eq!(debug["narrative"]["player_character"]["name"], "Reed");
+    assert_eq!(post(&state, "/debug/roll", json!({"next":20})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(post(&state, "/debug/player", json!({"fields":{"hp":{"current":10}}})).await.0, StatusCode::BAD_REQUEST);
+    let (_, state_bytes) = get(&state,"/state").await;
+    assert!(!String::from_utf8_lossy(&state_bytes).contains("Quiet plan"));
+}
+
+#[tokio::test]
+async fn mock_backend_creates_playable_narrative_drafts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let world = create_saved_world(&state,"River country").await;
+    let (_,bytes) = post(&state,"/story-architect/chat",json!({"world_id":world,"message":"Create a scene."})).await;
+    let story = architect_result(&bytes);
+    assert_eq!(story["calls"][0]["name"],"edit_narrative_draft");
+    let (_,bytes) = post(&state,"/character-architect/chat",json!({"world_id":world,"message":"Create a traveler."})).await;
+    let character = architect_result(&bytes);
+    assert_eq!(character["calls"][0]["name"],"edit_narrative_draft");
+    let game = request(&state,"/chats",json!({"story_id":story["story_id"],"character_id":character["character_id"]})).await;
+    assert_eq!(game["state"]["narrative"]["player_character"]["skills"]["rivercraft"],5);
+    let (_,turn) = post_turn_request(&state,"Look around.",Some("observe")).await;
+    assert_successful_done(&turn);
+    assert!(!turn.contains("unknown_tool"));
+    let seeded = request(&state,"/cmd",json!({"cmd":"new","arg":"Cross the river"})).await;
+    assert_eq!(seeded["state"]["ruleset_id"],MODE);
 }

@@ -2,7 +2,7 @@
 //! `docs/MODS_PACKAGES_TZ.md`).
 //!
 //! Stories are portable packages on disk (the "mod" model). The filesystem is
-//! the source of truth: at construction the store materializes the three
+//! the source of truth: at construction the store materializes the
 //! built-in stories as DEFAULT packages if they are missing, then scans the
 //! `stories/` directory. After that, story data is read ONLY from the scanned
 //! packages — the embedded `catalog.json` (see [`crate::CATALOG_JSON`]) is used
@@ -37,7 +37,7 @@
 //! MUST NOT live in `seed` (it would leak into worldgen and the python-byte gate)
 //! nor at the top level (the fixed key whitelist in [`StoryEnvelope::from_value`]
 //! drops unknown top keys). It is EMITTED ONLY when it is a non-empty object, and
-//! `created_at`/`updated_at` are emitted ONLY when non-blank — so the three
+//! `created_at`/`updated_at` are emitted ONLY when non-blank — so the
 //! built-in default packages keep their EXACT byte shape (nothing new is written
 //! for them). `meta` is written LAST so an added key never shifts the position of
 //! any existing key.
@@ -133,7 +133,7 @@ pub struct StoryStore {
 }
 
 impl StoryStore {
-    /// Open a story package store rooted at `root`: ensure the three built-in
+    /// Open a story package store rooted at `root`: ensure the built-in
     /// default packages exist (materializing any that are missing from the
     /// embedded catalog), then scan `<root>/stories/`.
     ///
@@ -153,21 +153,6 @@ impl StoryStore {
         store.ensure_defaults()?;
         store.stories = store.scan()?;
         Ok(store)
-    }
-
-    pub fn install_ruleset_catalogs(&mut self) -> Result<(), StoryStoreError> {
-        let mut added = false;
-        for (id, russian, english) in [
-            ("fate-ash-harbor", include_str!("fate-ru.json"), include_str!("fate-en.json")),
-            ("narrative-ferry", include_str!("narrative-ru.json"), include_str!("narrative-en.json")),
-        ] {
-            if self.builtin_catalogs.russian.iter().any(|entry| entry.id == id) { continue; }
-            self.builtin_catalogs.russian.extend(parse_embedded_catalog(russian, id)?);
-            self.builtin_catalogs.english.extend(parse_embedded_catalog(english, id)?);
-            added = true;
-        }
-        if added { self.ensure_defaults()?; self.reload()?; }
-        Ok(())
     }
 
     /// Default packages root: `GM_PACKAGES_DIR` override, else the app-data
@@ -229,8 +214,7 @@ impl StoryStore {
         self.stories.iter().map(|s| s.id.clone()).collect()
     }
 
-    /// The catalog/discovery-order story id of the default story
-    /// (`turnvale-murder`).
+    /// The built-in opening story for new campaigns.
     pub fn default_story_id(&self) -> &'static str {
         DEFAULT_STORY_ID
     }
@@ -435,7 +419,7 @@ impl StoryStore {
     }
 
     /// The story's bound-world reference, if any. `Ok(None)` means the story is
-    /// self-contained (the three built-ins embed their world). Returns
+    /// self-contained (the built-ins embed their world). Returns
     /// [`UnknownStory`] for an unknown id.
     pub fn world_ref(&self, story_id: &str) -> Result<Option<StoryWorldRef>, UnknownStory> {
         self.find(story_id)
@@ -507,7 +491,7 @@ impl StoryStore {
                 "create_bound_story: world_ref.id is required".to_string(),
             ));
         }
-        let mut plot = match plot {
+        let plot = match plot {
             Value::Object(_) => plot,
             Value::Null => Value::Object(Map::new()),
             _ => {
@@ -517,10 +501,6 @@ impl StoryStore {
             }
         };
         if plot["ruleset_id"] == "narrative_v1" { gml_world::narrative_setup::validate_story(&plot).map_err(StoryStoreError::Invalid)?; }
-        if plot["ruleset_id"] == "fate_condensed_v1" {
-            gml_world::fate::authoring::normalize_story_draft(&mut plot)
-                .map_err(StoryStoreError::Invalid)?;
-        }
         let title = title.trim();
         if title.is_empty() {
             return Err(StoryStoreError::Io(
@@ -656,36 +636,11 @@ impl StoryStore {
                         Value::Object(m) => m.clone(),
                         _ => Map::new(),
                     };
-                    let fate = self.stories[idx].seed["ruleset_id"] == "fate_condensed_v1";
-                    let mut fate_block = base
-                        .get("fate")
-                        .and_then(Value::as_object)
-                        .cloned()
-                        .unwrap_or_default();
                     shallow_merge_null_drop(&mut base, seed_patch);
-                    if fate {
-                        if let Some(fields) = seed_patch.get("fate").and_then(Value::as_object) {
-                            shallow_merge_null_drop(&mut fate_block, fields);
-                            base.insert("fate".into(), Value::Object(fate_block));
-                        }
-                        if seed_patch.contains_key("player_character") {
-                            base.remove("player");
-                            if let Some(extra) = base.get_mut("fate").and_then(Value::as_object_mut)
-                            {
-                                extra.remove("player_character");
-                                extra.remove("player");
-                            }
-                        }
-                    }
                     env.seed = Value::Object(base);
                     if self.stories[idx].seed["ruleset_id"] == "narrative_v1" {
                         env.seed["ruleset_id"] = json!("narrative_v1");
                         gml_world::narrative_setup::validate_story(&env.seed).map_err(StoryStoreError::Invalid)?;
-                    }
-                    if fate {
-                        env.seed["ruleset_id"] = json!("fate_condensed_v1");
-                        gml_world::fate::authoring::normalize_story_draft(&mut env.seed)
-                            .map_err(StoryStoreError::Invalid)?;
                     }
                 }
                 Value::Null => {}
@@ -823,7 +778,17 @@ impl StoryStore {
             .map_err(|e| StoryStoreError::Io(format!("read story {story_id}: {e}")))?;
         let value: Value = serde_json::from_str(&raw)
             .map_err(|e| StoryStoreError::Io(format!("parse story {story_id}: {e}")))?;
-        StoryEnvelope::from_value(story_id, value)
+        let mut env = StoryEnvelope::from_value(story_id, value)?;
+        if story_id == DEFAULT_STORY_ID && env.seed.get("time").is_none() {
+            if let Some(builtin) = self.builtin_catalogs.russian.iter().find(|e| e.id == story_id) {
+                let mut previous = builtin.clone();
+                previous.seed.as_object_mut().unwrap().remove("time");
+                if env.content_eq(&previous) {
+                    env.seed["time"] = builtin.seed["time"].clone();
+                }
+            }
+        }
+        Ok(env)
     }
 
     /// Atomic write: serialize to a temp file in the story's directory, then
@@ -922,6 +887,9 @@ impl StoryEnvelope {
         };
         if let Some(mode) = obj.get("ruleset_id") {
             seed["ruleset_id"] = mode.clone();
+        }
+        if seed["ruleset_id"] == "fate_condensed_v1" {
+            gml_world::legacy_fate::convert_story(&mut seed).map_err(StoryStoreError::Invalid)?;
         }
         let version = obj.get("version").and_then(Value::as_u64).unwrap_or(1);
         let kind = obj
@@ -1157,18 +1125,7 @@ fn seed_str(seed: &Value, key: &str) -> String {
 /// disagree on one seed.
 fn seed_pc(seed: &Value) -> Option<&Map<String, Value>> {
     let obj = seed.as_object()?;
-    let pc = obj
-        .get("player_character")
-        .or_else(|| obj.get("player"))
-        .or_else(|| {
-            if seed["ruleset_id"] != "fate_condensed_v1" {
-                return None;
-            }
-            let block = obj.get("fate")?;
-            block
-                .get("player_character")
-                .or_else(|| block.get("player"))
-        })?;
+    let pc = obj.get("player_character").or_else(|| obj.get("player"))?;
     pc.as_object().filter(|m| !m.is_empty())
 }
 
@@ -1237,8 +1194,10 @@ struct BuiltinCatalogs {
 
 impl BuiltinCatalogs {
     fn load() -> Result<Self, StoryStoreError> {
-        let russian = parse_embedded_catalog(CATALOG_JSON, "catalog.json")?;
-        let english = parse_embedded_catalog(CATALOG_EN_JSON, "catalog.en.json")?;
+        let mut russian = parse_embedded_catalog(include_str!("narrative-ru.json"), "narrative-ru.json")?;
+        let mut english = parse_embedded_catalog(include_str!("narrative-en.json"), "narrative-en.json")?;
+        russian.extend(parse_embedded_catalog(CATALOG_JSON, "catalog.json")?);
+        english.extend(parse_embedded_catalog(CATALOG_EN_JSON, "catalog.en.json")?);
         let russian_ids: Vec<&str> = russian.iter().map(|env| env.id.as_str()).collect();
         let english_ids: Vec<&str> = english.iter().map(|env| env.id.as_str()).collect();
         if russian_ids != english_ids {
@@ -1462,6 +1421,30 @@ fn abspath(path: PathBuf) -> PathBuf {
 mod tests {
     use super::*;
 
+    #[test]
+    fn retired_story_merges_native_sheets_with_roster_without_rewriting_the_package() {
+        let (_dir, mut store) = temp_store();
+        let id = "legacy-harbor";
+        let envelope = json!({"title":"Harbor","ruleset_id":"fate_condensed_v1","seed":{
+            "hidden_truth":"The cargo is missing.",
+            "npcs":[{"id":"pilot","name":"Mira","current_appearance":"Wet coat"}],
+            "fate":{"player_character":{"name":"Reed","aspects":["Courier"],"skills":{"Athletics":2}},
+                "npcs":{"pilot":{"name":"Mira","skills":{"Sailing":4},"stunts":["Heavy weather"]}}}
+        }});
+        std::fs::create_dir_all(store.story_dir(id)).unwrap();
+        let original = serde_json::to_string(&envelope).unwrap();
+        std::fs::write(store.story_file(id), &original).unwrap();
+        store.reload().unwrap();
+        let seed = store.seed(id).unwrap();
+        assert_eq!(seed["ruleset_id"], "narrative_v1");
+        assert_eq!(seed["hidden_truth"], "The cargo is missing.");
+        assert_eq!(seed["npcs"][0]["current_appearance"], "Wet coat");
+        assert_eq!(seed["npcs"][0]["skills"]["Sailing"], 4);
+        assert_eq!(seed["player_character"]["facts"][0]["text"], "Courier");
+        gml_world::narrative_setup::validate_story(&seed).unwrap();
+        assert_eq!(std::fs::read_to_string(store.story_file(id)).unwrap(), original);
+    }
+
     fn temp_store() -> (tempfile::TempDir, StoryStore) {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = StoryStore::new(dir.path()).expect("open store");
@@ -1655,7 +1638,7 @@ mod tests {
         // Documents + locks the actual behavior: a built-in default story that is
         // deleted from disk is RE-MATERIALIZED by `ensure_defaults` the next time
         // a StoryStore is opened over the same root (the embedded catalog is the
-        // source for the three defaults, and ensure_defaults only writes packages
+        // source for the defaults, and ensure_defaults only writes packages
         // whose story.json is absent). This is intentional — the built-ins are
         // always available — not a bug.
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1683,7 +1666,7 @@ mod tests {
         );
         assert!(reopened.story_exists(builtin));
         // The full builtin set is back.
-        assert_eq!(reopened.story_ids().len(), 3);
+        assert_eq!(reopened.story_ids().len(), 4);
     }
 
     /// The materialized bytes of every built-in `story.json` must be UNCHANGED
@@ -1834,7 +1817,7 @@ mod tests {
     #[test]
     fn update_story_rejects_self_contained_builtin() {
         let (_dir, mut store) = temp_store();
-        // The three built-ins are self-contained (no world_ref) — the architect
+        // The built-ins are self-contained (no world_ref) — the architect
         // may not edit them.
         let err = store
             .update_story(DEFAULT_STORY_ID, json!({"title": "x"}))
@@ -2102,7 +2085,7 @@ mod tests {
             store
                 .story_metadata_for_locale(DEFAULT_STORY_ID, ContentLocale::English)
                 .expect("metadata-only localized package")["title"],
-            "Murder in Turnvale"
+            "The Blackwood Crossing"
         );
 
         package["title"] = json!("Авторская редакция");
@@ -2167,7 +2150,7 @@ mod tests {
         assert!(store.delete_story(&id).expect("delete"));
         assert!(!store.story_ids().contains(&id));
         // Built-ins survive.
-        assert_eq!(store.story_ids().len(), 3);
+        assert_eq!(store.story_ids().len(), 4);
         // Deleting a non-existent story is a no-op false.
         assert!(!store.delete_story("nope").expect("delete missing"));
     }

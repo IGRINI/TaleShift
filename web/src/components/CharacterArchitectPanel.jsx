@@ -90,11 +90,11 @@ function defaultArchitectMessages(t, {
         ? t("character.architect.closing.world", { world: worldTitle, lng: language })
         : worldId || storyId
           ? t("character.architect.closing.missing", { lng: language })
-          : t(rulesetId === NARRATIVE ? "narrative:standalone" : rulesetId === FATE ? "fateStudio.standalone" : "character.architect.closing.standalone", { lng: language });
+          : t(rulesetId === NARRATIVE ? "narrative:standalone" : "character.architect.closing.standalone", { lng: language });
   return [
     {
       role: "assistant",
-      content: t(rulesetId === NARRATIVE ? "narrative:characterIntro" : rulesetId === FATE ? "fateStudio.characterIntro" : "character.architect.intro", { closing, lng: language }),
+      content: t(rulesetId === NARRATIVE ? "narrative:characterIntro" : "character.architect.intro", { closing, lng: language }),
       uiFallback: true,
     },
   ];
@@ -198,10 +198,8 @@ function characterReady(sheet) {
   return !!textValue(sheet.name);
 }
 
-import FateSheetEditor from "./FateSheetEditor.jsx";
-import { fateHeroReady } from "../fateStudio.js";
 import { NarrativeEditor } from "./NarrativeSheet.jsx";
-import { FATE, NARRATIVE } from "./RulesetPicker.jsx";
+import { NARRATIVE } from "./RulesetPicker.jsx";
 
 export default function CharacterArchitectPanel({
   rulesetId,
@@ -368,8 +366,7 @@ export default function CharacterArchitectPanel({
   const [saveBusy, setSaveBusy] = useState(false);
   const [saveError, setSaveError] = useState("");
 
-  const isFate = rulesetId === FATE;
-  const ready = rulesetId === NARRATIVE ? Boolean(sheet.name?.trim()) : isFate ? fateHeroReady(sheet) : characterReady(sheet);
+  const ready = rulesetId === NARRATIVE ? Boolean(sheet.name?.trim()) : characterReady(sheet);
   const architectLocked =
     locked || architectBusy || bindingContextPending || bindingLoading || bindingLoadFailed
     || !bindingReady(modelBinding, connectors, models);
@@ -593,7 +590,7 @@ export default function CharacterArchitectPanel({
             // draft_player_character args merge live; the targeted
             // edit_player_character patch is folded from the authoritative sheet
             // in the done payload (its ops are non-trivial to replay client-side).
-            if (name === "draft_player_character" || name === "edit_fate_draft" || name === "edit_narrative_draft") {
+            if (name === "draft_player_character") {
               setSheet((current) => mergeCharacterSheet(current, args));
             }
           } else if (ev.kind === "architect_error") {
@@ -819,7 +816,7 @@ export default function CharacterArchitectPanel({
           usageTitle={t("character.architect.usageTitle")}
           helpTitle={t("character.architect.helpTitle")}
           helpSubtitle={t("architect.helpSubtitle")}
-          helpNote={t(rulesetId === NARRATIVE ? "narrative:characterHelp" : rulesetId === FATE ? "fateStudio.characterHelp" : "character.architect.helpNote")}
+          helpNote={t(rulesetId === NARRATIVE ? "narrative:characterHelp" : "character.architect.helpNote")}
           thinkLabel={t("architect.thinking")}
           placeholder={t("character.architect.placeholder")}
           messages={messages}
@@ -874,7 +871,7 @@ export default function CharacterArchitectPanel({
                 regenerateLabel={t("character.regeneratePortrait")}
               />
             )}
-            {rulesetId === NARRATIVE ? <NarrativeEditor sheet={sheet} update={updateField} disabled={editDisabled} /> : isFate ? <FateSheetEditor key={currentCharacterId || "new"} sheet={sheet} update={updateField} disabled={editDisabled} /> : <>
+            {rulesetId === NARRATIVE ? <NarrativeEditor sheet={sheet} update={updateField} disabled={editDisabled} /> : <>
             <div className="world-field-grid">
               <label className="world-field">
                 <span>{t("character.fields.name.label")}</span>
@@ -1190,14 +1187,14 @@ export default function CharacterArchitectPanel({
                   type="button"
                   className="btn primary"
                   onClick={() => onPlayCharacter?.(currentCharacterId)}
-                  disabled={editDisabled || !ready || ((isFate || rulesetId === NARRATIVE) && dirty)}
+                  disabled={editDisabled || !ready || (rulesetId === NARRATIVE && dirty)}
                 >
                   {t("character.actions.play")}
                 </button>
               )}
             </div>
             <p className="world-manager-note">
-              {t(isFate ? "fateStudio.characterSaveNote" : "character.saveNote")}
+              {t("character.saveNote")}
             </p>
           </div>
         </section>
@@ -1212,7 +1209,6 @@ export default function CharacterArchitectPanel({
           kind="character"
           playerCharacter={sheet}
           narrativeSheet={rulesetId === NARRATIVE ? sheet : null}
-          fateSheet={isFate ? { ...sheet, refresh: sheet.refresh ?? 3, points: sheet.points ?? sheet.refresh ?? 3 } : null}
           onClose={() => setSheetOpen(false)}
         />
       )}

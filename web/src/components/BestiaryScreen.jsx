@@ -9,7 +9,7 @@ import { FeedEnd, useCreatureFeed } from "./BestiaryFeed.jsx";
 import { maxBestiarySelection, toggleLoadedSelection } from "../bestiaryFeed.js";
 import BestiaryRevisionForm from "./BestiaryRevisionForm.jsx";
 import { CollectionForm, CreatureForm } from "./BestiaryEditors.jsx";
-import { LEGACY, FATE, NARRATIVE } from "./RulesetPicker.jsx";
+import { NARRATIVE, LEGACY } from "./RulesetPicker.jsx";
 import Icon from "./Icon.jsx";
 import Modal from "./Modal.jsx";
 import "./bestiary-screen.css";
@@ -34,7 +34,7 @@ function Destination({ targets, busy, onApply, world }) {
   useEffect(() => {
     if (!world) return;
     let active = true;
-    Promise.all([LEGACY, FATE, NARRATIVE].map(mode => api.worlds(mode))).then(result => {
+    Promise.all([NARRATIVE, LEGACY].map(mode => api.worlds(mode))).then(result => {
       if (active) setWorlds(result.flatMap(r => requireOk(r).worlds));
     }).catch(e => { if (active) setError(e.message); });
     return () => { active = false; };

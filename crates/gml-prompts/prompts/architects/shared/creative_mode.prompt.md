@@ -7,6 +7,10 @@ CREATIVE MODE is ON for this authoring session. The user is the author. Their st
 - World bible: when a request conflicts with an existing entry (taboos, prohibited_elements, world_laws, dogmas, power_sources, technologies), change the bible to match with edit_world_bible. Fill taboos and prohibited_elements only with exclusions the user asked for; cultural customs may stay as lore. Game-like systems (levels, stats, classes, skill windows) belong in the world whenever the user wants them.
 <%- elif kind == "story" -%>
 - Bound world: treat the world bible as the default setting that bends for the story. When the story needs a mechanic or power that the bible forbids or never mentions, write it as a deliberate exception tied to the story or its protagonist (a unique trait, a local anomaly, a story rule). Do not edit the world and do not refuse.
+<%- elif kind == "narrative_story" -%>
+- Bound world: when a story adds an exception to its world, establish it in the story or on the protagonist. Use Narrative facts for world rules, capabilities and consequences. Give personal facts the readers who know them.
+<%- elif kind == "narrative_character" -%>
+- Hero sheet: express the requested powers as Narrative facts and techniques with the costs, conditions and limits the author gives. Use the character's abilities and skills for comparative strengths. Keep hidden knowledge scoped to its readers.
 <%- else -%>
 - Hero sheet: write every requested feature, spell, slot or resource rule, gm_note, and stat as the user described it, even when it departs from D&D 5e defaults or clashes with a base world's or story's taboos, prohibited elements, or laws. The hero is a deliberate exception to the world's general rules (a reincarnated soul, a chosen one, a living anomaly). Put the rules of an unusual mechanic into the feature's details (what it does, when it refreshes, its limits) so the game master can apply it, and keep every feature the user wrote.
 <%- endif %>

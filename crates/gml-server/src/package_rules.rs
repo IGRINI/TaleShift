@@ -3,8 +3,6 @@ use gml_types::Ruleset;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
-pub(crate) const FATE_START: &str = "fate-ash-harbor";
-
 pub(crate) fn bad(message: impl std::fmt::Display) -> Response {
     json_response(
         StatusCode::BAD_REQUEST,
@@ -14,7 +12,7 @@ pub(crate) fn bad(message: impl std::fmt::Display) -> Response {
 
 pub(crate) fn read(value: Option<&Value>) -> Result<Ruleset, String> {
     match value {
-        None => Ok(Ruleset::DndLegacy),
+        None => Ok(Ruleset::default()),
         Some(Value::String(id)) => Ruleset::parse(id),
         Some(_) => Err("ruleset_id must be a string".to_string()),
     }
@@ -23,11 +21,18 @@ pub(crate) fn read(value: Option<&Value>) -> Result<Ruleset, String> {
 pub(crate) fn query(query: &HashMap<String, String>) -> Result<Ruleset, Response> {
     query
         .get("ruleset_id")
-        .map_or(Ok(Ruleset::DndLegacy), |id| Ruleset::parse(id).map_err(bad))
+        .map_or(Ok(Ruleset::default()), |id| Ruleset::parse(id).map_err(bad))
 }
 
 pub(crate) fn row(row: &Value) -> Result<Ruleset, String> {
-    read(row.get("ruleset_id"))
+    stored_ruleset(row.get("ruleset_id"))
+}
+
+pub(crate) fn stored_ruleset(id: Option<&Value>) -> Result<Ruleset, String> {
+    match id {
+        Some(id) => read(Some(id)),
+        None => Ok(Ruleset::DndLegacy),
+    }
 }
 
 pub(crate) fn list(rows: &mut Vec<Value>, mode: Ruleset) {
@@ -78,11 +83,11 @@ fn validate_match(mode: Ruleset, record: &Value) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn check_refs(
+fn referenced_ruleset(
     state: &AppState,
-    mode: Ruleset,
+    mut selected: Option<Ruleset>,
     data: &Map<String, Value>,
-) -> Result<(), String> {
+) -> Result<Ruleset, String> {
     for (field, lookup) in [
         ("world_id", world as fn(&AppState, &str) -> Option<Value>),
         ("story_id", story),
@@ -102,6 +107,7 @@ pub(crate) fn check_refs(
             return Err("invalid world_id".into());
         }
         if let Some(record) = lookup(state, id) {
+            let mode = *selected.get_or_insert(row(&record)?);
             validate_match(mode, &record)?;
             for (key, dep) in [
                 ("world_ref", world as fn(&AppState, &str) -> Option<Value>),
@@ -122,19 +128,28 @@ pub(crate) fn check_refs(
             }
         }
     }
-    Ok(())
+    Ok(selected.unwrap_or_default())
+}
+
+pub(crate) fn check_refs(
+    state: &AppState,
+    mode: Ruleset,
+    data: &Map<String, Value>,
+) -> Result<(), String> {
+    referenced_ruleset(state, Some(mode), data).map(|_| ())
 }
 
 pub(crate) fn request(state: &AppState, data: &Map<String, Value>) -> Result<Ruleset, Response> {
-    let mode = read(data.get("ruleset_id")).map_err(bad)?;
-    check_refs(state, mode, data).map_err(bad)?;
-    Ok(mode)
+    let selected = data
+        .get("ruleset_id")
+        .map(|id| read(Some(id)))
+        .transpose()
+        .map_err(bad)?;
+    referenced_ruleset(state, selected, data).map_err(bad)
 }
 
 pub(crate) fn stamp(value: &mut Value, mode: Ruleset) {
-    if mode != Ruleset::DndLegacy {
-        value["ruleset_id"] = json!(mode.id());
-    }
+    value["ruleset_id"] = json!(mode.id());
 }
 
 pub(crate) fn immutable(
@@ -149,10 +164,6 @@ pub(crate) fn immutable(
         return Err(bad("package ruleset is immutable"));
     }
     Ok(mode)
-}
-
-pub(crate) fn validate_fate_sheet(sheet: &Value) -> Result<(), String> {
-    gml_world::fate::authoring::validate_sheet_fields(sheet)
 }
 
 pub(crate) fn validate_content(content: &Value, mode: Ruleset) -> Result<(), String> {
@@ -177,42 +188,7 @@ pub(crate) fn validate_sheet(pc: &Value, mode: Ruleset) -> Result<(), String> {
     if mode == Ruleset::Narrative {
         return gml_world::narrative_setup::validate_draft(pc);
     }
-    if mode == Ruleset::FateCondensed {
-        return validate_fate_sheet(pc);
-    }
-    if pc.get("aspects").is_some() && (pc.get("stunts").is_some() || pc.get("refresh").is_some()) {
-        return Err("a Fate character requires a Fate package".into());
-    }
     Ok(())
-}
-
-pub(crate) fn activate(
-    world: &mut super::World,
-    seed: &Value,
-    selected: Option<&Value>,
-) -> Result<(), String> {
-    validate_content(seed, Ruleset::FateCondensed)?;
-    if let Some(pc) = selected {
-        validate_fate_sheet(pc)?;
-    }
-    let mut plot = if seed.is_null() {
-        json!({})
-    } else {
-        seed.clone()
-    };
-    gml_world::fate::authoring::normalize_story_draft(&mut plot)?;
-    let mut launch = gml_world::fate::authoring::story_fate_seed(&plot, selected)?;
-    let sheets = launch["npcs"]
-        .as_object_mut()
-        .ok_or("invalid Fate NPC roster")?;
-    for (id, npc) in &world.npcs {
-        sheets.entry(id.clone()).or_insert_with(|| {
-            json!({
-                "name": npc.name, "minor":true, "skills":{"Notice":1}, "aspects":[]
-            })
-        });
-    }
-    world.activate_fate(&launch)
 }
 
 pub(crate) fn start_campaign(
@@ -224,7 +200,6 @@ pub(crate) fn start_campaign(
 ) -> Result<(), String> {
     match mode {
         Ruleset::DndLegacy => {}
-        Ruleset::FateCondensed => activate(world, seed, selected)?,
         Ruleset::Narrative => {
             let mut opening = if seed.is_null() {
                 json!({})
@@ -248,23 +223,10 @@ pub(crate) async fn build_seed(
     brief: &str,
     mode: Ruleset,
 ) -> Result<Value, gml_llm::BackendError> {
-    if mode == Ruleset::DndLegacy {
-        return gml_agents::build_world_seed(client, brief).await;
+    match mode {
+        Ruleset::Narrative => gml_agents::narrative_architect::build_seed(client, brief).await,
+        Ruleset::DndLegacy => gml_agents::build_world_seed(client, brief).await,
     }
-    if mode == Ruleset::Narrative {
-        return gml_agents::narrative_architect::build_seed(client, brief).await;
-    }
-    let messages = client.narrative_messages(json!([
-        {"role":"system","content":"Create a standalone roleplaying scene in the language of the brief. Return a JSON object with title, story_brief, public_intro, hidden_truth, npcs (array with id, name, role, persona, aspects, skills), and scene (id, location_id, title, description, present_npcs). Use Fate Condensed aspects and skills. Keep secret information out of public fields. Magic and fatigue are contextual fiction. Use no D&D fields, spell slots, mana or fixed casting limits."},
-        {"role":"user","content":brief}
-    ]));
-    let mut seed = Value::Object(
-        client
-            .chat_json(&messages, Some(false), gml_types::Role::Gm.as_str())
-            .await?,
-    );
-    gml_world::fate::authoring::normalize_story_draft(&mut seed).map_err(gml_llm::BackendError)?;
-    Ok(seed)
 }
 
 pub(crate) fn import_check(
@@ -323,20 +285,47 @@ fn manifest_rules(manifest: &Value, kind: share::PackageKind) -> Result<Ruleset,
         share::PackageKind::Story => manifest.get("seed"),
         share::PackageKind::World | share::PackageKind::Character => manifest.get("payload"),
     };
-    let nested = owner.and_then(|v| v.get("ruleset_id"));
-    let mode = read(manifest.get("ruleset_id").or(nested))?;
+    let mut id = manifest.get("ruleset_id");
+    for marker in [
+        owner.and_then(|v| v.get("ruleset_id")),
+        owner.and_then(|v| v.pointer("/player_character/ruleset_id")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if id.is_some_and(|existing| existing != marker) {
+            return Err("conflicting package ruleset markers".into());
+        }
+        id = Some(marker);
+    }
+    let retired = id.is_some_and(|marker| marker == "fate_condensed_v1");
+    let mode = if retired {
+        Ruleset::Narrative
+    } else {
+        stored_ruleset(id)?
+    };
     if let Some(content) = owner {
-        validate_content(content, mode)?;
-        if mode != Ruleset::DndLegacy {
-            let mut draft = content.clone();
+        let mut draft = content.clone();
+        if retired {
+            if !draft.is_object() {
+                return Err("package content must be an object".into());
+            }
             match kind {
-                share::PackageKind::Story => {
-                    if mode == Ruleset::Narrative {
-                        gml_world::narrative_setup::validate_story(&draft)?;
-                    } else {
-                        gml_world::fate::authoring::normalize_story_draft(&mut draft)?;
-                    }
+                share::PackageKind::Story => gml_world::legacy_fate::convert_story(&mut draft)?,
+                share::PackageKind::Character => {
+                    gml_world::legacy_fate::convert_sheet(
+                        &mut draft["player_character"],
+                        "player",
+                    )?;
                 }
+                share::PackageKind::World => {}
+            }
+            stamp(&mut draft, mode);
+        }
+        validate_content(&draft, mode)?;
+        if mode == Ruleset::Narrative {
+            match kind {
+                share::PackageKind::Story => gml_world::narrative_setup::validate_story(&draft)?,
                 share::PackageKind::World => {
                     gml_world::canon::authoring::normalize_world_draft(&mut draft)?;
                     if draft["status"] == "ready" {

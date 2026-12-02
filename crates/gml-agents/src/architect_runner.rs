@@ -198,6 +198,8 @@ pub(crate) enum ArchitectKind {
     World,
     Story,
     Character,
+    NarrativeStory,
+    NarrativeCharacter,
 }
 
 impl ArchitectKind {
@@ -206,6 +208,8 @@ impl ArchitectKind {
             Self::World => "world",
             Self::Story => "story",
             Self::Character => "character",
+            Self::NarrativeStory => "narrative_story",
+            Self::NarrativeCharacter => "narrative_character",
         }
     }
 }
@@ -249,7 +253,7 @@ pub async fn architect_turn(
     );
     let mut request_messages = Value::Null;
     if stream.bestiary().is_some() {
-        tools.push(crate::bestiary_tools::schema(true));
+        tools.push(crate::bestiary_tools::schema(None));
     }
     let tools = Value::Array(tools);
 

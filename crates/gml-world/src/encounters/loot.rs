@@ -211,13 +211,6 @@ impl World {
         if self.narrative.as_ref().is_some_and(|s| !s.is_taken_out(id)) {
             return Err("A decisive opposed outcome must establish taken_out first".into());
         }
-        if self
-            .fate
-            .as_ref()
-            .is_some_and(|s| s.encounter_defeat_pending(id))
-        {
-            return Err("Resolve this creature's Fate check or removal from the conflict before settling defeat and loot".into());
-        }
         if creature.loot.is_some() {
             return Ok(self.settle_creature_defeat(id, DefeatLoot::default()));
         }

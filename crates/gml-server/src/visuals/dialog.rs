@@ -57,9 +57,6 @@ pub(crate) fn look_of(world: &World, key: &str) -> Option<CharacterLook> {
         CharacterLook::from_npc(world.npcs.get(key)?)
     };
     look.current_appearance = world.visual_appearance(key, &look.current_appearance);
-    if world.fate.is_some() && key == PLAYER_VISUAL_ID {
-        look.role.clear();
-    }
     Some(look)
 }
 

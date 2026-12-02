@@ -1,3 +1,4 @@
+import { NARRATIVE } from "./RulesetPicker.jsx";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
@@ -411,7 +412,7 @@ function SceneEditor({ scene, npcs, onSave }) {
 }
 
 // --- Редактор карточки персонажа (полная карточка) ---
-function NpcEditor({ npc, statusLabels, onSave }) {
+function NpcEditor({ npc, statusLabels, onSave, narrative }) {
   const { t } = useTranslation("developer");
   const mechanics = npc.mechanics || {};
   const [d, setD] = useState(() => ({
@@ -460,17 +461,19 @@ function NpcEditor({ npc, statusLabels, onSave }) {
         public_label: d.public_label, age: d.age,
         physical_type: d.physical_type, current_appearance: d.current_appearance,
         distinctive_features: d.distinctive_features,
+        persona: d.persona, personality: d.personality, values: d.values,
+        habits: d.habits, pressure_response: d.pressure_response,
+        boundaries: d.boundaries, voice: d.voice, goals: d.goals, knowledge: d.knowledge, secret: d.secret,
+      };
+      if (!narrative) Object.assign(fields, {
         life_status: d.life_status, life_status_note: d.life_status_note,
-        condition: d.condition, persona: d.persona, personality: d.personality,
-        values: d.values, habits: d.habits, pressure_response: d.pressure_response,
-        boundaries: d.boundaries, voice: d.voice, goals: d.goals, knowledge: d.knowledge,
-        secret: d.secret, abilities: { ...abilities },
-        skills: mapFromRows(skillRows.rows),
+        condition: d.condition,
+        abilities: { ...abilities }, skills: mapFromRows(skillRows.rows),
         saving_throws: mapFromRows(saveRows.rows),
         passive_perception: parseIntegerField(t("debug.fields.passivePerception"), d.passive_perception, t),
         ac: parseIntegerField(t("debug.fields.ac"), d.ac, t), hp: { ...hp },
         speed: d.speed, senses: d.senses, languages: d.languages,
-      };
+      });
       setEditError("");
     } catch (e) {
       setEditError(debugErrorText(e, t));
@@ -506,9 +509,11 @@ function NpcEditor({ npc, statusLabels, onSave }) {
         <EditField label={t("debug.fields.age")}><input value={d.age} onChange={(e) => set({ age: e.target.value })} /></EditField>
         <EditField label={t("debug.fields.physicalTypeNpc")}><input value={d.physical_type} onChange={(e) => set({ physical_type: e.target.value })} /></EditField>
         <EditField label={t("debug.fields.features")}><input value={d.distinctive_features} onChange={(e) => set({ distinctive_features: e.target.value })} /></EditField>
-        <EditField label={t("debug.fields.lifeStatus")}><input value={d.life_status} onChange={(e) => set({ life_status: e.target.value })} /></EditField>
-        <EditField label={t("debug.fields.statusNote")}><input value={d.life_status_note} onChange={(e) => set({ life_status_note: e.target.value })} /></EditField>
-        <EditField label={t("debug.fields.currentCondition")}><input value={d.condition} onChange={(e) => set({ condition: e.target.value })} /></EditField>
+        {!narrative && <>
+          <EditField label={t("debug.fields.lifeStatus")}><input value={d.life_status} onChange={(e) => set({ life_status: e.target.value })} /></EditField>
+          <EditField label={t("debug.fields.statusNote")}><input value={d.life_status_note} onChange={(e) => set({ life_status_note: e.target.value })} /></EditField>
+          <EditField label={t("debug.fields.currentCondition")}><input value={d.condition} onChange={(e) => set({ condition: e.target.value })} /></EditField>
+        </>}
       </div>
 
       <EditField label={t("debug.fields.currentAppearance")}><textarea rows={2} value={d.current_appearance} onChange={(e) => set({ current_appearance: e.target.value })} /></EditField>
@@ -522,35 +527,37 @@ function NpcEditor({ npc, statusLabels, onSave }) {
       <EditField label={t("debug.fields.goals")}><textarea rows={2} value={d.goals} onChange={(e) => set({ goals: e.target.value })} /></EditField>
       <EditField label={t("debug.fields.knowledge")}><textarea rows={2} value={d.knowledge} onChange={(e) => set({ knowledge: e.target.value })} /></EditField>
       <EditField label={t("debug.fields.secretNoContext")}><textarea rows={2} className="dbg-secret" value={d.secret} onChange={(e) => set({ secret: e.target.value })} /></EditField>
-      <div className="dbg-block-head"><b>{t("debug.fields.mechanics")}</b><span className="dbg-badge">{t("debug.badges.gmOnly")}</span></div>
-      <AbilitiesEditor abilities={abilities} onChange={updateAbility} />
-      <div className="dbg-edit-grid">
-        <EditField label={t("debug.fields.ac")}><input type="number" value={d.ac} onChange={(e) => set({ ac: e.target.value })} /></EditField>
-        <EditField label={t("debug.fields.passivePerception")}><input type="number" value={d.passive_perception} onChange={(e) => set({ passive_perception: e.target.value })} /></EditField>
-        <EditField label={t("debug.fields.hpCurrent")}><input type="number" value={numText(hp.current)} onChange={(e) => updateHp("current", e.target.value)} /></EditField>
-        <EditField label={t("debug.fields.hpMax")}><input type="number" value={numText(hp.max)} onChange={(e) => updateHp("max", e.target.value)} /></EditField>
-        <EditField label={t("debug.fields.speed")}><input value={d.speed} onChange={(e) => set({ speed: e.target.value })} /></EditField>
-        <EditField label={t("debug.fields.languages")}><input value={d.languages} onChange={(e) => set({ languages: e.target.value })} /></EditField>
-      </div>
-      {/* Чувства часто длиннее строки («острое зрение, острый слух, идеальный
-          нюх…») — полноширинная textarea вместо клетки в сетке. */}
-      <EditField label={t("debug.fields.senses")}><textarea rows={2} value={d.senses} onChange={(e) => set({ senses: e.target.value })} /></EditField>
-      <MapRowsEditor
-        label={t("debug.fields.skills")}
-        rows={skillRows.rows}
-        onEdit={skillRows.edit}
-        onAdd={skillRows.add}
-        onRemove={skillRows.remove}
-        keyPlaceholder={t("debug.fields.skill")}
-      />
-      <MapRowsEditor
-        label={t("debug.fields.savingThrows")}
-        rows={saveRows.rows}
-        onEdit={saveRows.edit}
-        onAdd={saveRows.add}
-        onRemove={saveRows.remove}
-        keyPlaceholder={t("debug.fields.savingThrow")}
-      />
+      {!narrative && <>
+        <div className="dbg-block-head"><b>{t("debug.fields.mechanics")}</b><span className="dbg-badge">{t("debug.badges.gmOnly")}</span></div>
+        <AbilitiesEditor abilities={abilities} onChange={updateAbility} />
+        <div className="dbg-edit-grid">
+          <EditField label={t("debug.fields.ac")}><input type="number" value={d.ac} onChange={(e) => set({ ac: e.target.value })} /></EditField>
+          <EditField label={t("debug.fields.passivePerception")}><input type="number" value={d.passive_perception} onChange={(e) => set({ passive_perception: e.target.value })} /></EditField>
+          <EditField label={t("debug.fields.hpCurrent")}><input type="number" value={numText(hp.current)} onChange={(e) => updateHp("current", e.target.value)} /></EditField>
+          <EditField label={t("debug.fields.hpMax")}><input type="number" value={numText(hp.max)} onChange={(e) => updateHp("max", e.target.value)} /></EditField>
+          <EditField label={t("debug.fields.speed")}><input value={d.speed} onChange={(e) => set({ speed: e.target.value })} /></EditField>
+          <EditField label={t("debug.fields.languages")}><input value={d.languages} onChange={(e) => set({ languages: e.target.value })} /></EditField>
+        </div>
+        {/* Чувства часто длиннее строки («острое зрение, острый слух, идеальный
+            нюх…») — полноширинная textarea вместо клетки в сетке. */}
+        <EditField label={t("debug.fields.senses")}><textarea rows={2} value={d.senses} onChange={(e) => set({ senses: e.target.value })} /></EditField>
+        <MapRowsEditor
+          label={t("debug.fields.skills")}
+          rows={skillRows.rows}
+          onEdit={skillRows.edit}
+          onAdd={skillRows.add}
+          onRemove={skillRows.remove}
+          keyPlaceholder={t("debug.fields.skill")}
+        />
+        <MapRowsEditor
+          label={t("debug.fields.savingThrows")}
+          rows={saveRows.rows}
+          onEdit={saveRows.edit}
+          onAdd={saveRows.add}
+          onRemove={saveRows.remove}
+          keyPlaceholder={t("debug.fields.savingThrow")}
+        />
+      </>}
       {editError && <div className="err">{editError}</div>}
       {secretChanged && (
         <div className="dbg-danger-hint" role="alert">
@@ -597,7 +604,7 @@ function NpcEditor({ npc, statusLabels, onSave }) {
   );
 }
 
-function PlayerEditor({ player, onSave }) {
+function PlayerEditor({ player, onSave, narrative }) {
   const { t } = useTranslation("developer");
   const [d, setD] = useState(() => ({
     name: player.name || "",
@@ -641,40 +648,27 @@ function PlayerEditor({ player, onSave }) {
   const save = () => {
     let fields;
     try {
-      const slotMaps = slotsFromRows(slotRows.rows);
       fields = {
-        name: d.name,
-        pronouns: d.pronouns,
-        class_role: d.class_role,
-        level: parseIntegerField(t("debug.fields.level"), d.level, t),
-        background: d.background,
-        age: d.age,
-        physical_type: d.physical_type,
-        current_appearance: d.current_appearance,
-        distinctive_features: d.distinctive_features,
-        life_status: d.life_status,
-        life_status_note: d.life_status_note,
-        condition: d.condition,
-        personality: d.personality,
-        values: d.values,
-        gm_notes: d.gm_notes,
-        abilities: { ...abilities },
-        skills: mapFromRows(skillRows.rows),
-        saving_throws: mapFromRows(saveRows.rows),
-        passive_perception: parseIntegerField(t("debug.fields.passivePerception"), d.passive_perception, t),
-        ac: parseIntegerField(t("debug.fields.ac"), d.ac, t),
-        hp: { ...hp },
-        speed: d.speed,
-        senses: d.senses,
-        languages: d.languages,
-        inventory: namedListFromRows(invRows.rows),
-        equipment: namedListFromRows(equipRows.rows),
-        features: namedListFromRows(featRows.rows),
-        spells: spellsFromRows(spellRows.rows),
-        spell_slots: slotMaps.slots,
-        spell_slots_max: slotMaps.max,
-        concentration: d.concentration,
+        name: d.name, pronouns: d.pronouns, background: d.background, age: d.age,
+        physical_type: d.physical_type, current_appearance: d.current_appearance,
+        distinctive_features: d.distinctive_features, personality: d.personality,
+        values: d.values, gm_notes: d.gm_notes,
+        inventory: namedListFromRows(invRows.rows), equipment: namedListFromRows(equipRows.rows),
       };
+      if (!narrative) {
+        const slotMaps = slotsFromRows(slotRows.rows);
+        Object.assign(fields, {
+          class_role: d.class_role, level: parseIntegerField(t("debug.fields.level"), d.level, t),
+          life_status: d.life_status, life_status_note: d.life_status_note, condition: d.condition,
+          abilities: { ...abilities }, skills: mapFromRows(skillRows.rows),
+          saving_throws: mapFromRows(saveRows.rows),
+          passive_perception: parseIntegerField(t("debug.fields.passivePerception"), d.passive_perception, t),
+          ac: parseIntegerField(t("debug.fields.ac"), d.ac, t), hp: { ...hp },
+          speed: d.speed, senses: d.senses, languages: d.languages,
+          features: namedListFromRows(featRows.rows), spells: spellsFromRows(spellRows.rows),
+          spell_slots: slotMaps.slots, spell_slots_max: slotMaps.max, concentration: d.concentration,
+        });
+      }
       setEditError("");
     } catch (e) {
       setEditError(debugErrorText(e, t));
@@ -687,49 +681,55 @@ function PlayerEditor({ player, onSave }) {
       <div className="dbg-edit-grid">
         <EditField label={t("debug.fields.name")}><input value={d.name} onChange={(e) => set({ name: e.target.value })} /></EditField>
         <EditField label={t("debug.fields.pronouns")}><PronounsSelect value={d.pronouns} onChange={(value) => set({ pronouns: value })} /></EditField>
-        <EditField label={t("debug.fields.classRole")}><input value={d.class_role} onChange={(e) => set({ class_role: e.target.value })} /></EditField>
-        <EditField label={t("debug.fields.level")}><input type="number" value={d.level} onChange={(e) => set({ level: e.target.value })} /></EditField>
+        {!narrative && <>
+          <EditField label={t("debug.fields.classRole")}><input value={d.class_role} onChange={(e) => set({ class_role: e.target.value })} /></EditField>
+          <EditField label={t("debug.fields.level")}><input type="number" value={d.level} onChange={(e) => set({ level: e.target.value })} /></EditField>
+        </>}
         <EditField label={t("debug.fields.background")}><input value={d.background} onChange={(e) => set({ background: e.target.value })} /></EditField>
         <EditField label={t("debug.fields.age")}><input value={d.age} onChange={(e) => set({ age: e.target.value })} /></EditField>
         <EditField label={t("debug.fields.physicalType")}><input value={d.physical_type} onChange={(e) => set({ physical_type: e.target.value })} /></EditField>
         <EditField label={t("debug.fields.features")}><input value={d.distinctive_features} onChange={(e) => set({ distinctive_features: e.target.value })} /></EditField>
-        <EditField label={t("debug.fields.life")}><input value={d.life_status} onChange={(e) => set({ life_status: e.target.value })} /></EditField>
-        <EditField label={t("debug.fields.statusNote")}><input value={d.life_status_note} onChange={(e) => set({ life_status_note: e.target.value })} /></EditField>
-        <EditField label={t("debug.fields.condition")}><input value={d.condition} onChange={(e) => set({ condition: e.target.value })} /></EditField>
+        {!narrative && <>
+          <EditField label={t("debug.fields.life")}><input value={d.life_status} onChange={(e) => set({ life_status: e.target.value })} /></EditField>
+          <EditField label={t("debug.fields.statusNote")}><input value={d.life_status_note} onChange={(e) => set({ life_status_note: e.target.value })} /></EditField>
+          <EditField label={t("debug.fields.condition")}><input value={d.condition} onChange={(e) => set({ condition: e.target.value })} /></EditField>
+        </>}
       </div>
       <EditField label={t("debug.fields.currentAppearance")}><textarea rows={2} value={d.current_appearance} onChange={(e) => set({ current_appearance: e.target.value })} /></EditField>
       <EditField label={t("debug.fields.personality")}><textarea rows={2} value={d.personality} onChange={(e) => set({ personality: e.target.value })} /></EditField>
       <EditField label={t("debug.fields.values")}><textarea rows={2} value={d.values} onChange={(e) => set({ values: e.target.value })} /></EditField>
       <EditField label={t("debug.fields.gmNotes")}><textarea rows={2} className="dbg-secret" value={d.gm_notes} onChange={(e) => set({ gm_notes: e.target.value })} /></EditField>
-      <div className="dbg-block-head"><b>{t("debug.playerEditor.mechanics")}</b><span className="dbg-badge">{t("debug.badges.sheet")}</span></div>
-      <AbilitiesEditor abilities={abilities} onChange={updateAbility} />
-      <div className="dbg-edit-grid">
-        <EditField label={t("debug.fields.ac")}><input type="number" value={d.ac} onChange={(e) => set({ ac: e.target.value })} /></EditField>
-        <EditField label={t("debug.fields.passivePerception")}><input type="number" value={d.passive_perception} onChange={(e) => set({ passive_perception: e.target.value })} /></EditField>
-        <EditField label={t("debug.fields.hpCurrent")}><input type="number" value={numText(hp.current)} onChange={(e) => updateHp("current", e.target.value)} /></EditField>
-        <EditField label={t("debug.fields.hpMax")}><input type="number" value={numText(hp.max)} onChange={(e) => updateHp("max", e.target.value)} /></EditField>
-        <EditField label={t("debug.fields.speed")}><input value={d.speed} onChange={(e) => set({ speed: e.target.value })} /></EditField>
-        <EditField label={t("debug.fields.languages")}><input value={d.languages} onChange={(e) => set({ languages: e.target.value })} /></EditField>
-      </div>
-      {/* Чувства часто длиннее строки («острое зрение, острый слух, идеальный
-          нюх…») — полноширинная textarea вместо клетки в сетке. */}
-      <EditField label={t("debug.fields.senses")}><textarea rows={2} value={d.senses} onChange={(e) => set({ senses: e.target.value })} /></EditField>
-      <MapRowsEditor
-        label={t("debug.fields.skills")}
-        rows={skillRows.rows}
-        onEdit={skillRows.edit}
-        onAdd={skillRows.add}
-        onRemove={skillRows.remove}
-        keyPlaceholder={t("debug.fields.skill")}
-      />
-      <MapRowsEditor
-        label={t("debug.fields.savingThrows")}
-        rows={saveRows.rows}
-        onEdit={saveRows.edit}
-        onAdd={saveRows.add}
-        onRemove={saveRows.remove}
-        keyPlaceholder={t("debug.fields.savingThrow")}
-      />
+      {!narrative && <>
+        <div className="dbg-block-head"><b>{t("debug.playerEditor.mechanics")}</b><span className="dbg-badge">{t("debug.badges.sheet")}</span></div>
+        <AbilitiesEditor abilities={abilities} onChange={updateAbility} />
+        <div className="dbg-edit-grid">
+          <EditField label={t("debug.fields.ac")}><input type="number" value={d.ac} onChange={(e) => set({ ac: e.target.value })} /></EditField>
+          <EditField label={t("debug.fields.passivePerception")}><input type="number" value={d.passive_perception} onChange={(e) => set({ passive_perception: e.target.value })} /></EditField>
+          <EditField label={t("debug.fields.hpCurrent")}><input type="number" value={numText(hp.current)} onChange={(e) => updateHp("current", e.target.value)} /></EditField>
+          <EditField label={t("debug.fields.hpMax")}><input type="number" value={numText(hp.max)} onChange={(e) => updateHp("max", e.target.value)} /></EditField>
+          <EditField label={t("debug.fields.speed")}><input value={d.speed} onChange={(e) => set({ speed: e.target.value })} /></EditField>
+          <EditField label={t("debug.fields.languages")}><input value={d.languages} onChange={(e) => set({ languages: e.target.value })} /></EditField>
+        </div>
+        {/* Чувства часто длиннее строки («острое зрение, острый слух, идеальный
+            нюх…») — полноширинная textarea вместо клетки в сетке. */}
+        <EditField label={t("debug.fields.senses")}><textarea rows={2} value={d.senses} onChange={(e) => set({ senses: e.target.value })} /></EditField>
+        <MapRowsEditor
+          label={t("debug.fields.skills")}
+          rows={skillRows.rows}
+          onEdit={skillRows.edit}
+          onAdd={skillRows.add}
+          onRemove={skillRows.remove}
+          keyPlaceholder={t("debug.fields.skill")}
+        />
+        <MapRowsEditor
+          label={t("debug.fields.savingThrows")}
+          rows={saveRows.rows}
+          onEdit={saveRows.edit}
+          onAdd={saveRows.add}
+          onRemove={saveRows.remove}
+          keyPlaceholder={t("debug.fields.savingThrow")}
+        />
+      </>}
       <NamedListEditor
         label={t("debug.fields.inventory")}
         rows={invRows.rows}
@@ -744,30 +744,32 @@ function PlayerEditor({ player, onSave }) {
         onAdd={equipRows.add}
         onRemove={equipRows.remove}
       />
-      <NamedListEditor
-        label={t("debug.fields.specialFeatures")}
-        rows={featRows.rows}
-        onEdit={featRows.edit}
-        onAdd={featRows.add}
-        onRemove={featRows.remove}
-        descPlaceholder={t("debug.fields.featureDescription")}
-      />
-      <SpellsEditor
-        rows={spellRows.rows}
-        openSet={spellRows.open}
-        onToggle={spellRows.toggle}
-        onEdit={spellRows.edit}
-        onAdd={spellRows.add}
-        onRemove={spellRows.remove}
-      />
-      <SlotsEditor
-        rows={slotRows.rows}
-        missing={slotRows.missing}
-        onEdit={slotRows.edit}
-        onAddLevel={slotRows.addLevel}
-        onRemove={slotRows.remove}
-      />
-      <EditField label={t("debug.fields.concentration")}><input value={d.concentration} onChange={(e) => set({ concentration: e.target.value })} /></EditField>
+      {!narrative && <>
+        <NamedListEditor
+          label={t("debug.fields.specialFeatures")}
+          rows={featRows.rows}
+          onEdit={featRows.edit}
+          onAdd={featRows.add}
+          onRemove={featRows.remove}
+          descPlaceholder={t("debug.fields.featureDescription")}
+        />
+        <SpellsEditor
+          rows={spellRows.rows}
+          openSet={spellRows.open}
+          onToggle={spellRows.toggle}
+          onEdit={spellRows.edit}
+          onAdd={spellRows.add}
+          onRemove={spellRows.remove}
+        />
+        <SlotsEditor
+          rows={slotRows.rows}
+          missing={slotRows.missing}
+          onEdit={slotRows.edit}
+          onAddLevel={slotRows.addLevel}
+          onRemove={slotRows.remove}
+        />
+        <EditField label={t("debug.fields.concentration")}><input value={d.concentration} onChange={(e) => set({ concentration: e.target.value })} /></EditField>
+      </>}
       {editError && <div className="err">{editError}</div>}
       <div className="dbg-modal-actions">
         <button type="button" className="btn primary" onClick={save}>{t("debug.common.save")}</button>
@@ -1050,7 +1052,7 @@ function NpcCard({ npc, statusLabels = {}, onEdit, basePortraitActions, onPortra
   );
 }
 
-function PlayerCard({ player, onEdit }) {
+function PlayerCard({ player, narrativeSheet, onEdit }) {
   const { t } = useTranslation("developer");
   if (!player) return <Empty>{t("debug.playerCard.notLoaded")}</Empty>;
   const slotSummary = slotsLine(player.spell_slots, player.spell_slots_max, t);
@@ -1089,19 +1091,21 @@ function PlayerCard({ player, onEdit }) {
       ].filter(Boolean)} />
 
       <h4>{t("debug.fields.mechanics")}</h4>
-      <div className="debug-grid">
-        <div><span>{t("debug.fields.passivePerception")}</span><b>{player.passive_perception ?? "—"}</b></div>
-        <div><span>{t("debug.fields.ac")}</span><b>{player.ac ?? "—"}</b></div>
-        <div><span>{t("debug.fields.speed")}</span><b>{player.speed || "—"}</b></div>
-        <div><span>{t("debug.fields.senses")}</span><b>{player.senses || "—"}</b></div>
-        <div><span>{t("debug.fields.languages")}</span><b>{player.languages || "—"}</b></div>
-      </div>
-      <JsonBlock value={{
-        abilities: player.abilities,
-        skills: player.skills,
-        saving_throws: player.saving_throws,
-        hp: player.hp,
-      }} />
+      {narrativeSheet ? <JsonBlock value={narrativeSheet} /> : <>
+        <div className="debug-grid">
+          <div><span>{t("debug.fields.passivePerception")}</span><b>{player.passive_perception ?? "—"}</b></div>
+          <div><span>{t("debug.fields.ac")}</span><b>{player.ac ?? "—"}</b></div>
+          <div><span>{t("debug.fields.speed")}</span><b>{player.speed || "—"}</b></div>
+          <div><span>{t("debug.fields.senses")}</span><b>{player.senses || "—"}</b></div>
+          <div><span>{t("debug.fields.languages")}</span><b>{player.languages || "—"}</b></div>
+        </div>
+        <JsonBlock value={{
+          abilities: player.abilities,
+          skills: player.skills,
+          saving_throws: player.saving_throws,
+          hp: player.hp,
+        }} />
+      </>}
 
       <h4>{t("debug.fields.inventory")}</h4>
       <DebugList items={player.inventory} />
@@ -1263,6 +1267,7 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
   const runStateRecord = useCallback((body) => apply(api.stateRecord(body)), [apply]);
   const runRumor = useCallback((body) => apply(api.rumor(body)), [apply]);
 
+  const narrative = data?.ruleset_id === NARRATIVE;
   const override = data?.roll_override || {};
   const rollBadge = [
     override.next != null ? t("debug.rolls.nextShort", { value: override.next }) : "",
@@ -1332,9 +1337,9 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
             {tab === "overview" && (
               <div className="dbg-tabpanel">
                 <div className="dbg-controls">
-                  <button type="button" className="btn" onClick={() => openModal({ type: "rolls" })}>
+                  {!narrative && <button type="button" className="btn" onClick={() => openModal({ type: "rolls" })}>
                     🎲 {t("debug.tabs.rolls")}{rollBadge ? ` · ${rollBadge}` : ""}
-                  </button>
+                  </button>}
                   <button type="button" className="btn" onClick={() => setTab("story")}>🎯 {t("debug.tabs.story")}</button>
                   <button type="button" className="btn" onClick={() => setTab("scene")}>🎬 {t("debug.tabs.scene")}</button>
                   <button type="button" className="btn" onClick={() => setTab("runtime")}>⚙ {t("debug.tabs.runtime")}</button>
@@ -1388,9 +1393,7 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
 
             {tab === "player" && (
               <div className="dbg-tabpanel">
-                {data.fate
-                  ? <pre>{JSON.stringify(data.fate.player_character, null, 2)}</pre>
-                  : <PlayerCard player={data.player_character} onEdit={() => openModal({ type: "playerEdit" })} />}
+                <PlayerCard player={data.player_character} narrativeSheet={data.narrative?.player_character} onEdit={() => openModal({ type: "playerEdit" })} />
               </div>
             )}
 
@@ -1496,7 +1499,7 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
         if (m.type === "playerEdit") {
           return (
             <Modal key="playerEdit" depth={i} wide title={t("debug.modals.playerTitle")} subtitle={t("debug.playerCard.sheet")} onClose={closeTop}>
-              <PlayerEditor player={data?.player_character || {}} onSave={runUpdatePlayer} />
+              <PlayerEditor narrative={narrative} player={data?.player_character || {}} onSave={runUpdatePlayer} />
             </Modal>
           );
         }
@@ -1512,7 +1515,7 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
           if (!npc) return null;
           return (
             <Modal key={`npcEdit-${m.id}`} depth={i} wide title={<>{t("debug.modals.editPrefix")} <span style={{ color: npc.color || "var(--entity-unknown)" }}>{npc.name}</span></>} subtitle={`ID: ${npc.id}`} onClose={closeTop}>
-              <NpcEditor npc={npc} statusLabels={data?.status_labels || {}} onSave={runUpdateNpc} />
+              <NpcEditor narrative={narrative} npc={npc} statusLabels={data?.status_labels || {}} onSave={runUpdateNpc} />
             </Modal>
           );
         }

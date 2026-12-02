@@ -94,13 +94,9 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
         "quests".into(),
         live_state.remove("quests").unwrap_or_else(|| json!([])),
     );
+    data.insert("ruleset_id".into(), json!(w.ruleset_id()));
     if let Some(native) = live_state.remove("narrative") {
         data.insert("narrative".into(), native);
-        data.insert("ruleset_id".into(), json!(w.ruleset_id()));
-    }
-    if let Some(fate) = live_state.remove("fate") {
-        data.insert("fate".to_owned(), fate);
-        data.insert("ruleset_id".to_owned(), json!(w.ruleset_id()));
     }
     data.insert("model".to_string(), Value::String(model));
     data.insert(
@@ -608,7 +604,13 @@ pub fn debug_data(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeS
         .collect();
     let scene = session.world.scene_export();
     let time = session.world.time_export();
-    let player_character = session.world.player_character_export(false);
+    let player_character = if session.world.narrative.is_some() {
+        let mut sheet = session.world.narrative_character_package();
+        sheet["gm_notes"] = json!(session.world.player_character.gm_notes);
+        sheet
+    } else {
+        session.world.player_character_export(false)
+    };
     let roll_next = session.world.forced_die_next;
     let roll_all = session.world.forced_die_all;
     let rumors: Vec<Value> = session.world.rumors.iter().map(debug_rumor).collect();
@@ -736,9 +738,10 @@ pub fn debug_data(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeS
             "delivered": delivered,
         },
     });
-    if let Some(fate) = &session.world.fate {
-        result["ruleset_id"] = json!(session.world.ruleset_id());
-        result["fate"] = fate.gm_view();
+    result["ruleset_id"] = json!(session.world.ruleset_id());
+    if let Some(native) = &session.world.narrative {
+        result["narrative"] = native.scene_context(&session.world);
+        result.as_object_mut().unwrap().remove("roll_override");
     }
     crate::decorate_player_state_visuals(&mut result, &runtime.visual_assets);
     result

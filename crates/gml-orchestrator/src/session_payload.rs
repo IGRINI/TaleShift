@@ -586,6 +586,22 @@ impl Session {
             }
         };
 
+        let options = session.snapshot_options_state.unwrap_or(false);
+        if session.world.narrative.is_some() {
+            let had_loaded_tools = !session.loaded_gm_tools.is_empty();
+            session.loaded_gm_tools.clear();
+            if had_loaded_tools || session.turn > 0 {
+                session.ensure_initial_tools(options);
+            }
+            session.tool_loaded_turn.clear();
+            session.tool_last_used.retain(|name, _| gml_agents::rules::permits(gml_types::Ruleset::Narrative, name));
+        }
+        if data.get("world").and_then(|world| world.get("ruleset_id")).is_some_and(|id| id == "fate_condensed_v1") {
+            session.gm_messages.retain(|message| !gml_agents::is_snapshot_message(message));
+            let recent = session.recent_contact_ids();
+            let snapshot = gml_agents::gm_world_snapshot(&mut session.world, &recent, options);
+            session.gm_messages.insert(0, gml_agents::gm_snapshot_message(&snapshot));
+        }
         if !session.world.creatures.is_empty() && data.get("world").and_then(|w| w.pointer("/encounter_creatures/art_version")).is_none() {
             crate::encounter_history::remove_inline_portraits(&mut session);
         }
@@ -764,10 +780,6 @@ fn world_to_payload(world: &World) -> Value {
         m.insert("ruleset_id".into(), json!(world.ruleset_id()));
         m.insert("narrative".into(), json!(narrative));
     }
-    if let Some(fate) = &world.fate {
-        m.insert("ruleset_id".into(), json!(world.ruleset_id()));
-        m.insert("fate".into(), json!(fate));
-    }
     m.insert("story_id".into(), json!(world.story_id));
     m.insert("story_title".into(), json!(world.story_title));
     m.insert("story_brief".into(), json!(world.story_brief));
@@ -801,8 +813,8 @@ fn world_to_payload(world: &World) -> Value {
     m.insert("time".into(), time_to_payload(&world.time));
     m.insert(
         "player_character".into(),
-        if world.fate.is_some() || world.narrative.is_some() {
-            let mut identity = world.fate_character_baseline();
+        if world.narrative.is_some() {
+            let mut identity = world.character_identity();
             identity["gm_notes"] = json!(world.player_character.gm_notes);
             identity
         } else {
@@ -960,7 +972,7 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
         (None, None, None) => {}
         (Some(id), None, None) if id == "dnd_legacy" => {}
         (Some(id), Some(fate), None) if id == "fate_condensed_v1" => {
-            world.fate = Some(gml_world::fate::FateState::from_payload(fate.clone())?);
+            world.narrative = Some(gml_world::narrative::NarrativeState::from_fate_snapshot(fate)?);
         }
         (Some(id), None, Some(value)) if id == "narrative_v1" => {
             world.narrative = Some(gml_world::narrative::NarrativeState::from_payload(value.clone())?);
@@ -1060,7 +1072,7 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
     world.forced_die_all = int_or_none(data.get("forced_die_all"));
     world.world_ref = package_ref_from_payload(data.get("world_ref"));
     world.story_ref = package_ref_from_payload(data.get("story_ref"));
-    if let Some(story) = world.story_ref.as_ref().filter(|_| world.fate.is_some() || world.narrative.is_some()) {
+    if let Some(story) = world.story_ref.as_ref().filter(|_| world.narrative.is_some()) {
         world.story_id.clone_from(&story.id);
     }
     world.world_ref_authored_version = data

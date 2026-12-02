@@ -33,8 +33,7 @@ import CharacterArchitectPanel from "./components/CharacterArchitectPanel.jsx";
 import LibraryScreen from "./components/LibraryScreen.jsx";
 import NewGameWizard from "./components/NewGameWizard.jsx";
 import { NarrativeJournal } from "./components/NarrativeSheet.jsx";
-import RulesetPicker, { LEGACY } from "./components/RulesetPicker.jsx";
-import FatePanel from "./components/FatePanel.jsx";
+import RulesetPicker, { LEGACY, NARRATIVE } from "./components/RulesetPicker.jsx";
 import BasePickerModal from "./components/BasePickerModal.jsx";
 import GameContextBar from "./components/GameContextBar.jsx";
 import ScenePanel from "./components/ScenePanel.jsx";
@@ -369,8 +368,8 @@ export default function App() {
   const [chatsLoading, setChatsLoading] = useState(true);
   const [chatsError, setChatsError] = useState("");
   const [worlds, setWorlds] = useState([]);
-  const [catalogRuleset, setCatalogRuleset] = useState(LEGACY);
-  const catalogRulesetRef = useRef(LEGACY);
+  const [catalogRuleset, setCatalogRuleset] = useState(NARRATIVE);
+  const catalogRulesetRef = useRef(NARRATIVE);
   const studioVisitRef = useRef(0);
   const [worldsLoading, setWorldsLoading] = useState(true);
   const [worldsError, setWorldsError] = useState("");
@@ -488,7 +487,6 @@ export default function App() {
       scene: s.scene || s.public,
       time: s.time || null,
       playerCharacter: s.player_character || null,
-      fate: s.fate || null,
       narrative: s.narrative || null,
       // K1 (§К1.5): the launched CHARACTER package provenance, when present.
       charRef: s.char_ref || null,
@@ -2763,7 +2761,6 @@ export default function App() {
               story={contextStory}
               world={contextWorld}
               procedural={contextProcedural}
-              fateSheet={srv.fate?.player_character}
               narrativeSheet={srv.narrative?.player_character}
               playerCharacter={srv.playerCharacter}
               scene={srv.scene}
@@ -2781,7 +2778,6 @@ export default function App() {
               <ScenePanel
                 time={srv.time}
                 scene={srv.scene}
-                fateSheet={srv.fate?.player_character}
                 narrativeSheet={srv.narrative?.player_character}
                 narrativeFacts={srv.narrative?.facts}
                 playerCharacter={srv.playerCharacter}
@@ -2798,7 +2794,6 @@ export default function App() {
                   key={activeChatId}
                   quests={srv.quests}
                   busy={interactionBusy}
-                  fateDecisionPending={Boolean(srv.fate?.pending || srv.fate?.compel)}
                   currentLocation={srv.scene?.location_id}
                   onTurn={sendTurn}
                   onTravel={requestMappedLocationTravel}
@@ -2821,7 +2816,6 @@ export default function App() {
                 onRegenerateVisual={onRegenerateVisual}
               />
               {srv.narrative && <NarrativeJournal state={srv.narrative} />}
-              {srv.fate && <FatePanel state={srv.fate} npcs={srv.npcs} busy={interactionBusy} onDecision={sendTurn} />}
               <Composer
                 onSend={send}
                 onStop={stopTurn}

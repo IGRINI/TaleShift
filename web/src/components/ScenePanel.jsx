@@ -33,7 +33,6 @@ function npcColor(n) {
 export default function ScenePanel({
   time,
   scene,
-  fateSheet,
   narrativeSheet,
   narrativeFacts = [],
   playerCharacter,
@@ -324,7 +323,6 @@ export default function ScenePanel({
           kind={detail}
           scene={scene}
           sceneFacts={sceneFacts}
-          fateSheet={fateSheet}
           narrativeSheet={narrativeSheet}
           playerCharacter={playerCharacter}
           npcs={npcs}

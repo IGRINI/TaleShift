@@ -13,15 +13,9 @@ fn client() -> Arc<dyn Backend> {
 
 fn campaign(ruleset: Ruleset) -> Session {
     let mut world = World::empty_with_rng(MersenneTwister::from_u128_seed(42));
-    let mut seed =
-        json!({"player_character":{"name":"Courier"}, "npcs":{"guide":{"name":"Guide"}}});
-    match ruleset {
-        Ruleset::Narrative => world.activate_narrative(&seed).unwrap(),
-        Ruleset::FateCondensed => {
-            seed["player_character"]["aspects"] = json!(["Courier of the valley"]);
-            world.activate_fate(&seed).unwrap();
-        }
-        Ruleset::DndLegacy => unreachable!(),
+    if ruleset == Ruleset::Narrative {
+        let seed = json!({"player_character":{"name":"Courier"}, "npcs":{"guide":{"name":"Guide","skills":{"climbing":4}}}});
+        world.activate_narrative(&seed).unwrap();
     }
     let guide = json!({"npc_id":"guide","name":"Guide","persona":"","voice":"","goals":"",
         "knowledge":"","secret":"","current_appearance":"In a wool coat"});
@@ -32,8 +26,8 @@ fn campaign(ruleset: Ruleset) -> Session {
 }
 
 #[test]
-fn native_character_schemas_expose_only_supported_fields_for_each_target() {
-    for mode in [Ruleset::Narrative, Ruleset::FateCondensed] {
+fn character_schemas_expose_only_supported_fields_for_each_target() {
+    for mode in [Ruleset::Narrative, Ruleset::DndLegacy] {
         let schema = gml_agents::rules::tools(mode, false, None, true, true)
             .into_iter()
             .find(|schema| schema["function"]["name"] == "update_character")
@@ -58,24 +52,24 @@ fn native_character_schemas_expose_only_supported_fields_for_each_target() {
             assert_eq!(fields.contains_key("boundaries"), npc);
             assert_eq!(fields.contains_key("inventory_remove"), !npc);
             assert_eq!(fields.contains_key("equipment_add"), !npc);
-            assert_eq!(
-                fields.contains_key("condition"),
-                mode == Ruleset::FateCondensed
-            );
+            assert_eq!(fields.contains_key("condition"), mode == Ruleset::DndLegacy);
             for (key, definition) in fields {
                 assert!(mode.allows_character_field(key));
                 assert_eq!(&catalog["properties"][key], definition);
             }
         }
         for key in ["hp", "skills", "spell_slots"] {
-            assert!(catalog["properties"].get(key).is_none());
+            assert_eq!(
+                catalog["properties"].get(key).is_some(),
+                mode == Ruleset::DndLegacy
+            );
         }
     }
 }
 
 #[tokio::test]
-async fn native_card_edits_apply_as_one_patch_and_survive_reload() {
-    for mode in [Ruleset::Narrative, Ruleset::FateCondensed] {
+async fn card_edits_apply_as_one_patch_and_survive_reload() {
+    for mode in [Ruleset::Narrative, Ruleset::DndLegacy] {
         let mut session = campaign(mode);
         let changed = json!({"target":"npc","npc_id":"guide","reason":"The guide introduces herself and removes her coat",
             "fields":{"name":"Ada","public_label":"Ada","current_appearance":"In a linen shirt"},
@@ -95,7 +89,7 @@ async fn native_card_edits_apply_as_one_patch_and_survive_reload() {
         assert!(session.appearance_marks.contains_key("guide"));
 
         let mut fields = json!({"distinctive_features_add":["A silver streak"],"current_appearance":"In a cape","gm_notes":"A private note"});
-        if mode == Ruleset::FateCondensed {
+        if mode == Ruleset::DndLegacy {
             fields["condition"] = json!("Tired");
         }
         let (events, result) = run_tool_collect(
@@ -117,19 +111,17 @@ async fn native_card_edits_apply_as_one_patch_and_survive_reload() {
         let blocked = if mode == Ruleset::Narrative {
             "condition"
         } else {
-            "hp"
+            "gm_notes"
         };
         let mut invalid = changed.clone();
         invalid["fields"] = json!({"current_appearance":"Lost update"});
         invalid["fields"][blocked] = json!("bad");
         let (events, result) = run_tool_collect(&mut session, "update_character", &invalid).await;
-        for expected in [
-            blocked,
-            mode.id(),
-            mode.action_tool().unwrap(),
-            "wrong_ruleset",
-        ] {
-            assert!(result.model.contains(expected), "{}", result.model);
+        assert!(result.model.contains(blocked), "{}", result.model);
+        if mode == Ruleset::Narrative {
+            for expected in [mode.id(), mode.action_tool().unwrap(), "wrong_ruleset"] {
+                assert!(result.model.contains(expected), "{}", result.model);
+            }
         }
         assert!(!events
             .iter()
@@ -146,11 +138,161 @@ async fn native_card_edits_apply_as_one_patch_and_survive_reload() {
             restored.world.player_character.distinctive_features,
             "A silver streak"
         );
-        let state_key = if mode == Ruleset::Narrative {
-            "narrative"
-        } else {
-            "fate"
-        };
-        assert_eq!(before["world"][state_key]["actors"]["guide"]["name"], "Ada");
+        if mode == Ruleset::Narrative {
+            assert_eq!(
+                before["world"]["narrative"]["actors"]["guide"]["name"],
+                "Ada"
+            );
+        }
     }
+}
+
+#[tokio::test]
+async fn read_npc_profiles_uses_the_campaign_sheet_and_preserves_private_fields() {
+    for mode in [Ruleset::DndLegacy, Ruleset::Narrative] {
+        let mut session = campaign(mode);
+        session
+            .try_apply_debug_edit(
+                "guide",
+                &json!({"fields":{
+                    "color":"#937846","knowledge":"A private map","secret":"A hidden cache"
+                }}),
+            )
+            .unwrap();
+        let card = session.world.npcs.get_mut("guide").unwrap();
+        assert_eq!(card.secret, "A hidden cache");
+        assert_eq!(card.color, "#937846");
+        assert_eq!(card.knowledge, "A private map");
+        card.skills.insert("climbing".into(), json!(2));
+        card.hp.insert("current".into(), json!(8));
+        let (_, blocked) = run_tool_collect(
+            &mut session,
+            "update_character",
+            &json!({
+                "target":"npc","npc_id":"guide","fields":{"secret":"Invented"},"reason":"overwrite"
+            }),
+        )
+        .await;
+        assert!(blocked.model.contains("secret"));
+        assert_eq!(session.world.npcs["guide"].secret, "A hidden cache");
+        let (events, result) = run_tool_collect(
+            &mut session,
+            "get_npc_profile",
+            &json!({
+                "npc_id":"guide", "preset":"mechanics","fields":["secret","knowledge"]
+            }),
+        )
+        .await;
+        let result: serde_json::Value = serde_json::from_str(&result.full).unwrap();
+        let profile = &result["profile"];
+        assert!(profile.get("secret").is_none() && profile.get("knowledge").is_none());
+        assert_eq!(profile.get("hp").is_some(), mode == Ruleset::DndLegacy);
+        if mode == Ruleset::Narrative {
+            assert_eq!(profile["skills"]["climbing"], 4);
+            assert!(events.iter().all(|e| e.kind != event_kind::NPC_PROFILE));
+            assert!(session
+                .try_apply_debug_edit(
+                    "guide",
+                    &json!({"fields":{
+                        "knowledge":"Discarded edit", "hp":{"current":0}
+                    }})
+                )
+                .is_err());
+            assert_eq!(session.world.npcs["guide"].knowledge, "A private map");
+        } else {
+            assert_eq!(profile["skills"]["climbing"], 2);
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_advertised_gm_tool_reaches_a_handler_and_common_tools_match() {
+    use std::collections::BTreeSet;
+    let mut common = Vec::new();
+    for mode in [Ruleset::DndLegacy, Ruleset::Narrative] {
+        let mut tools = gml_agents::rules::tools(mode, false, None, true, true);
+        tools.push(gml_agents::atlas_tools::schema());
+        tools.push(gml_agents::bestiary_tools::schema(Some(mode)));
+        let mut names = BTreeSet::new();
+        for tool in &tools {
+            let name = tool["function"]["name"].as_str().unwrap();
+            assert!(names.insert(name.to_owned()), "duplicate tool {name}");
+            let mut session = campaign(mode);
+            let (_, result) = run_tool_collect(&mut session, name, &json!({})).await;
+            assert!(
+                !result.model.contains("unknown_tool") && !result.model.contains("wrong_ruleset"),
+                "{mode:?} {name}: {}",
+                result.model
+            );
+            if name == "bestiary" {
+                let change =
+                    &tool["function"]["parameters"]["properties"]["changes"]["items"]["properties"];
+                assert_eq!(
+                    change.get("transition").is_some(),
+                    mode == Ruleset::Narrative
+                );
+                assert_eq!(
+                    change.get("condition").is_some(),
+                    mode == Ruleset::DndLegacy
+                );
+            }
+            if name == "get_npc_profile" {
+                let fields = tool
+                    .pointer("/function/parameters/properties/fields/items/enum")
+                    .unwrap()
+                    .as_array()
+                    .unwrap();
+                assert!(fields
+                    .iter()
+                    .all(|f| mode.allows_npc_profile_field(f.as_str().unwrap())));
+            }
+        }
+        let dnd = [
+            "roll_dice",
+            "cast_spell",
+            "long_rest",
+            "tool_search",
+            "load_tool_schema",
+            "invoke_loaded_tool",
+        ];
+        for tool in dnd {
+            assert_eq!(
+                names.remove(tool),
+                mode == Ruleset::DndLegacy,
+                "{mode:?} {tool}"
+            );
+        }
+        assert_eq!(names.remove("narrative_action"), mode == Ruleset::Narrative);
+        common.push(names);
+    }
+    assert_eq!(common[0], common[1]);
+}
+
+#[test]
+fn legacy_snapshot_refreshes_the_gm_context_and_keeps_chat_history() {
+    let mut saved = campaign(Ruleset::DndLegacy).to_payload();
+    saved["world"]["ruleset_id"] = json!("fate_condensed_v1");
+    saved["world"]["fate"] = json!({"version":1,"actors":{
+        "player":{"name":"Courier","skills":{"Athletics":3}},
+        "guide":{"name":"Guide","skills":{"Notice":2}}
+    },"facts":{}});
+    let action = gml_agents::gm_user_message("Look around");
+    saved["gm_messages"] = json!([
+        gml_agents::gm_snapshot_message("WORLD SNAPSHOT (retired rules)"),
+        action
+    ]);
+    let restored = Session::from_payload(&saved, client(), Arc::new(client)).unwrap();
+    assert_eq!(restored.world.ruleset(), Ruleset::Narrative);
+    assert_eq!(restored.gm_messages.len(), 2);
+    assert!(gml_agents::is_snapshot_message(&restored.gm_messages[0]));
+    assert!(!restored.gm_messages[0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("retired rules"));
+    assert_eq!(restored.gm_messages[1], action);
+    let next = restored.to_payload();
+    assert_eq!(next["world"]["ruleset_id"], "narrative_v1");
+    assert!(next["world"].get("fate").is_none());
+    let again = Session::from_payload(&next, client(), Arc::new(client)).unwrap();
+    assert_eq!(again.gm_messages, restored.gm_messages);
 }

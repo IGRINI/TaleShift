@@ -23,7 +23,6 @@ mod appearance;
 pub mod compact;
 mod encounter_history;
 mod content_locale;
-mod fate_turn;
 pub mod helpers;
 pub mod memory_crystals;
 pub mod model_text;

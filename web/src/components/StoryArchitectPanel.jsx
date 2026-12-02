@@ -22,12 +22,9 @@ import {
   debugFromDone,
 } from "./architectShared.jsx";
 import { PronounsSelect } from "./sheetEditors.jsx";
-import FateSheetEditor from "./FateSheetEditor.jsx";
-import FateFactEditor from "./FateFactEditor.jsx";
 import { NarrativeEditor, NarrativeFacts } from "./NarrativeSheet.jsx";
 import StoryCreatures from "./StoryCreatures.jsx";
-import { FATE, NARRATIVE } from "./RulesetPicker.jsx";
-import { factText, fateHeroReady, fateStorySeed } from "../fateStudio.js";
+import { NARRATIVE } from "./RulesetPicker.jsx";
 
 // The story architect panel (docs/CHARACTERS_AND_STORY_TZ.md §С1.3). It is the
 // story-level sibling of WorldArchitectPanel and shares its chat/SSE machinery
@@ -61,7 +58,7 @@ function defaultArchitectMessages(intro) {
 // full JSON in a spoiler — editing them is a future track, per §С1.3).
 const OBJECT_LIST_SECTIONS = [
   ["npcs", "npcs", (e) => textValue(e?.name) || textValue(e?.id)],
-  ["public_facts", "publicFacts", factText],
+  ["public_facts", "publicFacts", (e) => textValue(e?.text) || textValue(e?.id) || textValue(e)],
   ["state_records", "stateRecords", (e) => textValue(e?.text) || textValue(e?.id)],
 ];
 
@@ -100,7 +97,6 @@ function storyDraftFromSaved(story) {
     scene: asObject(seed.scene),
     npcs: asArray(seed.npcs),
     public_facts: asArray(seed.public_facts),
-    fate: asObject(seed.fate),
     narrative: asObject(seed.narrative),
     state_records: asArray(seed.state_records),
     proper_nouns: asArray(seed.proper_nouns).map(textValue).filter(Boolean),
@@ -281,12 +277,9 @@ export default function StoryArchitectPanel({
 }) {
   const { t } = useTranslation("studio");
   const boundWorldId = worldId || story?.world_ref?.id;
-  const isFate = rulesetId === FATE;
   const native = rulesetId === NARRATIVE;
-  const nativeStudio = native || isFate;
-  const heroReady = native ? sheet => Boolean(sheet?.name?.trim()) : fateHeroReady;
   const architectLanguage = String(responseLanguage || "").trim() || DEFAULT_LANGUAGE;
-  const architectIntro = t(native ? "narrative:storyIntro" : isFate ? "fateStudio.storyIntro" : "story.architect.intro", { lng: architectLanguage });
+  const architectIntro = t(native ? "narrative:storyIntro" : "story.architect.intro", { lng: architectLanguage });
   // Seed the form from the catalog row's scalars only (title/description); the
   // GM-only seed comes from the draft fetch below (the `story` prop is the
   // minimal catalog row, §С1.3). The model history and prompt-cache ids are
@@ -329,8 +322,8 @@ export default function StoryArchitectPanel({
   } = useConnectorModelBinding(initialModelBinding, connectors, models);
   const bindingContextPending = (textValue(story?.id) || null) !== loadedStoryIdRef.current;
 
-  const serialize = (draft) => native ? { ...cleanStoryDraft(draft), player_character: draft.player_character || null, public_facts: draft.public_facts, ...(draft.narrative && {narrative: draft.narrative}) } : isFate ? fateStorySeed(cleanStoryDraft(draft), draft) : cleanStoryDraft(draft);
-  const draftPayload = useMemo(() => serialize(storyDraft), [native, isFate, storyDraft]);
+  const serialize = (draft) => native ? { ...cleanStoryDraft(draft), player_character: draft.player_character || null, public_facts: draft.public_facts, ...(draft.narrative && {narrative: draft.narrative}) } : cleanStoryDraft(draft);
+  const draftPayload = useMemo(() => serialize(storyDraft), [native, storyDraft]);
   const [savedKey, setSavedKey] = useState(() => JSON.stringify(draftPayload));
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -340,7 +333,7 @@ export default function StoryArchitectPanel({
     setStoryDraft(draft);
     setSavedKey(JSON.stringify(serialize(draft)));
   };
-  const ready = plotReady(storyDraft) && (!nativeStudio || !draftPayload.player_character || heroReady(draftPayload.player_character));
+  const ready = plotReady(storyDraft) && (!native || !draftPayload.player_character || textValue(draftPayload.player_character.name));
   const editingLocked = locked || saving || architectBusy || bindingLoading || bindingLoadFailed || bindingContextPending;
   const architectLocked =
     editingLocked
@@ -352,7 +345,7 @@ export default function StoryArchitectPanel({
     setSaveError("");
     try {
       const meta = { title: draftPayload.title, description: storyDraft.description.trim(), ruleset_id: rulesetId };
-      const seed = nativeStudio ? draftPayload : {
+      const seed = native ? draftPayload : {
         ...draftPayload,
         description: meta.description,
         story_brief: storyDraft.story_brief.trim(),
@@ -370,7 +363,7 @@ export default function StoryArchitectPanel({
       setSavedKey(JSON.stringify(draftPayload));
       onStoryPersisted?.(id);
     } catch (error) {
-      setSaveError(localizeServerMessage(error, t, { fallbackText: t("fateStudio.storySaveFailed") }));
+      setSaveError(localizeServerMessage(error, t, { fallbackText: t("story.saveFailed") }));
     } finally {
       setSaving(false);
     }
@@ -546,7 +539,7 @@ export default function StoryArchitectPanel({
             // targeted edit_story_plot patch is folded from the authoritative
             // `draft` in the done payload (its set/add/remove ops are non-trivial
             // to replay client-side, so we adopt the server's result instead).
-            if (name === "draft_story_plot" || name === "edit_fate_draft") {
+            if (name === "draft_story_plot") {
               setStoryDraft((current) => mergeStoryDraft(current, args));
             }
           } else if (ev.kind === "architect_error") {
@@ -792,10 +785,8 @@ export default function StoryArchitectPanel({
 
             <div className="world-bible">
               <div className="world-bible-fields">
-                <p className="world-bible-hint">{t(native ? "narrative:protagonistHint" : isFate ? "fateStudio.protagonistHint" : "story.protagonist.hint")}</p>
-                {native ? <NarrativeEditor sheet={pc || {}} update={updatePc} disabled={locked} /> : isFate ? (
-                  <FateSheetEditor key={story?.id || "new"} sheet={pc} update={updatePc} disabled={locked} />
-                ) : <><div className="world-field-grid">
+                <p className="world-bible-hint">{t(native ? "narrative:protagonistHint" : "story.protagonist.hint")}</p>
+                {native ? <NarrativeEditor sheet={pc || {}} update={updatePc} disabled={locked} /> : <><div className="world-field-grid">
                   <label className="world-field">
                     <span>{t("story.protagonist.name.label")}</span>
                     <input
@@ -904,12 +895,7 @@ export default function StoryArchitectPanel({
 
             <StoryCreatures worldId={boundWorldId} scene={storyDraft.scene} roster={storyDraft.npcs} disabled={editingLocked} onChange={rows => updateScene("creatures",rows)} />
             {native && <NarrativeFacts scene rows={storyDraft.narrative?.facts} disabled={editingLocked} update={facts => updateDraft("narrative",{...storyDraft.narrative,facts})} />}
-            {isFate && <>
-              <FateFactEditor kind="publicFacts" rows={storyDraft.public_facts} onChange={(rows) => updateDraft("public_facts", rows)} />
-              <FateFactEditor kind="seedFacts" rows={storyDraft.fate?.facts} onChange={(facts) => updateDraft("fate", { ...storyDraft.fate, facts })} />
-            </>}
             {OBJECT_LIST_SECTIONS.map(([field, labelKey, summarize]) => {
-              if (isFate && field === "public_facts") return null;
               const entries = asArray(storyDraft[field]);
               if (entries.length === 0) return null;
               return (
@@ -932,7 +918,7 @@ export default function StoryArchitectPanel({
           <div className="world-inspector-foot">
             <div className="sheet-save-row">
               <button type="button" className="btn primary" onClick={savePlot}
-                disabled={editingLocked || !boundWorldId || !textValue(storyDraft.title) || !dirty}>{t("fateStudio.saveStory")}</button>
+                disabled={editingLocked || !boundWorldId || !textValue(storyDraft.title) || !dirty}>{t("story.save")}</button>
               {saveError && <span role="alert" className="sheet-save-status is-error">{saveError}</span>}
               {!saveError && dirty && <span className="sheet-save-status">{t("character.save.dirty")}</span>}
             </div>
@@ -943,7 +929,7 @@ export default function StoryArchitectPanel({
                     type="button"
                     className="btn"
                     onClick={() => onSaveProtagonist(currentStoryId)}
-                    disabled={editingLocked || !ready || dirty || (nativeStudio && !heroReady(pc))}
+                    disabled={editingLocked || !ready || dirty || (native && !textValue(pc?.name))}
                     title={t("story.actions.saveProtagonistTitle")}
                   >
                     {t("story.actions.saveProtagonist")}
@@ -960,7 +946,7 @@ export default function StoryArchitectPanel({
               </div>
             )}
             <p className="world-manager-note">
-              {t("fateStudio.storySaveNote")}
+              {t("story.saveNote")}
             </p>
           </div>
         </section>

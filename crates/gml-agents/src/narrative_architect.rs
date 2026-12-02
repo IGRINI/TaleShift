@@ -1,5 +1,6 @@
 use crate::architect_runner::{
-    architect_turn, ArchitectConfig, ArchitectOutput, ArchitectStream, ToolApplication,
+    architect_turn, creative_mode_block, ArchitectConfig, ArchitectKind, ArchitectOutput,
+    ArchitectStream, ToolApplication,
 };
 use gml_llm::{Backend, BackendError};
 use gml_prompts::{render_prompt, PromptId};
@@ -77,17 +78,19 @@ pub fn public_character(sheet: &Value) -> Value {
     Value::Object(visible)
 }
 
+const PACKAGE_FIELDS: &[&str] = &[
+    "portrait_url",
+    "card_revision",
+    "life_status",
+    "life_status_note",
+    "condition",
+    "specialties",
+    "ruleset_id",
+];
+
 pub fn player_sheet(sheet: &Value) -> Value {
     let mut visible = public_character(sheet);
-    for key in [
-        "portrait_url",
-        "card_revision",
-        "life_status",
-        "life_status_note",
-        "condition",
-        "specialties",
-        "ruleset_id",
-    ] {
+    for &key in PACKAGE_FIELDS {
         if let Some(value) = sheet.get(key) {
             visible[key] = value.clone();
         }
@@ -113,10 +116,17 @@ pub fn merge_character(
         next = json!({});
     }
     let visible = public_character(stored);
+    let editable = fields(NativeStudio::Character);
     for (key, value) in patch
         .as_object()
         .ok_or("character patch must be an object")?
     {
+        if editable.get(key).is_none()
+            && !PACKAGE_FIELDS.contains(&key.as_str())
+            && key != "portrait_reference_url"
+        {
+            return Err(format!("Unsupported Narrative character field: {key}"));
+        }
         if let Some(before) = before {
             if before.get(key) == Some(value) {
                 continue;
@@ -167,6 +177,7 @@ struct Author<'a> {
     kind: NativeStudio,
     instructions: String,
     references: &'a [String],
+    creative_mode: bool,
 }
 
 impl ArchitectConfig for Author<'_> {
@@ -174,7 +185,14 @@ impl ArchitectConfig for Author<'_> {
         &self.instructions
     }
     fn extra_system_blocks(&self) -> Vec<String> {
-        self.references.to_vec()
+        let mut blocks = self.references.to_vec();
+        if self.creative_mode {
+            blocks.push(creative_mode_block(match self.kind {
+                NativeStudio::Story => ArchitectKind::NarrativeStory,
+                NativeStudio::Character => ArchitectKind::NarrativeCharacter,
+            }));
+        }
+        blocks
     }
     fn tools(&self) -> Vec<Value> {
         vec![
@@ -201,8 +219,16 @@ impl ArchitectConfig for Author<'_> {
         let result = match name {
             "read_narrative_draft" => draft.to_string(),
             "edit_narrative_draft" => {
+                let allowed = fields(self.kind);
+                if let Some(key) = args.keys().find(|key| allowed.get(*key).is_none()) {
+                    return ToolApplication {
+                        args: Value::Object(args.clone()),
+                        changed: false,
+                        result: format!("Unsupported Narrative draft field: {key}. Correct the fields and retry."),
+                    };
+                }
                 let mut next = draft.clone();
-                let patch = self.normalize_draft(&Value::Object(args.clone()));
+                let patch = Value::Object(args.clone());
                 merge(&mut next, &patch, "");
                 let checked = match self.kind {
                     NativeStudio::Character => gml_world::narrative_setup::validate_draft(&next),
@@ -257,6 +283,7 @@ pub async fn turn(
     refs: &[String],
     draft: &Value,
     message: &str,
+    creative_mode: bool,
     sink: &mut (dyn ArchitectStream + Send),
 ) -> Result<ArchitectOutput, BackendError> {
     let instructions = prompt(match kind {
@@ -268,6 +295,7 @@ pub async fn turn(
             kind,
             instructions,
             references: refs,
+            creative_mode,
         },
         client,
         history,

@@ -202,34 +202,6 @@ impl CreatureInstance {
         }
     }
 
-    fn fate_sheet(&self) -> Value {
-        let mut skills = BTreeMap::<String, u8>::new();
-        for (skill, ability) in [
-            ("Physique", "str"),
-            ("Athletics", "dex"),
-            ("Notice", "wis"),
-            ("Will", "cha"),
-        ] {
-            let score = self.template.abilities[ability]
-                .saturating_sub(10)
-                .div_ceil(2)
-                .min(8);
-            skills.insert(skill.to_owned(), score);
-        }
-        for (name, rank) in &self.template.skills {
-            let key = skills
-                .keys()
-                .find(|existing| existing.eq_ignore_ascii_case(name))
-                .cloned()
-                .unwrap_or_else(|| name.clone());
-            skills
-                .entry(key)
-                .and_modify(|score| *score = (*score).max((*rank).min(8)))
-                .or_insert((*rank).min(8));
-        }
-        json!({"name":self.name,"skills":skills,"aspects":[],"minor":self.template.strength<=3})
-    }
-
     fn summary(&self) -> Value {
         let approach = match (self.template.aggression, self.template.initiative) {
             (3.., 3..) => "initiates hostilities when the template's trigger is met",
@@ -502,13 +474,6 @@ impl World {
             creature.awaiting_portrait = awaiting_portrait;
             staged.insert(row.id.clone(), creature);
         }
-        if let Some(fate) = self.fate.as_mut() {
-            fate.add_encounter_actors(
-                staged
-                    .values()
-                    .map(|creature| (creature.id.as_str(), creature.fate_sheet())),
-            )?;
-        }
         self.creatures.extend(staged);
         Ok(rows.into_iter().map(|row| row.id).collect())
     }
@@ -560,30 +525,6 @@ impl World {
             }
         }
         Ok(changes.into_iter().map(|change| change.id).collect())
-    }
-
-    pub(crate) fn check_creature_participants(&self, op: &str, args: &Value) -> Result<(), String> {
-        if self.creatures.is_empty()
-            || !matches!(op, "open" | "open_zone" | "begin_conflict" | "move_zone")
-        {
-            return Ok(());
-        }
-        let solo = ["actor", "opponent", "first"]
-            .into_iter()
-            .filter_map(|key| args[key].as_str());
-        let groups = ["participants", "targets", "helpers"]
-            .into_iter()
-            .filter_map(|key| args[key].as_array())
-            .flatten()
-            .filter_map(|entry| entry.as_str().or_else(|| entry["id"].as_str()));
-        for id in solo.chain(groups) {
-            if self.creatures.contains_key(id)
-                && !self.present_creature(id).is_some_and(|c| c.visible)
-            {
-                return Err("bestiary_opponent_not_present_or_visible".to_string());
-            }
-        }
-        Ok(())
     }
 
     pub fn saved_creatures(&self) -> Value {

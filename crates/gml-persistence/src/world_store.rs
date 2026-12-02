@@ -244,7 +244,7 @@ impl WorldStore {
         let _guard = self.write_lock.lock().expect("world write lock poisoned");
         let world_id = self.allocate_world_id()?;
         let mut payload = normalize_world_payload(payload);
-        if matches!(payload["ruleset_id"].as_str(), Some("fate_condensed_v1" | "narrative_v1")) {
+        if payload["ruleset_id"] == "narrative_v1" {
             gml_world::canon::authoring::normalize_world_draft(&mut payload)
                 .map_err(StoreError::Payload)?;
             if payload["status"] == "ready" {
@@ -294,7 +294,7 @@ impl WorldStore {
                 return Err(StoreError::AtlasChanged);
             }
         }
-        let normalize_lore = matches!(existing.payload["ruleset_id"].as_str(), Some("fate_condensed_v1" | "narrative_v1"));
+        let normalize_lore = existing.payload["ruleset_id"] == "narrative_v1";
         if normalize_lore {
             gml_world::canon::authoring::normalize_world_draft(&mut patch)
                 .map_err(StoreError::Payload)?;
@@ -540,6 +540,9 @@ impl WorldStore {
         let mut payload = data.payload.unwrap_or_else(|| Value::Object(Map::new()));
         if let (Some(object), Some(mode)) = (payload.as_object_mut(), data.ruleset_id) {
             object.insert("ruleset_id".into(), mode);
+        }
+        if payload["ruleset_id"] == "fate_condensed_v1" {
+            payload["ruleset_id"] = Value::from("narrative_v1");
         }
         Ok(Some(WorldEnvelope {
             id: world_id.to_owned(),

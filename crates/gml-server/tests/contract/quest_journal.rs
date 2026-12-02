@@ -58,7 +58,6 @@ async fn a_failed_acceptance_can_be_retried_without_changing_the_offer() {
 async fn offered_jobs_can_be_accepted_and_paid_once_in_each_ruleset() {
     for (ruleset, story, giver) in [
         ("dnd_legacy", "turnvale-murder", "Adventurers’ Guild"),
-        ("fate_condensed_v1", "fate-ash-harbor", "Harbor pilot"),
         ("narrative_v1", "narrative-ferry", "Ferrymaster"),
     ] {
         let tmp = tempfile::tempdir().unwrap();

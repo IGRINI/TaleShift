@@ -7,6 +7,7 @@
       "ruleset_id": "narrative_v1",
       "id": "narrative-ferry",
       "title": "The Blackwood Crossing",
+      "time": { "absolute_minutes": 480 },
       "story_brief": "An orc has blocked the road to the ferry. People are waiting on the bank. You know this river and its boat.",
       "public_intro": "An orc has blocked the road to the ferry. People are waiting on the bank. You know this river and its boat.",
       "hidden_truth": "The sentry awaits a messenger and is reluctant to abandon the road.",

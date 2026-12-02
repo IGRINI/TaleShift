@@ -33,7 +33,7 @@ use gml_types::NpcBeat;
 fn default_story_seed() -> serde_json::Value {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = gml_stories::StoryStore::new(dir.path()).expect("open store");
-    store.default_seed()
+    store.seed("turnvale-murder").expect("Turnvale D&D fixture")
 }
 
 fn session() -> Session {
@@ -49,6 +49,7 @@ fn session() -> Session {
 #[test]
 fn session_new_uses_procedural_worldgen_by_default() {
     let s = Session::new(Arc::new(MockClient::new()));
+    assert_eq!(s.world.ruleset(), gml_types::Ruleset::Narrative);
     assert_eq!(s.world.story_id, "procedural");
     assert!(!s.world.world_canon.is_empty());
     assert!(!s.world.world_canon.player_place_id.is_empty());

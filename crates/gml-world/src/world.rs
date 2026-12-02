@@ -432,7 +432,6 @@ pub struct World {
     pub quests: Vec<crate::quests::Quest>,
     pub creatures: BTreeMap<String, crate::encounters::CreatureInstance>,
     pub narrative: Option<crate::narrative::NarrativeState>,
-    pub fate: Option<crate::fate::FateState>,
     pub dice_seed: u128,
     rng: MersenneTwister,
     pub forced_die_next: Option<i64>,
@@ -577,7 +576,6 @@ impl World {
         World {
             quests: Vec::new(),
             creatures: BTreeMap::new(),
-            fate: None,
             narrative: None,
             dice_seed: 0,
             rng,
@@ -1068,26 +1066,12 @@ impl World {
         &mut self.rng
     }
 
-    pub fn fate_action(&mut self, player: bool, op: &str, args: &Value) -> Result<Value, String> {
-        self.check_creature_participants(op,args)?;
-        if self.fate.is_some() && !player { self.check_fate_route_facts(op,args)?; }
-        let state = self.fate.as_mut().ok_or("This campaign does not use Fate")?;
-        let result = if player {
-            state.player_act(op, args, &mut self.rng)
-        } else {
-            state.gm_act(op, args, &mut self.rng)
-        };
-        if result.is_ok() && op != "inspect" && !self.world_canon.player_place_id.is_empty() {
-            state.seen_places.insert(self.world_canon.player_place_id.clone(), state.revision);
-        }
-        result
-    }
-
     // =====================================================================
     // Seeding (_load_seed and friends)
     // =====================================================================
 
     fn load_seed_for_locale(&mut self, seed: &Value, locale: ContentLocale) {
+        let native = seed["ruleset_id"] == "narrative_v1";
         let seed = normalize_seed_for_locale(seed, locale);
         self.story_id = {
             let v = get_str(&seed, "id");
@@ -1161,7 +1145,11 @@ impl World {
             .map(as_str)
             .filter(|s| !s.is_empty())
             .collect();
-        self.npcs = self.seed_npcs_for_locale(&seed, locale);
+        self.npcs = if native && as_list(seed.get("npcs").unwrap_or(&Value::Null)).is_empty() {
+            BTreeMap::new()
+        } else {
+            self.seed_npcs_for_locale(&seed, locale)
+        };
         self.scene = self.seed_scene_for_locale(&seed, locale);
         self.constraints = self.scene.constraints.clone();
         self.fact_records = self.seed_facts(&seed);
@@ -2828,10 +2816,18 @@ impl World {
     pub fn retrieval_documents(&mut self, actor_id: &str) -> Vec<RagDocument> {
         let mut docs: Vec<RagDocument> = Vec::new();
         docs.extend(self.memory_documents(actor_id));
-        if let Some(fate) = &self.fate {
-            docs.extend(fate.retrieval_documents(actor_id));
+        if let Some(state) = &self.narrative {
+            docs.extend(state.visible_facts(actor_id).map(|fact| RagDocument::new(
+                format!("narrative:fact:{}/{}", fact.subject, fact.key),
+                "narrative_fact".into(),
+                fact.text.clone(),
+                "known".into(),
+                "narrative".into(),
+                actor_id.to_owned(),
+                vec![fact.subject.clone(), fact.key.clone()],
+                Map::new(),
+            )));
         }
-
         for record in &self.fact_records {
             if record.kind == "truth" {
                 continue;
@@ -3146,8 +3142,8 @@ impl World {
                 );
                 if !t.blocked_by.is_empty() {
                     line.push_str(&format!(" (blocked by {})", t.blocked_by));
-                } else if self.fate_air_route(&t.transition_id) {
-                    match self.fate_flight_access(&t.transition_id,None) {
+                } else if self.air_route(&t.transition_id) {
+                    match self.flight_access(&t.transition_id,None) {
                         Ok(Some((method,source))) => line.push_str(&format!(" [flight: {method}, active source {source}]")),
                         Err(reason) => line.push_str(&format!(" [{reason}]")),
                         Ok(None) => {}
@@ -4686,12 +4682,7 @@ impl World {
             let features = self.narrative_environment();
             if let Some(description) = features.get("description") {scene["description"]=json!(description);}
             if !features.is_empty() {scene["narrative_environment"]=json!(features);}
-            self.show_fate_air_exits(&mut scene,self.encounter_place_id(),false);
-        } else if self.fate.is_some() {
-            let place = if self.world_canon.player_place_id.is_empty() { &self.scene.location_id } else { &self.world_canon.player_place_id };
-            scene["description"] = json!(self.observed_place_description(place, &self.scene.description));
-            scene["fate_environment"] = json!(self.fate_environment(place));
-            self.show_fate_air_exits(&mut scene,place,false);
+            self.show_air_exits(&mut scene,self.encounter_place_id(),false);
         }
         scene
     }
@@ -4740,12 +4731,6 @@ impl World {
         let anchor_id = self.world_canon.player_place_id.clone();
         self.record_quest_arrivals(&anchor_id);
         let old_id = self.scene.location_id.clone();
-        if let Some(fate) = &mut self.fate {
-            if !old_id.is_empty() {
-                fate.seen_places.insert(old_id.clone(), fate.revision);
-            }
-            fate.seen_places.insert(anchor_id.clone(), fate.revision);
-        }
         if !old_id.is_empty() && old_id != anchor_id {
             // Genuine place change: park all scene-local state under the place
             // being left, then restore the entered place's state. The canon
@@ -4822,10 +4807,6 @@ impl World {
                     district.name, district.district_id
                 ));
             }
-        }
-        let local = self.fate_environment_sources(&c.player_place_id);
-        if !local.is_empty() {
-            lines.push(format!("Observed environment by key and owning ID (local overrides broader, keep the same scope when generating a destination): {}", json!(local)));
         }
         let visited_places = c
             .places
@@ -4924,6 +4905,9 @@ impl World {
     /// returning the resolved npc_id.
     pub fn resolve(&self, npc_id: &str) -> Result<String, String> {
         let key = npc_id.trim().to_lowercase();
+        if key.is_empty() {
+            return Err("NPC id or name required".into());
+        }
         if self.npcs.contains_key(&key) {
             return Ok(key);
         }
@@ -5943,9 +5927,6 @@ impl World {
         if self.narrative.is_some() {
             return self.narrative_character_export();
         }
-        if self.fate.is_some() {
-            return self.fate_character_export();
-        }
         let pc = &self.player_character;
         let mut m = Map::new();
         m.insert("name".to_string(), json!(pc.name));
@@ -6011,9 +5992,6 @@ impl World {
     pub fn player_character_context(&self) -> String {
         if let Some(state) = &self.narrative {
             return state.scene_context(self).to_string();
-        }
-        if let Some(fate) = &self.fate {
-            return fate.player_view().to_string();
         }
         let pc = &self.player_character;
         // mechanics dict in fixed insertion order, filtering empties.
@@ -6143,6 +6121,7 @@ impl World {
         let mut wanted: Vec<String> = npc_profile_preset(&clean_preset)
             .unwrap()
             .iter()
+            .filter(|field| self.ruleset().allows_npc_profile_field(field))
             .map(|s| s.to_string())
             .collect();
         let all_fields = npc_profile_fields();
@@ -6152,7 +6131,7 @@ impl World {
             if field_name.is_empty() {
                 continue;
             }
-            if all_fields.contains(&field_name.as_str()) {
+            if all_fields.contains(&field_name.as_str()) && self.ruleset().allows_npc_profile_field(&field_name) {
                 if !wanted.contains(&field_name) {
                     wanted.push(field_name);
                 }
@@ -6162,7 +6141,9 @@ impl World {
         }
         let mut profile = Map::new();
         for field_name in &wanted {
-            let value = npc_field_value(npc, field_name);
+            let value = self.narrative.as_ref()
+                .and_then(|state| state.npc_profile_field(&resolved_id, field_name))
+                .unwrap_or_else(|| npc_field_value(npc, field_name));
             if profile_empty(&value) {
                 continue;
             }
@@ -6616,6 +6597,14 @@ impl World {
 
         let mut matches: Vec<String> = Vec::new();
         let q_words = match_words(&q);
+        if let Some(state) = &self.narrative {
+            for fact in state.visible_facts(actor_id) {
+                let haystack = format!("{} {} {}", fact.subject, fact.key, fact.text).to_lowercase();
+                if (!q.is_empty() && haystack.contains(&q)) || words_intersect(&q_words, &match_words(&haystack)) {
+                    matches.push(format!("known: {}", fact.text));
+                }
+            }
+        }
         for record in &self.fact_records {
             if record.kind == "truth" {
                 continue;

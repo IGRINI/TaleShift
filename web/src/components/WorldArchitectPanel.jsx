@@ -23,10 +23,9 @@ import { DEFAULT_LANGUAGE } from "../i18n/catalog.js";
 import { availableLanguages } from "../i18n/localeCatalog.js";
 import { createServerMessageError, localizeServerMessage } from "../serverMessages.js";
 import { localizedWorldPresetValues, WORLD_PRESETS } from "./worldPresets.js";
-import { LEGACY, NARRATIVE } from "./RulesetPicker.jsx";
+import { NARRATIVE } from "./RulesetPicker.jsx";
 import BestiaryPanel from "./BestiaryPanel.jsx";
 import WorldBestiaryLinks from "./WorldBestiaryLinks.jsx";
-import { fateWorldReady } from "../fateStudio.js";
 import WorldAtlasSetup, { useWorldAtlasSetup } from "./WorldAtlasSetup.jsx";
 import { worldSpan } from "../atlasGeneration.js";
 
@@ -90,9 +89,9 @@ export default function WorldArchitectPanel({
   className = "",
 }) {
   const { t } = useTranslation("studio");
-  const nativeLore = rulesetId && rulesetId !== LEGACY;
+  const nativeLore = rulesetId === NARRATIVE;
   const presetLanguage = String(responseLanguage || "").trim() || DEFAULT_LANGUAGE;
-  const architectIntro = t(rulesetId === NARRATIVE ? "narrative:worldIntro" : nativeLore ? "fateStudio.worldIntro" : "world.architect.intro", { lng: presetLanguage });
+  const architectIntro = t(nativeLore ? "narrative:worldIntro" : "world.architect.intro", { lng: presetLanguage });
   const worldDraftDefaults = useMemo(() => ({
     ...DEFAULT_WORLD_DRAFT,
     genre: nativeLore ? "" : t("world.defaults.genre", { lng: presetLanguage }),
@@ -179,12 +178,11 @@ export default function WorldArchitectPanel({
   }, [worldPayload.worldLore]);
   // Creatable manually too: the basics plus either a public premise or any lore.
   const loreReady = !!textValue(worldPayload.publicPremise) || loreFilled;
-  const worldCreateLocked = locked || architectBusy || !!atlasSetup.issue || (nativeLore ? !fateWorldReady(worldPayload, loreFilled) : (
-    !worldPayload.title ||
-    !worldPayload.genre ||
-    !worldPayload.tone ||
-    !worldPayload.population ||
-    !loreReady));
+  const worldReady = nativeLore
+    ? (worldPayload.title || textValue(worldPayload.worldLore?.name)) &&
+      (loreReady || textValue(worldPayload.worldLore?.public_premise))
+    : worldPayload.title && worldPayload.genre && worldPayload.tone && worldPayload.population && loreReady;
+  const worldCreateLocked = locked || architectBusy || !!atlasSetup.issue || !worldReady;
   const architectLocked =
     locked || architectBusy || !!atlasSetup.issue || bindingContextPending || bindingLoading || bindingLoadFailed
     || !bindingReady(modelBinding, connectors, models);
@@ -504,7 +502,7 @@ export default function WorldArchitectPanel({
             const args = call.arguments && typeof call.arguments === "object" ? call.arguments : {};
             const sid = textValue(call.sid) || "arch";
             pushLiveTool(sid, name, args);
-            if (name === "draft_world_bible" || name === "edit_fate_draft") {
+            if (name === "draft_world_bible") {
               setWorldDraft((current) => mergeArchitectDraft(current, args));
             }
           } else if (ev.kind === "architect_error") {
@@ -934,7 +932,7 @@ export default function WorldArchitectPanel({
               </div>
             )}
             <p className="world-manager-note">
-              {world?.id && unsavedWorld ? t("character.save.dirty") : t(nativeLore ? "fateStudio.worldSaveNote" : "world.saveNote")}
+              {world?.id && unsavedWorld ? t("character.save.dirty") : t(nativeLore ? "narrative:worldSaveNote" : "world.saveNote")}
             </p>
           </div>
         </section>

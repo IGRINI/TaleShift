@@ -33,7 +33,6 @@ const safeTail = () => [
 
 test("local retry rows show player labels for structured turns and preserve ordinary messages", () => {
   assert.equal(localPlayerLabel('/quest {"op":"accept","id":"mill","label":"Visit the mill"}'), "Visit the mill");
-  assert.equal(localPlayerLabel('/fate {"op":"pass","label":"Pass"}'), "Pass");
   assert.equal(localPlayerLabel('/quest {"op":"accept","id":"mill"}'), "");
   assert.equal(localPlayerLabel('/quest {'), "");
   assert.equal(localPlayerLabel("I take the road."), "I take the road.");

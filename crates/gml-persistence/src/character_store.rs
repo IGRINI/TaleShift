@@ -558,7 +558,7 @@ impl CharacterStore {
         let value: Value = serde_json::from_str(&raw)
             .map_err(|e| StoreError::Payload(format!("parse character {id}: {e}")))?;
         // The folder name is the authoritative id (trust it over a stale `id`).
-        Ok(CharacterEnvelope::from_value(id, value))
+        CharacterEnvelope::from_value(id, value)
     }
 
     /// Atomic write: serialize to a temp file in the character's directory, then
@@ -608,7 +608,7 @@ struct CharacterEnvelope {
 impl CharacterEnvelope {
     /// Build an envelope from a parsed `character.json`, using `id` (the folder
     /// name) as the authoritative id. Missing/blank metadata degrades gracefully.
-    fn from_value(id: &str, value: Value) -> Self {
+    fn from_value(id: &str, value: Value) -> Result<Self, StoreError> {
         let obj = value.as_object();
         let version = obj
             .and_then(|m| m.get("version"))
@@ -641,11 +641,15 @@ impl CharacterEnvelope {
         ) {
             data.insert("ruleset_id".into(), mode.clone());
         }
+        if payload["ruleset_id"] == "fate_condensed_v1" || payload.pointer("/player_character/ruleset_id").is_some_and(|id| id == "fate_condensed_v1") {
+            gml_world::legacy_fate::convert_sheet(&mut payload["player_character"], "player").map_err(StoreError::Payload)?;
+            payload["ruleset_id"] = Value::from("narrative_v1");
+        }
         let preview_override = obj
             .and_then(|m| m.get("preview"))
             .and_then(Value::as_str)
             .map(|s| s.to_string());
-        CharacterEnvelope {
+        Ok(CharacterEnvelope {
             id: id.to_string(),
             version,
             title,
@@ -655,7 +659,7 @@ impl CharacterEnvelope {
             story_ref,
             payload,
             preview_override,
-        }
+        })
     }
 
     /// Derive the preview string: the caller-supplied override if set, else the

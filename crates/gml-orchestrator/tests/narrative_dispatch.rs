@@ -220,14 +220,14 @@ fn flight_and_location_changes_use_current_facts_and_recovery() {
         .unwrap();
     }
     assert_eq!(
-        w.fate_flight_access(&route, None).unwrap().unwrap().0,
+        w.flight_access(&route, None).unwrap().unwrap().0,
         "wings"
     );
     let old = w.narrative_character_export()["current_appearance"].clone();
     assert!(old.as_str().unwrap_or("").is_empty());
     w.narrative_action("record_fact","wet-wings",&json!({"reason":"Soaked wings",
         "fact":{"subject":"player","key":"restriction.flight.wings","text":"Waterlogged","readers":["public"]}}),1).unwrap();
-    assert!(w.fate_flight_access(&route, None).is_err());
+    assert!(w.flight_access(&route, None).is_err());
     let fatigue = json!({"reason":"Held the fire curtain against a storm",
         "fact":{"subject":"player","key":"magic_fatigue","text":"Cannot maintain precise flame","applies_to":["fire"],"edge":-2,"readers":["player"]}});
     assert!(w
