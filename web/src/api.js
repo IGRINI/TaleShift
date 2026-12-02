@@ -266,6 +266,7 @@ export const api = {
   // game state; for an illustration also {illustration: {id, image_url}}) or
   // {ok:false, error}.
   regenerateVisual: (body) => _post("/visuals/regenerate", body),
+  illustrateSceneMoment: (chatId, body) => _post(`/chats/${encodeURIComponent(chatId)}/visuals/scene-moment`, body),
   replaceBasePortrait: (chatId, characterId, file) =>
     getJSON(`/chats/${encodeURIComponent(chatId)}/visuals/portraits/${encodeURIComponent(characterId)}/base`, {
       method: "PUT",

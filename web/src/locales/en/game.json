@@ -309,7 +309,9 @@
     "saving": "Saving…",
     "saveToLibrary": "Save to library",
     "regeneratePortrait": "Generate {{name}}'s portrait again",
-    "regenerateLocation": "Generate the location picture again"
+    "regenerateLocation": "Generate the location picture again",
+    "illustrateMoment": "Illustrate this moment",
+    "illustrateMomentHint": "Draw your character and everyone present taking part in the current scene."
   },
   "composer": {
     "placeholder": "Action, “speech”, [request to the GM]…",

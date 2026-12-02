@@ -2475,6 +2475,9 @@ export default function App() {
 
   const onRegenerateVisual = useCallback((body) =>
     updateVisual(activeChatIdRef.current, api.regenerateVisual(body), "errors.visualRegenerate"), [updateVisual]);
+  const onIllustrateMoment = (location, sceneId) => updateVisual(activeChatId,
+    api.illustrateSceneMoment(activeChatId, { location, scene_id: sceneId, turn: srv.visuals.turn }),
+    "errors.visualRegenerate");
   const basePortraitActions = dev.developerMode && activeChatId ? {
     redraw: imageLabEnabled ? (key) => onRegenerateVisual({ kind: "portrait_base", key }) : undefined,
     replace: (key, file) => updateVisual(activeChatId, api.replaceBasePortrait(activeChatId, key, file), "errors.portraitReplace"),
@@ -2776,6 +2779,7 @@ export default function App() {
             />
             <div className="chat-pane-body">
               <ScenePanel
+                key={activeChatId}
                 time={srv.time}
                 scene={srv.scene}
                 narrativeSheet={srv.narrative?.player_character}
@@ -2788,6 +2792,9 @@ export default function App() {
                 canSaveCharacter={!!activeChatId && !!srv.playerCharacter}
                 onSaveCharacter={onSaveCharacter}
                 onRegenerate={onRegenerateVisual}
+                onIllustrateMoment={settings.image_enabled === true && activeChatId && srv.visuals?.chat_id === activeChatId
+                  ? onIllustrateMoment : undefined}
+                momentDisabled={interactionBusy}
                 basePortraitActions={basePortraitActions}
               >
                 {activeChatId && <QuestJournal

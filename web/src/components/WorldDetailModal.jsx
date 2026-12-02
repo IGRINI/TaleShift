@@ -289,7 +289,7 @@ function LocationDetail({ scene, sceneFacts, npcs, statusLabels, onRegenerate })
       {txt(scene?.image_url) && (
         <ZoomableImage
           className="wd-location-art"
-          src={scene.image_url}
+          src={scene.base_image_url || scene.image_url}
           alt={txt(scene?.title) || t("worldDetail.location.title")}
           title={txt(scene?.title)}
           onRegenerate={regen({ kind: "location", key: sceneVisualKey(scene) })}

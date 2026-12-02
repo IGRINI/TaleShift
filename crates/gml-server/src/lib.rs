@@ -759,6 +759,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/images/debug/clear", post(image_debug::clear))
         .route("/visuals/regenerate", post(visuals::regen::post_regenerate))
         .route(
+            "/chats/{id}/visuals/scene-moment",
+            post(visuals::moment::post),
+        )
+        .route(
             "/chats/{id}/visuals/portraits/{key}/base",
             put(visuals::upload::put_portrait_base).layer(axum::extract::DefaultBodyLimit::max(
                 share::MAX_ENTRY_UNCOMPRESSED_BYTES as usize,
@@ -7995,17 +7999,18 @@ fn decorate_scene_data_with_visual(data: &mut Value, visual_assets: &DialogVisua
     let Some(scene) = data.as_object_mut() else {
         return;
     };
-    let Some(url) = ["location_id", "scene_id", "title"]
-        .into_iter()
-        .filter_map(|field| scene.get(field).and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .find_map(|key| visual_assets.locations.get(key))
-        .and_then(|asset| safe_dialog_visual_url(&asset.url))
-    else {
+    let Some(url) = visuals::moment::background(scene, visual_assets) else {
         return;
     };
-    scene.insert("image_url".to_string(), Value::String(url));
+    if let Some(moment) =
+        visuals::moment::displayed(scene, visual_assets, &url).and_then(safe_dialog_visual_url)
+    {
+        scene.insert("base_image_url".into(), Value::String(url));
+        scene.insert("image_url".into(), Value::String(moment));
+    } else {
+        scene.remove("base_image_url");
+        scene.insert("image_url".into(), Value::String(url));
+    }
 }
 
 /// Add already-generated visual assets to the exact player-state projection
@@ -8452,6 +8457,7 @@ async fn execute_turn(
     rt.session = session;
     rt.session.bestiary = None;
     rt.session.publish_encounter_art = None;
+    visuals::moment::retain_current(&mut rt);
 
     let has_visual_work = visuals::deferred::stage(&state, &mut rt, &request_id);
     visuals::dialog::stamp_portraits(&mut rt, turn_no);
@@ -9227,12 +9233,7 @@ fn apply_local_image_settings(
     data.insert("height".into(), Value::from(new_height));
 }
 
-async fn generate_local_image_value(
-    state: &AppState,
-    data: &Map<String, Value>,
-    references: &[gml_llm::ImageReference],
-) -> Result<Value, ImageServiceError> {
-    image_debug::stage("sidecar");
+async fn ready_image_sidecar(state: &AppState) -> Result<&Sidecar, ImageServiceError> {
     let Some(sidecar) = &state.sidecar else {
         return Err(ImageServiceError::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -9252,6 +9253,16 @@ async fn generate_local_image_value(
         )
     })?;
 
+    Ok(sidecar)
+}
+
+async fn generate_local_image_value(
+    state: &AppState,
+    data: &Map<String, Value>,
+    references: &[gml_llm::ImageReference],
+) -> Result<Value, ImageServiceError> {
+    image_debug::stage("sidecar");
+    ready_image_sidecar(state).await?;
     let url = format!("{}/images/generate", state.config.infer_base_url);
     let timeout = std::time::Duration::from_secs_f64(state.config.image_timeout_seconds + 10.0);
     let mut body = data.clone();

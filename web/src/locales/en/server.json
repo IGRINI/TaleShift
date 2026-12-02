@@ -1,5 +1,10 @@
 {
   "messages": {
+    "scene_moment_changed": "The scene has changed. You can illustrate the new moment.",
+    "scene_moment_busy": "An illustration is already being drawn for this scene.",
+    "scene_moment_no_background": "The location picture is still needed as a reference.",
+    "scene_moment_reference_limit": "Select an image model that supports the location and portrait references.",
+    "scene_moment_reference_unavailable": "Could not read one of the pictures used as a scene reference.",
     "generic": "The action could not be completed.",
     "invalid_portrait_file": "Choose a PNG, JPEG or WebP file that opens as an image.",
     "portrait_file_too_large": "Choose an image of {{mib}} MiB or less.",

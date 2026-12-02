@@ -8,6 +8,7 @@ import Icon from "./Icon.jsx";
 export default function RegenerateButton({
   onRegenerate,
   label = "",
+  title,
   showLabel = false,
   className = "",
   icon = "refresh",
@@ -47,7 +48,7 @@ export default function RegenerateButton({
       onClick={run}
       onDoubleClick={(event) => event.stopPropagation()}
       disabled={disabled || busy}
-      title={text}
+      title={busy ? text : title || text}
       aria-label={text}
       aria-busy={busy || undefined}
     >

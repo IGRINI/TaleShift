@@ -13,6 +13,7 @@
   opacity: 1; color: var(--text-1); background: var(--surface-2); outline: none;
 }
 .regen-btn:disabled { cursor: default; }
+.scene-moment-btn { align-self: flex-start; }
 .regen-btn.is-busy { opacity: 1; }
 .regen-btn.is-busy .ico { animation: regen-spin 0.9s linear infinite; }
 @keyframes regen-spin { to { transform: rotate(360deg); } }

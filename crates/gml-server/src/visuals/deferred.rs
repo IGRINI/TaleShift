@@ -448,6 +448,7 @@ pub(crate) fn status(rt: &DialogRuntime) -> Value {
     json!({
         "pending": !rt.visual_assets.pending.is_empty(),
         "chat_id": rt.chat_id,
+        "turn": rt.turn_count,
         "pictures": pictures,
         "portraits": portraits,
     })

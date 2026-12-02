@@ -110,6 +110,15 @@ pub struct LocationArtMeta {
     pub prompt: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SceneMoment {
+    pub location: String,
+    pub scene_id: String,
+    pub background: String,
+    pub cast: Vec<String>,
+    pub image: DialogVisualAsset,
+}
+
 /// Generated portraits and location art owned by one saved dialog.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DialogVisualAssets {
@@ -117,6 +126,8 @@ pub struct DialogVisualAssets {
     pub characters: BTreeMap<String, DialogVisualAsset>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub locations: BTreeMap<String, DialogVisualAsset>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_moment: Option<SceneMoment>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub location_meta: BTreeMap<String, LocationArtMeta>,
     /// Key of the location whose art was last considered, so arriving somewhere
@@ -131,6 +142,7 @@ impl DialogVisualAssets {
     pub fn is_empty(&self) -> bool {
         self.characters.is_empty()
             && self.locations.is_empty()
+            && self.scene_moment.is_none()
             && self.location_meta.is_empty()
             && self.last_location.is_empty()
             && self.pending.is_empty()

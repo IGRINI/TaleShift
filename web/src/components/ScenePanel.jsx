@@ -43,6 +43,8 @@ export default function ScenePanel({
   canSaveCharacter = false,
   onSaveCharacter,
   onRegenerate,
+  onIllustrateMoment,
+  momentDisabled = false,
   basePortraitActions,
   children,
 }) {
@@ -130,15 +132,28 @@ export default function ScenePanel({
         <section className="scene-group">
           <div className="scene-group-kicker">{t("scenePanel.scene")}</div>
           {txt(scene?.image_url) && (
-            <ZoomableImage
-              className="scene-location-art"
-              src={scene.image_url}
-              alt={sceneTitle || t("scenePanel.locationTitle")}
-              title={sceneTitle || t("scenePanel.locationTitle")}
-              onRegenerate={regen({ kind: "location", key: sceneKey })}
-              regenerateLabel={t("scenePanel.regenerateLocation")}
-              hostClassName="scene-art-host"
-            />
+            <>
+              <ZoomableImage
+                className="scene-location-art"
+                src={scene.image_url}
+                alt={sceneTitle || t("scenePanel.locationTitle")}
+                title={sceneTitle || t("scenePanel.locationTitle")}
+                onRegenerate={scene.base_image_url ? undefined : regen({ kind: "location", key: sceneKey })}
+                regenerateLabel={t("scenePanel.regenerateLocation")}
+                hostClassName="scene-art-host"
+              />
+              {onIllustrateMoment && (
+                <RegenerateButton
+                  className="scene-moment-btn"
+                  icon="image"
+                  showLabel
+                  label={t("scenePanel.illustrateMoment")}
+                  title={t("scenePanel.illustrateMomentHint")}
+                  disabled={momentDisabled}
+                  onRegenerate={() => onIllustrateMoment(sceneKey, scene.scene_id || "")}
+                />
+              )}
+            </>
           )}
           <div className="scene-row">
             <span>{t("scenePanel.location")}</span>

@@ -61,6 +61,16 @@ pub(crate) async fn reference_image(
 ) -> Option<gml_llm::ImageReference> {
     let bytes = if let Some(path) = sidecar_image_path(url) {
         fetch_generated_image_bytes(state, &path).await.ok()?
+    } else if let Some(digest) = url.strip_prefix("/encounter-art/") {
+        let scope = crate::chat_scope_id();
+        let store = state.store.clone();
+        let digest = digest.to_owned();
+        let (media_type, bytes) =
+            tokio::task::spawn_blocking(move || store.observed_encounter_image(&scope, &digest))
+                .await
+                .ok()?
+                .ok()??;
+        return Some(gml_llm::ImageReference { bytes, media_type });
     } else if let Some((character_id, filename)) = character_asset_segments(url) {
         let store = state.character_store.clone();
         let (character_id, filename) = (character_id.to_string(), filename.to_string());
@@ -127,8 +137,28 @@ pub(super) async fn generate_picture(
             urls.push(url);
         }
     }
-    let mut prepared =
-        english::prepared_shot(state, writer, shot, prompt, setting, &urls).await?;
+    let prepared = english::prepared_shot(state, writer, shot, prompt, setting, &urls).await?;
+    render_prepared(
+        state,
+        writer,
+        prepared,
+        &references,
+        edit_picture,
+        width,
+        height,
+    )
+    .await
+}
+
+pub(super) async fn render_prepared(
+    state: &AppState,
+    writer: &PromptModel<'_>,
+    mut prepared: english::PicturePrompt,
+    references: &[gml_llm::ImageReference],
+    edit_picture: bool,
+    width: u32,
+    height: u32,
+) -> Result<Value, ImageServiceError> {
     let local = state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL;
     let retries = if local {
         state.settings.image_self_checks(None).max(0) as usize
@@ -152,7 +182,7 @@ pub(super) async fn generate_picture(
         let generated = match generate_image_once(
             state,
             request.as_object().expect("picture request is an object"),
-            &references,
+            references,
             writer,
             &directed,
             None,
