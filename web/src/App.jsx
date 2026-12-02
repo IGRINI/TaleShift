@@ -2779,7 +2779,7 @@ export default function App() {
             />
             <div className="chat-pane-body">
               <ScenePanel
-                key={activeChatId}
+                key={`scene-panel-${activeChatId}`}
                 time={srv.time}
                 scene={srv.scene}
                 narrativeSheet={srv.narrative?.player_character}
@@ -2807,7 +2807,7 @@ export default function App() {
                 />}
               </ScenePanel>
               <Chat
-                key={activeChatId || "active-chat"}
+                key={`chat-timeline-${activeChatId}`}
                 messages={visibleMessages}
                 storyBrief={srv.storyBrief}
                 scene={srv.scene}
