@@ -118,6 +118,8 @@
     "ttsAutoplay": "Autoplay speech in sequence",
     "images": "Image generation",
     "imageProvider": "Image provider",
+    "imageCatalogLoading": "Loading ComfyUI models…",
+    "imageCatalogUnavailable": "Couldn’t load the ComfyUI model list. Check that ComfyUI is available and has compatible models.",
     "localImageModel": "ComfyUI model",
     "imageWorkflow": "Workflow",
     "imageWorkflows": { "turbo": "Turbo", "standard": "Standard" },

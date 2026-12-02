@@ -83,6 +83,21 @@ class ExternalComfyTests(unittest.TestCase):
         self.assertFalse(graph["edit_size"]["inputs"]["switch"])
         self.assertFalse(json.loads(graph["consistency_lora"]["inputs"]["loras"])[0]["enabled"])
 
+    def test_settings_can_discover_workflow_models_while_local_generation_is_disabled(self):
+        template = image._load_comfy_workflow("standard")
+        choices = {"UNETLoader": [template.model, "another-unet"], "CLIPLoader": [template.encoder, "another-encoder"],
+                   "VAELoader": [template.inputs("VAELoader")["vae_name"]], "CheckpointLoaderSimple": []}
+        with mock.patch.object(image, "IMAGE_ENABLED", False), \
+                mock.patch.object(image, "_model_choices", side_effect=lambda node, _: choices[node]), \
+                mock.patch.object(image, "_comfy_get_json", return_value={"AUSBOSS_NODES_Resolution": {}}):
+            self.assertEqual(image.status("standard")["models"], [])
+            catalog = image.model_catalog("standard").options("standard")
+            self.assertEqual(catalog["diffusion_models"], choices["UNETLoader"])
+            self.assertEqual(catalog["text_encoders"], choices["CLIPLoader"])
+            self.assertEqual(catalog["default_model"], template.model)
+            self.assertFalse(image.status("standard")["enabled"])
+        self.spawn.assert_not_called()
+
     def test_existing_workflow_keeps_its_configured_diffusion_model(self):
         workflow = self.root / "workflow.json"
         nodes = {

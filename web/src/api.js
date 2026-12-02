@@ -144,6 +144,8 @@ export const api = {
   settings: () => getJSON("/settings"),
 
   sidecarStatus: () => getJSON("/sidecar/status"),
+  imageCatalog: (workflow, signal) =>
+    getJSON(`/images/catalog/${encodeURIComponent(workflow)}`, { signal }),
 
   transcript: () => getJSON("/transcript"),
 

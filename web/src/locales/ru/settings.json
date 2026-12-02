@@ -118,6 +118,8 @@
     "ttsAutoplay": "Автовоспроизведение озвучки (по очереди)",
     "images": "Генерация картинок",
     "imageProvider": "Генератор изображений",
+    "imageCatalogLoading": "Загружаем список моделей ComfyUI…",
+    "imageCatalogUnavailable": "Не удалось загрузить список моделей. Проверьте, что ComfyUI доступен и в нём есть совместимые модели.",
     "localImageModel": "Модель ComfyUI",
     "imageWorkflow": "Workflow",
     "imageWorkflows": { "turbo": "Turbo", "standard": "Standard" },

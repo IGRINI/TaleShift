@@ -72,6 +72,17 @@ class ImageCatalog:
     default_encoder: str | None
     default_model: str | None
 
+    def options(self, variant: str) -> dict:
+        return {
+            "models": list(self.models),
+            "diffusion_models": [name for name, kind in self.models.items() if kind == "workflow"],
+            "text_encoders": self.text_encoders,
+            "default_text_encoder": self.default_encoder,
+            "default_model": self.default_model,
+            "workflow": variant,
+            "comfy_url": IMAGE_COMFY_URL,
+        }
+
 
 _catalog_cache: dict[str, tuple[float, ImageCatalog]] = {}
 
@@ -203,33 +214,30 @@ def _build_checkpoint_workflow(model: str, prompt: str, steps: int,
     }
 
 
+def model_catalog(variant: str) -> ImageCatalog:
+    if not IMAGE_EXTERNAL:
+        return ImageCatalog(dict.fromkeys(IMAGE_PRESETS, "flux"), [], None, next(iter(IMAGE_PRESETS), None))
+    catalog = _external_catalog(variant)
+    if not catalog.models:
+        raise ImageRequestError(503, "No compatible ComfyUI models found. Add a checkpoint or configure IMAGE_COMFY_WORKFLOW.")
+    return catalog
+
+
 def status(variant: str = "turbo") -> dict:
     external = IMAGE_EXTERNAL
-    models = [] if external else list(IMAGE_PRESETS)
-    diffusion_models = []
-    text_encoders = []
-    default_encoder = None
-    default_model = next(iter(models), None)
+    catalog = ImageCatalog({}, [], None, None) if external else model_catalog(variant)
     runtime_error = None
     if external and IMAGE_ENABLED and variant == "turbo" and IMAGE_COMFY_WORKFLOW:
         try:
             template = _load_comfy_workflow()
-            models = [template.model]
-            default_model = template.model
+            catalog = ImageCatalog({template.model: "workflow"}, [], None, template.model)
         except ImageRequestError as e:
             runtime_error = e.message
     comfy_up = _image_server_up(timeout=0.5) if IMAGE_ENABLED else False
     if IMAGE_ENABLED:
         if external and comfy_up and not runtime_error:
             try:
-                catalog = _external_catalog(variant)
-                models = list(catalog.models)
-                diffusion_models = [name for name, kind in catalog.models.items() if kind == "workflow"]
-                text_encoders = catalog.text_encoders
-                default_encoder = catalog.default_encoder
-                default_model = catalog.default_model
-                if not models:
-                    runtime_error = "No compatible ComfyUI models found. Add a checkpoint or configure IMAGE_COMFY_WORKFLOW."
+                catalog = model_catalog(variant)
             except (ImageRequestError, OSError, ValueError) as e:
                 runtime_error = str(e)
         elif not external:
@@ -240,21 +248,15 @@ def status(variant: str = "turbo") -> dict:
     if external and IMAGE_ENABLED and not comfy_up and not error:
         error = f"ComfyUI is unavailable at {IMAGE_COMFY_URL}"
     return {
-        "up": (runtime_ready and comfy_up and bool(models)) if external else warm,
+        **catalog.options(variant),
+        "up": (runtime_ready and comfy_up and bool(catalog.models)) if external else warm,
         "enabled": IMAGE_ENABLED,
         "external": external,
         "warm": warm,
         "runtime_ready": runtime_ready,
         "runtime_root": str(IMAGE_RUNTIME_ROOT),
         "output_dir": str(IMAGE_OUTPUT_DIR),
-        "comfy_url": IMAGE_COMFY_URL,
         "comfy_up": comfy_up,
-        "models": models,
-        "workflow": variant,
-        "default_model": default_model,
-        "diffusion_models": diffusion_models,
-        "text_encoders": text_encoders,
-        "default_text_encoder": default_encoder,
         "max_references": IMAGE_MAX_REFERENCES,
         "max_width": IMAGE_MAX_WIDTH,
         "max_height": IMAGE_MAX_HEIGHT,
@@ -771,3 +773,15 @@ def generated_image_path(run_id: str, filename: str) -> Path:
     if not path.is_file():
         raise ImageRequestError(404, "image not found")
     return path
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--catalog", choices=("turbo", "standard"), required=True)
+    args = parser.parse_args()
+    try:
+        print(json.dumps(model_catalog(args.catalog).options(args.catalog)))
+    except (ImageRequestError, OSError, ValueError) as error:
+        parser.exit(1, f"{error}\n")

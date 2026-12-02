@@ -22,6 +22,8 @@
 //! The state transitions are factored into [`StateMachine`] so they can be
 //! unit-tested against a stubbed health check with zero process spawning.
 
+mod image_catalog;
+
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};

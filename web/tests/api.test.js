@@ -3,6 +3,18 @@ import test from "node:test";
 
 import { api, createTurnRequestId, streamTurn } from "../src/api.js";
 
+test("previewing ComfyUI models reads the draft workflow and forwards cancellation", async (t) => {
+  const { signal } = new AbortController();
+  const catalog = { diffusion_models: ["diffusion"], text_encoders: ["encoder"] };
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "/images/catalog/standard");
+    assert.equal(init.method ?? "GET", "GET");
+    assert.equal(init.signal, signal);
+    return Response.json({ ok: true, catalog });
+  });
+  assert.deepEqual((await api.imageCatalog("standard", signal)).catalog, catalog);
+});
+
 test("replacing a base portrait sends the original file to the selected character and chat", async (t) => {
   const file = new Blob(["portrait"], { type: "image/png" });
   t.mock.method(globalThis, "fetch", async (url, init) => {

@@ -748,6 +748,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/export", get(get_export))
         .route("/codex/status", get(get_codex_status))
         .route("/sidecar/status", get(get_sidecar_status))
+        .route("/images/catalog/{workflow}", get(visuals::catalog::get))
         .route(
             "/images/generate",
             post(post_generate_image).layer(axum::extract::DefaultBodyLimit::max(

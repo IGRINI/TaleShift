@@ -56,7 +56,7 @@ const CREATIVE_MODE: &str = "creative_mode";
 const IMAGE_STYLE: &str = "image_style";
 const IMAGE_DEBUG: &str = "image_debug";
 const IMAGE_AUTO_PROMPT: &str = "image_auto_prompt";
-const IMAGE_WORKFLOWS: [&str; 2] = ["turbo", "standard"];
+pub const IMAGE_WORKFLOWS: [&str; 2] = ["turbo", "standard"];
 const IMAGE_STEPS: &str = "image_steps";
 const IMAGE_SELF_CHECKS: &str = "image_self_checks";
 /// How many times a local picture may be redrawn after the checker found it
