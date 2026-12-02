@@ -158,7 +158,7 @@
     "imageRedrawMinTurns": "Turns between portrait redraws",
     "imageRedrawMinTurnsHint": "How many turns to wait before redrawing a changed appearance. Set to 0 to redraw immediately. Moving to a new location always updates the portrait in the background.",
     "imageDebug": "Image debug log",
-    "imageDebugHint": "Saves prompts, images and self-check ratings from chats, studios and Image Lab. Open the history in Image Lab or in the debug panel next to the chat.",
+    "imageDebugHint": "Saves prompts, sent reference images, results and self-check ratings from chats, studios and Image Lab. Open the history in Image Lab or in the debug panel next to the chat.",
     "imageSteps": "Steps (local generation)",
     "imageStepsHint": "0 uses the workflow default. Qwen Turbo uses 8 steps and Standard uses 25.",
     "imageResolution": "Resolution (local generation)",
@@ -229,6 +229,13 @@
     "empty": "No requests yet.",
     "references": "{{count}} reference",
     "references_other": "{{count}} references",
+    "sentReferences": "Sent reference images",
+    "referenceCountOnly": "Only the reference count was saved for this request.",
+    "referenceAttempt": "Attempt {{attempt}}",
+    "referenceImage": "Reference {{number}}",
+    "comfyReferences": "Sent to ComfyUI",
+    "originalReferences": "Original files before preparation",
+    "generatedImages": "Generated images",
     "steps": "{{count}} steps",
     "milliseconds": "{{value}} ms",
     "inputChars": "{{value}} input characters",
@@ -238,7 +245,7 @@
     "styleStage": "Art style · {{stage}}",
     "sources": {
       "bestiary": "Bestiary", "portrait": "Portrait", "portrait_base": "Base portrait",
-      "image": "Image", "location": "Location", "illustration": "Illustration", "background": "Background request"
+      "image": "Image", "location": "Location", "illustration": "Illustration", "background": "Background request", "world_atlas": "World map"
     },
     "stages": {
       "context": "Reading request and context",

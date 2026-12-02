@@ -3,10 +3,53 @@ import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
 import { ZoomableImage } from "./ImagePreview.jsx";
 
+function ReferenceDisclosure({ label, children }) {
+  const [open, setOpen] = useState(false);
+  return <details className="image-debug-disclosure" onToggle={event => {
+    if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
+  }}>
+    <summary>{label}</summary>
+    {open && children}
+  </details>;
+}
+
+function ReferenceStrip({ urls, label, t }) {
+  return <ol className="image-debug-reference-list" aria-label={label}>
+    {urls.map((url, index) => {
+      const name = t("imageDebug.referenceImage", { number: index + 1 });
+      return <li key={`${index}-${url}`}>
+        <ZoomableImage src={url} alt={name} title={`${label} · ${name}`} loading="lazy" />
+        {urls.length > 1 && <span aria-hidden="true">{index + 1}</span>}
+      </li>;
+    })}
+  </ol>;
+}
+
+function SentReferences({ attempts, gallery, t }) {
+  const title = t("imageDebug.sentReferences");
+  const groups = attempts.map(({ attempt, provider, urls, prepared_urls: prepared }) => {
+    const retried = attempts.length > 1 || attempt > 1;
+    const heading = [retried && t("imageDebug.referenceAttempt", { attempt }),
+      prepared?.length ? t("imageDebug.comfyReferences") : retried && provider].filter(Boolean).join(" · ");
+    const originals = t("imageDebug.originalReferences");
+    return <div key={attempt} className="image-debug-reference-attempt">
+      {heading && <div className="image-debug-media-label">{heading}</div>}
+      <ReferenceStrip urls={prepared?.length ? prepared : urls} label={heading || title} t={t} />
+      {prepared?.length > 0 && urls?.length > 0 && <ReferenceDisclosure label={originals}>
+        <ReferenceStrip urls={urls} label={originals} t={t} />
+      </ReferenceDisclosure>}
+    </div>;
+  });
+  return gallery ? <ReferenceDisclosure label={title}>{groups}</ReferenceDisclosure> :
+    <section aria-label={title}><h3 className="image-debug-media-label">{title}</h3>{groups}</section>;
+}
+
 function LogEntry({ entry, gallery, t, language, receivedAt }) {
   const Entry = gallery ? "article" : "details";
   const Heading = gallery ? "header" : "summary";
   const [now, setNow] = useState(receivedAt);
+  const [expanded, setExpanded] = useState(false);
+  const attempts = (entry.reference_attempts || []).filter(item => item.urls?.length || item.prepared_urls?.length);
   const running = entry.status === "running";
   useEffect(() => {
     if (!running) return;
@@ -25,7 +68,9 @@ function LogEntry({ entry, gallery, t, language, receivedAt }) {
     return text;
   };
   return (
-    <Entry className={`image-debug-entry is-${entry.status}`}>
+    <Entry className={`image-debug-entry is-${entry.status}`} onToggle={gallery ? undefined : event => {
+      if (event.target === event.currentTarget) setExpanded(event.currentTarget.open);
+    }}>
       <Heading>
         <span className="image-debug-status">{running && stages.length ? label(stages.at(-1)) : t(`imageDebug.status.${entry.status}`, entry.status)}</span>
         {entry.source && ` · ${t(`imageDebug.sources.${entry.source}`, { defaultValue: entry.source })}`}
@@ -46,6 +91,9 @@ function LogEntry({ entry, gallery, t, language, receivedAt }) {
       {entry.prompt_model && <div className="image-debug-meta">
         {t("imageDebug.promptModel", { model: [entry.prompt_connector, entry.prompt_model].filter(Boolean).join(" / "), effort: entry.prompt_effort || "default" })}
       </div>}
+      {attempts.length > 0 && (expanded || gallery) && <SentReferences attempts={attempts} gallery={gallery} t={t} />}
+      {entry.references > 0 && !running && !attempts.length && (expanded || gallery) &&
+        <p className="image-debug-meta">{t("imageDebug.referenceCountOnly")}</p>}
       {stages.length > 0 && <ol className="image-debug-stages">
         {stages.map((step, index) => <li key={index}>
           <span>{label(step)}
@@ -64,6 +112,7 @@ function LogEntry({ entry, gallery, t, language, receivedAt }) {
           {entry.problems.map((problem) => <li key={problem}>{problem}</li>)}
         </ul>
       )}
+      {attempts.length > 0 && entry.image_urls?.length > 0 && <h3 className="image-debug-media-label">{t("imageDebug.generatedImages")}</h3>}
       {entry.image_urls?.length > 0 && (
         <div className="image-debug-images">
           {entry.image_urls.map((url) => gallery ? (

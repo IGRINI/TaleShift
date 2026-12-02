@@ -756,6 +756,7 @@ pub fn build_router(state: AppState) -> Router {
             )),
         )
         .route("/images/debug", get(image_debug::list))
+        .route("/images/debug/references/{digest}", get(image_debug::inputs::get))
         .route("/images/debug/clear", post(image_debug::clear))
         .route("/visuals/regenerate", post(visuals::regen::post_regenerate))
         .route(
@@ -9286,6 +9287,10 @@ async fn generate_local_image_value(
     if image_debug::enabled() {
         request = request.header("Accept", "application/x-ndjson");
     }
+    let capture = image_debug::inputs::capture(state, IMAGE_PROVIDER_LOCAL, references).await;
+    if capture.is_some() {
+        request = request.header("X-Gml-Debug-References", "1");
+    }
     image_debug::stage("local_request");
     let response = request
         .timeout(timeout)
@@ -9298,7 +9303,7 @@ async fn generate_local_image_value(
                 format!("image sidecar request failed: {error}"),
             )
         })?;
-    let mut value = image_debug::sidecar_response(response).await?;
+    let mut value = image_debug::sidecar_response(response, capture.as_ref()).await?;
     let object = value.as_object_mut().ok_or_else(|| {
         ImageServiceError::new(StatusCode::BAD_GATEWAY, "invalid image sidecar response")
     })?;
@@ -9354,6 +9359,7 @@ async fn generate_remote_image_value(
         ));
     };
     let connector_id = ConnectorId::new("xai").expect("xai connector id is valid");
+    image_debug::inputs::capture(state, provider, references).await;
     let started = std::time::Instant::now();
     let generated = registry
         .generate_images(

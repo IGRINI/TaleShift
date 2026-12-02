@@ -407,6 +407,28 @@ class ReferenceImageTests(unittest.TestCase):
         with self.assertRaisesRegex(image.ImageRequestError, "at most"):
             image._reference_blobs([reference(b"a")] * 7)
 
+    def test_debug_preview_uses_each_uploaded_png_after_resizing_and_flattening(self):
+        from PIL import Image
+
+        original = png_bytes((400, 200), (255, 0, 0, 0))
+        captured = []
+        with mock.patch.object(image, "IMAGE_REFERENCE_MAX_PIXELS", 10_000):
+            image._upload_references([original], report_prepared=captured.append)
+        uploaded = self.upload.call_args.args[0]
+        self.assertNotEqual(uploaded, original)
+        self.assertEqual(base64.b64decode(captured[0][0]), uploaded)
+        with Image.open(io.BytesIO(uploaded)) as picture:
+            self.assertLessEqual(picture.width * picture.height, 10_000)
+            self.assertEqual(picture.getpixel((0, 0)), (255, 255, 255))
+
+        self.upload.side_effect = ["first", image.ImageRequestError(503, "failed")]
+        captured.clear()
+        with self.assertRaises(image.ImageRequestError):
+            image._upload_references([uploaded, original, original], report_prepared=captured.append)
+        self.assertEqual(len(captured[0]), 2)
+        self.assertIsNone(captured[0][0])
+        self.assertEqual(base64.b64decode(captured[0][1]), self.upload.call_args.args[0])
+
     def test_upload_posts_multipart_and_returns_the_comfy_relative_name(self):
         class Response:
             def __enter__(self):

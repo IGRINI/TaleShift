@@ -51,6 +51,9 @@ async fn creating_a_world_saves_its_atlas_before_the_automatic_image_finishes() 
 async fn architect_first_turn_illustrates_the_authored_world_with_its_actual_biomes() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, images) = image_state(&tmp);
+    state
+        .settings
+        .update(json!({"image_debug":true}).as_object());
     images.artist.replies.lock().unwrap().push_back(json!({
         "setting":"glass fantasy", "prompt":"Purple seas meet glass fields at the supplied coastlines."
     }));
@@ -102,6 +105,15 @@ async fn architect_first_turn_illustrates_the_authored_world_with_its_actual_bio
     );
     let (status, downloaded) = get(&state, &format!("/worlds/{id}/atlas/reference.png")).await;
     assert_eq!(status, StatusCode::OK);
+    let log = image_log(&state, "/images/debug").await;
+    let row = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == "world_atlas")
+        .unwrap();
+    let url = row["reference_attempts"][0]["urls"][0].as_str().unwrap();
+    assert_eq!(get(&state, url).await, (StatusCode::OK, downloaded.clone()));
     let refs = images.last_references.lock().unwrap();
     assert_eq!(refs[0].bytes, downloaded);
     let png = image::load_from_memory(&refs[0].bytes).unwrap().to_rgb8();

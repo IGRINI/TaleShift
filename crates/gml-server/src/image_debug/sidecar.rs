@@ -1,6 +1,7 @@
 use axum::http::StatusCode;
 use serde_json::Value;
 
+use super::inputs::ReferenceAttempt;
 use crate::ImageServiceError;
 
 fn invalid(message: impl std::fmt::Display) -> ImageServiceError {
@@ -10,7 +11,10 @@ fn invalid(message: impl std::fmt::Display) -> ImageServiceError {
     )
 }
 
-fn event(line: &[u8]) -> Result<Option<Value>, ImageServiceError> {
+async fn event(
+    line: &[u8],
+    attempt: Option<&ReferenceAttempt>,
+) -> Result<Option<Value>, ImageServiceError> {
     let mut event: Value = serde_json::from_slice(line).map_err(invalid)?;
     match event["type"].as_str() {
         Some("stage") => {
@@ -18,6 +22,12 @@ fn event(line: &[u8]) -> Result<Option<Value>, ImageServiceError> {
                 .as_str()
                 .ok_or_else(|| invalid("missing stage"))?;
             super::stage(name);
+            Ok(None)
+        }
+        Some("prepared_references") => {
+            if let Some(attempt) = attempt {
+                attempt.prepared(&event["images"]).await;
+            }
             Ok(None)
         }
         Some("result") if event["result"].is_object() => Ok(Some(event["result"].take())),
@@ -36,21 +46,23 @@ fn event(line: &[u8]) -> Result<Option<Value>, ImageServiceError> {
     }
 }
 
-async fn read_progress(mut response: reqwest::Response) -> Result<Value, ImageServiceError> {
+async fn read_progress(
+    mut response: reqwest::Response,
+    attempt: Option<&ReferenceAttempt>,
+) -> Result<Value, ImageServiceError> {
     let mut tail = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(invalid)? {
         for part in chunk.split_inclusive(|b| *b == b'\n') {
             tail.extend_from_slice(part);
             if tail.last() == Some(&b'\n') {
-                if let Some(result) = event(&tail)? {
+                if let Some(result) = event(&std::mem::take(&mut tail), attempt).await? {
                     return Ok(result);
                 }
-                tail.clear();
             }
         }
     }
     if !tail.is_empty() {
-        if let Some(result) = event(&tail)? {
+        if let Some(result) = event(&tail, attempt).await? {
             return Ok(result);
         }
     }
@@ -59,6 +71,7 @@ async fn read_progress(mut response: reqwest::Response) -> Result<Value, ImageSe
 
 pub(crate) async fn sidecar_response(
     response: reqwest::Response,
+    attempt: Option<&ReferenceAttempt>,
 ) -> Result<Value, ImageServiceError> {
     let status = response.status();
     if status.is_success()
@@ -68,7 +81,7 @@ pub(crate) async fn sidecar_response(
             .and_then(|h| h.to_str().ok())
             .is_some_and(|s| s.starts_with("application/x-ndjson"))
     {
-        return read_progress(response).await;
+        return read_progress(response, attempt).await;
     }
     let body = response.text().await.map_err(|error| {
         ImageServiceError::new(

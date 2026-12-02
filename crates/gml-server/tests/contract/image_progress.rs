@@ -2,6 +2,96 @@ use super::*;
 use tokio::sync::oneshot;
 
 #[tokio::test]
+async fn debug_references_preserve_provider_bytes_order_attempts_and_clear_with_the_log() {
+    use base64::Engine as _;
+    use gml_llm::ImageReference;
+    use sha2::{Digest, Sha256};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    let jpeg = b"\xff\xd8\xff\xe0reference";
+    let reference = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let url = |bytes: &[u8]| format!("/images/debug/references/{:x}", Sha256::digest(bytes));
+    let (first, second) = (url(jpeg), url(STUB_PNG));
+    let request = json!({"prompt":"A quiet forest clearing under a pale dawn sky.", "apply_style":false,
+        "references":[reference(jpeg), reference(STUB_PNG), reference(jpeg)]});
+    assert_eq!(
+        post(&state, "/images/generate", request.clone()).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(get(&state, &first).await.0, StatusCode::NOT_FOUND);
+
+    state
+        .settings
+        .update(json!({"image_debug":true}).as_object());
+    assert_eq!(
+        post(&state, "/images/generate", request).await.0,
+        StatusCode::OK
+    );
+    let originals = images.last_references.lock().unwrap().clone();
+    assert_eq!(originals[0].bytes, jpeg);
+    assert_eq!(originals[1].bytes, STUB_PNG);
+    let page = image_log(&state, "/images/debug").await;
+    let entry = &page["entries"][0];
+    let id = entry["id"].as_i64().unwrap();
+    assert_eq!(
+        entry["reference_attempts"],
+        json!([{"attempt":1,"provider":"grok","urls":[first,second,first]}])
+    );
+    assert_eq!(get(&state, &first).await, (StatusCode::OK, jpeg.to_vec()));
+    assert_eq!(
+        get(&state, &second).await,
+        (StatusCode::OK, STUB_PNG.to_vec())
+    );
+    assert!(!page.to_string().contains(&reference(jpeg)));
+
+    let resized = b"\x89PNG\r\n\x1a\nprocessed".to_vec();
+    let retry = vec![
+        originals[1].clone(),
+        ImageReference {
+            bytes: jpeg.to_vec(),
+            media_type: "image/jpeg".into(),
+        },
+    ];
+    assert!(state
+        .store
+        .record_image_log_inputs(id, 2, "local", &retry)
+        .unwrap());
+    state
+        .store
+        .record_prepared_image_inputs(id, 2, &[None, Some(resized.clone())])
+        .unwrap();
+    drop(state);
+    let reopened = mock_state(&tmp);
+    let after = image_log(&reopened, "/images/debug").await;
+    assert_eq!(
+        after["entries"][0]["reference_attempts"][1],
+        json!({
+            "attempt":2, "provider":"local", "urls":[second,first], "prepared_urls":[second,url(&resized)]
+        })
+    );
+    assert_eq!(
+        get(&reopened, &url(&resized)).await,
+        (StatusCode::OK, resized.clone())
+    );
+    assert_eq!(
+        post(&reopened, "/images/debug/clear", json!({})).await.0,
+        StatusCode::OK
+    );
+    assert!(!reopened
+        .store
+        .record_image_log_inputs(id, 3, "local", &retry)
+        .unwrap());
+    reopened
+        .store
+        .record_prepared_image_inputs(id, 2, &[Some(resized.clone())])
+        .unwrap();
+    for path in [first, second, url(&resized)] {
+        assert_eq!(get(&reopened, &path).await.0, StatusCode::NOT_FOUND);
+    }
+}
+
+#[tokio::test]
 async fn cancelling_the_second_species_keeps_the_first_and_its_running_illustration() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, images) = image_state(&tmp);

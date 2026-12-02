@@ -105,3 +105,11 @@
 .image-debug-gallery .zoomable-image { border: 0; background: var(--surface-0); }
 .image-debug-gallery .zoomable-image:focus-visible { outline: 2px solid var(--brand-text); outline-offset: 2px; }
 .image-debug-gallery .zoomable-image img { height: 150px; object-fit: contain; }
+.image-debug-media-label, .image-debug-disclosure > summary { margin: 8px 0 4px; color: var(--text-2); font: 600 12px/1.4 var(--font-ui); }
+.image-debug-reference-attempt + .image-debug-reference-attempt { margin-top: 8px; }
+.image-debug-reference-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; padding: 0; list-style: none; }
+.image-debug-reference-list li { position: relative; width: min(94px, 100%); }
+.image-debug-reference-list .zoomable-image { display: block; width: 100%; padding: 0; border: 1px solid var(--border-1); border-radius: var(--r-sm); background: var(--surface-0); }
+.image-debug-reference-list .zoomable-image:focus-visible { outline: 2px solid var(--brand-text); outline-offset: 2px; }
+.image-debug-reference-list .zoomable-image img { height: 66px; object-fit: contain; }
+.image-debug-reference-list li > span { position: absolute; bottom: 3px; left: 3px; padding: 0 4px; border-radius: 3px; background: var(--surface-0); color: var(--text-1); font-variant-numeric: tabular-nums; pointer-events: none; }

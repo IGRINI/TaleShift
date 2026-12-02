@@ -13,6 +13,8 @@ use super::{now_ms, write, Generating};
 use crate::{AppState, ImageServiceError, IMAGE_PROVIDER_LOCAL};
 
 struct Progress {
+    id: i64,
+    provider_attempt: u32,
     started: Instant,
     stages: Vec<Value>,
     fields: Map<String, Value>,
@@ -35,6 +37,20 @@ pub(super) fn changes() -> watch::Receiver<u64> {
 
 pub(crate) fn enabled() -> bool {
     CURRENT.try_with(Option::is_some).unwrap_or(false) || crate::bestiary::activity::enabled()
+}
+
+pub(super) fn next_provider_attempt() -> Option<(i64, u32)> {
+    CURRENT
+        .try_with(|current| {
+            let mut progress = current
+                .as_ref()?
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            progress.provider_attempt += 1;
+            Some((progress.id, progress.provider_attempt))
+        })
+        .ok()
+        .flatten()
 }
 
 fn update(f: impl FnOnce(&mut Progress)) {
@@ -215,6 +231,8 @@ impl Request {
         })
         .await?;
         let progress = Arc::new(Mutex::new(Progress {
+            id,
+            provider_attempt: 0,
             started,
             stages,
             fields: Map::new(),

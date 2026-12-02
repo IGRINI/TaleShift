@@ -158,7 +158,7 @@
     "imageRedrawMinTurns": "Ходов между перерисовками портрета",
     "imageRedrawMinTurnsHint": "Сколько ходов ждать перед перерисовкой при смене внешности. При значении 0 портрет обновляется сразу. При переходе в другую локацию портрет всегда обновляется в фоне.",
     "imageDebug": "Журнал запросов к генерации картинок",
-    "imageDebugHint": "Сохраняет промпты, изображения и оценки самопроверки из чата, студий и Image Lab. Историю можно открыть в Image Lab или в панели дебага рядом с чатом.",
+    "imageDebugHint": "Сохраняет промпты, отправленные референсы, результаты и оценки самопроверки из чата, студий и Image Lab. Историю можно открыть в Image Lab или в панели дебага рядом с чатом.",
     "imageSteps": "Шаги (локальная генерация)",
     "imageStepsHint": "При значении 0 число шагов задаёт workflow. Qwen Turbo использует 8 шагов, Standard — 25.",
     "imageResolution": "Разрешение (локальная генерация)",
@@ -231,6 +231,13 @@
     "references_few": "{{count}} референса",
     "references_many": "{{count}} референсов",
     "references_other": "{{count}} референса",
+    "sentReferences": "Отправленные референсы",
+    "referenceCountOnly": "Для этого запроса сохранилось только количество референсов.",
+    "referenceAttempt": "Попытка {{attempt}}",
+    "referenceImage": "Референс {{number}}",
+    "comfyReferences": "Передано в ComfyUI",
+    "originalReferences": "Исходные файлы до подготовки",
+    "generatedImages": "Результат генерации",
     "steps": "Шагов — {{count}}",
     "milliseconds": "{{value}} мс",
     "inputChars": "Знаков на входе — {{value}}",
@@ -240,7 +247,7 @@
     "styleStage": "Стиль · {{stage}}",
     "sources": {
       "bestiary": "Бестиарий", "portrait": "Портрет", "portrait_base": "Базовый портрет",
-      "image": "Изображение", "location": "Локация", "illustration": "Иллюстрация", "background": "Фоновый запрос"
+      "image": "Изображение", "location": "Локация", "illustration": "Иллюстрация", "background": "Фоновый запрос", "world_atlas": "Карта мира"
     },
     "stages": {
       "context": "Чтение запроса и контекста",

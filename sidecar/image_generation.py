@@ -432,12 +432,19 @@ def _comfy_upload(blob: bytes, name: str, subfolder: str = "gmlab") -> str:
     return f"{result['subfolder']}/{stored}" if result.get("subfolder") else stored
 
 
-def _upload_references(blobs: list[bytes], *, standard_edit: bool = False) -> list[str]:
+def _upload_references(blobs: list[bytes], *, standard_edit: bool = False, report_prepared=None) -> list[str]:
     names = []
-    for blob in blobs:
-        prepared = _prepare_reference(blob, standard_edit_source=standard_edit and not names)
-        digest = hashlib.sha1(prepared).hexdigest()[:16]
-        names.append(_comfy_upload(prepared, f"gmlab_ref_{digest}.png"))
+    capture = []
+    try:
+        for blob in blobs:
+            prepared = _prepare_reference(blob, standard_edit_source=standard_edit and not names)
+            digest = hashlib.sha1(prepared).hexdigest()[:16]
+            if report_prepared is not None:
+                capture.append(None if prepared == blob else base64.b64encode(prepared).decode("ascii"))
+            names.append(_comfy_upload(prepared, f"gmlab_ref_{digest}.png"))
+    finally:
+        if capture and (any(item is not None for item in capture) or len(capture) != len(blobs)):
+            report_prepared(capture)
     return names
 
 
@@ -596,7 +603,7 @@ def start(variant: str = "turbo") -> dict:
         return _warmup_image_model()
 
 
-def generate(req, progress=None) -> dict:
+def generate(req, progress=None, report_prepared=None) -> dict:
     if not IMAGE_ENABLED:
         raise ImageRequestError(503, "image generation disabled")
     prompt = (req.prompt or "").strip()
@@ -670,7 +677,8 @@ def generate(req, progress=None) -> dict:
         if not external:
             _ensure_image_server()
         reference_names = _upload_references(
-            references, standard_edit=bool(template and template.standard and edit_picture)
+            references, standard_edit=bool(template and template.standard and edit_picture),
+            report_prepared=report_prepared,
         )
         if progress and references:
             progress("workflow")

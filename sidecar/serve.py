@@ -731,7 +731,7 @@ def speak_stream(req: SpeakReq):
     return StreamingResponse(gen(), media_type="audio/pcm", headers={"X-Sample-Rate": str(sr)})
 
 
-async def image_events(req: ImageGenerateReq):
+async def image_events(req: ImageGenerateReq, capture_references: bool = False):
     queue = asyncio.Queue()
     loop = asyncio.get_running_loop()
     closed = threading.Event()
@@ -742,7 +742,11 @@ async def image_events(req: ImageGenerateReq):
 
     def run():
         try:
-            result = image.generate(req, lambda name: publish({"type": "stage", "name": name}))
+            def prepared(images):
+                publish({"type": "prepared_references", "images": images})
+
+            result = image.generate(req, lambda name: publish({"type": "stage", "name": name}),
+                                    prepared if capture_references else None)
             publish({"type": "result", "result": result})
         except image.ImageRequestError as e:
             publish({"type": "error", "status": e.status_code, "error": e.message})
@@ -754,7 +758,7 @@ async def image_events(req: ImageGenerateReq):
         while True:
             event = await queue.get()
             yield json.dumps(event) + "\n"
-            if event["type"] != "stage":
+            if event["type"] in ("result", "error"):
                 break
     finally:
         closed.set()
@@ -764,7 +768,8 @@ async def image_events(req: ImageGenerateReq):
 @app.post("/images/generate")
 async def images_generate(req: ImageGenerateReq, request: Request):
     if "application/x-ndjson" in request.headers.get("accept", ""):
-        return StreamingResponse(image_events(req), media_type="application/x-ndjson")
+        capture = request.headers.get("x-gml-debug-references") == "1"
+        return StreamingResponse(image_events(req, capture), media_type="application/x-ndjson")
     try:
         return await run_in_threadpool(image.generate, req)
     except image.ImageRequestError as e:

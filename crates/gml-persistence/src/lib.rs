@@ -527,6 +527,7 @@ impl DialogStore {
         chat_search::initialize(&con)?;
         bestiary::initialize(&con)?;
         encounter_art::initialize(&con)?;
+        image_log::initialize(&con)?;
         Ok(())
     }
 

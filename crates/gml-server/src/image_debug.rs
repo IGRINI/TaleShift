@@ -10,6 +10,7 @@ use serde_json::json;
 
 use crate::{join_json, AppState};
 
+pub(crate) mod inputs;
 mod progress;
 mod sidecar;
 pub(crate) use progress::{
