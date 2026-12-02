@@ -59,7 +59,8 @@ pub(crate) fn schedule(
             w["world_lore"]["genre"],
             w["world_lore"]["tone"],
             w["world_lore"]["public_premise"],
-            w["world_lore"]["world_map_prompt_en"]
+            w["world_lore"]["world_map_prompt_en"],
+            super::art::settlement_lore(&w["world_lore"])
         ]))
     ]);
     {

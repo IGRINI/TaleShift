@@ -40,6 +40,7 @@ fn planet_atlas_uses_only_its_palette_and_keeps_unseen_biomes_out_of_player_view
         seed: Some(41),
         biomes: palette,
         illustrate: false,
+        factions: None,
     };
     plan.biomes[0].name = "The between".into();
     plan.settings.km_per_hex = 400;
@@ -276,6 +277,7 @@ fn manual_edits_validate_the_final_terrain_and_site_positions_as_one_change() {
         y: atlas.start_hex().y,
         buildings: Vec::new(),
         floors: None,
+        faction_id: None,
     };
     let edits = AtlasEdits {
         tiles: vec![flooded.clone()],
@@ -288,7 +290,7 @@ fn manual_edits_validate_the_final_terrain_and_site_positions_as_one_change() {
     assert!(changed.site(&village.place_id).is_none());
     assert_eq!(changed.tile(old_city), Some(&flooded));
     assert_ne!(changed.revision(), atlas.revision());
-    assert!(!changed.same_terrain(&atlas));
+    assert!(!changed.same_cartography(&atlas));
 
     let mut swap_city = city.clone();
     swap_city.name = "Coastal City".into();
@@ -302,7 +304,7 @@ fn manual_edits_validate_the_final_terrain_and_site_positions_as_one_change() {
         })
         .unwrap();
     assert_eq!(swap.sites[..2], [swap_city.clone(), swap_village]);
-    assert!(swap.same_terrain(&atlas));
+    assert!(!swap.same_cartography(&atlas));
     assert_ne!(atlas.revision(), swap.revision());
     assert_eq!(
         swap.edited(AtlasEdits {

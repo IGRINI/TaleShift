@@ -33,7 +33,7 @@ pub(crate) fn schema(images: bool) -> Value {
     ];
     json!({"type":"function", "function":{
         "name":"world_map", "strict":false,
-        "description":"Use inspect to read the current world's hex map. Use configure to change its biome palette, kilometre scale or automatic illustration while preserving the existing continents and sites. Supply a complete palette including water and land, reusing existing IDs for biome edits. Use generate for a requested new layout, dimensions or seed, or to distribute a fitting biome palette during initial creation: it procedurally replaces terrain and sites. After configure/generate, automatic illustration uses the completed world lore and terrain reference. Use illustrate for an image-only request. Report actual results and job status.",
+        "description":"Inspect the current hex map. Configure its biome palette, settlement factions, kilometre scale or illustration while preserving continents and sites. Provide the full palette or faction list when changing it, reusing existing IDs. On initial creation map the world's political powers to their established peoples and architecture; use named biomes for major named terrain regions. Generate replaces terrain and sites for a requested new layout or seed. Automatic illustration follows the completed lore and annotated map. Use illustrate for an image-only request. Report actual results and job status.",
         "parameters":{"type":"object","additionalProperties":false,"required":["action"],"properties":{
             "action":{"type":"string","enum":actions},
             "seed":{"type":"integer","minimum":0,"maximum":4294967295u64,"description":"Explicit reproducible seed; omitted for a fresh procedural roll."},
@@ -48,6 +48,13 @@ pub(crate) fn schema(images: bool) -> Value {
                     "id":{"type":"string"},"name":{"type":"string"},"description":{"type":"string"},
                     "color":{"type":"string","description":"RGB hex colour such as #51659A."},
                     "terrain":{"type":"string","enum":terrain}
+                }
+            }},
+            "factions":{"type":"array","maxItems":32,"description":"Ruling factions for cities and villages. Draw from this world's public lore. Multiple factions can share a culture. Empty means independent settlements.","items":{
+                "type":"object","additionalProperties":false,"required":["id","name","culture","architecture"],"properties":{
+                    "id":{"type":"string","pattern":"^[a-z0-9_-]{1,64}$"},"name":{"type":"string","maxLength":100},
+                    "culture":{"type":"string","maxLength":200,"description":"People or cultural tradition of this faction's settlements."},
+                    "architecture":{"type":"string","maxLength":500,"description":"Distinctive materials, roof shapes and silhouettes visible on a map."}
                 }
             }},
             "illustrate":{"type":"boolean","description":"For generate: draw the saved map afterwards. Omit to keep the world's saved automatic illustration preference."}

@@ -49,7 +49,7 @@ async fn world_architect_operates_the_new_package_map_across_rulesets() {
         let spy = install_identity_spy(&mut state);
         state
             .settings
-            .update(json!({"image_enabled":false}).as_object());
+            .update(json!({"image_enabled":false, "response_language":"ru"}).as_object());
         {
             let mut spy = spy.lock().unwrap();
             for (id, args) in [
@@ -81,6 +81,10 @@ async fn world_architect_operates_the_new_package_map_across_rulesets() {
         let id = result["world_id"]
             .as_str()
             .expect("world architect completed");
+        assert_eq!(
+            state.world_store.get_world(id).unwrap()["atlas_content_locale"],
+            "ru"
+        );
         let (_, body) = get(&state, &format!("/worlds/{id}/atlas")).await;
         let actual: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(actual["seed"], 81, "{mode}: {result}");

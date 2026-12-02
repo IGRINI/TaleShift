@@ -56,6 +56,7 @@ whatlang = "0.18"
 open = { workspace = true }
 zip = { workspace = true }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+ab_glyph = { version = "0.2.32", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 gml-mock = { workspace = true }

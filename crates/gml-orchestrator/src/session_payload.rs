@@ -1061,6 +1061,22 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
             format!("unsupported world payload: world_canon present but malformed: {e}")
         })?,
     };
+    world.world_ref = package_ref_from_payload(data.get("world_ref"));
+    if data
+        .get("world_canon")
+        .and_then(|canon| canon.get("atlas"))
+        .is_some_and(|atlas| atlas.is_object() && atlas.get("factions").is_none())
+    {
+        let canon = &mut world.world_canon;
+        if let Some(atlas) = &mut canon.atlas {
+            let locale = if world.world_ref.is_some() {
+                gml_types::ContentLocale::English
+            } else {
+                canon.content_locale
+            };
+            atlas.assign_lore_factions(&canon.world_lore, locale);
+        }
+    }
     gml_world::canon::travel::invalidate_asymmetric_reciprocal_profiles(&mut world.world_canon);
 
     world.dice_seed = data
@@ -1070,7 +1086,6 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
         .unwrap_or(0);
     world.forced_die_next = int_or_none(data.get("forced_die_next"));
     world.forced_die_all = int_or_none(data.get("forced_die_all"));
-    world.world_ref = package_ref_from_payload(data.get("world_ref"));
     world.story_ref = package_ref_from_payload(data.get("story_ref"));
     if let Some(story) = world.story_ref.as_ref().filter(|_| world.narrative.is_some()) {
         world.story_id.clone_from(&story.id);
@@ -1734,6 +1749,29 @@ mod package_ref_tests {
     /// fact_records so the payload round-trips through `world_from_payload`).
     fn worldgen_world() -> World {
         World::from_worldgen_with_dice_seed(&WorldSpec::from_seed("20260622"), 20260622)
+    }
+
+    #[test]
+    fn legacy_atlas_factions_use_the_packages_historical_language_or_the_standalone_canon_locale() {
+        let mut world = worldgen_world();
+        world.world_canon.content_locale = ContentLocale::Russian;
+        let atlas = gml_world::atlas::WorldAtlas::generate(46, Default::default()).unwrap();
+        world.install_atlas(atlas);
+        let mut payload = world_to_payload(&world);
+        let atlas = &mut payload["world_canon"]["atlas"];
+        atlas.as_object_mut().unwrap().remove("factions");
+        for site in atlas["sites"].as_array_mut().unwrap() {
+            site.as_object_mut().unwrap().remove("faction_id");
+        }
+        for (reference, expected_owner) in [
+            (Value::Null, "Речная лига"),
+            (json!({"id":"world-linked", "version":3}), "River League"),
+        ] {
+            payload["world_ref"] = reference;
+            let loaded = world_from_payload(Some(&payload)).unwrap();
+            let map = loaded.world_canon.atlas.unwrap();
+            assert_eq!(map.factions[0].name, expected_owner);
+        }
     }
 
     #[test]

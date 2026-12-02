@@ -75,6 +75,40 @@ impl World {
 }
 
 impl WorldCanon {
+    pub(crate) fn current_atlas_context(&self) -> Option<String> {
+        let atlas = self.atlas.as_ref()?;
+        let (hex, site) = self.atlas_position(&self.player_place_id)?;
+        let local = atlas.local_geography(hex)?;
+        let mut line = format!(
+            "World map hex ({}, {}), terrain {}.",
+            hex.x,
+            hex.y,
+            atlas.tile(hex)?.biome_id()
+        );
+        if local.road {
+            line.push_str(" A maintained road serves travelers and trade. Following it is normally quicker and safer than crossing the surrounding terrain.");
+        }
+        if local.river {
+            line.push_str(" A river runs through this hex.");
+        }
+        if local.bridge {
+            line.push_str(" A road crosses the river on a bridge.");
+        }
+        if let Some(site) = site {
+            line.push_str(&format!(" Mapped {}: {}.", site.kind.as_str(), site.name));
+            if let Some(faction) = atlas.faction_for(site) {
+                line.push_str(&format!(" Ruling faction: {}.", faction.name));
+                if !faction.culture.is_empty() {
+                    line.push_str(&format!(" Culture: {}.", faction.culture));
+                }
+                if !faction.architecture.is_empty() {
+                    line.push_str(&format!(" Architecture: {}.", faction.architecture));
+                }
+            }
+        }
+        Some(line)
+    }
+
     pub fn materialize_atlas_shell(&mut self, place_id: &str) {
         if self.places.contains_key(place_id) {
             return;

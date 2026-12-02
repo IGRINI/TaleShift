@@ -10,7 +10,8 @@ use serde_json::{json, Map, Value};
 use gml_llm::{Backend, BackendError};
 use gml_prompts::{render_prompt, PromptId};
 use gml_types::Role;
-use gml_world::World;
+use gml_world::atlas::{AtlasHex, WorldAtlas};
+use gml_world::{World, WorldCanon};
 
 fn render_location_generator_system() -> String {
     render_prompt(PromptId::LocationGeneratorSystem, json!({}))
@@ -37,21 +38,78 @@ fn render_location_generator_user(
     .expect("embedded location generator user prompt must render")
 }
 
-pub fn location_generator_messages(
-    world: &mut World,
-    request: &Value,
-    recent_anti_repeat: &[String],
-    history: &[Value],
-) -> Vec<Value> {
-    let scene = world.scene_context();
-    let entity_refs = world.entity_reference_context();
-    let mut canon_world = world.canon_world_context();
-    let canon = &world.world_canon;
-    let route_target = request["route_transition_id"].as_str().and_then(|id| canon.transition(id))
-        .map(|route| route.to_place.as_str());
+fn mapped_journey(
+    canon: &WorldCanon,
+    atlas: &WorldAtlas,
+    origin: &str,
+    destination: &str,
+) -> Option<Value> {
+    let from = canon.atlas_hex_for_place(origin)?;
+    let to = canon.atlas_hex_for_place(destination)?;
+    let endpoint = |id: &str, hex: AtlasHex| {
+        let site = canon.atlas_site_for_place(id);
+        json!({
+            "place_id":id, "hex":hex, "site":site, "biome":atlas.biome_at(hex),
+            "geography":atlas.local_geography(hex), "settlement_faction":site.and_then(|s| atlas.faction_for(s)),
+            "seaport":site.is_some_and(|s| atlas.is_seaport(s)),
+        })
+    };
+    Some(json!({
+        "origin":endpoint(origin, from), "destination":endpoint(destination, to),
+        "km_per_hex":atlas.settings.km_per_hex, "same_hex":from == to,
+        "direct_hex_km":u32::from(from.distance(to)) * u32::from(atlas.settings.km_per_hex),
+        "road_distance_km":atlas.road_distances_from(from).get(&to),
+    }))
+}
+
+fn append_mapped_geography(canon_world: &mut String, canon: &WorldCanon, request: &Value) {
+    let Some(atlas) = canon.atlas.as_ref() else {
+        return;
+    };
+    let route = request["route_transition_id"]
+        .as_str()
+        .and_then(|id| canon.transition(id));
+    let purpose = request["purpose"].as_str().unwrap_or_default();
+    let (origin, destination) = match (purpose, route) {
+        ("travel_route", _) => (
+            request["origin"]["place_id"].as_str(),
+            request["destination"]["place_id"].as_str(),
+        ),
+        ("travel_situation", Some(transition)) => (
+            Some(transition.from_place.as_str()),
+            Some(transition.to_place.as_str()),
+        ),
+        _ => (
+            request["entry_from_place_id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .or_else(|| route.map(|r| r.from_place.as_str())),
+            request["target_place_id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .or_else(|| route.map(|r| r.to_place.as_str())),
+        ),
+    };
+    if matches!(purpose, "travel_route" | "passage" | "travel_situation")
+        || request["requires_entry_transition"] == true
+    {
+        if let Some(journey) = origin
+            .zip(destination)
+            .and_then(|(from, to)| mapped_journey(canon, atlas, from, to))
+        {
+            canon_world.push_str(&format!("\nMapped travel endpoints\n{journey}"));
+            return;
+        }
+    }
     let mut targets: Vec<_> = [
-        request["target_place_id"].as_str(), route_target, request["parent_place_id"].as_str(),
-    ].into_iter().flatten().filter(|id| !id.is_empty()).collect();
+        destination,
+        route.map(|r| r.to_place.as_str()),
+        request["parent_place_id"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|id| !id.is_empty())
+    .collect();
     if targets.is_empty() {
         targets.push(&canon.player_place_id);
     }
@@ -62,14 +120,31 @@ pub fn location_generator_messages(
             json!(site)
         ));
     }
-    let hex = site.map(|s| s.hex()).or_else(|| targets.iter().find_map(|id| canon.atlas_hex_for_place(id)));
-    if let (Some(atlas), Some(hex)) = (canon.atlas.as_ref(), hex) {
+    let hex = site
+        .map(|s| s.hex())
+        .or_else(|| targets.iter().find_map(|id| canon.atlas_hex_for_place(id)));
+    if let Some(hex) = hex {
         canon_world.push_str(&format!(
             " Regional biome: {}. Local geography: {}. Seaport: {}. Neighbouring hex centers are {} km apart.",
             json!(atlas.biome_at(hex)), json!(atlas.local_geography(hex)),
             site.is_some_and(|s| atlas.is_seaport(s)), atlas.settings.km_per_hex
         ));
+        if let Some(faction) = site.and_then(|site| atlas.faction_for(site)) {
+            canon_world.push_str(&format!(" Settlement faction {}.", json!(faction)));
+        }
     }
+}
+
+pub fn location_generator_messages(
+    world: &mut World,
+    request: &Value,
+    recent_anti_repeat: &[String],
+    history: &[Value],
+) -> Vec<Value> {
+    let scene = world.scene_context();
+    let entity_refs = world.entity_reference_context();
+    let mut canon_world = world.canon_world_context();
+    append_mapped_geography(&mut canon_world, &world.world_canon, request);
     let request_json = serde_json::to_string(request).unwrap_or_else(|_| "{}".to_string());
     let recent = if recent_anti_repeat.is_empty() {
         "(none)".to_string()

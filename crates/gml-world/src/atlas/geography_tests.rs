@@ -65,16 +65,19 @@ fn density_settings_and_fog_control_features_independently() {
         ..Default::default()
     };
     let bare = WorldAtlas::generate(42, sparse).unwrap();
-    assert!(bare.geography.is_empty());
+    let dry = |map: &WorldAtlas| {
+        map.geography.lakes.is_empty()
+            && map.geography.islands.is_empty()
+            && map.geography.rivers.is_empty()
+            && map.geography.bridges.is_empty()
+    };
+    assert!(dry(&bare));
     for seed in [0, 1, 7, 312, u32::MAX] {
-        let dry = WorldAtlas::generate(seed, sparse).unwrap();
-        assert!(
-            dry.geography.is_empty(),
-            "unexpected water feature at seed {seed}"
-        );
+        let map = WorldAtlas::generate(seed, sparse).unwrap();
+        assert!(dry(&map), "unexpected water feature at seed {seed}");
         assert_eq!(
-            dry.tiles.iter().filter(|t| t.biome.is_land()).count(),
-            dry.tiles.len() * usize::from(sparse.land_percent) / 100
+            map.tiles.iter().filter(|t| t.biome.is_land()).count(),
+            map.tiles.len() * usize::from(sparse.land_percent) / 100
         );
     }
     let mut previous = 0;

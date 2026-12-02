@@ -4784,6 +4784,7 @@ impl World {
         }
         let mut lines: Vec<String> = Vec::new();
         lines.extend(c.world_lore.gm_context_lines());
+        lines.extend(c.current_atlas_context());
         if let Some(p) = c.place(&c.player_place_id) {
             if let Some(r) = c.region_for_place(&p.place_id) {
                 lines.push(format!(

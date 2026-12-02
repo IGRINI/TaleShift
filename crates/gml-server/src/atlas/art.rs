@@ -6,9 +6,11 @@ use axum::response::Response;
 use axum::Json;
 use gml_llm::ModelBinding;
 use gml_persistence::world_store::atlas::SavedAtlas;
-use gml_world::atlas::AtlasSettings;
+use gml_prompts::{render_prompt, PromptId};
+use gml_world::atlas::{AtlasSettings, SiteKind, WorldAtlas};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 pub(super) struct ArtRequest {
@@ -94,16 +96,12 @@ pub(crate) async fn render(
     .map_err(|e| internal(e.to_string()))?
     .map_err(internal)?;
     let lore = &world["world_lore"];
-    let palette = serde_json::to_string(&saved.map.biomes).map_err(|e| internal(e.to_string()))?;
-    let prompt = format!(
-        "Redraw the attached terrain map as a top-down cartographic illustration for this setting. \
-         Match its orientation, framing, coastlines and biome boundaries exactly. Keep the small \
-         offshore islands and enclosed lakes where shown. Thin strokes across the land mark river \
-         courses; trace their tributary junctions and outlets into the same bodies of water. \
-         Use this colour key to depict the terrain of each biome: {palette}. Keep the terrain free \
-         of text, markers, buildings, legends and borders. Map art direction: {}",
-        lore["world_map_prompt_en"].as_str().unwrap_or_default()
-    );
+    let key = cartographic_key(&saved.map, lore);
+    let prompt = json!({
+        "art_direction": lore["world_map_prompt_en"].as_str().unwrap_or_default(),
+        "terrain": saved.map.biomes, "reference_key": key,
+    })
+    .to_string();
     let setting = [
         &world["title"],
         &lore["genre"],
@@ -114,21 +112,18 @@ pub(crate) async fn render(
     .filter_map(Value::as_str)
     .collect::<Vec<_>>()
     .join(". ");
-    let data = json!({
-        "prompt":prompt, "world_visual":"map", "width":width, "height":height,
-        "batch":1, "require_references":true, "edit_picture":true, "use_requested_size":true,
-        "setting_context":setting,
-    });
     let generated = image_debug::track(
         state,
         "world_atlas",
         id,
-        visuals::references::render_request(
+        visuals::references::render_atlas(
             state,
-            data.as_object().unwrap().clone(),
-            &[reference],
             binding,
-            None,
+            &prompt,
+            &setting,
+            &key,
+            &reference,
+            (width, height),
         ),
     )
     .await?;
@@ -152,4 +147,77 @@ pub(crate) async fn render(
             "the world map changed while rendering",
         )
     })
+}
+
+pub(super) fn settlement_lore(lore: &Value) -> BTreeMap<&'static str, Vec<&str>> {
+    ["inhabitants", "cultures", "technologies", "power_centers"]
+        .into_iter()
+        .filter_map(|field| {
+            let entries: Vec<_> = lore[field]
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            (!entries.is_empty()).then_some((field, entries))
+        })
+        .collect()
+}
+
+fn cartographic_key(map: &WorldAtlas, lore: &Value) -> String {
+    let terrain: Vec<_> = map
+        .biomes
+        .iter()
+        .map(|b| json!([b.color, b.terrain, b.name]))
+        .collect();
+    let mut factions = Vec::new();
+    for (index, faction) in map.factions.iter().enumerate() {
+        let mut sites = map
+            .sites
+            .iter()
+            .filter(|s| s.faction_id.as_ref() == Some(&faction.id))
+            .peekable();
+        if sites.peek().is_none() {
+            continue;
+        }
+        let examples: Vec<_> = sites
+            .filter(|s| s.kind == SiteKind::City)
+            .take(4)
+            .map(|s| {
+                let [x, y] = reference::percent_position(&map.settings, s.hex());
+                json!([s.name, x, y])
+            })
+            .collect();
+        let [r, g, b] = reference::faction_color(index).0;
+        factions.push(json!({
+            "ink": format!("#{r:02X}{g:02X}{b:02X}"), "faction": faction.name,
+            "culture": faction.culture, "architecture": faction.architecture, "cities": examples,
+        }));
+    }
+    let public_lore = settlement_lore(lore);
+    let landmarks: Vec<_> = map
+        .sites
+        .iter()
+        .filter(|s| {
+            matches!(
+                s.kind,
+                SiteKind::Temple | SiteKind::Ruin | SiteKind::Landmark | SiteKind::Forest
+            )
+        })
+        .take(24)
+        .map(|s| {
+            let [x, y] = reference::percent_position(&map.settings, s.hex());
+            json!([s.name, s.kind, x, y])
+        })
+        .collect();
+    render_prompt(
+        PromptId::VisualAtlasKey,
+        json!({
+            "terrain":json!(terrain).to_string(), "factions":json!(factions).to_string(),
+            "landmarks":json!(landmarks).to_string(),
+            "public_lore":(!public_lore.is_empty()).then(|| json!(public_lore).to_string()),
+        }),
+    )
+    .expect("embedded cartographic reference key")
 }

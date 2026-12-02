@@ -255,7 +255,7 @@ impl WorldStore {
         let now = now_timestamp()?;
         let env = WorldEnvelope {
             id: world_id.clone(),
-            atlas: atlas::configured_record(&world_id, &mut payload, None)?,
+            atlas: atlas::configured_record(&world_id, &mut payload, None, true)?,
             version: 1,
             created_at: now.clone(),
             updated_at: now,
@@ -308,7 +308,9 @@ impl WorldStore {
             }
         }
         let old_art = existing.atlas["art"].as_str().map(str::to_owned);
-        let updated_atlas = atlas::configured_record(world_id, &mut patch, Some(existing.atlas))?;
+        let map_recipe = patch.get("atlas_generation").is_some() || existing.atlas.is_null();
+        let update_map = map_recipe || existing.atlas["map"].get("factions").is_none()
+            || ["world_lore", "genre", "public_premise"].iter().any(|key| patch.get(key).is_some());
         let mut merged = normalize_world_payload(merge_world_payload(existing.payload, patch));
         if normalize_lore {
             gml_world::canon::authoring::normalize_world_draft(&mut merged)
@@ -320,15 +322,19 @@ impl WorldStore {
         }
         let env = WorldEnvelope {
             id: existing.id,
-            atlas: updated_atlas,
+            atlas: if update_map {
+                atlas::configured_record(world_id, &mut merged, Some(existing.atlas), map_recipe)?
+            } else {
+                existing.atlas
+            },
             version: existing.version.saturating_add(1),
             created_at: existing.created_at,
             updated_at: now_timestamp()?,
             payload: merged,
         };
         self.write_envelope(&env)?;
-        if let Some(name) = old_art.filter(|n| atlas::is_atlas_art(n) && env.atlas["art"] != n.as_str()) {
-            let _ = std::fs::remove_file(self.asset_path(world_id, &name));
+        if let Some(name) = old_art {
+            self.remove_unreferenced_atlas_art(&env, &name);
         }
         Ok(env.to_world_response())
     }
@@ -448,10 +454,10 @@ impl WorldStore {
         for row in rows {
             let payload =
                 serde_json::from_str::<Value>(&row.payload).unwrap_or(Value::Object(Map::new()));
-            let payload = normalize_world_payload(payload);
+            let mut payload = normalize_world_payload(payload);
             let env = WorldEnvelope {
                 id: row.world_id.clone(),
-                atlas: atlas::initial_record(&row.world_id)?,
+                atlas: atlas::configured_record(&row.world_id, &mut payload, None, true)?,
                 version: 1,
                 created_at: row.created_at,
                 updated_at: row.updated_at,

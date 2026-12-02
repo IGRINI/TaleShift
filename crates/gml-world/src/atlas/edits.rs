@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{AtlasSite, AtlasTile, WorldAtlas};
+use super::{AtlasBiome, AtlasFaction, AtlasGeography, AtlasSite, AtlasTile, WorldAtlas};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -13,18 +13,45 @@ pub struct AtlasEdits {
     pub removed_sites: Vec<String>,
 }
 
+#[derive(PartialEq, Serialize)]
+struct Cartography<'a> {
+    width: u16,
+    height: u16,
+    tiles: &'a [AtlasTile],
+    biomes: &'a [AtlasBiome],
+    geography: &'a AtlasGeography,
+    sites: &'a [AtlasSite],
+    factions: &'a [AtlasFaction],
+}
+
+fn fingerprint(value: &impl Serialize) -> String {
+    let json = serde_json::to_vec(value).expect("atlas fields are JSON-serializable");
+    format!("{:x}", Sha256::digest(json))
+}
+
 impl WorldAtlas {
     pub fn revision(&self) -> String {
-        let json = serde_json::to_vec(self).expect("atlas fields are JSON-serializable");
-        format!("{:x}", Sha256::digest(json))
+        fingerprint(self)
     }
 
-    pub fn same_terrain(&self, other: &Self) -> bool {
-        self.settings.width == other.settings.width
-            && self.settings.height == other.settings.height
-            && self.tiles == other.tiles
-            && self.biomes == other.biomes
-            && self.geography == other.geography
+    fn cartography(&self) -> Cartography<'_> {
+        Cartography {
+            width: self.settings.width,
+            height: self.settings.height,
+            tiles: &self.tiles,
+            biomes: &self.biomes,
+            geography: &self.geography,
+            sites: &self.sites,
+            factions: &self.factions,
+        }
+    }
+
+    pub fn cartography_key(&self) -> String {
+        fingerprint(&self.cartography())
+    }
+
+    pub fn same_cartography(&self, other: &Self) -> bool {
+        self.cartography() == other.cartography()
     }
 
     pub fn edited(&self, edits: AtlasEdits) -> Result<Self, String> {

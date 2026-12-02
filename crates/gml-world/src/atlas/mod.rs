@@ -1,14 +1,28 @@
+mod bends;
 mod biomes;
+#[cfg(test)]
+mod cartography_tests;
 mod edits;
+mod factions;
 mod generator;
 mod geography;
+mod labels;
 mod landforms;
+mod legacy;
+mod paths;
 mod rivers;
+mod roads;
 mod sites;
+mod survey;
 
+pub use bends::{AtlasBend, AtlasPathBends};
 pub use biomes::{default_biomes, validate_biomes, AtlasBiome, AtlasGeneration};
 pub use edits::AtlasEdits;
+pub use factions::{factions_for_lore, AtlasFaction};
 pub use geography::{AtlasGeography, RiverSegment};
+pub use labels::AtlasMapLabel;
+pub use paths::{AtlasBridge, RoadSegment};
+pub use survey::SurveyedPaths;
 
 use std::collections::BTreeSet;
 
@@ -175,6 +189,8 @@ pub struct AtlasSite {
     pub y: u16,
     pub buildings: Vec<String>,
     pub floors: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faction_id: Option<String>,
 }
 
 impl AtlasSite {
@@ -187,6 +203,7 @@ impl AtlasSite {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "legacy::StoredAtlas")]
 pub struct WorldAtlas {
     pub seed: u32,
     pub settings: AtlasSettings,
@@ -196,6 +213,7 @@ pub struct WorldAtlas {
     pub biomes: Vec<AtlasBiome>,
     #[serde(default, skip_serializing_if = "AtlasGeography::is_empty")]
     pub geography: AtlasGeography,
+    pub factions: Vec<AtlasFaction>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,6 +222,14 @@ pub struct AtlasView {
     pub height: u16,
     pub tiles: Vec<AtlasTile>,
     pub sites: Vec<AtlasSite>,
+    #[serde(default)]
+    pub factions: Vec<AtlasFaction>,
+    #[serde(default)]
+    pub labels: Vec<AtlasMapLabel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surveyed_paths: Vec<SurveyedPaths>,
+    #[serde(default, skip_serializing_if = "AtlasPathBends::is_empty")]
+    pub path_bends: AtlasPathBends,
     pub km_per_hex: u16,
     pub biomes: Vec<AtlasBiome>,
     #[serde(default)]
@@ -232,20 +258,34 @@ impl WorldAtlas {
         settings: AtlasSettings,
         biomes: Vec<AtlasBiome>,
     ) -> Result<Self, String> {
+        Self::generate_with_factions(seed, settings, biomes, factions::default_factions())
+    }
+
+    pub fn generate_with_factions(
+        seed: u32,
+        settings: AtlasSettings,
+        biomes: Vec<AtlasBiome>,
+        factions: Vec<AtlasFaction>,
+    ) -> Result<Self, String> {
         settings.validate()?;
         validate_biomes(&biomes)?;
+        factions::validate_factions(&factions)?;
         let (mut tiles, islands) = generator::terrain(seed, &settings);
         biomes::paint(seed, &mut tiles, &biomes, false);
         let geography = AtlasGeography::generate(seed, &settings, &tiles, islands);
         let sites = sites::populate(seed, &settings, &mut tiles, &biomes, &geography);
-        Ok(Self {
+        let mut atlas = Self {
             seed,
             settings,
             tiles,
             sites,
             biomes,
             geography,
-        })
+            factions: Vec::new(),
+        };
+        atlas.set_factions(factions);
+        atlas.rebuild_roads();
+        Ok(atlas)
     }
 
     pub fn site(&self, place_id: &str) -> Option<&AtlasSite> {
@@ -281,6 +321,7 @@ impl WorldAtlas {
     pub fn validate(&self) -> Result<(), String> {
         self.settings.validate()?;
         validate_biomes(&self.biomes)?;
+        factions::validate_factions(&self.factions)?;
         let catalog: std::collections::BTreeMap<_, _> = self
             .biomes
             .iter()
@@ -324,6 +365,9 @@ impl WorldAtlas {
                     && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
             });
             let settlement = matches!(site.kind, SiteKind::City | SiteKind::Village);
+            if site.faction_id.is_some() && (!settlement || self.faction_for(site).is_none()) {
+                return Err(format!("invalid settlement faction for {}", site.place_id));
+            }
             if !valid_id || !ids.insert(&site.place_id) {
                 return Err("invalid or duplicate atlas site id".into());
             }
@@ -396,7 +440,24 @@ impl WorldAtlas {
         } else {
             self.geography.clone()
         };
+        let mut path_bends = self.geography.path_bends();
+        if fog {
+            path_bends.retain_known(known_tile);
+        }
         AtlasView {
+            path_bends,
+            surveyed_paths: if fog {
+                self.geography.surveyed_paths(&discovery.visited_tiles)
+            } else {
+                Vec::new()
+            },
+            factions: self
+                .factions
+                .iter()
+                .filter(|f| !fog || sites.iter().any(|s| s.faction_id.as_ref() == Some(&f.id)))
+                .cloned()
+                .collect(),
+            labels: self.map_labels(&tiles, &sites),
             port_ids: sites
                 .iter()
                 .filter(|s| self.is_seaport(s))
@@ -469,3 +530,9 @@ mod tests;
 
 #[cfg(test)]
 mod geography_tests;
+
+#[cfg(test)]
+mod road_tests;
+
+#[cfg(test)]
+mod bend_tests;

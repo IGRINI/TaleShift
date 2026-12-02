@@ -3,8 +3,8 @@ use std::collections::{BTreeSet, VecDeque};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    generator::hex_at, landforms::SMALL_ISLAND_LIMIT, rivers, AtlasHex, AtlasSettings, AtlasTile,
-    WorldAtlas,
+    generator::hex_at, landforms::SMALL_ISLAND_LIMIT, rivers, roads, AtlasBridge, AtlasHex,
+    AtlasSettings, AtlasTile, RoadSegment, WorldAtlas,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -19,6 +19,8 @@ pub struct AtlasGeography {
     pub lakes: Vec<AtlasHex>,
     pub islands: Vec<AtlasHex>,
     pub rivers: Vec<RiverSegment>,
+    pub roads: Vec<RoadSegment>,
+    pub bridges: Vec<AtlasBridge>,
 }
 
 pub(super) fn open_water(settings: &AtlasSettings, water: impl Fn(usize) -> bool) -> Vec<bool> {
@@ -90,7 +92,11 @@ fn small_components(settings: &AtlasSettings, tiles: &[AtlasTile]) -> Vec<Vec<At
 
 impl AtlasGeography {
     pub fn is_empty(&self) -> bool {
-        self.lakes.is_empty() && self.islands.is_empty() && self.rivers.is_empty()
+        self.lakes.is_empty()
+            && self.islands.is_empty()
+            && self.rivers.is_empty()
+            && self.roads.is_empty()
+            && self.bridges.is_empty()
     }
 
     pub fn is_lake(&self, hex: AtlasHex) -> bool {
@@ -111,6 +117,7 @@ impl AtlasGeography {
             lakes: lake_cells(settings, tiles),
             islands,
             rivers: rivers::generate(seed, settings, tiles),
+            ..Default::default()
         }
     }
 
@@ -124,12 +131,29 @@ impl AtlasGeography {
                 .copied()
                 .filter(|s| known(s.from) && known(s.to))
                 .collect(),
+            roads: self
+                .roads
+                .iter()
+                .copied()
+                .filter(|s| known(s.from) && known(s.to))
+                .collect(),
+            bridges: self
+                .bridges
+                .iter()
+                .copied()
+                .filter(|b| {
+                    known(b.road.from)
+                        && known(b.road.to)
+                        && known(b.river.from)
+                        && known(b.river.to)
+                })
+                .collect(),
         }
     }
 
     pub(super) fn validate(&self, atlas: &WorldAtlas) -> Result<(), String> {
-        if self.is_empty() {
-            return Ok(());
+        if self.lakes.is_empty() && self.islands.is_empty() && self.rivers.is_empty() {
+            return roads::validate(atlas);
         }
         if self.lakes != lake_cells(&atlas.settings, &atlas.tiles) {
             return Err("Lake hexes must match the enclosed bodies of water".into());
@@ -152,10 +176,15 @@ impl AtlasGeography {
                     .into(),
             );
         }
-        Ok(())
+        roads::validate(atlas)
     }
 
     pub(super) fn repair(previous: &WorldAtlas, next: &mut WorldAtlas) {
+        Self::repair_water(previous, next);
+        roads::repair(previous, next);
+    }
+
+    fn repair_water(previous: &WorldAtlas, next: &mut WorldAtlas) {
         if !previous
             .tiles
             .iter()
@@ -177,15 +206,13 @@ impl AtlasGeography {
             }
         }
         islands.sort_unstable();
-        next.geography = Self {
-            lakes: lake_cells(&next.settings, &next.tiles),
-            islands,
-            rivers: rivers::draining(
-                &next.settings,
-                &next.tiles,
-                &previous.geography.rivers,
-                true,
-            ),
-        };
+        next.geography.lakes = lake_cells(&next.settings, &next.tiles);
+        next.geography.islands = islands;
+        next.geography.rivers = rivers::draining(
+            &next.settings,
+            &next.tiles,
+            &previous.geography.rivers,
+            true,
+        );
     }
 }

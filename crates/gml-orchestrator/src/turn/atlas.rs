@@ -60,6 +60,8 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
                 .filter(|site| {
                     site.name.to_lowercase().contains(&query)
                         || site.kind.as_str().contains(&query)
+                        || atlas.faction_for(site).is_some_and(|f| [&f.id, &f.name, &f.culture]
+                            .into_iter().any(|field| field.to_lowercase().contains(&query)))
                         || site.buildings.iter().any(|b| b.to_lowercase().contains(&query))
                         || (matches!(query.as_str(), "port" | "seaport" | "порт") && atlas.is_seaport(site))
                 })
@@ -68,14 +70,28 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
                 sites.sort_by_key(|site| site.hex().distance(center));
             }
             let offset = args["offset"].as_u64().unwrap_or(0) as usize;
+            let mut regions: Vec<_> = atlas.map_labels(&atlas.tiles, &[]).into_iter()
+                .filter(|area| area.text.to_lowercase().contains(&query) || query == "region")
+                .collect();
+            if let Some(center) = center {
+                regions.sort_by_key(|area| area.hex.distance(center));
+            }
+            let region_rows: Vec<_> = regions.iter().skip(offset).take(16).map(|area| json!({
+                "name":area.text, "label_hex":area.hex, "biome":atlas.biome_at(area.hex),
+                "known_to_player":canon.atlas_discovery.known_tiles.contains(&area.hex)
+                    || canon.atlas_discovery.visited_tiles.contains(&area.hex),
+            })).collect();
+            let roads = center.map(|from| atlas.road_distances_from(from)).unwrap_or_default();
             let rows = sites.iter().skip(offset).take(16).map(|site| json!({
                 "place_id":site.place_id, "name":site.name, "kind":site.kind, "hex":site.hex(),
                 "seaport":atlas.is_seaport(site),
+                "faction":atlas.faction_for(site), "road_distance_km":roads.get(&site.hex()),
                 "hex_steps":center.map(|from|from.distance(site.hex())),
                 "distance_by_hex_km":center.map(|from|u32::from(from.distance(site.hex()))*u32::from(atlas.settings.km_per_hex)),
                 "known_to_player":canon.atlas_discovery.known_sites.contains(&site.place_id),
             })).collect::<Vec<_>>();
-            Ok(json!({"current_hex":current,"km_per_hex":atlas.settings.km_per_hex,"sites":rows,"total":sites.len()}))
+            Ok(json!({"current_hex":current,"km_per_hex":atlas.settings.km_per_hex,"sites":rows,"total":sites.len(),
+                "regions":region_rows,"region_total":regions.len()}))
         }
         Some("inspect") => {
             if let Some(center) = args.get("center") {
@@ -84,6 +100,7 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
                 let tile = atlas.tile(hex).ok_or("Hex lies outside the map")?;
                 let site = atlas.sites.iter().find(|site| site.hex() == hex);
                 return Ok(json!({"tile": tile, "site": site, "km_per_hex":atlas.settings.km_per_hex,
+                    "faction":site.and_then(|s| atlas.faction_for(s)),
                     "geography":atlas.local_geography(hex), "seaport":site.is_some_and(|s|atlas.is_seaport(s)),
                     "biome_definition":atlas.biome_at(hex),
                     "terrain_known": canon.atlas_discovery.known_tiles.contains(&hex),
@@ -103,6 +120,7 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
             };
             Ok(
                 json!({"site":site, "biome":atlas.tile(site.hex()).map(|tile|tile.biome_id()), "km_per_hex":atlas.settings.km_per_hex,
+                "faction":atlas.faction_for(site),
                 "geography":atlas.local_geography(site.hex()), "seaport":atlas.is_seaport(site),
                 "biome_definition":atlas.biome_at(site.hex()),
                 "known_to_player":canon.atlas_discovery.known_sites.contains(&site.place_id)}),

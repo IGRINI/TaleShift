@@ -11,7 +11,7 @@ use super::{
 
 const PORT_BUILDINGS: [&str; 3] = ["harbor", "shipyard", "warehouse"];
 
-#[derive(Clone, Copy, Default, Serialize)]
+#[derive(Clone, Default, Serialize)]
 pub struct LocalGeography {
     pub sea_coast: bool,
     pub lakeshore: bool,
@@ -20,6 +20,9 @@ pub struct LocalGeography {
     pub river: bool,
     pub river_mouth: bool,
     pub incoming_channels: u8,
+    pub road: bool,
+    pub road_to: Vec<AtlasHex>,
+    pub bridge: bool,
 }
 
 fn shores(
@@ -61,6 +64,26 @@ impl WorldAtlas {
                 local.incoming_channels = local.incoming_channels.saturating_add(1);
             }
         }
+        local.road_to = self
+            .geography
+            .roads
+            .iter()
+            .filter_map(|edge| {
+                if edge.from == hex {
+                    Some(edge.to)
+                } else if edge.to == hex {
+                    Some(edge.from)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        local.road = !local.road_to.is_empty();
+        local.bridge = self
+            .geography
+            .bridges
+            .binary_search_by_key(&hex, |b| b.hex)
+            .is_ok();
         Some(local)
     }
 
@@ -116,7 +139,7 @@ fn landmark_name(rng: &mut DetRng, used: &mut BTreeSet<String>) -> String {
     }
 }
 
-fn buildings(kind: SiteKind, local: LocalGeography, rng: &mut DetRng) -> Vec<String> {
+fn buildings(kind: SiteKind, local: &LocalGeography, rng: &mut DetRng) -> Vec<String> {
     let (mut roster, extra_count) = match kind {
         SiteKind::City => (vec!["market", "forge", "hall", "inn"], rng.range(2, 4)),
         SiteKind::Village => (vec!["granary"], rng.range(1, 3)),
@@ -144,7 +167,7 @@ fn buildings(kind: SiteKind, local: LocalGeography, rng: &mut DetRng) -> Vec<Str
     roster.into_iter().map(str::to_owned).collect()
 }
 
-fn suitability(kind: SiteKind, biome: Biome, local: LocalGeography) -> i32 {
+fn suitability(kind: SiteKind, biome: Biome, local: &LocalGeography) -> i32 {
     match kind {
         SiteKind::City | SiteKind::Village => {
             let terrain = match biome {
@@ -230,7 +253,7 @@ pub(super) fn populate(
             .copied()
             .filter(|&i| !occupied[i] && (ordinal != 0 || !has_marine_coast || water[i].sea_coast))
             .max_by_key(|&i| {
-                suitability(kind, tiles[i].biome, water[i]) + rng.below(120) as i32
+                suitability(kind, tiles[i].biome, &water[i]) + rng.below(120) as i32
                     - i32::from(crowding[i])
             })
             .expect("site count is bounded by the number of land tiles");
@@ -254,8 +277,9 @@ pub(super) fn populate(
             kind,
             x: hex.x,
             y: hex.y,
-            buildings: buildings(kind, water[index], &mut rng),
+            buildings: buildings(kind, &water[index], &mut rng),
             floors: (kind == SiteKind::Dungeon).then(|| rng.range(2, 9) as u8),
+            faction_id: None,
         });
     }
     sites

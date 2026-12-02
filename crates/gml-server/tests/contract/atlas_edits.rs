@@ -201,7 +201,7 @@ async fn atlas_editor_rejects_invalid_batches_and_stale_concurrent_writes() {
 }
 
 #[tokio::test]
-async fn atlas_editor_art_tracks_terrain_changes_across_campaigns() {
+async fn atlas_editor_art_tracks_site_and_terrain_changes_across_campaigns() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);
     let id = create_saved_world(&state, "Painted Sea").await;
@@ -238,19 +238,20 @@ async fn atlas_editor_art_tracks_terrain_changes_across_campaigns() {
     let scoped_art = success(get(&state, &campaign).await);
     assert!(!scoped_art["art_url"].as_str().unwrap().is_empty());
     assert!(scoped_art.get("revision").is_none());
-    let mut shrine = site_by_kind(&initial, "shrine").clone();
-    shrine["name"] = json!("Tide Shrine");
+    let mut city = site_by_kind(&initial, "city").clone();
+    city["name"] = json!("Tide Market");
     let labeled = success(
         post(
             &state,
             &save,
-            json!({"base_revision":revision(&initial),"sites":[shrine]}),
+            json!({"base_revision":revision(&initial),"sites":[city]}),
         )
         .await,
     );
-    assert_eq!(labeled["art_url"], art);
-    assert_eq!(get(&state, art).await.1, STUB_PNG);
-    assert_eq!(success(get(&state, &campaign).await), scoped_art);
+    assert_eq!(labeled["art_url"], "");
+    let after_rename = success(get(&state, &campaign).await);
+    assert_eq!(after_rename["art_url"], scoped_art["art_url"]);
+    assert_eq!(after_rename["atlas"], scoped_art["atlas"]);
     let mut tile = ocean(&labeled).clone();
     tile["biome"] = json!("mountains");
     let repainted = success(
@@ -263,4 +264,33 @@ async fn atlas_editor_art_tracks_terrain_changes_across_campaigns() {
     );
     assert_eq!(repainted["art_url"], "");
     assert_eq!(success(get(&state, &url).await), repainted);
+    let updated = state.world_store.world_atlas(&id).unwrap().map;
+    let new_bytes = [STUB_PNG, b"new cartography"].concat();
+    state
+        .world_store
+        .save_atlas_art(&id, &updated, "png", &new_bytes)
+        .unwrap()
+        .unwrap();
+    let (status, archive) = get(&state, &format!("/worlds/{id}/export")).await;
+    assert_eq!(status, StatusCode::OK);
+    success(
+        post_bytes(
+            &state,
+            "/library/import?overwrite=1",
+            "application/zip",
+            archive,
+        )
+        .await,
+    );
+    let old_campaign =
+        success(get(&state, &format!("{campaign}?fog=false&dungeon_fog=false")).await);
+    assert_eq!(old_campaign["art_url"], art);
+    assert_eq!(get(&state, art).await.1, STUB_PNG);
+    let studio = success(get(&state, &url).await);
+    assert_ne!(studio["art_url"], old_campaign["art_url"]);
+    assert_eq!(
+        get(&state, studio["art_url"].as_str().unwrap()).await.1,
+        new_bytes
+    );
+    assert!(old_campaign.get("campaign_art").is_none() && studio.get("campaign_art").is_none());
 }

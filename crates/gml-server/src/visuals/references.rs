@@ -320,6 +320,39 @@ pub(crate) async fn from_request(
     render_request(state, data, references, &binding, bestiary_settings).await
 }
 
+pub(crate) async fn render_atlas(
+    state: &AppState,
+    binding: &gml_llm::ModelBinding,
+    source: &str,
+    setting: &str,
+    key: &str,
+    reference: &gml_llm::ImageReference,
+    (width, height): (u32, u32),
+) -> Result<Value, ImageServiceError> {
+    crate::image_content::check_rating(source, state.settings.image_content_rating(None))?;
+    let writer = PromptModel::new(state, binding);
+    let prompt = english::compose(
+        writer.client()?,
+        Shot::Scene("A readable world map"),
+        source,
+        setting,
+    )
+    .await?;
+    let request = json!({
+        "width":width, "height":height, "use_requested_size":true, "batch":1,
+        "require_references":true, "edit_picture":true, "auto_prompt":false,
+    });
+    generate_image_once(
+        state,
+        request.as_object().expect("atlas image request is an object"),
+        std::slice::from_ref(reference),
+        &writer,
+        &prompt.with_map_key(key),
+        None,
+    )
+    .await
+}
+
 pub(crate) async fn render_request(
     state: &AppState,
     mut data: Map<String, Value>,

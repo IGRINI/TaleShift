@@ -63,7 +63,10 @@ async fn architect_first_turn_illustrates_the_authored_world_with_its_actual_bio
         "/world-architect/chat",
         json!({
             "message":"Build this world","connector_id":"artist","model_id":"artist",
-            "atlas_generation":{"seed":95,"biomes":palette,"illustrate":true}
+            "atlas_generation":{"seed":95,"biomes":palette,"illustrate":true,"factions":[
+                {"id":"glasswrights", "name":"Артель", "culture":"glassmakers", "architecture":"faceted glass turrets"},
+                {"id":"willows", "name":"Двор ив", "culture":"elves", "architecture":"woven willow spires"}
+            ]}
         }),
     )
     .await;
@@ -97,10 +100,25 @@ async fn architect_first_turn_illustrates_the_authored_world_with_its_actual_bio
         brief.contains("amethyst ocean") && brief.contains("#b9edde") && brief.contains(title),
         "{brief}"
     );
+    let (status, downloaded) = get(&state, &format!("/worlds/{id}/atlas/reference.png")).await;
+    assert_eq!(status, StatusCode::OK);
     let refs = images.last_references.lock().unwrap();
+    assert_eq!(refs[0].bytes, downloaded);
     let png = image::load_from_memory(&refs[0].bytes).unwrap().to_rgb8();
     for color in [[0x78, 0x10, 0x70], [0xb9, 0xed, 0xde]] {
         assert!(png.pixels().any(|pixel| pixel.0 == color));
+    }
+    let sent = images.prompts.lock().unwrap();
+    assert!(sent[0].contains("trade roads") && sent[0].contains("bridge at its marked crossing"));
+    assert!(sent[0].contains("Purple seas") && sent[0].contains("Glass fields"));
+    assert!(sent[0].contains("viewer sets the original names"));
+    for canon in [
+        "Артель",
+        "faceted glass turrets",
+        "Двор ив",
+        "woven willow spires",
+    ] {
+        assert!(sent[0].contains(canon), "{canon}");
     }
 }
 
@@ -112,6 +130,11 @@ async fn atlas_art_sends_a_png_and_style_and_rejects_an_obsolete_result() {
         .settings
         .update(json!({"image_style":"soft pastels"}).as_object());
     let id = create_saved_world(&state, "Tidal Coast").await;
+    state.world_store.update_world(&id, json!({"world_lore":{
+        "inhabitants":["Lagoon elves"], "cultures":["Reed-growing guilds"],
+        "technologies":["Living willow arches"], "power_centers":["The Salt Council"],
+        "hidden_premise":"Sealed treasury underneath the court", "hidden_secrets":["The heir is missing"]
+    }})).unwrap();
     let atlas_url = format!("/worlds/{id}/atlas");
     let original = image_log(&state, &atlas_url).await;
     let request = json!({
@@ -138,6 +161,15 @@ async fn atlas_art_sends_a_png_and_style_and_rejects_an_obsolete_result() {
         assert_eq!(sent.len(), 1);
         assert!(sent[0].contains("soft pastels"));
         assert!(sent[0].contains("coastlines"));
+        for detail in [
+            "Lagoon elves",
+            "Reed-growing guilds",
+            "Living willow arches",
+            "The Salt Council",
+        ] {
+            assert!(sent[0].contains(detail), "{detail}");
+        }
+        assert!(!sent[0].contains("Sealed treasury") && !sent[0].contains("The heir is missing"));
         let references = images.last_references.lock().unwrap();
         assert_eq!(references.len(), 1);
         assert_eq!(references[0].media_type, "image/png");
@@ -199,7 +231,12 @@ async fn atlas_art_sends_a_png_and_style_and_rejects_an_obsolete_result() {
 
 const CHART_COLOR: [u8; 4] = [41, 96, 142, 255];
 
-async fn assert_chart_pixels_match_visible_hexes(state: &AppState, view: &Value, map_url: &str) {
+async fn assert_chart_pixels_match_visible_hexes(
+    state: &AppState,
+    view: &Value,
+    map_url: &str,
+    known_sites_only: bool,
+) {
     let url = view["art_url"].as_str().unwrap();
     assert!(
         url.starts_with(&format!("{map_url}/illustration?")),
@@ -220,13 +257,13 @@ async fn assert_chart_pixels_match_visible_hexes(state: &AppState, view: &Value,
     let atlas = &view["atlas"];
     let width = atlas["width"].as_u64().unwrap();
     let height = atlas["height"].as_u64().unwrap();
-    let tiles: std::collections::BTreeSet<_> = atlas["tiles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|tile| (tile["x"].as_u64().unwrap(), tile["y"].as_u64().unwrap()))
-        .collect();
-    assert!(!tiles.is_empty());
+    let exposed: std::collections::BTreeSet<_> = atlas
+        [if known_sites_only { "sites" } else { "tiles" }]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|tile| (tile["x"].as_u64().unwrap(), tile["y"].as_u64().unwrap()))
+    .collect();
     for y in 0..height {
         for x in 0..width {
             let px = (x as f64 + 0.5 + (y % 2) as f64 * 0.5) / (width as f64 + 0.5);
@@ -237,7 +274,7 @@ async fn assert_chart_pixels_match_visible_hexes(state: &AppState, view: &Value,
                     (py * f64::from(chart.height())) as u32,
                 )
                 .0;
-            let expected = if tiles.contains(&(x, y)) {
+            let expected = if exposed.contains(&(x, y)) {
                 CHART_COLOR
             } else {
                 [0; 4]
@@ -287,7 +324,28 @@ async fn studio_and_campaign_serve_only_discovered_art_pixels() {
     .await;
     assert!(preview["atlas"]["tiles"].as_array().unwrap().len() < map.tiles.len());
     assert!(!preview.to_string().contains(&dungeon.place_id));
-    assert_chart_pixels_match_visible_hexes(&state, &preview, &studio).await;
+    assert_chart_pixels_match_visible_hexes(&state, &preview, &studio, true).await;
+
+    let city = map.sites.iter().find(|s| s.kind == SiteKind::City).unwrap();
+    let location = format!(
+        "{studio}?fog=true&dungeon_fog=true&preview_x={}&preview_y={}",
+        city.x, city.y
+    );
+    for (query, known) in [
+        (location.clone(), false),
+        (format!("{location}&preview_site={}", city.place_id), true),
+    ] {
+        let view = image_log(&state, &query).await;
+        assert_eq!(
+            view["atlas"]["sites"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["place_id"] == city.place_id),
+            known
+        );
+        assert_chart_pixels_match_visible_hexes(&state, &view, &studio, true).await;
+    }
 
     let character = create_test_character(&state).await;
     let (status, bytes) = post(
@@ -307,7 +365,7 @@ async fn studio_and_campaign_serve_only_discovered_art_pixels() {
     let player = image_log(&state, &campaign).await;
     assert!(player["atlas"]["tiles"].as_array().unwrap().len() < map.tiles.len());
     assert!(!player.to_string().contains(&dungeon.place_id));
-    assert_chart_pixels_match_visible_hexes(&state, &player, &campaign).await;
+    assert_chart_pixels_match_visible_hexes(&state, &player, &campaign, true).await;
 
     let charted = image_log(&state, &format!("{campaign}?fog=false&dungeon_fog=true")).await;
     assert_eq!(
@@ -315,5 +373,88 @@ async fn studio_and_campaign_serve_only_discovered_art_pixels() {
         map.tiles.len()
     );
     assert!(!charted.to_string().contains(&dungeon.place_id));
-    assert_chart_pixels_match_visible_hexes(&state, &charted, &campaign).await;
+    assert_chart_pixels_match_visible_hexes(&state, &charted, &campaign, false).await;
+
+    let village = map
+        .sites
+        .iter()
+        .find(|s| s.kind == SiteKind::Village)
+        .unwrap();
+    let query = format!("{location}&preview_site={}", village.place_id);
+    let before = image_log(&state, &query).await;
+    let (status, before_png) = get(&state, before["art_url"].as_str().unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    let vacant = map.start_hex();
+    let mut moved = city.clone();
+    moved.x = vacant.x;
+    moved.y = vacant.y;
+    let edited = state
+        .world_store
+        .edit_atlas(
+            &id,
+            &map.revision(),
+            gml_world::atlas::AtlasEdits {
+                sites: vec![moved],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+    state
+        .world_store
+        .save_atlas_art(&id, &edited.map, "png", &image)
+        .unwrap()
+        .unwrap();
+    let after = image_log(&state, &query).await;
+    assert_eq!(before["atlas"]["tiles"], after["atlas"]["tiles"]);
+    assert_eq!(before["atlas"]["sites"], after["atlas"]["sites"]);
+    let (status, after_png) = get(&state, after["art_url"].as_str().unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        before_png, after_png,
+        "fog shading must not disclose a hidden city's position"
+    );
+
+    let known_village_and_unmarked_dungeons = state
+        .world_store
+        .edit_atlas(
+            &id,
+            &edited.revision(),
+            gml_world::atlas::AtlasEdits {
+                removed_sites: edited
+                    .map
+                    .sites
+                    .iter()
+                    .filter(|s| s.place_id != village.place_id && s.kind != SiteKind::Dungeon)
+                    .map(|s| s.place_id.clone())
+                    .collect(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+    state
+        .world_store
+        .save_atlas_art(&id, &known_village_and_unmarked_dungeons.map, "png", &image)
+        .unwrap()
+        .unwrap();
+    let all_public_sites_known = image_log(&state, &query).await;
+    assert_eq!(
+        all_public_sites_known["atlas"]["sites"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(!all_public_sites_known
+        .to_string()
+        .contains(&dungeon.place_id));
+    assert!(
+        all_public_sites_known["atlas"]["tiles"]
+            .as_array()
+            .unwrap()
+            .len()
+            > 1
+    );
+    assert_chart_pixels_match_visible_hexes(&state, &all_public_sites_known, &studio, false).await;
 }

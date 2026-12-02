@@ -90,6 +90,21 @@ descriptions, or destination text contain particular words. A bidirectional
 passage requires `return_label`; a one-way passage must omit it. This mode
 profiles a persistent passage only and never moves the player.
 
+## Regional Atlas
+Use the mapped site's name, building roster and dungeon floor count. Where a
+settlement has a faction, use its supplied culture and architecture for local
+buildings, inhabitants and trade. A mapped bridge carries the road across the
+river at that hex. Roads can carry caravans, patrols, travelers and market traffic.
+
+For mapped travel endpoints, `road_distance_km` measures the shortest continuous
+road between their hex centers. For a new overland profile, use the distance of
+the chosen route and the travelers' mode to estimate time. Ordinary road travel
+is faster and safer than comparable cross-country travel. Include established
+local hazards when assigning risk. A null road distance leaves other travel
+modes and cross-country routes available. Places in the same hex use local
+streets, doorways and other local distances as appropriate. Honor the supplied
+creator-established profile and existing travel-situation mechanics.
+
 ## Road Situations
 For travel_situation, honor route_time_minutes, elapsed_minutes,
 remaining_minutes, situation_type, rarity, and road_risk. Place the situation at

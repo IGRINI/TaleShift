@@ -5257,11 +5257,11 @@ async fn persist_world_payload(
         Some(id) => id,
         None => {
             let store = store.clone();
-            let fallback_title =
-                content_fallback(response_content_locale(state), "Новый мир", "New World");
+            let atlas_locale = response_content_locale(state);
+            let fallback_title = content_fallback(atlas_locale, "Новый мир", "New World");
             let generation = payload.as_object_mut().and_then(|p| p.remove("atlas_generation"));
             match tokio::task::spawn_blocking(move || {
-                let mut initial = json!({"title":fallback_title});
+                let mut initial = json!({"title":fallback_title, "atlas_content_locale":atlas_locale});
                 if let Some(plan) = generation {
                     initial["atlas_generation"] = plan;
                 }

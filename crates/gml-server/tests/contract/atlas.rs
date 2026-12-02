@@ -9,6 +9,49 @@ fn body(response: (StatusCode, Vec<u8>)) -> Value {
 }
 
 #[tokio::test]
+async fn atlas_faction_locale_stays_with_its_package_after_the_ui_language_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    state
+        .settings
+        .update(json!({"response_language":"ru", "image_enabled":false}).as_object());
+    let created = body(
+        post(
+            &state,
+            "/worlds",
+            json!({
+                "draft":true, "title":"Переправа", "atlas_generation":{"seed":46,"illustrate":false}
+            }),
+        )
+        .await,
+    );
+    let id = created["world"]["id"].as_str().unwrap();
+    let url = format!("/worlds/{id}/atlas");
+    let expected = body(get(&state, &url).await)["factions"].clone();
+    assert_eq!(created["world"]["atlas_content_locale"], "ru");
+    assert_eq!(expected[0]["name"], "Речная лига");
+
+    state
+        .settings
+        .update(json!({"response_language":"en"}).as_object());
+    let updated = body(post(&state, &format!("/worlds/{id}"), json!({
+        "draft":true, "title":"River", "atlas_content_locale":"en", "world_lore":{"name":"River"}
+    })).await);
+    assert_eq!(updated["world"]["atlas_content_locale"], "ru");
+    let map = body(
+        post(
+            &state,
+            &format!("{url}/regenerate"),
+            json!({
+                "seed":75, "settings":{"width":32,"height":18}, "illustrate":false
+            }),
+        )
+        .await,
+    );
+    assert_eq!(map["factions"], expected);
+}
+
+#[tokio::test]
 async fn atlas_package_and_discoveries_survive_separate_campaigns_and_regeneration() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);

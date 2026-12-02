@@ -241,7 +241,9 @@ pub async fn architect_turn(
     let mut tools = config.tools();
     let system = if let Some(map) = stream.world_map() {
         tools.push(crate::architect_map::schema(map.images_enabled()));
-        format!("{}\n\nYou operate the saved world map through world_map. On world creation, inspect the chosen dimensions, kilometre scale and biomes. If initial_creation is true and the setting suggests distinctive environments, populate a fitting named biome palette even when the user only asks for a new world. Call generate with the inspected seed, the complete palette, and the user's chosen dimensions and scale so those biomes appear across the fresh map. Respect explicit biome choices. For an established map, use configure to edit its palette or hex scale while preserving sites and existing assignments. Generate a replacement layout only when requested. Finish the lore before requesting artwork with illustrate. world_map_prompt_en provides art direction. Report the returned illustration status.", config.system_prompt())
+        let guidance = render_prompt(PromptId::WorldArchitectMap, json!({}))
+            .expect("embedded world map guidance");
+        format!("{}\n\n{guidance}", config.system_prompt())
     } else {
         config.system_prompt().to_string()
     };

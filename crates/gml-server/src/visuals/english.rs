@@ -51,6 +51,10 @@ impl PicturePrompt {
         English(format!("{}\n{}", self.direction, self.details.as_str()))
     }
 
+    pub(super) fn with_map_key(&self, key: &str) -> English {
+        English(format!("{}\n{}", self.directed().as_str(), key))
+    }
+
     pub(super) async fn revise(
         &mut self,
         client: &dyn Backend,

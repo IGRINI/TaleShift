@@ -93,7 +93,8 @@ async fn waterways_are_clipped_to_charted_hexes_and_survive_in_the_campaign_snap
         )
         .await,
     );
-    assert!(atlas(&simpler).geography.is_empty());
+    let dry = atlas(&simpler).geography;
+    assert!(dry.rivers.is_empty() && dry.lakes.is_empty() && dry.islands.is_empty());
     assert_eq!(
         atlas(&success(
             get(&app, &format!("{campaign}?fog=false&dungeon_fog=false")).await

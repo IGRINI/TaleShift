@@ -9,7 +9,7 @@ pub fn schema() -> Value {
         "parameters":{"type":"object","additionalProperties":false,"required":["op"],"properties":{
             "op":{"type":"string","enum":["search","inspect","learn","locate"],
                 "description":"Inspect by place_id or by center hex. Use locate with an existing unmapped place_id and its established center hex, e.g. a wilderness camp. Interiors inherit their parent's geography. Locating terrain does not reveal other sites there."},
-            "query":{"type":"string","description":"Search by place name, kind, port, or building ID such as shipyard or river_landing. Inspect a hex or place to read its shores, rivers and confluences."},
+            "query":{"type":"string","description":"Search by place or named region, kind, faction, culture, port, or building. A region's label_hex is its map anchor. Sites return road distance when connected to the center. Inspect a hex or place for shores, river, road connections, bridges and settlement architecture. Established roads support trade and usually make travel easier and safer than crossing the same terrain off-road."},
             "center":hex,"offset":{"type":"integer","minimum":0},
             "place_id":text,"source":{"type":"string","enum":["map","directions","sighting"]},
             "hexes":{"type":"array","maxItems":19200,"items":hex},

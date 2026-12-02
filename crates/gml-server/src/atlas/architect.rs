@@ -3,7 +3,7 @@ use std::{future::Future, pin::Pin};
 use gml_agents::architect_map::ArchitectMap;
 use gml_llm::ModelBinding;
 use gml_persistence::{world_store::atlas::SavedAtlas, StoreError};
-use gml_world::atlas::AtlasBiome;
+use gml_world::atlas::{AtlasBiome, AtlasFaction, WorldAtlas};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -16,7 +16,7 @@ pub(crate) struct WorldMapTools {
     initial_creation: bool,
     pub(crate) changed: bool,
     art_handled: bool,
-    pending_art: Option<String>,
+    pending_art: Option<WorldAtlas>,
 }
 
 #[derive(Deserialize)]
@@ -35,6 +35,7 @@ struct Options {
     #[serde(default)]
     settings: Map<String, Value>,
     biomes: Option<Vec<AtlasBiome>>,
+    factions: Option<Vec<AtlasFaction>>,
     illustrate: Option<bool>,
 }
 
@@ -71,10 +72,11 @@ impl WorldMapTools {
             let saved = self.read().await.map_err(|why| why.to_string())?;
             if saved.art.is_empty()
                 && saved.illustrate
-                && self
-                    .pending_art
-                    .as_ref()
-                    .is_none_or(|r| *r == saved.revision())
+                && self.pending_art.as_ref().is_none_or(|before| {
+                    before == &saved.map
+                        || (!saved.custom_factions
+                            && saved.map.matches_after_faction_update(before))
+                })
             {
                 self.schedule(&saved, world);
             }
@@ -115,6 +117,9 @@ impl WorldMapTools {
         if let Some(biomes) = options.biomes {
             recipe.biomes = biomes;
         }
+        if options.factions.is_some() {
+            recipe.factions = options.factions;
+        }
         if let Some(illustrate) = options.illustrate {
             recipe.illustrate = illustrate;
         }
@@ -145,7 +150,7 @@ impl WorldMapTools {
         self.changed = true;
         self.art_handled = true;
         self.pending_art = (saved.illustrate && saved.art.is_empty() && self.images_enabled())
-            .then(|| saved.revision());
+            .then(|| saved.map.clone());
         Ok(saved)
     }
 
@@ -170,7 +175,7 @@ impl WorldMapTools {
         let illustration = if self
             .pending_art
             .as_ref()
-            .is_some_and(|r| *r == saved.revision())
+            .is_some_and(|map| *map == saved.map)
         {
             json!({"status":"scheduled_after_turn", "detail":"The image job starts after the architect finishes this turn, using the final world lore."})
         } else {
@@ -180,6 +185,8 @@ impl WorldMapTools {
             "world_id":self.world_id, "initial_creation":self.initial_creation, "seed":saved.map.seed, "settings":saved.map.settings,
             "auto_illustrate":saved.illustrate,
             "biomes":saved.map.biomes, "tiles":saved.map.tiles.len(), "sites":saved.map.sites.len(),
+            "factions":saved.map.factions, "road_segments":saved.map.geography.roads.len(),
+            "bridges":saved.map.geography.bridges.len(),
             "river_segments":saved.map.geography.rivers.len(), "lake_hexes":saved.map.geography.lakes.len(),
             "small_island_hexes":saved.map.geography.islands.len(),
             "illustration":illustration,

@@ -28,6 +28,7 @@ fn marsh() -> WorldAtlas {
         settings,
         tiles,
         biomes: default_biomes(),
+        factions: vec![],
         sites: vec![AtlasSite {
             place_id: "atlas_foundry".into(),
             name: "Foundry".into(),
@@ -36,6 +37,7 @@ fn marsh() -> WorldAtlas {
             y: 4,
             buildings: vec!["Glassworks".into()],
             floors: None,
+            faction_id: None,
         }],
         geography: AtlasGeography {
             lakes: vec![lake],
@@ -54,6 +56,7 @@ fn marsh() -> WorldAtlas {
                     to: junction,
                 },
             ],
+            ..Default::default()
         },
     }
 }
@@ -89,12 +92,12 @@ fn a_lake_outlet_and_its_upstream_village_have_freshwater_rosters() {
     assert!(!confluence.sea_coast);
     assert_eq!(confluence.incoming_channels, 2);
     let mut rng = DetRng::from_parts(&["shore settlements"]);
-    let lake_town = buildings(SiteKind::City, confluence, &mut rng);
+    let lake_town = buildings(SiteKind::City, &confluence, &mut rng);
     assert!(lake_town.iter().any(|b| b == "fishery"));
     assert!(!lake_town.iter().any(|b| b == "shipyard" || b == "harbor"));
     let upstream = atlas.local_geography(AtlasHex { x: 8, y: 7 }).unwrap();
     assert!(upstream.river && !upstream.lakeshore);
-    assert!(buildings(SiteKind::Village, upstream, &mut rng)
+    assert!(buildings(SiteKind::Village, &upstream, &mut rng)
         .iter()
         .any(|b| b == "river_landing"));
 }

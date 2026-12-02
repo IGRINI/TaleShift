@@ -12,7 +12,8 @@ use axum::{Json, Router};
 use gml_persistence::world_store::atlas::SavedAtlas;
 use gml_persistence::{StoreError, WorldStore};
 use gml_world::atlas::{
-    AtlasBiome, AtlasDiscovery, AtlasEdits, AtlasHex, AtlasSettings, SiteKind, WorldAtlas,
+    AtlasBiome, AtlasDiscovery, AtlasEdits, AtlasFaction, AtlasHex, AtlasSettings, SiteKind,
+    WorldAtlas,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -25,6 +26,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/worlds/{id}/atlas/edit", post(edit))
         .route("/worlds/{id}/atlas/regenerate", post(regenerate))
         .route("/worlds/{id}/atlas/art", post(art::generate))
+        .route("/worlds/{id}/atlas/reference.png", get(reference::studio))
         .route("/worlds/{id}/atlas/illustration", get(illustration::studio))
         .route(
             "/chats/{id}/atlas/illustration",
@@ -153,6 +155,10 @@ fn studio_response(
         "seed":map.seed, "settings":map.settings, "revision":saved.revision(),
         "art_url":illustration::url(id, None, &saved.art, query)
     });
+    if !fog {
+        result["factions"] = json!(map.factions);
+        result["custom_factions"] = json!(saved.custom_factions);
+    }
     if query.summary != Some(true) {
         let discovery = studio_discovery(map, query)?;
         result["atlas"] = json!(map.view(&discovery, fog, dungeon_fog));
@@ -180,6 +186,7 @@ struct GenerateRequest {
     settings: AtlasSettings,
     base_revision: Option<String>,
     biomes: Option<Vec<AtlasBiome>>,
+    factions: Option<Vec<AtlasFaction>>,
     illustrate: Option<bool>,
     connector_id: Option<String>,
     model_id: Option<String>,
@@ -209,6 +216,9 @@ async fn regenerate(
         plan.settings = request.settings;
         if let Some(biomes) = request.biomes {
             plan.biomes = biomes
+        }
+        if request.factions.is_some() {
+            plan.factions = request.factions;
         }
         if let Some(illustrate) = request.illustrate {
             plan.illustrate = illustrate

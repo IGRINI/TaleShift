@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{AtlasSettings, AtlasTile, Biome};
+use super::{AtlasFaction, AtlasSettings, AtlasTile, Biome};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AtlasBiome {
@@ -150,6 +150,8 @@ pub struct AtlasGeneration {
     pub seed: Option<u32>,
     pub biomes: Vec<AtlasBiome>,
     pub illustrate: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub factions: Option<Vec<AtlasFaction>>,
 }
 
 impl Default for AtlasGeneration {
@@ -159,6 +161,7 @@ impl Default for AtlasGeneration {
             seed: None,
             biomes: default_biomes(),
             illustrate: true,
+            factions: None,
         }
     }
 }
@@ -166,6 +169,9 @@ impl Default for AtlasGeneration {
 impl AtlasGeneration {
     pub fn validate(&self) -> Result<(), String> {
         self.settings.validate()?;
+        if let Some(factions) = &self.factions {
+            super::factions::validate_factions(factions)?;
+        }
         validate_biomes(&self.biomes)
     }
 }
@@ -177,7 +183,12 @@ impl super::WorldAtlas {
         let mut layout = self.settings;
         layout.km_per_hex = plan.settings.km_per_hex;
         if seed != self.seed || layout != plan.settings {
-            return Self::generate_with_biomes(seed, plan.settings, plan.biomes.clone());
+            return Self::generate_with_factions(
+                seed,
+                plan.settings,
+                plan.biomes.clone(),
+                plan.factions.as_ref().unwrap_or(&self.factions).clone(),
+            );
         }
         let mut next = self.clone();
         if self.biomes != plan.biomes {
@@ -185,6 +196,9 @@ impl super::WorldAtlas {
             next.biomes.clone_from(&plan.biomes);
         }
         next.settings = plan.settings;
+        if let Some(factions) = &plan.factions {
+            next.set_factions(factions.clone());
+        }
         super::AtlasGeography::repair(self, &mut next);
         super::sites::adapt_ports(self, &mut next);
         next.validate()?;
