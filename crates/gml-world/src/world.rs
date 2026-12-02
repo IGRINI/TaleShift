@@ -5455,7 +5455,7 @@ impl World {
                 unsupported.join(", ")
             ));
         }
-        let mut payload = self.update_player_character(fields, reason);
+        let mut payload = self.apply_player_character_patch(fields, reason)?;
         if let Value::Object(map) = &mut payload {
             map.insert("target".to_string(), Value::String("player".to_string()));
         }
@@ -5463,7 +5463,17 @@ impl World {
     }
 
     pub fn update_player_character(&mut self, fields: &Value, reason: &str) -> Value {
+        self.apply_player_character_patch(fields, reason)
+            .unwrap_or_else(|error| json!({"ok":false,"error":error}))
+    }
+
+    fn apply_player_character_patch(
+        &mut self,
+        fields: &Value,
+        reason: &str,
+    ) -> Result<Value, String> {
         let before = self.player_character_export(true);
+        self.update_native_identity("player", fields)?;
         let map = match fields {
             Value::Object(m) => m.clone(),
             _ => Map::new(),
@@ -5518,14 +5528,14 @@ impl World {
             .filter(|field| before.get(field).is_some() && player_character.get(field).is_some())
             .collect::<Vec<_>>();
         let changes = Self::player_character_changes(&before, &player_character, &public_updated);
-        json!({
+        Ok(json!({
             "ok": true,
             "updated": public_updated,
             "changes": changes,
             "reason": reason.trim(),
             "card_revision": self.player_character.card_revision,
             "player_character": player_character,
-        })
+        }))
     }
 
     /// §И3 `take_item` — move a scene item's BODY into the player's inventory.
@@ -6228,10 +6238,10 @@ impl World {
             Value::Object(m) => m.clone(),
             _ => return false,
         };
-        let npc = match self.npcs.get_mut(npc_id) {
-            Some(n) => n,
-            None => return false,
-        };
+        if !self.npcs.contains_key(npc_id) || self.update_native_identity(npc_id, fields).is_err() {
+            return false;
+        }
+        let npc = self.npcs.get_mut(npc_id).expect("existing NPC");
         let changed = Self::apply_npc_character_fields(npc, &map, DEBUG_NPC_CHARACTER_FIELDS);
         if changed.iter().any(|field| field != "color") {
             npc.card_revision += 1;
@@ -6275,6 +6285,7 @@ impl World {
             ));
         }
 
+        self.update_native_identity(&resolved_id, fields)?;
         let npc = self
             .npcs
             .get_mut(&resolved_id)

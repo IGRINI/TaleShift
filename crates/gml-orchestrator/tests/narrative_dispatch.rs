@@ -99,6 +99,20 @@ async fn opposed_checks_use_local_signed_sheets_and_persist_without_randomness()
 }
 
 #[test]
+fn generated_npc_fact_accepts_skill_targets_and_saves_the_canonical_key() {
+    let mut session = session();
+    let state = session.world.narrative.as_mut().unwrap();
+    state.add_npc("guide", &json!({"name":"Guide","facts":[{
+        "key":"steady_hands","text":"Sure grip","readers":["public"],
+        "edge":1,"applies_to_skills":["climbing"]
+    }]})).unwrap();
+    let saved = session.to_payload();
+    let fact = &saved["world"]["narrative"]["facts"]["guide/steady_hands"];
+    assert_eq!(fact["applies_to"], json!(["climbing"]));
+    assert!(fact.get("applies_to_skills").is_none());
+}
+
+#[test]
 fn scoped_facts_and_conditions_change_a_repeatable_exchange_and_hide_private_sources() {
     let mut s = session();
     let w = &mut s.world;

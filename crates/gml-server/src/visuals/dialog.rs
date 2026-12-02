@@ -56,11 +56,9 @@ pub(crate) fn look_of(world: &World, key: &str) -> Option<CharacterLook> {
     } else {
         CharacterLook::from_npc(world.npcs.get(key)?)
     };
-    if world.fate.is_some() {
-        look.current_appearance = world.visual_appearance(key, &look.current_appearance);
-        if key == PLAYER_VISUAL_ID {
-            look.role.clear();
-        }
+    look.current_appearance = world.visual_appearance(key, &look.current_appearance);
+    if world.fate.is_some() && key == PLAYER_VISUAL_ID {
+        look.role.clear();
     }
     Some(look)
 }
@@ -503,6 +501,42 @@ mod tests {
         assert_eq!(candidates[0].look, signature);
         assert_eq!(candidates[0].kind, Kind::CharacterBase);
         assert!(candidates[0].references.is_empty());
+    }
+
+    #[test]
+    fn narrative_npc_portraits_follow_visible_appearance_facts_and_revert_to_the_card() {
+        let mut world = world_with_hero();
+        world.activate_narrative(&serde_json::json!({
+            "player_character":{"name":"Ada"}, "npcs":{"guide":{"name":"Guide"}}
+        })).unwrap();
+        let guide = serde_json::json!({"npc_id":"guide","name":"Guide","persona":"","voice":"",
+            "goals":"","knowledge":"","secret":"","current_appearance":"A wool coat"});
+        world.npcs.insert("guide".into(), serde_json::from_value(guide).unwrap());
+        let ids = ["guide".to_string()];
+        let original = look_of(&world, "guide").unwrap().signature();
+        let mut assets = DialogVisualAssets::default();
+        assets.characters.insert("guide".into(), portrait(&original, 3));
+        let candidates = |world: &World, assets: &DialogVisualAssets| {
+            plan_redraws(world, assets, &ids, 5, 0, &BTreeMap::new())
+        };
+        let fact = serde_json::json!({"subject":"guide","key":"appearance","text":"A linen shirt","readers":[]});
+        world.narrative_action("record_fact", "private", &serde_json::json!({
+            "fact":fact,"reason":"The guide changes behind a screen"
+        }), 4).unwrap();
+        assert!(candidates(&world, &assets).is_empty());
+        let mut revealed = fact;
+        revealed["readers"] = serde_json::json!(["public"]);
+        world.narrative_action("record_fact", "visible", &serde_json::json!({
+            "fact":revealed,"replaces":"A linen shirt","reason":"The guide returns"
+        }), 5).unwrap();
+        let redraws = candidates(&world, &assets);
+        assert_eq!(redraws.len(), 1);
+        assert!(redraws[0].prompt.contains("A linen shirt"));
+        assets.characters.get_mut("guide").unwrap().look = redraws[0].look.clone();
+        world.narrative_action("close_fact", "coat", &serde_json::json!({
+            "subject":"guide","key":"appearance","reason":"The guide puts the coat back on"
+        }), 6).unwrap();
+        assert_eq!(candidates(&world, &assets)[0].look, original);
     }
 
     #[test]

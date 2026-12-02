@@ -57,7 +57,7 @@ pub fn tools(
     if ruleset == Ruleset::DndLegacy {
         return crate::gm_request_tools(native_search, loaded, options, pictures);
     }
-    let mut list: Vec<_> = crate::gm_tool_catalog().into_iter()
+    let mut list: Vec<_> = crate::tools::gm_tool_catalog_for(ruleset).into_iter()
         .filter(|(name, _)| permits(ruleset, name) && (name != "ask_player" || options))
         .map(|(name, mut schema)| {
             match name.as_str() {
@@ -67,12 +67,10 @@ pub fn tools(
                 _ => {}
             }
             if name == "update_character" {
-                schema["function"]["description"] = json!(if ruleset == Ruleset::Narrative {
-                    "Update visible biographical details. Use narrative_action for mechanical sheet, actions and facts."
-                } else {"Update visible appearance or biographical details only. Use fate_action for aspects, rolls and mechanics."});
-                if let Some(fields) = schema.pointer_mut("/function/parameters/properties/fields") {
-                    *fields = json!({"type":"object","description":"Visible or biographical fields such as current_appearance, distinctive_features, physical_type, condition and persona."});
-                }
+                let action = ruleset.action_tool().expect("native ruleset");
+                schema["function"]["description"] = json!(format!(
+                    "Patch the player or an existing NPC using only the listed fields for that target. When clothing is changed or removed, or another visible detail changes, write the complete current_appearance in the same turn before narrating it. Append or remove permanent traits with distinctive_features_add or distinctive_features_remove. If a patch fails, correct it and retry. Use {action} for mechanical changes and scoped facts."
+                ));
             }
             schema
         }).collect();
@@ -104,7 +102,7 @@ fn narrative_tool() -> Value {
             "portable":{"type":"boolean","description":"Allow an enduring personal fact to travel when saving the hero. Temporary conditions stay in the campaign."}}});
     let consequences = json!({"type":"array","maxItems":3,"items":fact});
     json!({"type":"function","function":{"name":"narrative_action","strict":false,
-        "description":"Inspect narrative facts, resolve a diceless exchange against stored comparable stats, or persist established changes. Supply request_id per change for retries. Read actual ids with inspect.",
+        "description":"Inspect narrative facts, resolve a diceless exchange against stored comparable stats, or persist established changes. Supply request_id per change for retries. For record_fact send args.fact and args.reason describing what established the fact. Read actual ids with inspect.",
         "parameters":{"type":"object","additionalProperties":false,"required":["op","args"],"properties":{
             "op":{"type":"string","enum":["inspect","resolve","record_fact","close_fact","learn_technique","evolve"]},
             "args":{"type":"object","additionalProperties":false,"properties":{
@@ -117,8 +115,11 @@ fn narrative_tool() -> Value {
                 "stakes":{"type":"object","properties":{"success":consequences,"partial":consequences,
                         "stalemate":consequences,"setback":consequences,"failure":consequences},"additionalProperties":false},
                 "fact":fact,"replaces":{"type":"string","description":"Exact previous fact text if replacing."},
-                "key":text,"title":text,"reason":text
+                "key":text,"title":text,"reason":{"type":"string","minLength":1,"description":"Required for record_fact, close_fact, learn_technique and evolve. State what happened in the fiction."}
             }}
-        }}
+        },"allOf":[{
+            "if":{"properties":{"op":{"enum":["record_fact","close_fact","learn_technique","evolve"]}}},
+            "then":{"properties":{"args":{"required":["reason"]}}}
+        }]}
     }})
 }

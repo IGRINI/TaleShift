@@ -11353,10 +11353,13 @@ async fn post_debug_player(State(state): State<AppState>, body: Bytes) -> Respon
             .get("reason")
             .and_then(Value::as_str)
             .unwrap_or("debug edit");
-        if !rt.session.world.allows_character_fields(&fields) {
-            return json!({"ok":false,"error":"These fields belong to another ruleset."});
+        if let Err(error) = rt.session.world.validate_character_fields(&fields) {
+            return json!({"ok":false,"error":error});
         }
-        rt.session.world.update_player_character(&fields, reason);
+        let result = rt.session.world.update_player_character(&fields, reason);
+        if result["ok"] == false {
+            return result;
+        }
         payload::debug_data(rt, cfg, settings)
     })
     .await
@@ -11370,13 +11373,9 @@ async fn post_debug_npc(State(state): State<AppState>, body: Bytes) -> Response 
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        if rt
-            .session
-            .apply_debug_edit(&npc_id, &Value::Object(data.clone()))
-        {
-            payload::debug_data(rt, cfg, settings)
-        } else {
-            json!({"ok": false, "error": format!("no such npc: {npc_id}")})
+        match rt.session.try_apply_debug_edit(&npc_id, &Value::Object(data.clone())) {
+            Ok(()) => payload::debug_data(rt, cfg, settings),
+            Err(error) => json!({"ok":false,"error":error}),
         }
     })
     .await

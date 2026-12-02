@@ -129,6 +129,18 @@ impl NarrativeState {
         self.add_actor(id, v)
     }
 
+    pub(crate) fn rename_actor(&mut self, id: &str, name: &Value) -> Result<()> {
+        let name = name
+            .as_str()
+            .map(str::trim)
+            .filter(|name| token(name))
+            .ok_or("invalid Narrative character name")?;
+        if let Some(sheet) = self.actors.get_mut(id) {
+            name.clone_into(&mut sheet.name);
+        }
+        Ok(())
+    }
+
     pub fn from_payload(v: Value) -> Result<Self> {
         let state: Self = serde_json::from_value(v).map_err(|e| e.to_string())?;
         if state.version != 1

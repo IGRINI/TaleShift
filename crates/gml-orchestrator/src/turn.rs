@@ -1105,12 +1105,17 @@ async fn run_tool(
     sink: &Sink,
     turn_tool_state: &mut TurnToolState,
 ) -> ToolExecutionResult {
-    if !gml_agents::rules::permits(session.world.ruleset(), name) {
-        return tool_error(name, "Tool unavailable in this ruleset.", None, "wrong_ruleset", &[]);
+    let ruleset = session.world.ruleset();
+    if !gml_agents::rules::permits(ruleset, name) {
+        let mut message = format!("Tool unavailable in {}.", ruleset.id());
+        if let Some(action) = ruleset.action_tool() {
+            message.push_str(&format!(" Use {action} for this campaign's mechanics."));
+        }
+        return tool_error(name, &message, None, "wrong_ruleset", &[]);
     }
     if session.world.fate.as_ref().is_some_and(|f| f.has_open_decision())
         && !crate::fate_turn::permitted_while_pending(name, args) {
-        return tool_error(name, "Resolve the pending Fate decision before changing the scene.", None, "pending_decision", &[]);
+        return tool_error(name, "Use fate_action inspect to see whose decision is pending. Continue NPC dialogue and scene changes after it is resolved.", None, "pending_decision", &[]);
     }
     let args = if args.is_object() {
         args.clone()
@@ -1819,8 +1824,10 @@ fn run_update_character(
     let target = forced_target.unwrap_or_else(|| arg_str(args, "target"));
     let normalized_target = target.trim().to_lowercase();
     let fields = args.get("fields").unwrap_or(&Value::Null);
-    if !session.world.allows_character_fields(fields) {
-        return tool_error("update_character", "Use the Fate module for mechanical changes.", None, "wrong_ruleset", &[]);
+    if fields.is_object() {
+        if let Err(reason) = session.world.validate_character_fields(fields) {
+            return tool_error("update_character", &reason, None, "wrong_ruleset", &[]);
+        }
     }
     let reason = arg_str(args, "reason");
     let reference = match args
@@ -5324,8 +5331,11 @@ async fn run_generate_npc(session: &mut Session, args: &Value, sink: &Sink) -> T
         )
         .expect("embedded NPC-generator created-message prompt must render")
     } else {
-        render_prompt(PromptId::NpcGeneratorCommitRejectedMessage, ())
-            .expect("embedded NPC-generator commit-rejected prompt must render")
+        render_prompt(
+            PromptId::NpcGeneratorCommitRejectedMessage,
+            json!({"reason":applied["reason"].as_str().unwrap_or("invalid NPC draft")}),
+        )
+        .expect("embedded NPC-generator commit-rejected prompt must render")
     };
     tool_result(
         &json_compact(&public_payload),
@@ -5557,7 +5567,14 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
         age: generated_str(generated, "age"),
         physical_type: generated_str(generated, "physical_type"),
         distinctive_features: generated_str(generated, "distinctive_features"),
-        current_appearance: generated_str(generated, "current_appearance"),
+        current_appearance: if session.world.narrative.is_some() {
+            nonempty_string(
+                generated_str(generated, "current_appearance"),
+                &generated_str(generated, "appearance"),
+            )
+        } else {
+            generated_str(generated, "current_appearance")
+        },
         life_status: "alive".to_string(),
         life_status_note: String::new(),
         condition: String::new(),

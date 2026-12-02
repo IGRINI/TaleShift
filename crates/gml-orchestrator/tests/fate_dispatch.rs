@@ -50,6 +50,14 @@ async fn fate_dispatch_preserves_a_player_owned_roll_across_save_and_rejects_leg
         let (_, reject) = run_tool_collect(&mut loaded, name, &args).await;
         assert!(reject.model.contains("wrong_ruleset"), "{}", reject.model);
     }
+    let (events, dialogue) = run_tool_collect(
+        &mut loaded,
+        "ask_npc",
+        &json!({"npc_id":"guide","situation":"Explain the outcome"}),
+    ).await;
+    assert!(dialogue.model.contains("pending_decision"));
+    assert!(dialogue.model.contains("fate_action inspect"));
+    assert!(!events.iter().any(|event| event.kind == "npc_start"));
     let (_, premature) = run_tool_collect(&mut loaded, "fate_action", &json!({
         "op":"record_fact","args":{"subject":"player","key":"jump","text":"Crossed the roof","request_id":"early"}
     })).await;

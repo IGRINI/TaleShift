@@ -1,1 +1,1 @@
-The generator prepared the character, but canon validation rejected the commit.
+The NPC was not created. Correct the draft before retrying. Validation error: << reason >>

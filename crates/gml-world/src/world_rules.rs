@@ -4,38 +4,44 @@ use serde_json::{json, Value};
 use crate::{fate::FateState, PlayerCharacter, World};
 
 impl World {
-    pub fn allows_character_fields(&self, value: &Value) -> bool {
-        if self.narrative.is_some() && ["condition","life_status","life_status_note"].iter().any(|key|value.get(*key).is_some()){
-            return false;
+    pub fn validate_character_fields(&self, value: &Value) -> Result<(), String> {
+        let ruleset = self.ruleset();
+        let Some(action) = ruleset.action_tool() else {
+            return Ok(());
+        };
+        let fields = value.as_object().ok_or("fields must be an object")?;
+        let rejected: Vec<_> = fields
+            .keys()
+            .filter(|key| !ruleset.allows_character_field(key))
+            .map(String::as_str)
+            .collect();
+        if rejected.is_empty() {
+            return Ok(());
         }
-        self.ruleset() == Ruleset::DndLegacy
-            || value.as_object().is_some_and(|fields| {
-                fields.keys().all(|field| {
-                    matches!(
-                        field.as_str(),
-                        "current_appearance"
-                            | "age"
-                            | "distinctive_features"
-                            | "physical_type"
-                            | "background"
-                            | "pronouns"
-                            | "life_status"
-                            | "life_status_note"
-                            | "condition"
-                            | "personality"
-                            | "values"
-                            | "habits"
-                            | "appearance_review_hours"
-                            | "persona"
-                            | "role"
-                            | "voice"
-                            | "goals"
-                            | "gm_notes"
-                            | "inventory"
-                            | "equipment"
-                    )
-                })
-            })
+        Err(format!(
+            "Card fields unavailable in {}: {}. No fields were applied. Retry the supported card fields separately. Use {action} for ruleset mechanics.",
+            ruleset.id(),
+            rejected.join(", ")
+        ))
+    }
+
+    pub(crate) fn update_native_identity(&mut self, id: &str, fields: &Value) -> Result<(), String> {
+        if self.ruleset() == Ruleset::DndLegacy {
+            return Ok(());
+        }
+        if let Some(name) = fields.get("name") {
+            if let Some(state) = &mut self.narrative {
+                state.rename_actor(id, name)?;
+            } else if let Some(state) = &mut self.fate {
+                state.rename_actor(id, fields)?;
+            }
+        }
+        if let Some(actor) = self.world_canon.actors.get_mut(id) {
+            if let Some(label) = fields.get("public_label") {
+                actor.public_label = crate::helpers::as_str(label);
+            }
+        }
+        Ok(())
     }
 
     pub fn ruleset(&self) -> Ruleset {

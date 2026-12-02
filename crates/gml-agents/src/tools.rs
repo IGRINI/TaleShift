@@ -17,6 +17,7 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use gml_prompts::{render_prompt, PromptId};
+use gml_types::Ruleset;
 
 use crate::tool_guidance;
 
@@ -387,6 +388,10 @@ fn invoke_loaded_tool() -> Value {
 /// `build_gm_tools(world)` — the STATIC GM tool list. `world` is accepted for
 /// call-site compatibility but the schemas never read it.
 pub fn build_gm_tools() -> Vec<Value> {
+    build_gm_tools_for_ruleset(Ruleset::DndLegacy)
+}
+
+fn build_gm_tools_for_ruleset(ruleset: Ruleset) -> Vec<Value> {
     let ask_npc = json!({"type": "function", "function": {
         "name": "ask_npc",
         "description":
@@ -692,13 +697,14 @@ pub fn build_gm_tools() -> Vec<Value> {
     // these oneOf branches narrow it so an NPC-only/player-only mix is rejected
     // by schema validation before the runtime's atomic safety check.
     let all_character_fields = update_character
-        .pointer("/function/parameters/properties/fields/properties")
-        .and_then(Value::as_object)
-        .cloned()
+        .pointer_mut("/function/parameters/properties/fields/properties")
+        .and_then(Value::as_object_mut)
         .expect("update_character field catalog");
+    all_character_fields.retain(|name, _| ruleset.allows_character_field(name));
     let fields_for = |names: &[&str]| {
         let properties = names
             .iter()
+            .filter(|name| ruleset.allows_character_field(name))
             .map(|name| {
                 (
                     (*name).to_string(),
@@ -1405,8 +1411,12 @@ fn tool_description(tool: &Value) -> String {
 /// `world_debug`) are APPENDED after it, so the canon tools are part of the real
 /// catalog the GM model sees while the static prefix bytes stay untouched.
 pub fn gm_tool_catalog() -> indexmap::IndexMap<String, Value> {
+    gm_tool_catalog_for(Ruleset::DndLegacy)
+}
+
+pub(crate) fn gm_tool_catalog_for(ruleset: Ruleset) -> indexmap::IndexMap<String, Value> {
     let mut map = indexmap::IndexMap::new();
-    for tool in build_gm_tools() {
+    for tool in build_gm_tools_for_ruleset(ruleset) {
         map.insert(tool_name(&tool), tool);
     }
     for tool in build_canon_gm_tools() {

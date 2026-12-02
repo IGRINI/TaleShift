@@ -1396,18 +1396,22 @@ impl Session {
 
     /// `apply_debug_edit(npc_id, data)`.
     pub fn apply_debug_edit(&mut self, npc_id: &str, data: &Value) -> bool {
+        self.try_apply_debug_edit(npc_id, data).is_ok()
+    }
+
+    pub fn try_apply_debug_edit(&mut self, npc_id: &str, data: &Value) -> Result<(), String> {
         if npc_id.is_empty() || !self.world.npcs.contains_key(npc_id) {
-            return false;
+            return Err(format!("no such npc: {npc_id}"));
         }
         let data = match data {
             Value::Object(_) => data,
             _ => &Value::Object(Map::new()),
         };
         if let Some(fields) = data.get("fields").filter(|v| v.is_object()) {
-            if !self.world.allows_character_fields(fields) {
-                return false;
+            self.world.validate_character_fields(fields)?;
+            if !self.world.update_npc(npc_id, fields) {
+                return Err(format!("Invalid identity fields for NPC {npc_id}."));
             }
-            self.world.update_npc(npc_id, fields);
         }
         if let Some(present) = data.get("present") {
             let requested = crate::truthy(present);
@@ -1433,7 +1437,7 @@ impl Session {
         if data.get("reset_memory").map(crate::truthy).unwrap_or(false) {
             self.reset_npc_memory(npc_id);
         }
-        true
+        Ok(())
     }
 
     pub fn set_model_for_all_clients(&mut self, model: &str) {

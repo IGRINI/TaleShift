@@ -145,6 +145,14 @@ pub(super) fn courier() -> Value {
 }
 
 impl FateState {
+    pub(crate) fn rename_actor(&mut self, id: &str, fields: &Value) -> FateResult<()> {
+        let name = field(fields, "name")?;
+        if let Some(actor) = self.actors.get_mut(id) {
+            name.clone_into(&mut actor.name);
+        }
+        Ok(())
+    }
+
     pub fn add_npc(&mut self, id: &str, sheet: &Value) -> FateResult<()> {
         self.add_encounter_actors(std::iter::once((id, sheet.clone())))
     }

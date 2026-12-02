@@ -106,6 +106,51 @@ async fn uploaded_portraits_are_saved_verbatim_in_the_chosen_chat_and_used_by_sc
 }
 
 #[tokio::test]
+async fn narrative_npc_card_edit_automatically_replaces_the_scene_portrait() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _) = image_state(&tmp);
+    state.settings.update(json!({"image_redraw_min_turns":0}).as_object());
+    get(&state, "/state").await;
+    let chat = state.store.active_chat_id("shared").unwrap().unwrap();
+    let mut runtime = state.store.load_chat("shared", &chat).unwrap();
+    let world = &mut runtime.session.world;
+    world.activate_narrative(&json!({
+        "player_character":{"name":"Courier"}, "npcs":{"guide":{"name":"Guide"}}
+    })).unwrap();
+    let guide = json!({"npc_id":"guide","name":"Guide","persona":"","voice":"","knowledge":"",
+        "secret":"","goals":"","current_appearance":"In a wool coat"});
+    world.npcs.insert("guide".into(), serde_json::from_value(guide).unwrap());
+    state.store.save_owned(runtime).unwrap();
+
+    let base = portrait_file(ImageFormat::Png, [40, 50, 60]);
+    assert_eq!(upload(&state, &chat, "guide", base).await.0, StatusCode::OK);
+    redraw(&state, "portrait", "guide").await;
+    let mut runtime = state.store.load_chat("shared", &chat).unwrap();
+    let previous = runtime.visual_assets.characters["guide"].clone();
+    assert!(previous.has_scene_portrait());
+    let (_, reply) = gml_orchestrator::run_tool_collect(&mut runtime.session, "update_character",
+        &json!({"target":"npc","npc_id":"guide","fields":{"name":"Ada","public_label":"Ada",
+            "current_appearance":"In a linen shirt"},"reason":"The guide removes her coat"})).await;
+    assert!(reply.full.contains("current_appearance"), "{}", reply.model);
+    state.store.save_owned(runtime).unwrap();
+    let (_, turn) = post_turn_request(&state, "Wait here.", Some("guide-changed")).await;
+    assert_successful_done(&turn);
+
+    timeout(Duration::from_secs(8), async {
+        loop {
+            let runtime = state.store.load_chat("shared", &chat).unwrap();
+            let portrait = &runtime.visual_assets.characters["guide"];
+            if portrait.url != previous.url {
+                assert!(portrait.look.contains("linen shirt"));
+                assert_eq!(portrait.base, previous.base);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    }).await.expect("the changed look should publish a new scene portrait");
+}
+
+#[tokio::test]
 async fn rejected_uploads_preserve_the_existing_base() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);

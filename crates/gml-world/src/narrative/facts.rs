@@ -15,7 +15,7 @@ pub struct Fact {
     pub text: String,
     #[serde(default)]
     pub readers: BTreeSet<String>,
-    #[serde(default)]
+    #[serde(default, alias = "applies_to_skills")]
     pub applies_to: BTreeSet<String>,
     #[serde(default)]
     pub edge: i8,
