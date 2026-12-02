@@ -653,6 +653,7 @@ fn apply_relocate_player(
     canon.clock_minutes += elapsed_minutes;
     let now = canon.clock_minutes;
     canon.player_place_id = destination_place_id.to_string();
+    canon.record_atlas_visit();
     canon.active_journey = None;
     if let Some(destination) = canon.places.get_mut(destination_place_id) {
         destination.mark_visited();
@@ -818,6 +819,7 @@ fn execute_player_travel(
 
     // Move the player.
     canon.player_place_id = travel.to_place.clone();
+    canon.record_atlas_visit();
     if let Some(p) = canon.places.get_mut(&travel.to_place) {
         p.mark_visited();
     }
@@ -984,6 +986,7 @@ fn apply_travel_situation(
     canon.clock_minutes += situation.elapsed_minutes.max(0);
     let now = canon.clock_minutes;
     canon.player_place_id = site_id.clone();
+    canon.record_atlas_visit();
 
     events.push(event(
         canon,

@@ -27,6 +27,7 @@ const SHARED_TOOLS: &[&str] = &[
     "show_character_picture",
     "update_character",
     "quest",
+    "world_atlas",
 ];
 
 pub fn permits(ruleset: Ruleset, name: &str) -> bool {

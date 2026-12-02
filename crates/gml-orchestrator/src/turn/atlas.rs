@@ -1,0 +1,136 @@
+use super::{tool_error, tool_result, ToolExecutionResult};
+use gml_world::atlas::AtlasHex;
+use gml_world::WorldCanon;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+pub(super) fn private_generation(canon: &WorldCanon, args: &Value) -> bool {
+    if canon.atlas.is_none()
+        || ["enter_after_commit", "player_observed"]
+            .iter()
+            .any(|key| args.get(key).is_some_and(crate::truthy))
+    {
+        return false;
+    }
+    let route_target = args["route_transition_id"]
+        .as_str()
+        .and_then(|id| canon.transition(id))
+        .map(|route| route.to_place.as_str());
+    [
+        args["target_place_id"].as_str(),
+        route_target,
+        args["parent_place_id"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|id| canon.atlas_site_for_place(id).is_some())
+}
+
+pub(super) fn execute(canon: &mut WorldCanon, args: &Value) -> ToolExecutionResult {
+    match perform(canon, args) {
+        Ok(value) => tool_result("World map", Some(&value.to_string()), None, false),
+        Err(reason) => tool_error(
+            "world_atlas",
+            &reason,
+            Some("World map"),
+            "invalid_atlas_action",
+            &[],
+        ),
+    }
+}
+
+fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
+    let atlas = canon.atlas.as_ref().ok_or("World map unavailable")?;
+    let current = canon.atlas_hex_for_place(&canon.player_place_id);
+    match args["op"].as_str() {
+        Some("search") => {
+            let query = args["query"].as_str().unwrap_or("").trim().to_lowercase();
+            let center = args
+                .get("center")
+                .map(|value| serde_json::from_value::<AtlasHex>(value.clone()))
+                .transpose()
+                .map_err(|e| e.to_string())?
+                .or(current);
+            if center.is_some_and(|hex| atlas.tile(hex).is_none()) {
+                return Err("Center lies outside the map".into());
+            }
+            let mut sites: Vec<_> = atlas
+                .sites
+                .iter()
+                .filter(|site| {
+                    site.name.to_lowercase().contains(&query) || site.kind.as_str().contains(&query)
+                })
+                .collect();
+            if let Some(center) = center {
+                sites.sort_by_key(|site| site.hex().distance(center));
+            }
+            let offset = args["offset"].as_u64().unwrap_or(0) as usize;
+            let rows = sites.iter().skip(offset).take(16).map(|site| json!({
+                "place_id":site.place_id, "name":site.name, "kind":site.kind, "hex":site.hex(),
+                "known_to_player":canon.atlas_discovery.known_sites.contains(&site.place_id),
+            })).collect::<Vec<_>>();
+            Ok(json!({"current_hex":current,"sites":rows,"total":sites.len()}))
+        }
+        Some("inspect") => {
+            if let Some(center) = args.get("center") {
+                let hex = serde_json::from_value::<AtlasHex>(center.clone())
+                    .map_err(|e| e.to_string())?;
+                let tile = atlas.tile(hex).ok_or("Hex lies outside the map")?;
+                let site = atlas.sites.iter().find(|site| site.hex() == hex);
+                return Ok(json!({"tile": tile, "site": site,
+                    "terrain_known": canon.atlas_discovery.known_tiles.contains(&hex),
+                    "site_known": site.is_some_and(|s| canon.atlas_discovery.known_sites.contains(&s.place_id))}));
+            }
+            let id = args["place_id"].as_str().unwrap_or(&canon.player_place_id);
+            let site = canon
+                .atlas_site_for_place(id)
+                .ok_or("No mapped site at this place")?;
+            Ok(
+                json!({"site":site, "biome":atlas.tile(site.hex()).map(|tile|tile.biome),
+                "known_to_player":canon.atlas_discovery.known_sites.contains(&site.place_id)}),
+            )
+        }
+        Some("locate") => {
+            let id = args["place_id"]
+                .as_str()
+                .ok_or("Specify an existing canonical place_id")?;
+            let hex = serde_json::from_value::<AtlasHex>(args["center"].clone())
+                .map_err(|e| e.to_string())?;
+            canon.locate_atlas_place(id, hex)?;
+            Ok(json!({"ok":true,"place_id":id,"hex":hex}))
+        }
+        Some("learn") => {
+            #[derive(Deserialize)]
+            struct Learning {
+                source: String,
+                #[serde(default)]
+                hexes: Vec<AtlasHex>,
+                #[serde(default)]
+                site_ids: Vec<String>,
+            }
+            let input: Learning =
+                serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+            if !matches!(input.source.as_str(), "map" | "directions" | "sighting") {
+                return Err("Specify the source as map, directions or sighting".into());
+            }
+            if input.hexes.is_empty() && input.site_ids.is_empty() {
+                return Err("Specify the exact hexes or marked site_ids the player learned".into());
+            }
+            if input.hexes.len() > 4800
+                || input.site_ids.len() > 256
+                || input.hexes.iter().any(|&hex| atlas.tile(hex).is_none())
+                || input.site_ids.iter().any(|id| atlas.site(id).is_none())
+            {
+                return Err("Invalid hexes or site_ids for this map".into());
+            }
+            for hex in input.hexes {
+                canon.atlas_discovery.learn_tile(atlas, hex);
+            }
+            for id in input.site_ids {
+                canon.atlas_discovery.learn_site(atlas, &id);
+            }
+            Ok(json!({"ok":true,"source":input.source}))
+        }
+        _ => Err("Unsupported world_atlas operation".into()),
+    }
+}

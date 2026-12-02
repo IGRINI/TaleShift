@@ -29,6 +29,7 @@ pub mod architect_runner;
 pub mod bestiary_generator;
 pub mod bestiary_revision;
 pub mod bestiary_tools;
+pub mod atlas_tools;
 mod quests;
 pub mod fate_architect;
 pub mod narrative_architect;
@@ -136,13 +137,17 @@ pub async fn gm_turn(
 ) -> Result<ChatOutput, BackendError> {
     let messages =
         gm::gm_policy_request_messages(world, gm_messages, summary, GmRequestPolicy::default());
-    let tools = Value::Array(rules::tools(
+    let mut tools = rules::tools(
         world.ruleset(),
         client.supports_native_tool_search(),
         loaded_tool_names,
         include_player_options_tool,
         false,
-    ));
+    );
+    if world.world_canon.atlas.is_some() {
+        tools.push(atlas_tools::schema());
+    }
+    let tools = Value::Array(tools);
     let messages = client.narrative_messages(messages);
     client
         .chat(&messages, Some(&tools), Some(true), Role::Gm.as_str())
@@ -171,6 +176,9 @@ pub async fn gm_turn_stream(
     );
     if policy.bestiary {
         tools.push(bestiary_tools::schema(false));
+    }
+    if world.world_canon.atlas.is_some() {
+        tools.push(atlas_tools::schema());
     }
     let tools = Value::Array(tools);
     let messages = client.narrative_messages(messages);

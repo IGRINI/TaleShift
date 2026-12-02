@@ -14,6 +14,7 @@
 //! the campaign dice RNG, so worldgen never perturbs `golden_turns` replay.
 
 pub mod action;
+mod atlas;
 pub mod authoring;
 pub mod engine;
 pub mod entity;
@@ -33,6 +34,7 @@ pub mod view;
 pub mod worldgen;
 
 pub use action::{Action, ProposedAction};
+pub use atlas::AtlasOrigin;
 pub use engine::{
     advance_clock, apply, causal_log, debug_bundle, debug_dump, player_view, tick_offscreen,
     PlayerView, ViewActor, ViewEvent, ViewExit,
@@ -171,6 +173,14 @@ pub struct WorldCanon {
     /// High-level world premise and generation guardrails.
     #[serde(default, skip_serializing_if = "WorldLore::is_empty")]
     pub world_lore: WorldLore,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atlas: Option<crate::atlas::WorldAtlas>,
+    #[serde(default, skip_serializing_if = "atlas::undiscovered")]
+    pub atlas_discovery: crate::atlas::AtlasDiscovery,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atlas_origin: Option<AtlasOrigin>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub atlas_place_hexes: BTreeMap<String, crate::atlas::AtlasHex>,
     #[serde(default)]
     pub regions: BTreeMap<String, Region>,
     #[serde(default)]
@@ -220,6 +230,7 @@ impl WorldCanon {
     /// byte-identical.
     pub fn is_empty(&self) -> bool {
         self.places.is_empty()
+            && self.atlas.is_none()
             && self.transitions.is_empty()
             && self.travel_networks.is_empty()
             && self.travel_anchors.is_empty()

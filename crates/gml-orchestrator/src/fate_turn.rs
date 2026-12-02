@@ -3,6 +3,7 @@ use serde_json::Value;
 
 pub(crate) fn permitted_while_pending(tool: &str, args: &Value) -> bool {
     match tool {
+        "world_atlas" => matches!(args["op"].as_str(), Some("search" | "inspect")),
         "quest" => args["op"] == "list",
         "bestiary" => matches!(
             args["op"].as_str(),

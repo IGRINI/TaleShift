@@ -10,6 +10,7 @@ mod dnd;
 mod narrative;
 mod air_routes;
 mod bestiary;
+mod atlas;
 mod quests;
 
 use std::collections::BTreeSet;
@@ -554,7 +555,7 @@ async fn drive(
             let name = call.name.clone();
             let args = Value::Object(call.arguments.clone());
             let tool_sink = sink.for_call(&call.id);
-            let show_tool_event = name != "ask_player" && !call_targets_tool(call,"bestiary") && !call_targets_tool(call,"quest")
+            let show_tool_event = name != "ask_player" && !private_catalog_call(session, call)
                 && session.world.ruleset() == gml_types::Ruleset::DndLegacy;
             if show_tool_event {
                 tool_sink.emit(ev(
@@ -723,7 +724,7 @@ async fn generate_pre_tool_prelude(
     let sid = session.next_sid();
     let calls_value: Vec<Value> = calls
         .iter()
-        .filter(|call| !call_targets_tool(call,"bestiary") && !call_targets_tool(call,"quest"))
+        .filter(|call| !private_catalog_call(session, call))
         .map(|c| json!({"name": c.name, "arguments": Value::Object(c.arguments.clone())}))
         .collect();
     let client = session.client.clone();
@@ -1037,6 +1038,15 @@ fn call_targets_tool(call: &ParsedCall, target: &str) -> bool {
             && call.arguments.get("name").and_then(Value::as_str) == Some(target))
 }
 
+fn private_catalog_call(session: &Session, call: &ParsedCall) -> bool {
+    if call_targets_tool(call, "generate_location") {
+        let value = Value::Object(call.arguments.clone());
+        let args = if call.name == "invoke_loaded_tool" { &value["arguments"] } else { &value };
+        return atlas::private_generation(&session.world.world_canon, args);
+    }
+    ["bestiary", "quest", "world_atlas"].iter().any(|name| call_targets_tool(call, name))
+}
+
 fn movement_blocked_by_travel_to(
     tool: &str,
     state: &TurnToolState,
@@ -1152,6 +1162,7 @@ async fn run_executable_tool(
     }
     match name {
         "bestiary" => bestiary::execute(session,args).await,
+        "world_atlas" => atlas::execute(&mut session.world.world_canon, args),
         "quest" => quests::execute(&mut session.world, args),
         "narrative_action" => narrative::execute(session, &args, sink),
         "fate_action" => {
@@ -1197,6 +1208,11 @@ async fn run_executable_tool(
         "take_item" => run_take_item(session, args, sink),
         "drop_item" => run_drop_item(session, args, sink),
         "world_debug" => run_world_debug(session, args, sink),
+        "generate_location" if atlas::private_generation(&session.world.world_canon, args) => {
+            let (sender, _) = mpsc::unbounded_channel();
+            let result = run_generate_location(session, args, &Sink::root(sender), false).await;
+            tool_result("World map", Some(&result.model), None, false)
+        }
         "generate_location" => run_generate_location(session, args, sink, true).await,
         "generate_npc" => run_generate_npc(session, args, sink).await,
         "read_state" => run_read_state(session, args, sink),
@@ -3671,15 +3687,32 @@ fn run_world_debug(session: &mut Session, args: &Value, sink: &Sink) -> ToolExec
         .map(crate::truthy)
         .unwrap_or(false);
     let canon = &session.world.world_canon;
-    let causal = engine::causal_log(canon);
+    let has_hidden_map_places = canon.atlas.is_some() && canon.places.keys().any(|id| {
+        canon.atlas_site_for_place(id)
+            .is_some_and(|site| !canon.atlas_discovery.known_sites.contains(&site.place_id))
+    });
+    let mut causal = engine::causal_log(canon);
+    if has_hidden_map_places {
+        causal = causal.into_iter().zip(&canon.event_log.events)
+            .filter(|(_, event)| event.scope.visible_to_player())
+            .map(|(line, _)| line).collect();
+    }
 
     let payload = if causal_only {
         json!({"ok": true, "status": "debug", "causal_log": causal})
+    } else if has_hidden_map_places {
+        json!({"ok":true,"status":"debug","player_view":engine::player_view(canon),"causal_log":causal})
     } else {
+        let mut dump = engine::debug_dump(canon);
+        if let Some(fields) = dump.as_object_mut() {
+            fields.remove("atlas");
+            fields.remove("atlas_origin");
+            fields.remove("atlas_place_hexes");
+        }
         json!({
             "ok": true,
             "status": "debug",
-            "canon": engine::debug_dump(canon),
+            "canon": dump,
             "causal_log": causal,
         })
     };
@@ -3951,7 +3984,9 @@ async fn run_generate_location(
     } else {
         current_place_id.clone()
     };
-    let requires_entry_transition = (commit || enter_after_commit)
+    let remote_atlas_site = atlas::private_generation(&session.world.world_canon, args)
+        && parent_place_id.is_empty() && route_transition_id.is_empty();
+    let requires_entry_transition = !remote_atlas_site && (commit || enter_after_commit)
         && !entry_from_place_id.is_empty()
         && (target_place_id.is_empty() || target_place_id != entry_from_place_id);
     let is_travel_situation = purpose == "travel_situation";
@@ -4050,7 +4085,7 @@ async fn run_generate_location(
         request_payload["creator_established_entry_profile"] = profile;
     }
 
-    let generated = match call_location_generator(session, &request_payload).await {
+    let mut generated = match call_location_generator(session, &request_payload).await {
         Ok(data) => data,
         Err(e) => {
             sink.emit(ev(
@@ -4069,6 +4104,15 @@ async fn run_generate_location(
         }
     };
 
+    let atlas_target = if !target_place_id.is_empty() {
+        Some(target_place_id.as_str())
+    } else {
+        session.world.world_canon.transition(&route_transition_id).map(|route| route.to_place.as_str())
+    };
+    if let Some(site) = atlas_target.and_then(|id| session.world.world_canon.atlas.as_ref()?.site(id)) {
+        generated.insert("name".into(), json!(site.name));
+        generated.insert("kind".into(), json!(site.kind));
+    }
     let generated_value = Value::Object(generated.clone());
     let before_time = session.world.time_export();
     let before_clock_minutes = session.world.world_canon.clock_minutes;
@@ -4410,7 +4454,9 @@ fn commit_generated_location(
             .map(|route| route.from_place.clone())
             .filter(|place_id| !place_id.is_empty())
             .unwrap_or_else(|| {
-                if !current_place_id.is_empty() {
+                if !enter_after_commit && session.world.world_canon.atlas_site_for_place(&parent_place_id).is_some() {
+                    parent_place_id.clone()
+                } else if !current_place_id.is_empty() {
                     current_place_id.clone()
                 } else {
                     parent_place_id.clone()
@@ -4638,7 +4684,11 @@ fn commit_generated_location(
         ));
     }
 
-    let canon = &session.world.world_canon;
+    let mut staged = session.world.world_canon.clone();
+    if parent_place_id != place_id {
+        staged.materialize_atlas_shell(&parent_place_id);
+    }
+    let canon = &staged;
     let mut planned_transition_ids = BTreeSet::new();
     let mut entry_transition_id = None;
 
@@ -4901,7 +4951,6 @@ fn commit_generated_location(
         request.clone(),
     ));
 
-    let mut staged = session.world.world_canon.clone();
     let mut committed_events = Vec::new();
     for (action, reason) in actions {
         if let Action::MovePlayer { transition_id } = &action {

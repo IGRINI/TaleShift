@@ -44,8 +44,25 @@ pub fn location_generator_messages(
     history: &[Value],
 ) -> Vec<Value> {
     let scene = world.scene_context();
-    let canon_world = world.canon_world_context();
     let entity_refs = world.entity_reference_context();
+    let mut canon_world = world.canon_world_context();
+    let canon = &world.world_canon;
+    let route_target = request["route_transition_id"].as_str().and_then(|id| canon.transition(id))
+        .map(|route| route.to_place.as_str());
+    let targets = [request["target_place_id"].as_str(), route_target,
+        request["parent_place_id"].as_str()];
+    let mut ids = targets.into_iter().flatten().filter(|id| !id.is_empty()).peekable();
+    let site = if ids.peek().is_none() {
+        canon.atlas_site_for_place(&canon.player_place_id)
+    } else {
+        ids.find_map(|id| canon.atlas_site_for_place(id))
+    };
+    if let Some(site) = site {
+        canon_world.push_str(&format!(
+            "\nMapped geography (fixed GM canon for this site and its interiors): {}. Preserve the site's name and kind, settlement buildings and dungeon floor count. Author individual buildings, floors and rooms locally. Keep undiscovered interiors out of visible descriptions.",
+            json!(site)
+        ));
+    }
     let request_json = serde_json::to_string(request).unwrap_or_else(|_| "{}".to_string());
     let recent = if recent_anti_repeat.is_empty() {
         "(none)".to_string()

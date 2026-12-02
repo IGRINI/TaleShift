@@ -3984,12 +3984,14 @@ impl World {
             title.trim().to_string(),
             localized_text(locale, "Новая сцена", "New Scene"),
         );
-        let description = nonempty_or(description.trim().to_string(), &title);
         let fallback_id = format!("scene_{}", ord_sum(&title) % 100000);
         let dest_id = safe_id(
             &nonempty_or(location_id.trim().to_string(), &title),
             &fallback_id,
         );
+        let title = self.world_canon.atlas.as_ref().and_then(|atlas| atlas.site(&dest_id))
+            .map(|site| site.name.clone()).unwrap_or(title);
+        let description = nonempty_or(description.trim().to_string(), &title);
 
         // World seed for canon provenance/id derivation. If the canon is empty
         // (a pre-canon save), seed it from the current scene first so set_scene
