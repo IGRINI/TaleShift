@@ -24,6 +24,7 @@ impl WorldAtlas {
             && self.settings.height == other.settings.height
             && self.tiles == other.tiles
             && self.biomes == other.biomes
+            && self.geography == other.geography
     }
 
     pub fn edited(&self, edits: AtlasEdits) -> Result<Self, String> {
@@ -66,6 +67,8 @@ impl WorldAtlas {
                 next.sites.push(site);
             }
         }
+        super::AtlasGeography::repair(self, &mut next);
+        super::sites::adapt_ports(self, &mut next);
         next.validate()?;
         Ok(next)
     }

@@ -1,8 +1,78 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
 
 use crate::canon::ids::{stable_id, DetRng};
 
-use super::{AtlasBiome, AtlasSettings, AtlasSite, AtlasTile, Biome, SiteKind};
+use super::{
+    AtlasBiome, AtlasGeography, AtlasHex, AtlasSettings, AtlasSite, AtlasTile, Biome, SiteKind,
+    WorldAtlas,
+};
+
+const PORT_BUILDINGS: [&str; 3] = ["harbor", "shipyard", "warehouse"];
+
+#[derive(Clone, Copy, Default, Serialize)]
+pub struct LocalGeography {
+    pub sea_coast: bool,
+    pub lakeshore: bool,
+    pub lake: bool,
+    pub island: bool,
+    pub river: bool,
+    pub river_mouth: bool,
+    pub incoming_channels: u8,
+}
+
+fn shores(
+    hex: AtlasHex,
+    settings: &AtlasSettings,
+    tiles: &[AtlasTile],
+    geography: &AtlasGeography,
+) -> LocalGeography {
+    let mut local = LocalGeography {
+        lake: geography.is_lake(hex),
+        island: geography.is_island(hex),
+        ..Default::default()
+    };
+    if tiles[hex.index(settings.width)].biome.is_land() {
+        for neighbor in hex.neighbors(settings.width, settings.height) {
+            if !tiles[neighbor.index(settings.width)].biome.is_land() {
+                if geography.is_lake(neighbor) {
+                    local.lakeshore = true;
+                } else {
+                    local.sea_coast = true;
+                }
+            }
+        }
+    }
+    local
+}
+
+impl WorldAtlas {
+    pub fn local_geography(&self, hex: AtlasHex) -> Option<LocalGeography> {
+        self.tile(hex)?;
+        let mut local = shores(hex, &self.settings, &self.tiles, &self.geography);
+        for edge in &self.geography.rivers {
+            if edge.from == hex {
+                local.river = true;
+                local.river_mouth = self.tile(edge.to).is_some_and(|tile| !tile.biome.is_land());
+            }
+            if edge.to == hex {
+                local.river = true;
+                local.incoming_channels = local.incoming_channels.saturating_add(1);
+            }
+        }
+        Some(local)
+    }
+
+    pub fn is_seaport(&self, site: &AtlasSite) -> bool {
+        site.kind == SiteKind::City
+            && ["harbor", "shipyard"]
+                .iter()
+                .all(|id| site.buildings.iter().any(|b| b == id))
+            && self.tile(site.hex()).is_some()
+            && shores(site.hex(), &self.settings, &self.tiles, &self.geography).sea_coast
+    }
+}
 
 const KINDS: [SiteKind; 14] = [
     SiteKind::City,
@@ -46,7 +116,7 @@ fn landmark_name(rng: &mut DetRng, used: &mut BTreeSet<String>) -> String {
     }
 }
 
-fn buildings(kind: SiteKind, coastal: bool, rng: &mut DetRng) -> Vec<String> {
+fn buildings(kind: SiteKind, local: LocalGeography, rng: &mut DetRng) -> Vec<String> {
     let (mut roster, extra_count) = match kind {
         SiteKind::City => (vec!["market", "forge", "hall", "inn"], rng.range(2, 4)),
         SiteKind::Village => (vec!["granary"], rng.range(1, 3)),
@@ -58,8 +128,15 @@ fn buildings(kind: SiteKind, coastal: bool, rng: &mut DetRng) -> Vec<String> {
     } else {
         pool.extend(["inn", "forge"]);
     }
-    if coastal {
-        pool.push("harbor");
+    if local.sea_coast && kind == SiteKind::City {
+        roster.extend(PORT_BUILDINGS);
+        pool.push("lighthouse");
+    } else if local.sea_coast {
+        roster.push("fishing_pier");
+    } else if local.lakeshore {
+        roster.push("fishery");
+    } else if local.river {
+        roster.push("river_landing");
     }
     for _ in 0..extra_count {
         roster.push(pool.swap_remove(rng.below(pool.len())));
@@ -67,18 +144,34 @@ fn buildings(kind: SiteKind, coastal: bool, rng: &mut DetRng) -> Vec<String> {
     roster.into_iter().map(str::to_owned).collect()
 }
 
-fn suitability(kind: SiteKind, biome: Biome, coastal: bool) -> i32 {
+fn suitability(kind: SiteKind, biome: Biome, local: LocalGeography) -> i32 {
     match kind {
-        SiteKind::City | SiteKind::Village => match biome {
-            Biome::Plains => 90 + i32::from(coastal) * 20,
-            Biome::Forest | Biome::Hills => 35,
-            _ => 0,
-        },
+        SiteKind::City | SiteKind::Village => {
+            let terrain = match biome {
+                Biome::Plains => 75,
+                Biome::Forest | Biome::Hills => 30,
+                _ => 0,
+            };
+            let water = if local.river_mouth || local.incoming_channels > 1 {
+                95
+            } else if local.lakeshore || local.river {
+                65
+            } else if local.sea_coast {
+                40
+            } else {
+                0
+            };
+            terrain + water - i32::from(local.island && kind == SiteKind::City) * 75
+        }
         SiteKind::Forest => i32::from(biome == Biome::Forest) * 300,
         SiteKind::Cave | SiteKind::Dungeon => {
             i32::from(matches!(biome, Biome::Mountains | Biome::Hills)) * 80
         }
-        SiteKind::Shrine => i32::from(matches!(biome, Biome::Forest | Biome::Mountains)) * 35,
+        SiteKind::Shrine | SiteKind::Temple => {
+            i32::from(matches!(biome, Biome::Forest | Biome::Mountains)) * 35
+                + i32::from(local.lakeshore || local.island) * 55
+        }
+        SiteKind::Ruin => i32::from(local.river || local.sea_coast) * 45,
         _ => 0,
     }
 }
@@ -88,18 +181,24 @@ pub(super) fn populate(
     settings: &AtlasSettings,
     tiles: &mut [AtlasTile],
     palette: &[AtlasBiome],
+    geography: &AtlasGeography,
 ) -> Vec<AtlasSite> {
     let land: Vec<usize> = (0..tiles.len())
         .filter(|&i| tiles[i].biome.is_land())
         .collect();
-    let coast: Vec<bool> = tiles
+    let mut water: Vec<_> = tiles
         .iter()
-        .map(|tile| {
-            tile.hex()
-                .neighbors(settings.width, settings.height)
-                .any(|hex| !tiles[hex.index(settings.width)].biome.is_land())
-        })
+        .map(|t| shores(t.hex(), settings, tiles, geography))
         .collect();
+    for edge in &geography.rivers {
+        let from = edge.from.index(settings.width);
+        let to = edge.to.index(settings.width);
+        water[from].river = true;
+        water[from].river_mouth = !tiles[to].biome.is_land();
+        water[to].river = true;
+        water[to].incoming_channels += 1;
+    }
+    let has_marine_coast = water.iter().any(|r| r.sea_coast);
     let mut rng = DetRng::from_parts(&["atlas-sites-v1", &seed.to_string()]);
     let seed = seed.to_string();
     let catalogue = format!(
@@ -129,9 +228,9 @@ pub(super) fn populate(
         let index = land
             .iter()
             .copied()
-            .filter(|&i| !occupied[i])
+            .filter(|&i| !occupied[i] && (ordinal != 0 || !has_marine_coast || water[i].sea_coast))
             .max_by_key(|&i| {
-                suitability(kind, tiles[i].biome, coast[i]) + rng.below(120) as i32
+                suitability(kind, tiles[i].biome, water[i]) + rng.below(120) as i32
                     - i32::from(crowding[i])
             })
             .expect("site count is bounded by the number of land tiles");
@@ -155,9 +254,50 @@ pub(super) fn populate(
             kind,
             x: hex.x,
             y: hex.y,
-            buildings: buildings(kind, coast[index], &mut rng),
+            buildings: buildings(kind, water[index], &mut rng),
             floors: (kind == SiteKind::Dungeon).then(|| rng.range(2, 9) as u8),
         });
     }
     sites
 }
+
+pub(super) fn adapt_ports(previous: &WorldAtlas, next: &mut WorldAtlas) {
+    let originals: BTreeMap<_, _> = previous
+        .sites
+        .iter()
+        .map(|site| (site.place_id.as_str(), site))
+        .collect();
+    for site in &mut next.sites {
+        if site.kind != SiteKind::City
+            || site.x >= next.settings.width
+            || site.y >= next.settings.height
+        {
+            continue;
+        }
+        let original = originals
+            .get(site.place_id.as_str())
+            .copied()
+            .filter(|s| s.kind == SiteKind::City);
+        let was_coastal = original.is_some_and(|s| {
+            shores(
+                s.hex(),
+                &previous.settings,
+                &previous.tiles,
+                &previous.geography,
+            )
+            .sea_coast
+        });
+        let coastal = shores(site.hex(), &next.settings, &next.tiles, &next.geography).sea_coast;
+        if coastal && !was_coastal {
+            for id in PORT_BUILDINGS {
+                if !site.buildings.iter().any(|b| b == id) {
+                    site.buildings.push(id.into());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "site_tests.rs"]
+mod tests;

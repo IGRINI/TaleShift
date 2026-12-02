@@ -185,6 +185,8 @@ impl super::WorldAtlas {
             next.biomes.clone_from(&plan.biomes);
         }
         next.settings = plan.settings;
+        super::AtlasGeography::repair(self, &mut next);
+        super::sites::adapt_ports(self, &mut next);
         next.validate()?;
         Ok(next)
     }

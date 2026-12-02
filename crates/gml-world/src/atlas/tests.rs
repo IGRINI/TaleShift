@@ -77,7 +77,7 @@ fn continent_count(atlas: &WorldAtlas) -> usize {
     let mut land: BTreeSet<_> = atlas
         .tiles
         .iter()
-        .filter(|tile| tile.biome.is_land())
+        .filter(|tile| tile.biome.is_land() && !atlas.geography.is_island(tile.hex()))
         .map(AtlasTile::hex)
         .collect();
     let mut count = 0;

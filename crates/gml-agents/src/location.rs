@@ -49,23 +49,26 @@ pub fn location_generator_messages(
     let canon = &world.world_canon;
     let route_target = request["route_transition_id"].as_str().and_then(|id| canon.transition(id))
         .map(|route| route.to_place.as_str());
-    let targets = [request["target_place_id"].as_str(), route_target,
-        request["parent_place_id"].as_str()];
-    let mut ids = targets.into_iter().flatten().filter(|id| !id.is_empty()).peekable();
-    let site = if ids.peek().is_none() {
-        canon.atlas_site_for_place(&canon.player_place_id)
-    } else {
-        ids.find_map(|id| canon.atlas_site_for_place(id))
-    };
+    let mut targets: Vec<_> = [
+        request["target_place_id"].as_str(), route_target, request["parent_place_id"].as_str(),
+    ].into_iter().flatten().filter(|id| !id.is_empty()).collect();
+    if targets.is_empty() {
+        targets.push(&canon.player_place_id);
+    }
+    let site = targets.iter().find_map(|id| canon.atlas_site_for_place(id));
     if let Some(site) = site {
         canon_world.push_str(&format!(
             "\nMapped geography (fixed GM canon for this site and its interiors): {}. Preserve the site's name and kind, settlement buildings and dungeon floor count. Author individual buildings, floors and rooms locally. Keep undiscovered interiors out of visible descriptions.",
             json!(site)
         ));
-        if let Some(atlas)=canon.atlas.as_ref() {
-            canon_world.push_str(&format!(" Regional biome: {}. Neighbouring hex centers are {} km apart.",
-                json!(atlas.biome_at(site.hex())),atlas.settings.km_per_hex));
-        }
+    }
+    let hex = site.map(|s| s.hex()).or_else(|| targets.iter().find_map(|id| canon.atlas_hex_for_place(id)));
+    if let (Some(atlas), Some(hex)) = (canon.atlas.as_ref(), hex) {
+        canon_world.push_str(&format!(
+            " Regional biome: {}. Local geography: {}. Seaport: {}. Neighbouring hex centers are {} km apart.",
+            json!(atlas.biome_at(hex)), json!(atlas.local_geography(hex)),
+            site.is_some_and(|s| atlas.is_seaport(s)), atlas.settings.km_per_hex
+        ));
     }
     let request_json = serde_json::to_string(request).unwrap_or_else(|_| "{}".to_string());
     let recent = if recent_anti_repeat.is_empty() {

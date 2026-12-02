@@ -10,7 +10,7 @@ struct Continent {
     size: f64,
 }
 
-fn lattice(seed: u32, x: i32, y: i32) -> f64 {
+pub(super) fn lattice(seed: u32, x: i32, y: i32) -> f64 {
     let mut value =
         seed ^ (x as u32).wrapping_mul(0x9e37_79b9) ^ (y as u32).wrapping_mul(0x85eb_ca6b);
     value ^= value >> 16;
@@ -20,7 +20,7 @@ fn lattice(seed: u32, x: i32, y: i32) -> f64 {
     f64::from(value ^ (value >> 15)) / f64::from(u32::MAX)
 }
 
-fn noise(seed: u32, x: f64, y: f64, scale: f64) -> f64 {
+pub(super) fn noise(seed: u32, x: f64, y: f64, scale: f64) -> f64 {
     let x = x / scale;
     let y = y / scale;
     let (left, top) = (x.floor() as i32, y.floor() as i32);
@@ -78,7 +78,7 @@ fn centers(settings: &AtlasSettings, rng: &mut DetRng) -> Vec<Continent> {
     continents
 }
 
-fn hex_at(index: usize, width: u16) -> AtlasHex {
+pub(super) fn hex_at(index: usize, width: u16) -> AtlasHex {
     AtlasHex {
         x: (index % usize::from(width)) as u16,
         y: (index / usize::from(width)) as u16,
@@ -128,22 +128,36 @@ fn landmass(seed: u32, settings: &AtlasSettings) -> Vec<Option<usize>> {
     }
     let target = total * usize::from(settings.land_percent) / 100;
     let mut count = continents.len();
-    while count < target {
-        let Some((_, owner, index)) = frontier.pop() else {
-            break;
-        };
-        let hex = hex_at(index, width);
-        if land[index].is_some()
-            || hex
-                .neighbors(width, height)
-                .filter_map(|neighbor| land[neighbor.index(width)])
-                .any(|other| other != owner)
-        {
-            continue;
+    let island_budget = (target * usize::from(settings.island_density)).div_ceil(75);
+    let mut lake_cells = vec![false; total];
+    let mut channels =
+        (settings.lake_density == 0).then(|| super::landforms::OpenChannels::new(total));
+    for (stage, limit) in [target - island_budget, target].into_iter().enumerate() {
+        while count < limit {
+            let Some((_, owner, index)) = frontier.pop() else {
+                break;
+            };
+            let hex = hex_at(index, width);
+            if land[index].is_some()
+                || lake_cells[index]
+                || hex
+                    .neighbors(width, height)
+                    .filter_map(|neighbor| land[neighbor.index(width)])
+                    .any(|other| other != owner)
+                || channels
+                    .as_mut()
+                    .is_some_and(|guard| !guard.can_raise(hex, settings, &land))
+            {
+                continue;
+            }
+            land[index] = Some(owner);
+            count += 1;
+            push_neighbors(&mut frontier, hex, owner);
         }
-        land[index] = Some(owner);
-        count += 1;
-        push_neighbors(&mut frontier, hex, owner);
+        if stage == 0 {
+            super::landforms::sculpt(seed, settings, &mut land, island_budget, &mut lake_cells);
+            count = land.iter().flatten().count();
+        }
     }
     land
 }
@@ -178,12 +192,17 @@ fn biome(seed: u32, hex: AtlasHex, settings: &AtlasSettings, coastal: bool) -> B
     }
 }
 
-pub(super) fn terrain(seed: u32, settings: &AtlasSettings) -> Vec<AtlasTile> {
+pub(super) fn terrain(seed: u32, settings: &AtlasSettings) -> (Vec<AtlasTile>, Vec<AtlasHex>) {
     let land = landmass(seed, settings);
-    land.iter()
+    let mut islands = Vec::new();
+    let tiles = land
+        .iter()
         .enumerate()
         .map(|(index, owner)| {
             let hex = hex_at(index, settings.width);
+            if *owner == Some(super::landforms::ISLAND) {
+                islands.push(hex);
+            }
             let coastal = hex
                 .neighbors(settings.width, settings.height)
                 .any(|neighbor| land[neighbor.index(settings.width)].is_some() != owner.is_some());
@@ -201,5 +220,7 @@ pub(super) fn terrain(seed: u32, settings: &AtlasSettings) -> Vec<AtlasTile> {
                 biome_id: None,
             }
         })
-        .collect()
+        .collect();
+    islands.sort_unstable();
+    (tiles, islands)
 }

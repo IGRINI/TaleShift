@@ -58,7 +58,10 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
                 .sites
                 .iter()
                 .filter(|site| {
-                    site.name.to_lowercase().contains(&query) || site.kind.as_str().contains(&query)
+                    site.name.to_lowercase().contains(&query)
+                        || site.kind.as_str().contains(&query)
+                        || site.buildings.iter().any(|b| b.to_lowercase().contains(&query))
+                        || (matches!(query.as_str(), "port" | "seaport" | "порт") && atlas.is_seaport(site))
                 })
                 .collect();
             if let Some(center) = center {
@@ -67,6 +70,7 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
             let offset = args["offset"].as_u64().unwrap_or(0) as usize;
             let rows = sites.iter().skip(offset).take(16).map(|site| json!({
                 "place_id":site.place_id, "name":site.name, "kind":site.kind, "hex":site.hex(),
+                "seaport":atlas.is_seaport(site),
                 "hex_steps":center.map(|from|from.distance(site.hex())),
                 "distance_by_hex_km":center.map(|from|u32::from(from.distance(site.hex()))*u32::from(atlas.settings.km_per_hex)),
                 "known_to_player":canon.atlas_discovery.known_sites.contains(&site.place_id),
@@ -80,6 +84,7 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
                 let tile = atlas.tile(hex).ok_or("Hex lies outside the map")?;
                 let site = atlas.sites.iter().find(|site| site.hex() == hex);
                 return Ok(json!({"tile": tile, "site": site, "km_per_hex":atlas.settings.km_per_hex,
+                    "geography":atlas.local_geography(hex), "seaport":site.is_some_and(|s|atlas.is_seaport(s)),
                     "biome_definition":atlas.biome_at(hex),
                     "terrain_known": canon.atlas_discovery.known_tiles.contains(&hex),
                     "site_known": site.is_some_and(|s| canon.atlas_discovery.known_sites.contains(&s.place_id))}));
@@ -90,6 +95,7 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
                 .ok_or("No mapped site at this place")?;
             Ok(
                 json!({"site":site, "biome":atlas.tile(site.hex()).map(|tile|tile.biome_id()), "km_per_hex":atlas.settings.km_per_hex,
+                "geography":atlas.local_geography(site.hex()), "seaport":atlas.is_seaport(site),
                 "biome_definition":atlas.biome_at(site.hex()),
                 "known_to_player":canon.atlas_discovery.known_sites.contains(&site.place_id)}),
             )

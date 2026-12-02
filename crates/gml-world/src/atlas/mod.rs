@@ -1,10 +1,14 @@
 mod biomes;
 mod edits;
 mod generator;
+mod geography;
+mod landforms;
+mod rivers;
 mod sites;
 
 pub use biomes::{default_biomes, validate_biomes, AtlasBiome, AtlasGeneration};
 pub use edits::AtlasEdits;
+pub use geography::{AtlasGeography, RiverSegment};
 
 use std::collections::BTreeSet;
 
@@ -19,6 +23,9 @@ pub struct AtlasSettings {
     pub land_percent: u8,
     pub site_density: u8,
     pub km_per_hex: u16,
+    pub river_density: u8,
+    pub lake_density: u8,
+    pub island_density: u8,
 }
 
 impl Default for AtlasSettings {
@@ -30,6 +37,9 @@ impl Default for AtlasSettings {
             land_percent: 45,
             site_density: 10,
             km_per_hex: 25,
+            river_density: 2,
+            lake_density: 2,
+            island_density: 2,
         }
     }
 }
@@ -43,6 +53,9 @@ impl AtlasSettings {
             ("continents", self.continents.into(), 1, 8),
             ("land_percent", self.land_percent.into(), 20, 75),
             ("site_density", self.site_density.into(), 1, 30),
+            ("river_density", self.river_density.into(), 0, 3),
+            ("lake_density", self.lake_density.into(), 0, 3),
+            ("island_density", self.island_density.into(), 0, 3),
         ] {
             if !(min..=max).contains(&value) {
                 return Err(format!("{name} must be between {min} and {max}"));
@@ -181,6 +194,8 @@ pub struct WorldAtlas {
     pub sites: Vec<AtlasSite>,
     #[serde(default = "default_biomes")]
     pub biomes: Vec<AtlasBiome>,
+    #[serde(default, skip_serializing_if = "AtlasGeography::is_empty")]
+    pub geography: AtlasGeography,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,9 +206,23 @@ pub struct AtlasView {
     pub sites: Vec<AtlasSite>,
     pub km_per_hex: u16,
     pub biomes: Vec<AtlasBiome>,
+    #[serde(default)]
+    pub geography: AtlasGeography,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub river_color: Option<String>,
+    #[serde(default)]
+    pub port_ids: Vec<String>,
 }
 
 impl WorldAtlas {
+    pub fn river_color(&self) -> Option<&str> {
+        self.biomes
+            .iter()
+            .find(|b| b.terrain == Biome::Coast)
+            .or_else(|| self.biomes.iter().find(|b| !b.terrain.is_land()))
+            .map(|b| b.color.as_str())
+    }
+
     pub fn generate(seed: u32, settings: AtlasSettings) -> Result<Self, String> {
         Self::generate_with_biomes(seed, settings, default_biomes())
     }
@@ -205,15 +234,17 @@ impl WorldAtlas {
     ) -> Result<Self, String> {
         settings.validate()?;
         validate_biomes(&biomes)?;
-        let mut tiles = generator::terrain(seed, &settings);
+        let (mut tiles, islands) = generator::terrain(seed, &settings);
         biomes::paint(seed, &mut tiles, &biomes, false);
-        let sites = sites::populate(seed, &settings, &mut tiles, &biomes);
+        let geography = AtlasGeography::generate(seed, &settings, &tiles, islands);
+        let sites = sites::populate(seed, &settings, &mut tiles, &biomes, &geography);
         Ok(Self {
             seed,
             settings,
             tiles,
             sites,
             biomes,
+            geography,
         })
     }
 
@@ -325,14 +356,14 @@ impl WorldAtlas {
                 ));
             }
         }
-        Ok(())
+        self.geography.validate(self)
     }
 
     pub fn view(&self, discovery: &AtlasDiscovery, fog: bool, dungeon_fog: bool) -> AtlasView {
         let known_tile = |hex: AtlasHex| {
             discovery.known_tiles.contains(&hex) || discovery.visited_tiles.contains(&hex)
         };
-        let sites = self
+        let sites: Vec<_> = self
             .sites
             .iter()
             .filter_map(|site| {
@@ -360,7 +391,23 @@ impl WorldAtlas {
             .cloned()
             .collect();
         let known_biomes: BTreeSet<_> = tiles.iter().map(AtlasTile::biome_id).collect();
+        let geography = if fog {
+            self.geography.visible(known_tile)
+        } else {
+            self.geography.clone()
+        };
         AtlasView {
+            port_ids: sites
+                .iter()
+                .filter(|s| self.is_seaport(s))
+                .map(|s| s.place_id.clone())
+                .collect(),
+            river_color: if geography.rivers.is_empty() {
+                None
+            } else {
+                self.river_color().map(str::to_owned)
+            },
+            geography,
             km_per_hex: self.settings.km_per_hex,
             biomes: self
                 .biomes
@@ -419,3 +466,6 @@ impl AtlasDiscovery {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod geography_tests;
