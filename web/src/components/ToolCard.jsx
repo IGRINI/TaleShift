@@ -621,13 +621,14 @@ function toolView(name, args, statusLabels, t) {
 
     case "world_map": {
       const settings = args.settings || {};
-      const action = ["inspect", "generate", "illustrate"].includes(args.action) ? args.action : "inspect";
+      const action = ["inspect", "configure", "generate", "illustrate"].includes(args.action) ? args.action : "inspect";
       return {
         icon: <Icon name="map" size={14} />, accent: ACCENT.draft_world_bible,
         title: t("atlas:setup.tool." + action),
         body: <div className="tc-chips">
           {settings.width && settings.height && <Badge>{settings.width} × {settings.height}</Badge>}
           {settings.km_per_hex && <Badge>{t("atlas:setup.step", { km: settings.km_per_hex })}</Badge>}
+          {args.regions?.length > 0 && <Badge>{t("atlas:setup.regions", { count: args.regions.length })}</Badge>}
           {Array.isArray(args.biomes) && <Badge>{t("atlas:setup.palette", { count: args.biomes.length })}</Badge>}
         </div>,
       };

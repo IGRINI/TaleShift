@@ -35,6 +35,7 @@ function Inspector({ atlas, geography, selected, onFocus, onPreview }) {
   const factions = useMemo(() => new Map((atlas.factions || []).map(row => [row.id, row])), [atlas.factions]);
   const tile = selected && atlas.tiles.find(cell => cell.x === selected.x && cell.y === selected.y);
   const biome = tile && atlasBiomes(atlas).find(row => row.id === biomeId(tile));
+  const region = tile?.region_id && atlas.regions?.find(row => row.id === tile.region_id);
   const atCell = selected ? sites.filter(site => site.x === selected.x && site.y === selected.y) : [];
   return <section className="atlas-section">
     <h3>{t("inspect")}</h3>
@@ -52,6 +53,7 @@ function Inspector({ atlas, geography, selected, onFocus, onPreview }) {
         <span><i style={{ backgroundColor: biome?.color }} />{tile ? biomeLabel(t, biome) : t("unseen")}</span>
         {tile && featuresAt(geography, tile).map(feature => <span key={feature}>{t("geography." + feature)}</span>)}
       </div>
+      {region && <p>{[region.name, factions.get(region.faction_id)?.name].filter(Boolean).join(" · ")}</p>}
       {biome?.description && <p className="atlas-note">{biome.description}</p>}
       {atCell.map(site => {
         const faction = factions.get(site.faction_id);

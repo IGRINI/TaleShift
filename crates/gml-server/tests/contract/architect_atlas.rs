@@ -3,6 +3,167 @@ use axum::http::StatusCode;
 use gml_types::ParsedCall;
 use serde_json::{json, Value};
 
+fn tool_reply<'a>(messages: &'a Value, call_id: &str) -> &'a str {
+    messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["tool_call_id"] == call_id)
+        .unwrap()["content"]
+        .as_str()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn architect_builds_a_four_continent_world_and_revises_its_regional_art() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    state
+        .settings
+        .update(json!({"image_enabled":false}).as_object());
+    let spy = install_identity_spy(&mut state);
+    let script = |name, id: &str, args: Value| {
+        spy.lock()
+            .unwrap()
+            .scripted_calls
+            .push_back(ParsedCall::new(name, args.as_object().unwrap().clone(), id));
+    };
+    let mut regions = json!([
+        {"id":"cinder","name":"Cinder","center":{"x":50,"y":50},"faction_id":"demons",
+            "biome_weights":{"ash":2,"magma":1},"visual_style":"Scorched plains, magma peaks and obsidian castles."},
+        {"id":"marches","name":"Free Marches","center":{"x":50,"y":16},"faction_id":"humans",
+            "biome_weights":{"plains":2,"forest":1,"hills":1,"wetlands":1},"visual_style":"Patchwork woods, fields and rivers."},
+        {"id":"canopy","name":"Green Court","center":{"x":18,"y":75},"faction_id":"elves",
+            "biome_weights":{"forest":9,"plains":1},"visual_style":"Great trees with interwoven boughs."},
+        {"id":"holds","name":"High Holds","center":{"x":82,"y":75},"faction_id":"dwarves",
+            "biome_weights":{"desert":1,"mountains":1},"visual_style":"Red canyons beneath snow-capped ridges."}
+    ]);
+    let factions: Vec<_> = [
+        ("demons", "Basalt castles"),
+        ("humans", "Timber market halls"),
+        ("elves", "Living canopy halls"),
+        ("dwarves", "Gates cut into cliffs"),
+    ]
+    .into_iter()
+    .map(|(id, style)| json!({"id":id,"name":id,"culture":id,"architecture":style}))
+    .collect();
+    let mut palette = json!(gml_world::atlas::default_biomes());
+    palette.as_array_mut().unwrap().extend([
+        json!({"id":"ash","name":"Ash waste","terrain":"desert","color":"#543a3c","description":"Soot covers bare soil."}),
+        json!({"id":"magma","name":"Magma peaks","terrain":"mountains","color":"#ae402b","description":"Glowing volcanic peaks."}),
+    ]);
+    script(
+        "draft_world_bible",
+        "lore",
+        json!({
+            "title":"Four shores","public_premise":"The peoples sail around the demon citadel."
+        }),
+    );
+    script(
+        "world_map",
+        "layout",
+        json!({
+            "action":"generate","seed":810,"regions":regions,"factions":factions,
+            "settings":{"island_density":0},"biomes":palette
+        }),
+    );
+    script("world_map", "inspect", json!({"action":"inspect"}));
+    let (_, stream) = post(
+        &state,
+        "/world-architect/chat",
+        json!({
+            "message":"Make a central land of ash surrounded by three peoples' continents.",
+            "atlas_generation":{"settings":{"continents":2},"illustrate":false}
+        }),
+    )
+    .await;
+    let result = architect_result(&stream);
+    let id = result["world_id"].as_str().unwrap();
+    assert_eq!(result["world"]["title"], "Four shores");
+    let map = state.world_store.world_atlas(id).unwrap().map;
+    assert_eq!(map.settings.continents, 4);
+    assert_eq!(map.seed, 810);
+    {
+        let spy = spy.lock().unwrap();
+        let schema = spy.tools[0]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["function"]["name"] == "world_map")
+            .unwrap();
+        let fields =
+            &schema["function"]["parameters"]["properties"]["regions"]["items"]["properties"];
+        assert_eq!(
+            fields["biome_weights"]["additionalProperties"]["type"],
+            "integer"
+        );
+        let inspect: Value =
+            serde_json::from_str(tool_reply(spy.messages.last().unwrap(), "inspect")).unwrap();
+        assert_eq!(inspect["regions"], json!(map.regions));
+        for region in &map.regions {
+            let counts = &inspect["region_biome_hexes"][&region.id];
+            for biome_id in region.biome_weights.keys() {
+                let expected = map
+                    .tiles
+                    .iter()
+                    .filter(|tile| {
+                        tile.region_id.as_ref() == Some(&region.id) && tile.biome_id() == biome_id
+                    })
+                    .count();
+                assert!(expected > 0);
+                assert_eq!(counts[biome_id], expected);
+            }
+        }
+    }
+
+    regions[0]["visual_style"] = json!("Crimson lava illuminates basalt fortresses.");
+    script(
+        "world_map",
+        "style",
+        json!({"action":"configure","regions":regions}),
+    );
+    let mut moved = regions.clone();
+    moved[0]["center"]["x"] = json!(40);
+    script(
+        "world_map",
+        "move",
+        json!({"action":"configure","regions":moved}),
+    );
+    script(
+        "world_map",
+        "wrong_count",
+        json!({
+            "action":"generate","regions":regions,"settings":{"continents":3}
+        }),
+    );
+    let (_, stream) = post(
+        &state,
+        "/world-architect/chat",
+        json!({
+            "message":"Illuminate the demon castles with crimson lava.","world_id":id
+        }),
+    )
+    .await;
+    assert_eq!(architect_result(&stream)["ok"], true);
+    let saved = state.world_store.world_atlas(id).unwrap().map;
+    assert_eq!(saved.seed, map.seed);
+    assert_eq!(saved.tiles, map.tiles);
+    assert_eq!(saved.sites, map.sites);
+    let cinder = saved
+        .regions
+        .iter()
+        .find(|region| region.id == "cinder")
+        .unwrap();
+    assert_eq!(
+        cinder.visual_style,
+        "Crimson lava illuminates basalt fortresses."
+    );
+    let spy = spy.lock().unwrap();
+    let last = spy.messages.last().unwrap();
+    assert!(tool_reply(last, "move").contains("Use generate"));
+    assert!(tool_reply(last, "wrong_count").starts_with("World map error:"));
+}
+
 #[tokio::test]
 async fn architect_configure_relabels_biomes_and_rescales_the_map_in_place() {
     let tmp = tempfile::tempdir().unwrap();
@@ -109,12 +270,8 @@ async fn world_architect_operates_the_new_package_map_across_rulesets() {
             schema["function"]["parameters"]["properties"]["action"]["enum"],
             json!(["inspect", "configure", "generate"])
         );
-        let last = spy.messages.last().unwrap().as_array().unwrap();
-        let read = last
-            .iter()
-            .find(|msg| msg["tool_call_id"] == "inspect")
-            .unwrap();
-        let details: Value = serde_json::from_str(read["content"].as_str().unwrap()).unwrap();
+        let details: Value =
+            serde_json::from_str(tool_reply(spy.messages.last().unwrap(), "inspect")).unwrap();
         assert_eq!(details["world_id"], id);
         assert_eq!(details["initial_creation"], true);
         assert_eq!(details["biomes"], palette);
@@ -179,16 +336,8 @@ async fn world_architect_can_order_illustration_without_replacing_terrain() {
             .unwrap()
             .contains(&json!("illustrate"))
     );
-    let message = spy
-        .messages
-        .last()
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|msg| msg["tool_call_id"] == "draw")
-        .unwrap();
-    let reported: Value = serde_json::from_str(message["content"].as_str().unwrap()).unwrap();
+    let reported: Value =
+        serde_json::from_str(tool_reply(spy.messages.last().unwrap(), "draw")).unwrap();
     assert_eq!(reported["seed"], previous.seed);
     assert_eq!(reported["initial_creation"], false);
     assert!(!reported["illustration"].is_null());

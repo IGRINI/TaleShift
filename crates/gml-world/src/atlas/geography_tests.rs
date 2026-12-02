@@ -125,6 +125,7 @@ fn edits_repair_only_water_boundaries_and_preexisting_channels() {
         y: hex.y,
         biome,
         biome_id: None,
+        region_id: None,
     };
     let junction = map
         .geography

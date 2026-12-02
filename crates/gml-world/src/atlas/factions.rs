@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use gml_types::ContentLocale;
 use serde::{Deserialize, Serialize};
 
-use super::{AtlasHex, AtlasSite, SiteKind, WorldAtlas};
+use super::{AtlasHex, AtlasRegion, AtlasSite, SiteKind, WorldAtlas};
 use crate::{canon::ids::stable_id, WorldLore};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,12 +22,7 @@ pub(super) fn validate_factions(factions: &[AtlasFaction]) -> Result<(), String>
         return Err("The map supports up to 32 settlement factions".into());
     }
     for faction in factions {
-        if faction.id.is_empty()
-            || faction.id.len() > 64
-            || !faction
-                .id
-                .bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-'))
+        if !super::valid_id(&faction.id)
             || !ids.insert(&faction.id)
             || faction.name.trim().is_empty()
             || faction.name.chars().count() > 100
@@ -213,12 +208,20 @@ fn owners(sites: &[AtlasSite], factions: &[AtlasFaction]) -> Vec<Option<usize>> 
 impl WorldAtlas {
     pub fn matches_after_faction_update(&self, previous: &Self) -> bool {
         let mut updated = previous.clone();
-        updated.set_factions(self.factions.clone());
+        updated.set_profiles(self.factions.clone(), previous.regions.clone());
         self == &updated
     }
 
     pub fn assign_lore_factions(&mut self, lore: &WorldLore, locale: ContentLocale) {
-        self.set_factions(factions_for_lore(lore, locale));
+        let factions = factions_for_lore(lore, locale);
+        let owners_known = self
+            .regions
+            .iter()
+            .filter_map(|r| r.faction_id.as_ref())
+            .all(|id| factions.iter().any(|f| f.id == *id));
+        if owners_known {
+            self.set_profiles(factions, self.regions.clone());
+        }
     }
 
     pub fn faction_for(&self, site: &AtlasSite) -> Option<&AtlasFaction> {
@@ -226,15 +229,41 @@ impl WorldAtlas {
         self.factions.iter().find(|f| f.id == *id)
     }
 
-    pub(super) fn set_factions(&mut self, factions: Vec<AtlasFaction>) {
+    fn settlement_owners(
+        &self,
+        factions: &[AtlasFaction],
+        regions: &[AtlasRegion],
+    ) -> Vec<Option<usize>> {
+        if regions.is_empty() {
+            return owners(&self.sites, factions);
+        }
+        self.sites
+            .iter()
+            .map(|site| {
+                if !matches!(site.kind, SiteKind::City | SiteKind::Village) {
+                    return None;
+                }
+                let region_id = self.tile(site.hex())?.region_id.as_ref()?;
+                let owner = regions
+                    .iter()
+                    .find(|r| r.id == *region_id)?
+                    .faction_id
+                    .as_ref()?;
+                factions.iter().position(|f| f.id == *owner)
+            })
+            .collect()
+    }
+
+    pub(super) fn set_profiles(&mut self, factions: Vec<AtlasFaction>, regions: Vec<AtlasRegion>) {
         if !self
             .factions
             .iter()
             .map(|f| &f.id)
             .eq(factions.iter().map(|f| &f.id))
+            || self.regions != regions
         {
-            let old = owners(&self.sites, &self.factions);
-            let new = owners(&self.sites, &factions);
+            let old = self.settlement_owners(&self.factions, &self.regions);
+            let new = self.settlement_owners(&factions, &regions);
             for ((site, before), after) in self.sites.iter_mut().zip(old).zip(new) {
                 let was_generated =
                     site.faction_id.as_ref() == before.map(|i| &self.factions[i].id);
@@ -248,5 +277,6 @@ impl WorldAtlas {
             }
         }
         self.factions = factions;
+        self.regions = regions;
     }
 }

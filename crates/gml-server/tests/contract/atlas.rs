@@ -9,6 +9,110 @@ fn body(response: (StatusCode, Vec<u8>)) -> Value {
 }
 
 #[tokio::test]
+async fn authored_continents_survive_partial_saves_rerolls_and_import() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    state
+        .settings
+        .update(json!({"image_enabled":false}).as_object());
+    let region = json!({
+        "id":"heartwood", "name":"Heartwood", "center":{"x":50,"y":50},
+        "biome_weights":{"forest":9,"wetlands":1}, "faction_id":"canopy_court",
+        "visual_style":"Tall living bridges above an oak canopy."
+    });
+    let created = body(
+        post(
+            &state,
+            "/worlds",
+            json!({
+                "draft":true, "title":"Heartwood", "atlas_generation":{
+                    "regions":[region], "seed":17, "illustrate":false
+                }
+            }),
+        )
+        .await,
+    );
+    let id = created["world"]["id"].as_str().unwrap();
+    let url = format!("/worlds/{id}/atlas");
+    let original = body(get(&state, &url).await);
+    let profiles = original["regions"].clone();
+    assert_eq!(profiles[0]["id"], "heartwood");
+    assert_eq!(original["settings"]["continents"], 1);
+    assert_eq!(original["atlas"]["regions"], profiles);
+    assert_eq!(
+        body(get(&state, &format!("{url}?summary=true")).await)["regions"],
+        profiles
+    );
+    let preview = body(get(&state, &format!("{url}?fog=true")).await);
+    assert!(preview.get("regions").is_none());
+    assert!(preview["atlas"].get("regions").is_none());
+
+    body(
+        post(
+            &state,
+            &format!("/worlds/{id}"),
+            json!({
+                "draft":true, "title":"Heartwood", "world_lore":{"cultures":["Reef builders"]},
+                "atlas_generation":{"settings":{"km_per_hex":55}}
+            }),
+        )
+        .await,
+    );
+    let scaled = body(get(&state, &url).await);
+    assert_eq!(scaled["atlas"]["tiles"], original["atlas"]["tiles"]);
+    assert_eq!(scaled["atlas"]["sites"], original["atlas"]["sites"]);
+    assert_eq!(scaled["regions"], profiles);
+
+    let rerolled = body(
+        post(
+            &state,
+            &format!("{url}/regenerate"),
+            json!({
+                "seed":19, "base_revision":scaled["revision"], "settings":{"width":60}
+            }),
+        )
+        .await,
+    );
+    assert_eq!(rerolled["settings"]["km_per_hex"], 55);
+    assert_eq!(rerolled["regions"], profiles);
+    let (status, package) = get(&state, &format!("/worlds/{id}/export")).await;
+    assert_eq!(status, StatusCode::OK);
+    body(
+        post_bytes(
+            &state,
+            "/library/import?overwrite=1",
+            "application/zip",
+            package,
+        )
+        .await,
+    );
+    assert_eq!(body(get(&state, &url).await), rerolled);
+
+    let bad = post(
+        &state,
+        &format!("{url}/regenerate"),
+        json!({"settings":{"continents":2}}),
+    )
+    .await;
+    assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body(get(&state, &url).await)["revision"],
+        rerolled["revision"]
+    );
+    body(post(&state, &format!("/worlds/{id}"), json!({
+        "draft":true, "title":"Heartwood", "atlas_generation":{"regions":[],"settings":{"continents":2}}
+    })).await);
+    let cleared = body(get(&state, &url).await);
+    assert_eq!(cleared["settings"]["continents"], 2);
+    assert_eq!(cleared["regions"], json!([]));
+    assert!(cleared["atlas"]["tiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|tile| tile.get("region_id").is_none()));
+}
+
+#[tokio::test]
 async fn atlas_faction_locale_stays_with_its_package_after_the_ui_language_changes() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);

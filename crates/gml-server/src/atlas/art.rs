@@ -12,6 +12,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+mod regions;
+
 #[derive(Deserialize)]
 pub(super) struct ArtRequest {
     seed: u32,
@@ -101,7 +103,8 @@ pub(crate) async fn render(
         .get("technologies")
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let key = cartographic_key(&saved.map, materials);
+    let mut regions = regions::guides(&saved.map);
+    let mut key = cartographic_key(&saved.map, materials, &[]);
     let places: Vec<_> = saved
         .map
         .sites
@@ -122,12 +125,14 @@ pub(crate) async fn render(
             "percent_from_left_and_top":reference::percent_position(&saved.map.settings,s.hex())})
         })
         .collect();
-    let prompt = json!({
+    let mut prompt = json!({
         "art_direction": lore["world_map_prompt_en"].as_str().unwrap_or_default(),
         "terrain": saved.map.biomes, "settlement_factions":saved.map.factions,
         "public_settlement_lore":public_lore, "places":places, "reference_key":key,
-    })
-    .to_string();
+    });
+    if !regions.is_empty() {
+        prompt["regions"] = json!(regions);
+    }
     let setting = [
         &world["title"],
         &lore["genre"],
@@ -138,20 +143,32 @@ pub(crate) async fn render(
     .filter_map(Value::as_str)
     .collect::<Vec<_>>()
     .join(". ");
-    let generated = image_debug::track(
-        state,
-        "world_atlas",
-        id,
+    let generated = image_debug::track(state, "world_atlas", id, async {
+        let writer = visuals::prompt_model::PromptModel::new(state, binding);
+        if !regions.is_empty() {
+            for region in &mut regions {
+                crate::image_content::check_rating(
+                    &region.appearance,
+                    state.settings.image_content_rating(None),
+                )?;
+                let english = visuals::english::PreparedText::Style
+                    .prepare(state, &region.appearance, || writer.client())
+                    .await?;
+                region.appearance = english.as_str().to_owned();
+            }
+            key = cartographic_key(&saved.map, materials, &regions);
+        }
         visuals::references::render_atlas(
             state,
-            binding,
-            &prompt,
+            &writer,
+            &prompt.to_string(),
             &setting,
             &key,
             &reference,
             (width, height),
-        ),
-    )
+        )
+        .await
+    })
     .await?;
     let asset = crate::dialog_visual_asset(&generated).map_err(upstream)?;
     let bytes = crate::fetch_generated_image_bytes(state, &asset.url)
@@ -191,7 +208,11 @@ pub(super) fn settlement_lore(lore: &Value) -> BTreeMap<&'static str, Vec<&str>>
         .collect()
 }
 
-fn cartographic_key(map: &WorldAtlas, materials: &[&str]) -> String {
+fn cartographic_key(
+    map: &WorldAtlas,
+    materials: &[&str],
+    regions: &[regions::RegionGuide<'_>],
+) -> String {
     let terrain: Vec<_> = map
         .biomes
         .iter()
@@ -222,7 +243,7 @@ fn cartographic_key(map: &WorldAtlas, materials: &[&str]) -> String {
     render_prompt(
         PromptId::VisualAtlasKey,
         json!({
-            "terrain":terrain.join(", "), "factions":factions.join(" "), "materials":materials.join(". "),
+            "terrain":terrain.join(", "), "factions":factions.join(" "), "materials":materials.join(". "), "regions":regions,
         }),
     )
     .expect("embedded cartographic reference key")

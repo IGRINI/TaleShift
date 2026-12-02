@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{AtlasBiome, AtlasFaction, AtlasGeography, AtlasSite, AtlasTile, WorldAtlas};
+use super::{
+    AtlasBiome, AtlasFaction, AtlasGeography, AtlasRegion, AtlasSite, AtlasTile, WorldAtlas,
+};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -22,6 +24,8 @@ struct Cartography<'a> {
     geography: &'a AtlasGeography,
     sites: &'a [AtlasSite],
     factions: &'a [AtlasFaction],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    regions: Vec<&'a AtlasRegion>,
 }
 
 fn fingerprint(value: &impl Serialize) -> String {
@@ -35,6 +39,8 @@ impl WorldAtlas {
     }
 
     fn cartography(&self) -> Cartography<'_> {
+        let mut regions: Vec<_> = self.regions.iter().collect();
+        regions.sort_by_key(|r| &r.id);
         Cartography {
             width: self.settings.width,
             height: self.settings.height,
@@ -43,6 +49,7 @@ impl WorldAtlas {
             geography: &self.geography,
             sites: &self.sites,
             factions: &self.factions,
+            regions,
         }
     }
 
@@ -57,13 +64,21 @@ impl WorldAtlas {
     pub fn edited(&self, edits: AtlasEdits) -> Result<Self, String> {
         let mut next = self.clone();
         let mut painted = BTreeSet::new();
-        for tile in edits.tiles {
+        for mut tile in edits.tiles {
             let hex = tile.hex();
-            if self.tile(hex).is_none() {
+            let Some(before) = self.tile(hex) else {
                 return Err("painted hex is outside the world map".into());
-            }
+            };
             if !painted.insert(hex) {
                 return Err("duplicate painted hex".into());
+            }
+            if !tile.biome.is_land() {
+                tile.region_id = None;
+            } else if tile.region_id.is_none() {
+                tile.region_id = before
+                    .region_id
+                    .clone()
+                    .or_else(|| self.region_for_new_land(hex).map(|r| r.id.clone()));
             }
             next.tiles[hex.index(self.settings.width)] = tile;
         }

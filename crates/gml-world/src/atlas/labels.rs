@@ -13,19 +13,36 @@ pub struct AtlasMapLabel {
 
 impl WorldAtlas {
     pub fn map_labels(&self, tiles: &[AtlasTile], sites: &[AtlasSite]) -> Vec<AtlasMapLabel> {
-        let mut labels: Vec<_> = sites
-            .iter()
-            .filter(|s| s.kind == SiteKind::City)
-            .map(site_label)
-            .collect();
         let named: BTreeMap<_, _> = self
             .biomes
             .iter()
             .filter(|b| !b.name.trim().is_empty())
             .map(|b| (b.id.as_str(), b.name.trim()))
             .collect();
+        let visible: BTreeSet<_> = if self.regions.is_empty() && named.is_empty() {
+            BTreeSet::new()
+        } else {
+            tiles.iter().map(AtlasTile::hex).collect()
+        };
+        let mut labels: Vec<_> = self
+            .regions
+            .iter()
+            .filter_map(|region| {
+                let hex = self.region_label_hex(region)?;
+                visible.contains(&hex).then(|| AtlasMapLabel {
+                    hex,
+                    text: region.name.clone(),
+                    kind: "continent".into(),
+                })
+            })
+            .collect();
+        labels.extend(
+            sites
+                .iter()
+                .filter(|s| s.kind == SiteKind::City)
+                .map(site_label),
+        );
         if !named.is_empty() && !tiles.is_empty() {
-            let visible: BTreeSet<_> = tiles.iter().map(AtlasTile::hex).collect();
             let mut seen = vec![false; self.tiles.len()];
             let mut largest = BTreeMap::new();
             for tile in &self.tiles {

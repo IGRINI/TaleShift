@@ -11,10 +11,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use gml_persistence::world_store::atlas::SavedAtlas;
 use gml_persistence::{StoreError, WorldStore};
-use gml_world::atlas::{
-    AtlasBiome, AtlasDiscovery, AtlasEdits, AtlasFaction, AtlasHex, AtlasSettings, SiteKind,
-    WorldAtlas,
-};
+use gml_world::atlas::{AtlasDiscovery, AtlasEdits, AtlasHex, SiteKind, WorldAtlas};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -158,6 +155,7 @@ fn studio_response(
     if !fog {
         result["factions"] = json!(map.factions);
         result["custom_factions"] = json!(saved.custom_factions);
+        result["regions"] = json!(map.regions);
     }
     if query.summary != Some(true) {
         let discovery = studio_discovery(map, query)?;
@@ -183,14 +181,12 @@ async fn studio(
 #[derive(Deserialize)]
 struct GenerateRequest {
     seed: Option<u32>,
-    settings: AtlasSettings,
     base_revision: Option<String>,
-    biomes: Option<Vec<AtlasBiome>>,
-    factions: Option<Vec<AtlasFaction>>,
-    illustrate: Option<bool>,
     connector_id: Option<String>,
     model_id: Option<String>,
     art_direction: Option<String>,
+    #[serde(flatten)]
+    options: serde_json::Map<String, Value>,
 }
 
 async fn regenerate(
@@ -211,19 +207,15 @@ async fn regenerate(
     let world_id = id.clone();
     let saved = stored(&state, move |store| {
         let previous = store.world_atlas(&world_id).ok();
-        let mut plan = previous.map(|s| s.generation()).unwrap_or_default();
+        let revision = request
+            .base_revision
+            .or_else(|| previous.as_ref().map(SavedAtlas::revision));
+        let base = previous.map(|s| s.generation()).unwrap_or_default();
+        let mut plan = base
+            .with_options(&request.options)
+            .map_err(StoreError::Payload)?;
         plan.seed = Some(seed);
-        plan.settings = request.settings;
-        if let Some(biomes) = request.biomes {
-            plan.biomes = biomes
-        }
-        if request.factions.is_some() {
-            plan.factions = request.factions;
-        }
-        if let Some(illustrate) = request.illustrate {
-            plan.illustrate = illustrate
-        }
-        store.generate_atlas(&world_id, &plan, request.base_revision.as_deref())
+        store.generate_atlas(&world_id, &plan, revision.as_deref())
     })
     .await?
     .ok_or_else(revision_conflict)?;

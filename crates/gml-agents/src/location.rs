@@ -48,11 +48,15 @@ fn mapped_journey(
     let to = canon.atlas_hex_for_place(destination)?;
     let endpoint = |id: &str, hex: AtlasHex| {
         let site = canon.atlas_site_for_place(id);
-        json!({
+        let mut endpoint = json!({
             "place_id":id, "hex":hex, "site":site, "biome":atlas.biome_at(hex),
             "geography":atlas.local_geography(hex), "settlement_faction":site.and_then(|s| atlas.faction_for(s)),
             "seaport":site.is_some_and(|s| atlas.is_seaport(s)),
-        })
+        });
+        if let Some(region) = atlas.region_at(hex) {
+            endpoint["continent"] = json!({"name":region.name, "visual_style":region.visual_style});
+        }
+        endpoint
     };
     Some(json!({
         "origin":endpoint(origin, from), "destination":endpoint(destination, to),
@@ -124,6 +128,9 @@ fn append_mapped_geography(canon_world: &mut String, canon: &WorldCanon, request
         .map(|s| s.hex())
         .or_else(|| targets.iter().find_map(|id| canon.atlas_hex_for_place(id)));
     if let Some(hex) = hex {
+        if let Some(region) = atlas.region_at(hex) {
+            canon_world.push_str(&format!(" Continent {}. {}", region.name, region.visual_style));
+        }
         canon_world.push_str(&format!(
             " Regional biome: {}. Local geography: {}. Seaport: {}. Neighbouring hex centers are {} km apart.",
             json!(atlas.biome_at(hex)), json!(atlas.local_geography(hex)),

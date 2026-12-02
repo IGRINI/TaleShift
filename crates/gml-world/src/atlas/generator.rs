@@ -2,7 +2,7 @@ use std::collections::BinaryHeap;
 
 use crate::canon::ids::DetRng;
 
-use super::{AtlasHex, AtlasSettings, AtlasTile, Biome};
+use super::{AtlasHex, AtlasRegion, AtlasSettings, AtlasTile, Biome};
 
 struct Continent {
     center: AtlasHex,
@@ -85,11 +85,22 @@ pub(super) fn hex_at(index: usize, width: u16) -> AtlasHex {
     }
 }
 
-fn landmass(seed: u32, settings: &AtlasSettings) -> Vec<Option<usize>> {
+fn landmass(seed: u32, settings: &AtlasSettings, regions: &[&AtlasRegion]) -> Vec<Option<usize>> {
     let (width, height) = (settings.width, settings.height);
     let total = usize::from(width) * usize::from(height);
     let mut rng = DetRng::from_parts(&["atlas-continent-v1", &seed.to_string()]);
-    let continents = centers(settings, &mut rng);
+    let continents = if regions.is_empty() {
+        centers(settings, &mut rng)
+    } else {
+        regions
+            .iter()
+            .map(|region| Continent {
+                center: region.center.hex(settings),
+                stretch: 0.8 + rng.range(0, 40) as f64 / 100.0,
+                size: (f64::from(region.size) / 100.0).sqrt(),
+            })
+            .collect()
+    };
     let radius = (total as f64 / continents.len() as f64).sqrt() * 0.42;
     let roughness: Vec<f64> = (0..total)
         .map(|index| {
@@ -101,7 +112,7 @@ fn landmass(seed: u32, settings: &AtlasSettings) -> Vec<Option<usize>> {
         .collect();
     let mut land = vec![None; total];
     let mut queued = vec![0_u8; total];
-    let mut frontier = BinaryHeap::new();
+    let mut frontiers = vec![BinaryHeap::new(); continents.len()];
     let mut push_neighbors = |frontier: &mut BinaryHeap<_>, hex: AtlasHex, owner: usize| {
         let continent = &continents[owner];
         for candidate in hex.neighbors(width, height) {
@@ -119,24 +130,40 @@ fn landmass(seed: u32, settings: &AtlasSettings) -> Vec<Option<usize>> {
                 .min(candidate.y.min(height - 1 - candidate.y));
             let edge_cost = radius * 1.65 / (f64::from(edge) + 0.9);
             let cost = dx.hypot(dy) / continent.size + edge_cost + roughness[index];
-            frontier.push((-(cost * 1000.0).round() as i32, owner, index));
+            frontier.push((-(cost * 1000.0).round() as i32, index));
         }
     };
     for (owner, continent) in continents.iter().enumerate() {
         land[continent.center.index(width)] = Some(owner);
-        push_neighbors(&mut frontier, continent.center, owner);
+        push_neighbors(&mut frontiers[owner], continent.center, owner);
     }
     let target = total * usize::from(settings.land_percent) / 100;
     let mut count = continents.len();
+    let mut owner_counts = vec![1; continents.len()];
+    let anchors: Vec<_> = regions
+        .iter()
+        .map(|region| region.center.hex(settings).index(width))
+        .collect();
     let island_budget = (target * usize::from(settings.island_density)).div_ceil(75);
     let mut lake_cells = vec![false; total];
     let mut channels =
         (settings.lake_density == 0).then(|| super::landforms::OpenChannels::new(total));
     for (stage, limit) in [target - island_budget, target].into_iter().enumerate() {
         while count < limit {
-            let Some((_, owner, index)) = frontier.pop() else {
-                break;
-            };
+            let owner = frontiers
+                .iter()
+                .enumerate()
+                .filter_map(|(i, heap)| {
+                    let &(priority, _) = heap.peek()?;
+                    let share = regions.get(i).map_or(0, |region| {
+                        owner_counts[i] * 10000 / usize::from(region.size)
+                    });
+                    Some((std::cmp::Reverse(share), priority, i))
+                })
+                .max()
+                .map(|(_, _, i)| i);
+            let Some(owner) = owner else { break };
+            let (_, index) = frontiers[owner].pop().unwrap();
             let hex = hex_at(index, width);
             if land[index].is_some()
                 || lake_cells[index]
@@ -152,11 +179,27 @@ fn landmass(seed: u32, settings: &AtlasSettings) -> Vec<Option<usize>> {
             }
             land[index] = Some(owner);
             count += 1;
-            push_neighbors(&mut frontier, hex, owner);
+            owner_counts[owner] += 1;
+            push_neighbors(&mut frontiers[owner], hex, owner);
         }
         if stage == 0 {
-            super::landforms::sculpt(seed, settings, &mut land, island_budget, &mut lake_cells);
+            super::landforms::sculpt(
+                seed,
+                settings,
+                &mut land,
+                island_budget,
+                &mut lake_cells,
+                &anchors,
+            );
             count = land.iter().flatten().count();
+            if !regions.is_empty() {
+                owner_counts.fill(0);
+                for &owner in land.iter().flatten() {
+                    if let Some(size) = owner_counts.get_mut(owner) {
+                        *size += 1;
+                    }
+                }
+            }
         }
     }
     land
@@ -192,17 +235,50 @@ fn biome(seed: u32, hex: AtlasHex, settings: &AtlasSettings, coastal: bool) -> B
     }
 }
 
-pub(super) fn terrain(seed: u32, settings: &AtlasSettings) -> (Vec<AtlasTile>, Vec<AtlasHex>) {
-    let land = landmass(seed, settings);
-    let mut islands = Vec::new();
+pub(super) fn terrain(
+    seed: u32,
+    settings: &AtlasSettings,
+    regions: &[AtlasRegion],
+) -> (Vec<AtlasTile>, Vec<AtlasHex>) {
+    let mut regions: Vec<_> = regions.iter().collect();
+    regions.sort_by_key(|r| &r.id);
+    let mut land = landmass(seed, settings, &regions);
+    let mut islands: Vec<_> = land
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &owner)| {
+            (owner == Some(super::landforms::ISLAND)).then(|| hex_at(i, settings.width))
+        })
+        .collect();
+    if !regions.is_empty() {
+        for &first in &islands {
+            if land[first.index(settings.width)] != Some(super::landforms::ISLAND) {
+                continue;
+            }
+            let owner = regions
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, r)| first.distance(r.center.hex(settings)))
+                .unwrap()
+                .0;
+            let mut pending = vec![first];
+            land[first.index(settings.width)] = Some(owner);
+            while let Some(h) = pending.pop() {
+                for n in h.neighbors(settings.width, settings.height) {
+                    let cell = &mut land[n.index(settings.width)];
+                    if *cell == Some(super::landforms::ISLAND) {
+                        *cell = Some(owner);
+                        pending.push(n);
+                    }
+                }
+            }
+        }
+    }
     let tiles = land
         .iter()
         .enumerate()
         .map(|(index, owner)| {
             let hex = hex_at(index, settings.width);
-            if *owner == Some(super::landforms::ISLAND) {
-                islands.push(hex);
-            }
             let coastal = hex
                 .neighbors(settings.width, settings.height)
                 .any(|neighbor| land[neighbor.index(settings.width)].is_some() != owner.is_some());
@@ -218,6 +294,7 @@ pub(super) fn terrain(seed: u32, settings: &AtlasSettings) -> (Vec<AtlasTile>, V
                 y: hex.y,
                 biome,
                 biome_id: None,
+                region_id: owner.and_then(|i| regions.get(i)).map(|r| r.id.clone()),
             }
         })
         .collect();

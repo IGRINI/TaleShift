@@ -1,8 +1,8 @@
 use serde::Deserialize;
 
 use super::{
-    default_biomes, AtlasBiome, AtlasFaction, AtlasGeography, AtlasSettings, AtlasSite, AtlasTile,
-    WorldAtlas,
+    default_biomes, AtlasBiome, AtlasFaction, AtlasGeography, AtlasRegion, AtlasSettings,
+    AtlasSite, AtlasTile, WorldAtlas,
 };
 
 #[derive(Deserialize)]
@@ -16,6 +16,8 @@ pub(super) struct StoredAtlas {
     #[serde(default)]
     geography: AtlasGeography,
     factions: Option<Vec<AtlasFaction>>,
+    #[serde(default)]
+    regions: Vec<AtlasRegion>,
 }
 
 impl TryFrom<StoredAtlas> for WorldAtlas {
@@ -31,6 +33,7 @@ impl TryFrom<StoredAtlas> for WorldAtlas {
             biomes: raw.biomes,
             geography: raw.geography,
             factions: raw.factions.unwrap_or_default(),
+            regions: raw.regions,
         };
         atlas.validate()?;
         if legacy {

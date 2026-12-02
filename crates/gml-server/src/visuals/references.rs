@@ -322,7 +322,7 @@ pub(crate) async fn from_request(
 
 pub(crate) async fn render_atlas(
     state: &AppState,
-    binding: &gml_llm::ModelBinding,
+    writer: &PromptModel<'_>,
     source: &str,
     setting: &str,
     key: &str,
@@ -330,7 +330,6 @@ pub(crate) async fn render_atlas(
     (width, height): (u32, u32),
 ) -> Result<Value, ImageServiceError> {
     crate::image_content::check_rating(source, state.settings.image_content_rating(None))?;
-    let writer = PromptModel::new(state, binding);
     let prompt = english::compose(
         writer.client()?,
         Shot::Scene("An illustrated world map viewed directly from above, with continuous natural terrain and no lettering"),
@@ -346,7 +345,7 @@ pub(crate) async fn render_atlas(
         state,
         request.as_object().expect("atlas image request is an object"),
         std::slice::from_ref(reference),
-        &writer,
+        writer,
         &prompt.with_map_key(key),
         None,
     )

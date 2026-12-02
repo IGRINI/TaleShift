@@ -39,6 +39,20 @@ test("variants of the same terrain have separate SVG layers and are distinguisha
   assert.deepEqual(mapPatch(reverted).tiles, []);
 });
 
+test("editing the generation form carries the architect’s continent plan through to the next map", () => {
+  const region = { id: "groves", name: "Deepwood", center: { x: 25, y: 30 }, size: 110,
+    biome_weights: { forest: 90, wetlands: 10 }, faction_id: "elves", visual_style: "Dense emerald canopy" };
+  const form = atlasGeneration({ regions: [region], settings: { continents: 1 }, factions: [{ id: "elves", name: "Elves" }] });
+  form.settings.km_per_hex = 60;
+  assert.equal(generationIssue(form), "");
+  assert.deepEqual(generationPayload(form).regions, [region]);
+  assert.equal(generationIssue({ ...form, settings: { ...form.settings, continents: 2 } }), "regionCount");
+  assert.equal(generationIssue({ ...form, factions: [] }), "regionReferences");
+  assert.equal(generationIssue({ ...form, biomes: form.biomes.filter(row => row.id !== "forest") }), "regionReferences");
+  assert.deepEqual(generationPayload({ ...form, regions: [] }).regions, []);
+  assert.equal(Object.hasOwn(generationPayload(atlasGeneration()), "regions"), false);
+});
+
 test("generation preserves an explicit faction catalogue and leaves automatic lore selection available", () => {
   assert.equal(Object.hasOwn(generationPayload(atlasGeneration()), "factions"), false);
   assert.deepEqual(generationPayload(atlasGeneration({ factions: [] })).factions, []);

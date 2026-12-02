@@ -33,11 +33,11 @@ pub(crate) fn schema(images: bool) -> Value {
     ];
     json!({"type":"function", "function":{
         "name":"world_map", "strict":false,
-        "description":"Inspect the current hex map. Configure its biome palette, settlement factions, kilometre scale or illustration while preserving continents and sites. Provide the full palette or faction list when changing it, reusing existing IDs. On initial creation map the world's political powers to their established peoples and architecture; use named biomes for major named terrain regions. Generate replaces terrain and sites for a requested new layout or seed. Automatic illustration follows the completed lore and annotated map. Use illustrate for an image-only request. Report actual results and job status.",
+        "description":"Inspect the saved map and its actual biome counts per region. Generate a map with the requested mainland positions, relative sizes, biomes and peoples using regions. Generate replaces the layout and sites. Configure edits existing regions, biome and faction profiles, kilometre scale or automatic illustration in place. Supply the complete list for each catalog you change, reusing stable IDs. Automatic illustration uses the completed lore and the saved map. Use illustrate for an image-only request.",
         "parameters":{"type":"object","additionalProperties":false,"required":["action"],"properties":{
             "action":{"type":"string","enum":actions},
-            "seed":{"type":"integer","minimum":0,"maximum":4294967295u64,"description":"Explicit reproducible seed; omitted for a fresh procedural roll."},
-            "settings":{"type":"object","additionalProperties":false,"properties":{
+            "seed":{"type":"integer","minimum":0,"maximum":4294967295u64,"description":"Seed for generate. Omit for a fresh procedural roll."},
+            "settings":{"type":"object","additionalProperties":false,"description":"Generate accepts all settings. Configure accepts km_per_hex.","properties":{
                 "width":count(16,160), "height":count(12,120), "continents":count(1,8),
                 "land_percent":count(20,75), "site_density":count(1,30),
                 "river_density":density, "lake_density":density, "island_density":density,
@@ -55,6 +55,19 @@ pub(crate) fn schema(images: bool) -> Value {
                     "id":{"type":"string","pattern":"^[a-z0-9_-]{1,64}$"},"name":{"type":"string","maxLength":100},
                     "culture":{"type":"string","maxLength":200,"description":"People or cultural tradition of this faction's settlements."},
                     "architecture":{"type":"string","maxLength":500,"description":"Distinctive materials, roof shapes and silhouettes visible on a map."}
+                }
+            }},
+            "regions":{"type":"array","maxItems":8,"description":"One region per mainland. Generate infers the continent count from this list. Omit to keep the current plan. Generate with [] to return to procedural placement. Configure can update regional biomes, ownership, names and art direction. Adding, removing, moving or resizing continents requires generate.","items":{
+                "type":"object","additionalProperties":false,"required":["id","name","center","biome_weights"],"properties":{
+                    "id":{"type":"string","pattern":"^[a-z0-9_-]{1,64}$"},"name":{"type":"string","minLength":1,"maxLength":100},
+                    "center":{"type":"object","additionalProperties":false,"required":["x","y"],
+                        "description":"Anchor in percentages of the map from the left (x) and top (y). Keep centers at least two hexes apart.",
+                        "properties":{"x":count(0,100),"y":count(0,100)}},
+                    "size":{"type":"integer","minimum":50,"maximum":200,"default":100,"description":"Relative mainland size."},
+                    "biome_weights":{"type":"object","minProperties":1,"additionalProperties":count(1,100),
+                        "description":"Relative shares keyed by land biome IDs from the map's palette. A single ID covers the whole mainland."},
+                    "faction_id":{"type":"string","description":"Optional faction ID from the map's faction catalog for this mainland's settlements."},
+                    "visual_style":{"type":"string","maxLength":500,"description":"Visible landscape, colours and architecture for the illustrator to paint specifically on this mainland."}
                 }
             }},
             "illustrate":{"type":"boolean","description":"For generate: draw the saved map afterwards. Omit to keep the world's saved automatic illustration preference."}

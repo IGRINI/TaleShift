@@ -37,6 +37,16 @@ test("labels fit inside the map, avoid each other, and stay near their hex as zo
   }
 });
 
+test("continent names stay attached to visible land across a biome repaint", () => {
+  const continent = { hex: { x: 0, y: 0 }, kind: "continent", text: "Ash Crown" };
+  const tile = { x: 0, y: 0, biome: "mountains", region_id: "ash" };
+  const base = { width: 1, tiles: [tile], sites: [], labels: [continent] };
+  assert.deepEqual(knownLabels(base.labels, [], new Map()), []);
+  assert.deepEqual(knownLabels(base.labels, [], new Map([["0,0", tile]])), [continent]);
+  assert.deepEqual(draftLabels({ ...base, tiles: [{ ...tile, biome: "desert" }] }, base), [continent]);
+  assert.deepEqual(draftLabels({ ...base, tiles: [{ ...tile, biome: "ocean" }] }, base), []);
+});
+
 test("renaming, moving and removing a draft site replace its original label and keep intact region names", () => {
   const tiles = Array.from({ length: 100 }, (_, i) => ({ x: i % 10, y: Math.floor(i / 10), biome: "forest" }));
   const base = { width: 10, tiles, sites: [city, forest], labels: [label(city), region, label(forest)] };

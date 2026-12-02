@@ -227,6 +227,7 @@ pub(super) fn sculpt(
     land: &mut [Option<usize>],
     mut island_budget: usize,
     lake_cells: &mut [bool],
+    anchors: &[usize],
 ) {
     if island_budget == 0 && settings.lake_density == 0 {
         return;
@@ -245,7 +246,7 @@ pub(super) fn sculpt(
         }
         let Some(owner) = land[index] else { continue };
         let patch = basin(index, owner, settings, land, &mut rng);
-        if patch.is_empty() {
+        if patch.is_empty() || patch.iter().any(|i| anchors.contains(i)) {
             continue;
         }
         for i in patch {

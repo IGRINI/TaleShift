@@ -10,6 +10,7 @@ mod labels;
 mod landforms;
 mod legacy;
 mod paths;
+mod regions;
 mod rivers;
 mod roads;
 mod sites;
@@ -22,11 +23,20 @@ pub use factions::{factions_for_lore, AtlasFaction};
 pub use geography::{AtlasGeography, RiverSegment};
 pub use labels::AtlasMapLabel;
 pub use paths::{AtlasBridge, RoadSegment};
+pub use regions::{AtlasRegion, AtlasRegionCenter};
 pub use survey::SurveyedPaths;
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -165,6 +175,8 @@ pub struct AtlasTile {
     pub biome: Biome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub biome_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_id: Option<String>,
 }
 
 impl AtlasTile {
@@ -214,6 +226,8 @@ pub struct WorldAtlas {
     #[serde(default, skip_serializing_if = "AtlasGeography::is_empty")]
     pub geography: AtlasGeography,
     pub factions: Vec<AtlasFaction>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<AtlasRegion>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,6 +252,8 @@ pub struct AtlasView {
     pub river_color: Option<String>,
     #[serde(default)]
     pub port_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<AtlasRegion>,
 }
 
 impl WorldAtlas {
@@ -267,13 +283,27 @@ impl WorldAtlas {
         biomes: Vec<AtlasBiome>,
         factions: Vec<AtlasFaction>,
     ) -> Result<Self, String> {
+        Self::generate_with_regions(seed, settings, biomes, factions, Vec::new())
+    }
+
+    pub fn generate_with_regions(
+        seed: u32,
+        settings: AtlasSettings,
+        biomes: Vec<AtlasBiome>,
+        factions: Vec<AtlasFaction>,
+        regions: Vec<AtlasRegion>,
+    ) -> Result<Self, String> {
         settings.validate()?;
         validate_biomes(&biomes)?;
         factions::validate_factions(&factions)?;
-        let (mut tiles, islands) = generator::terrain(seed, &settings);
+        regions::validate(&regions, &settings, &biomes, Some(&factions))?;
+        let (mut tiles, islands) = generator::terrain(seed, &settings, &regions);
         biomes::paint(seed, &mut tiles, &biomes, false);
+        for region in &regions {
+            regions::paint(seed, &mut tiles, region, &biomes);
+        }
         let geography = AtlasGeography::generate(seed, &settings, &tiles, islands);
-        let sites = sites::populate(seed, &settings, &mut tiles, &biomes, &geography);
+        let sites = sites::populate(seed, &settings, &mut tiles, &biomes, &geography, &regions);
         let mut atlas = Self {
             seed,
             settings,
@@ -282,8 +312,9 @@ impl WorldAtlas {
             biomes,
             geography,
             factions: Vec::new(),
+            regions: Vec::new(),
         };
-        atlas.set_factions(factions);
+        atlas.set_profiles(factions, regions);
         atlas.rebuild_roads();
         Ok(atlas)
     }
@@ -322,6 +353,12 @@ impl WorldAtlas {
         self.settings.validate()?;
         validate_biomes(&self.biomes)?;
         factions::validate_factions(&self.factions)?;
+        regions::validate(
+            &self.regions,
+            &self.settings,
+            &self.biomes,
+            Some(&self.factions),
+        )?;
         let catalog: std::collections::BTreeMap<_, _> = self
             .biomes
             .iter()
@@ -346,6 +383,19 @@ impl WorldAtlas {
             return Err(
                 "a hex uses a biome outside the world's palette or with incompatible terrain"
                     .into(),
+            );
+        }
+        let region_ids: BTreeSet<_> = self.regions.iter().map(|r| r.id.as_str()).collect();
+        if self
+            .tiles
+            .iter()
+            .any(|tile| match tile.region_id.as_deref() {
+                Some(id) => !tile.biome.is_land() || !region_ids.contains(id),
+                None => !region_ids.is_empty() && tile.biome.is_land(),
+            })
+        {
+            return Err(
+                "Each land hex on a regional map needs a known region ID; water has none".into(),
             );
         }
         let land_count = self
@@ -445,6 +495,11 @@ impl WorldAtlas {
             path_bends.retain_known(known_tile);
         }
         AtlasView {
+            regions: if fog {
+                Vec::new()
+            } else {
+                self.regions.clone()
+            },
             path_bends,
             surveyed_paths: if fog {
                 self.geography.surveyed_paths(&discovery.visited_tiles)
@@ -527,6 +582,9 @@ impl AtlasDiscovery {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod region_tests;
 
 #[cfg(test)]
 mod geography_tests;

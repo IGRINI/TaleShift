@@ -64,6 +64,17 @@ export default function AtlasGenerationFields({ value, onChange, disabled, curre
         </select>
       </label>)}
     </div>
+    {!!value.regions?.length && <details className="atlas-biome-catalog">
+      <summary>{t("setup.regions", { count: value.regions.length })}</summary>
+      {value.regions.map(region => <details className="atlas-biome-row" key={region.id}>
+        <summary>{[region.name, factions.find(row => row.id === region.faction_id)?.name].filter(Boolean).join(" · ")}</summary>
+        <p>{t("setup.regionPosition", { x: region.center.x, y: region.center.y, size: region.size ?? 100 })}</p>
+        <p>{Object.entries(region.biome_weights).sort((a, b) => b[1] - a[1]).map(([id, weight]) =>
+          `${biomeLabel(t, value.biomes.find(row => row.id === id)) || id} × ${weight}`).join(", ")}</p>
+        {region.visual_style && <p>{region.visual_style}</p>}
+      </details>)}
+      <button type="button" className="btn small" onClick={() => onChange({ ...value, regions: [] })}>{t("setup.clearRegions")}</button>
+    </details>}
     <details className="atlas-biome-catalog">
       <summary>{t("setup.palette", { count: value.biomes.length })}</summary>
       {value.biomes.map(row => <details className="atlas-biome-row" key={row.id}>

@@ -240,6 +240,155 @@ async fn atlas_art_sends_a_png_and_style_and_rejects_an_obsolete_result() {
     assert_eq!(regenerated["art_url"], "");
 }
 
+#[tokio::test]
+async fn atlas_art_pins_each_continents_actual_terrain_and_style_after_the_prompt_rewrite() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    let seed = 173;
+    let mut biomes = json!(gml_world::atlas::default_biomes());
+    biomes.as_array_mut().unwrap().push(json!({
+        "id":"magma","name":"Magma ridges","color":"#772B19","terrain":"mountains"
+    }));
+    let regions = json!([
+        {"id":"cinder","name":"Пепельная земля","center":{"x":50,"y":50},
+         "biome_weights":{"magma":60,"desert":40},"faction_id":"horde",
+         "visual_style":"Выжженная земля, лавовые реки и замки из обсидиана."},
+        {"id":"meadows","name":"Many Rivers","center":{"x":50,"y":12},
+         "biome_weights":{"plains":40,"forest":30,"wetlands":20,"hills":10},
+         "faction_id":"league","visual_style":"A patchwork of orchards and reed beds."},
+        {"id":"greenwood","name":"Green Coast","center":{"x":17,"y":80},
+         "biome_weights":{"forest":95,"plains":5},"faction_id":"court",
+         "visual_style":"Dense ancient forest with luminous canopies."},
+        {"id":"frost","name":"White Peaks","center":{"x":83,"y":80},
+         "biome_weights":{"mountains":60,"desert":40},"faction_id":"clans",
+         "visual_style":"Snowbound peaks above rust-colored canyons."}
+    ]);
+    let (status, body) = post(
+        &state,
+        "/worlds",
+        json!({"title":"Four shores","draft":true,"atlas_generation":{
+            "seed":seed,"settings":{"continents":4},"biomes":biomes,"regions":regions,"illustrate":false,
+            "factions":[
+                {"id":"horde","name":"Багровая орда","culture":"Demons","architecture":"Obsidian keeps"},
+                {"id":"league","name":"Market League","culture":"Humans","architecture":"Timber halls"},
+                {"id":"court","name":"Willow Court","culture":"Forest elves","architecture":"Woven towers"},
+                {"id":"clans","name":"Copper Clans","culture":"Mountain dwarves","architecture":"Stone citadels"}
+            ]
+        }}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let world: Value = serde_json::from_slice(&body).unwrap();
+    let id = world["world"]["id"].as_str().unwrap();
+    let map = state.world_store.world_atlas(id).unwrap().map;
+    images.artist.replies.lock().unwrap().extend([
+        json!({"prompt":"This is Ashen Land, governed by the Crimson Horde. Demons inhabit scorched soil, lava rivers and obsidian castles. #772B19 marks Magma ridges."}),
+        json!({"setting":"fantasy","prompt":"Illustrate the reference coastlines in fine ink."}),
+    ]);
+    let (status, body) = post(
+        &state,
+        &format!("/worlds/{id}/atlas/art"),
+        json!({"seed":seed,"settings":map.settings,"connector_id":"artist","model_id":"artist"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let prompts = images.prompts.lock().unwrap();
+    let sent = &prompts[0];
+    assert!(sent.contains("Illustrate the reference coastlines in fine ink."));
+    let lines: Vec<_> = sent
+        .lines()
+        .filter(|line| line.starts_with("Landmass "))
+        .collect();
+    assert_eq!(lines.len(), 4);
+    for (region, expected) in map.regions.iter().zip([
+        [
+            "Ashen Land",
+            "Crimson Horde",
+            "Demons",
+            "lava rivers and obsidian castles",
+        ],
+        [
+            "Many Rivers",
+            "Market League",
+            "Humans",
+            "orchards and reed beds",
+        ],
+        [
+            "Green Coast",
+            "Willow Court",
+            "Forest elves",
+            "luminous canopies",
+        ],
+        [
+            "White Peaks",
+            "Copper Clans",
+            "Mountain dwarves",
+            "rust-colored canyons",
+        ],
+    ]) {
+        let hex = map.region_label_hex(region).unwrap();
+        let x = 100.0 * (f64::from(hex.x) + 0.5 + 0.5 * f64::from(hex.y % 2))
+            / (f64::from(map.settings.width) + 0.5);
+        let y = 100.0 * (1.5 * f64::from(hex.y) + 1.0)
+            / (1.5 * f64::from(map.settings.height - 1) + 2.0);
+        let rounded = |p: f64| ((p * 10.0).round() / 10.0).round() as u8;
+        let anchor = format!(
+            "Landmass {} at ({}%, {}%), spanning ",
+            region.id,
+            rounded(x),
+            rounded(y)
+        );
+        let line = lines.iter().find(|line| line.starts_with(&anchor)).unwrap();
+        for detail in expected {
+            assert!(line.contains(detail), "{detail} missing from {line}");
+        }
+        assert!(line.contains(&format!(
+            "Ruling faction ID {}.",
+            region.faction_id.as_ref().unwrap()
+        )));
+        let mut counts = std::collections::BTreeMap::new();
+        let mut total = 0;
+        let (mut left, mut right, mut top, mut bottom) = (u16::MAX, 0, u16::MAX, 0);
+        for tile in &map.tiles {
+            if tile.region_id.as_ref() == Some(&region.id) {
+                *counts.entry(tile.biome_id()).or_insert(0) += 1;
+                total += 1;
+                let col = tile.x * 2 + tile.y % 2;
+                left = left.min(col);
+                right = right.max(col + 2);
+                top = top.min(tile.y * 3);
+                bottom = bottom.max(tile.y * 3 + 4);
+            }
+        }
+        let col_pct =
+            |c: u16| (100.0 * f64::from(c) / f64::from(map.settings.width * 2 + 1)).round() as u8;
+        let row_pct = |r: u16| {
+            (100.0 * f64::from(r) / f64::from((map.settings.height - 1) * 3 + 4)).round() as u8
+        };
+        assert!(line.contains(&format!(
+            "x {}–{}% and y {}–{}%",
+            col_pct(left),
+            col_pct(right),
+            row_pct(top),
+            row_pct(bottom)
+        )));
+        for (id, count) in counts {
+            let biome = map.biomes.iter().find(|b| b.id == id).unwrap();
+            let share = (100 * count + total / 2) / total;
+            assert!(line.contains(&format!(
+                "{} {} ({share}%)",
+                biome.color,
+                biome.terrain.as_str()
+            )));
+        }
+    }
+    let requests = images.artist.requests.lock().unwrap();
+    assert!(requests
+        .iter()
+        .any(|request| request.to_string().contains("реки")));
+    assert_eq!(images.last_references.lock().unwrap().len(), 1);
+}
+
 const CHART_COLOR: [u8; 4] = [41, 96, 142, 255];
 
 async fn assert_chart_pixels_match_visible_hexes(

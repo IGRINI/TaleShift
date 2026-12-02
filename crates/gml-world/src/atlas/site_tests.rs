@@ -20,6 +20,7 @@ fn marsh() -> WorldAtlas {
                     Biome::Plains
                 },
                 biome_id: None,
+                region_id: None,
             })
         })
         .collect();
@@ -29,6 +30,7 @@ fn marsh() -> WorldAtlas {
         tiles,
         biomes: default_biomes(),
         factions: vec![],
+        regions: vec![],
         sites: vec![AtlasSite {
             place_id: "atlas_foundry".into(),
             name: "Foundry".into(),

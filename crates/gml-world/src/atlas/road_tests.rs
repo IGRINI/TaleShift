@@ -68,6 +68,7 @@ fn roads_connect_settlements_on_each_landmass_and_detour_around_flooded_hexes() 
                     y: at.y,
                     biome: Biome::Ocean,
                     biome_id: None,
+                    region_id: None,
                 }],
                 ..Default::default()
             })

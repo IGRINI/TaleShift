@@ -34,6 +34,7 @@ export function paintCells(atlas, cells, biome, id = biome) {
     const index = cell.y * atlas.width + cell.x;
     if (tiles[index].biome === biome && (tiles[index].biome_id || biome) === id) continue;
     const tile = { ...tiles[index], biome };
+    if (isWater(biome)) delete tile.region_id;
     if (id === biome) delete tile.biome_id;
     else tile.biome_id = id;
     tiles[index] = tile;

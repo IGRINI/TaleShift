@@ -254,6 +254,7 @@ mod tests {
                     y,
                     biome: biome(x, y),
                     biome_id: None,
+                    region_id: None,
                 });
             }
         }
@@ -265,6 +266,7 @@ mod tests {
             geography: Default::default(),
             biomes: gml_world::atlas::default_biomes(),
             factions: Vec::new(),
+            regions: Vec::new(),
         }
     }
 

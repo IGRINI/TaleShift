@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
 
-use super::{AtlasFaction, AtlasSettings, AtlasTile, Biome};
+use super::{regions, AtlasFaction, AtlasRegion, AtlasSettings, AtlasTile, Biome};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AtlasBiome {
@@ -51,14 +52,7 @@ pub fn validate_biomes(biomes: &[AtlasBiome]) -> Result<(), String> {
     }
     let mut ids = BTreeSet::new();
     for biome in biomes {
-        if biome.id.is_empty()
-            || biome.id.len() > 64
-            || !biome
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
-            || !ids.insert(&biome.id)
-        {
+        if !super::valid_id(&biome.id) || !ids.insert(&biome.id) {
             return Err("Biome IDs must be unique lowercase identifiers".into());
         }
         if (biome.name.trim().is_empty() && biome.id != biome.terrain.as_str())
@@ -116,6 +110,9 @@ pub(super) fn paint(
     let mut options = BTreeMap::new();
     let existing: BTreeMap<_, _> = catalog.iter().map(|b| (b.id.as_str(), b.terrain)).collect();
     for tile in tiles {
+        if !keep_existing && tile.region_id.is_some() {
+            continue;
+        }
         if keep_existing {
             if let Some((&id, &terrain)) = existing.get_key_value(tile.biome_id()) {
                 tile.biome = terrain;
@@ -152,6 +149,8 @@ pub struct AtlasGeneration {
     pub illustrate: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub factions: Option<Vec<AtlasFaction>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<AtlasRegion>,
 }
 
 impl Default for AtlasGeneration {
@@ -162,17 +161,57 @@ impl Default for AtlasGeneration {
             biomes: default_biomes(),
             illustrate: true,
             factions: None,
+            regions: Vec::new(),
         }
     }
 }
 
 impl AtlasGeneration {
+    pub fn with_options(&self, options: &Map<String, Value>) -> Result<Self, String> {
+        let mut recipe = json!(self);
+        for (key, value) in options {
+            if key == "settings" {
+                let settings = value
+                    .as_object()
+                    .ok_or("Atlas settings must be an object")?;
+                recipe["settings"]
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(settings.clone());
+            } else {
+                recipe[key] = value.clone();
+            }
+        }
+        if options
+            .get("settings")
+            .and_then(|s| s.get("continents"))
+            .is_none()
+        {
+            if let Some(regions) = options
+                .get("regions")
+                .and_then(Value::as_array)
+                .filter(|r| !r.is_empty())
+            {
+                recipe["settings"]["continents"] = json!(regions.len());
+            }
+        }
+        let updated: Self = serde_json::from_value(recipe).map_err(|why| why.to_string())?;
+        updated.validate()?;
+        Ok(updated)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         self.settings.validate()?;
         if let Some(factions) = &self.factions {
             super::factions::validate_factions(factions)?;
         }
-        validate_biomes(&self.biomes)
+        validate_biomes(&self.biomes)?;
+        regions::validate(
+            &self.regions,
+            &self.settings,
+            &self.biomes,
+            self.factions.as_deref(),
+        )
     }
 }
 
@@ -182,23 +221,44 @@ impl super::WorldAtlas {
         let seed = plan.seed.unwrap_or(self.seed);
         let mut layout = self.settings;
         layout.km_per_hex = plan.settings.km_per_hex;
-        if seed != self.seed || layout != plan.settings {
-            return Self::generate_with_factions(
+        let factions = plan.factions.as_ref().unwrap_or(&self.factions);
+        if seed != self.seed
+            || layout != plan.settings
+            || !AtlasRegion::same_layout(&self.regions, &plan.regions)
+        {
+            return Self::generate_with_regions(
                 seed,
                 plan.settings,
                 plan.biomes.clone(),
-                plan.factions.as_ref().unwrap_or(&self.factions).clone(),
+                factions.clone(),
+                plan.regions.clone(),
             );
         }
         let mut next = self.clone();
         if self.biomes != plan.biomes {
             paint(seed, &mut next.tiles, &plan.biomes, true);
             next.biomes.clone_from(&plan.biomes);
+            if !self.regions.is_empty() {
+                for tile in &mut next.tiles {
+                    if !tile.biome.is_land() {
+                        tile.region_id = None;
+                    } else if tile.region_id.is_none() {
+                        tile.region_id = self.region_for_new_land(tile.hex()).map(|r| r.id.clone());
+                    }
+                }
+            }
+        }
+        for region in &plan.regions {
+            if self
+                .regions
+                .iter()
+                .any(|old| old.id == region.id && old.biome_weights != region.biome_weights)
+            {
+                regions::paint(seed, &mut next.tiles, region, &plan.biomes);
+            }
         }
         next.settings = plan.settings;
-        if let Some(factions) = &plan.factions {
-            next.set_factions(factions.clone());
-        }
+        next.set_profiles(factions.clone(), plan.regions.clone());
         super::AtlasGeography::repair(self, &mut next);
         super::sites::adapt_ports(self, &mut next);
         next.validate()?;

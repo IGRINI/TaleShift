@@ -1,6 +1,6 @@
 import { hexCenter } from "./worldMapGeometry.js";
 
-const priority = ["city", "region", "forest", "landmark", "temple", "ruin"];
+const priority = ["continent", "city", "region", "forest", "landmark", "temple", "ruin"];
 const cellKey = ({ x, y }) => x + "," + y;
 
 export function siteLabels(sites) {
@@ -17,6 +17,10 @@ export function draftLabels(atlas, base) {
     if (before !== after) { changedBiomes.add(before); changedBiomes.add(after); }
   });
   const regions = (base.labels || []).filter(({ kind, hex }) => {
+    if (kind === "continent") {
+      const tile = atlas.tiles[hex.y * atlas.width + hex.x];
+      return tile.region_id && tile.biome !== "ocean" && tile.biome !== "coast";
+    }
     if (kind !== "region") return false;
     const tile = base.tiles[hex.y * atlas.width + hex.x];
     return !changedBiomes.has(tile.biome_id || tile.biome);
@@ -29,7 +33,7 @@ export function knownLabels(labels, sites, tiles) {
   return (labels ?? siteLabels(sites)).filter(({ hex, text, kind }) => {
     const cell = cellKey(hex);
     if (!text.trim() || !tiles.has(cell)) return false;
-    if (kind === "region") return true;
+    if (kind === "region" || kind === "continent") return true;
     const site = visibleSites.get(cell);
     return site?.kind === kind && site.name === text;
   });
@@ -79,9 +83,10 @@ export function layoutLabels(labels, markers, bounds, scale, measure) {
     index.add({ left: x - r, right: x + r, top: y - r, bottom: y + r }, site.kind === "city");
   }
   for (const label of labels) {
-    const region = label.kind === "region", city = label.kind === "city";
-    const size = region ? 13 : city ? 12 : 11;
-    const weight = city ? 700 : 550, style = region ? "italic" : "normal";
+    const continent = label.kind === "continent", city = label.kind === "city";
+    const region = continent || label.kind === "region";
+    const size = continent ? 15 : region ? 13 : city ? 12 : 11;
+    const weight = city || continent ? 700 : 550, style = region ? "italic" : "normal";
     const font = `${style} ${weight} ${size}px system-ui, sans-serif`;
     const width = measure(label.text, font);
     const lines = splitLabel(label.text, width);

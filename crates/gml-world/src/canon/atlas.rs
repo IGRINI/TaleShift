@@ -85,6 +85,13 @@ impl WorldCanon {
             hex.y,
             atlas.tile(hex)?.biome_id()
         );
+        if let Some(region) = atlas.region_at(hex) {
+            line.push_str(&format!(" Continent {}.", region.name));
+            if !region.visual_style.is_empty() {
+                line.push(' ');
+                line.push_str(&region.visual_style);
+            }
+        }
         if local.road {
             line.push_str(" A maintained road serves travelers and trade. Following it is normally quicker and safer than crossing the surrounding terrain.");
         }

@@ -24,7 +24,7 @@ fn color(hex: &str) -> Rgb<u8> {
     Rgb([rgb[1], rgb[2], rgb[3]])
 }
 
-fn map_bounds(settings: &AtlasSettings) -> (f64, f64) {
+pub(super) fn map_bounds(settings: &AtlasSettings) -> (f64, f64) {
     (
         (f64::from(settings.width) + 0.5) * 3.0_f64.sqrt(),
         1.5 * f64::from(settings.height - 1) + 2.0,

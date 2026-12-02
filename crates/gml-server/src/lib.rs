@@ -1575,10 +1575,7 @@ fn world_payload_from_body(map: &Map<String, Value>, draft_mode: bool) -> Result
     }
     insert_architect_persistence_fields(&mut payload, map);
     if let Some(generation) = map.get("atlas_generation") {
-        let plan: gml_world::atlas::AtlasGeneration = serde_json::from_value(generation.clone())
-            .map_err(|why| why.to_string())?;
-        plan.validate()?;
-        payload.insert("atlas_generation".into(), json!(plan));
+        payload.insert("atlas_generation".into(), generation.clone());
         if let Some(revision) = map.get("base_revision").and_then(Value::as_str) {
             payload.insert("_atlas_base_revision".into(), json!(revision));
         }
@@ -5260,12 +5257,21 @@ async fn persist_world_payload(
             let store = store.clone();
             let atlas_locale = response_content_locale(state);
             let fallback_title = content_fallback(atlas_locale, "Новый мир", "New World");
-            let generation = payload.as_object_mut().and_then(|p| p.remove("atlas_generation"));
-            match tokio::task::spawn_blocking(move || {
-                let mut initial = json!({"title":fallback_title, "atlas_content_locale":atlas_locale});
-                if let Some(plan) = generation {
-                    initial["atlas_generation"] = plan;
+            let mut initial = json!({"title":fallback_title, "atlas_content_locale":atlas_locale});
+            if let Some(plan) = payload.as_object_mut().and_then(|p| p.remove("atlas_generation")) {
+                initial["atlas_generation"] = plan;
+                for field in ["world_lore", "genre", "public_premise"] {
+                    if let Some(value) = payload.get(field) {
+                        initial[field] = value.clone();
+                    }
                 }
+                if let Some(lore) = initial["world_lore"].as_object_mut() {
+                    for &(field, _) in WORLD_IMAGE_FIELDS {
+                        lore.remove(field);
+                    }
+                }
+            }
+            match tokio::task::spawn_blocking(move || {
                 package_rules::stamp(&mut initial, mode);
                 store.create_world(initial)
             })
@@ -5278,6 +5284,9 @@ async fn persist_world_payload(
                         .and_then(Value::as_str)
                         .unwrap_or_default()
                         .to_string()
+                }
+                Ok(Err(gml_persistence::StoreError::Payload(why))) => {
+                    return Err(package_rules::bad(why));
                 }
                 Ok(Err(e)) => {
                     return Err(json_response(

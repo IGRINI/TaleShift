@@ -5,8 +5,8 @@ use serde::Serialize;
 use crate::canon::ids::{stable_id, DetRng};
 
 use super::{
-    AtlasBiome, AtlasGeography, AtlasHex, AtlasSettings, AtlasSite, AtlasTile, Biome, SiteKind,
-    WorldAtlas,
+    AtlasBiome, AtlasGeography, AtlasHex, AtlasRegion, AtlasSettings, AtlasSite, AtlasTile, Biome,
+    SiteKind, WorldAtlas,
 };
 
 const PORT_BUILDINGS: [&str; 3] = ["harbor", "shipyard", "warehouse"];
@@ -205,6 +205,7 @@ pub(super) fn populate(
     tiles: &mut [AtlasTile],
     palette: &[AtlasBiome],
     geography: &AtlasGeography,
+    regions: &[AtlasRegion],
 ) -> Vec<AtlasSite> {
     let land: Vec<usize> = (0..tiles.len())
         .filter(|&i| tiles[i].biome.is_land())
@@ -241,17 +242,45 @@ pub(super) fn populate(
         .iter()
         .filter(|b| b.terrain == Biome::Forest)
         .collect();
+    let mut capitals: Vec<_> = regions.iter().filter(|r| r.faction_id.is_some()).collect();
+    capitals.sort_by_key(|r| &r.id);
     for ordinal in 0..count {
-        let kind = KINDS[ordinal % KINDS.len()];
-        let kind = if kind == SiteKind::Forest && forests.is_empty() {
+        let capital = capitals.get(ordinal);
+        let kind = if capital.is_some() {
+            SiteKind::City
+        } else {
+            let after_capitals = ordinal - capitals.len();
+            let offset = usize::from(!capitals.is_empty());
+            KINDS[(after_capitals + offset) % KINDS.len()]
+        };
+        let kind = if kind == SiteKind::Forest
+            && (forests.is_empty()
+                || (!regions.is_empty()
+                    && !land
+                        .iter()
+                        .any(|&i| !occupied[i] && tiles[i].biome == Biome::Forest)))
+        {
             SiteKind::Landmark
         } else {
             kind
         };
+        let on_mainland = |i: usize| {
+            capital.is_none_or(|r| tiles[i].region_id.as_ref() == Some(&r.id) && !water[i].island)
+        };
+        let needs_port = ordinal == 0
+            && has_marine_coast
+            && (capital.is_none() || land.iter().any(|&i| on_mainland(i) && water[i].sea_coast));
         let index = land
             .iter()
             .copied()
-            .filter(|&i| !occupied[i] && (ordinal != 0 || !has_marine_coast || water[i].sea_coast))
+            .filter(|&i| {
+                !occupied[i]
+                    && on_mainland(i)
+                    && (!needs_port || water[i].sea_coast)
+                    && (regions.is_empty()
+                        || kind != SiteKind::Forest
+                        || tiles[i].biome == Biome::Forest)
+            })
             .max_by_key(|&i| {
                 suitability(kind, tiles[i].biome, &water[i]) + rng.below(120) as i32
                     - i32::from(crowding[i])

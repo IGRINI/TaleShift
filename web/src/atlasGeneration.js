@@ -24,6 +24,7 @@ export function atlasGeneration(raw, illustrate = true) {
       name: typeof row.name === "string" ? row.name : "", description: typeof row.description === "string" ? row.description : "",
     })) : defaultBiomes,
     factions, loreFactions: raw?.custom_factions === false ? factions : undefined,
+    regions: Array.isArray(raw?.regions) ? raw.regions : undefined,
     illustrate: typeof raw?.illustrate === "boolean" ? raw.illustrate : illustrate,
   };
 }
@@ -45,6 +46,7 @@ export function generationPayload(value) {
     ...(value.seed === "" || value.seed == null ? {} : { seed: Number(value.seed) }),
     biomes: value.biomes.map(row => ({ ...row, name: row.name.trim(), description: row.description.trim() })),
     ...(factions && { factions }),
+    ...(value.regions && { regions: value.regions }),
     illustrate: value.illustrate,
   };
 }
@@ -63,6 +65,12 @@ export function generationIssue(value) {
   if (factions.length > 32 || new Set(factions.map(row => row.id)).size !== factions.length ||
     factions.some(row => !/^[a-z0-9_-]{1,64}$/.test(row.id) || !row.name.trim() || [...row.name].length > 100 ||
       [...row.culture].length > 200 || [...row.architecture].length > 500)) return "invalidFaction";
+  if (value.regions?.length) {
+    if (value.regions.length !== Number(value.settings.continents)) return "regionCount";
+    const land = new Set(value.biomes.filter(row => !water(row)).map(row => row.id));
+    if (value.regions.some(region => Object.keys(region.biome_weights).some(id => !land.has(id)) ||
+      (region.faction_id && value.factions && !factions.some(row => row.id === region.faction_id)))) return "regionReferences";
+  }
   return "";
 }
 

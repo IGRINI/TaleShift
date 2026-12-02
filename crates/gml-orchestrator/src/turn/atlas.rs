@@ -71,13 +71,13 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
             }
             let offset = args["offset"].as_u64().unwrap_or(0) as usize;
             let mut regions: Vec<_> = atlas.map_labels(&atlas.tiles, &[]).into_iter()
-                .filter(|area| area.text.to_lowercase().contains(&query) || query == "region")
+                .filter(|area| area.text.to_lowercase().contains(&query) || query == "region" || query == area.kind)
                 .collect();
             if let Some(center) = center {
                 regions.sort_by_key(|area| area.hex.distance(center));
             }
             let region_rows: Vec<_> = regions.iter().skip(offset).take(16).map(|area| json!({
-                "name":area.text, "label_hex":area.hex, "biome":atlas.biome_at(area.hex),
+                "name":area.text, "kind":area.kind, "label_hex":area.hex, "biome":atlas.biome_at(area.hex),
                 "known_to_player":canon.atlas_discovery.known_tiles.contains(&area.hex)
                     || canon.atlas_discovery.visited_tiles.contains(&area.hex),
             })).collect();
@@ -102,7 +102,7 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
                 return Ok(json!({"tile": tile, "site": site, "km_per_hex":atlas.settings.km_per_hex,
                     "faction":site.and_then(|s| atlas.faction_for(s)),
                     "geography":atlas.local_geography(hex), "seaport":site.is_some_and(|s|atlas.is_seaport(s)),
-                    "biome_definition":atlas.biome_at(hex),
+                    "biome_definition":atlas.biome_at(hex), "continent":atlas.region_at(hex),
                     "terrain_known": canon.atlas_discovery.known_tiles.contains(&hex),
                     "site_known": site.is_some_and(|s| canon.atlas_discovery.known_sites.contains(&s.place_id))}));
             }
@@ -113,7 +113,7 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
                 return Ok(json!({
                     "place_id":id, "name":place.name, "hex":hex, "site":null,
                     "geography":hex.and_then(|hex| atlas.local_geography(hex)),
-                    "biome_definition":hex.and_then(|hex| atlas.biome_at(hex)),
+                    "biome_definition":hex.and_then(|hex| atlas.biome_at(hex)), "continent":hex.and_then(|hex| atlas.region_at(hex)),
                     "terrain_known":hex.is_some_and(|hex| canon.atlas_discovery.known_tiles.contains(&hex)),
                     "km_per_hex":atlas.settings.km_per_hex,
                 }));
@@ -122,7 +122,7 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
                 json!({"site":site, "biome":atlas.tile(site.hex()).map(|tile|tile.biome_id()), "km_per_hex":atlas.settings.km_per_hex,
                 "faction":atlas.faction_for(site),
                 "geography":atlas.local_geography(site.hex()), "seaport":atlas.is_seaport(site),
-                "biome_definition":atlas.biome_at(site.hex()),
+                "biome_definition":atlas.biome_at(site.hex()), "continent":atlas.region_at(site.hex()),
                 "known_to_player":canon.atlas_discovery.known_sites.contains(&site.place_id)}),
             )
         }

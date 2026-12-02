@@ -41,6 +41,7 @@ fn planet_atlas_uses_only_its_palette_and_keeps_unseen_biomes_out_of_player_view
         biomes: palette,
         illustrate: false,
         factions: None,
+        regions: Vec::new(),
     };
     plan.biomes[0].name = "The between".into();
     plan.settings.km_per_hex = 400;
@@ -268,6 +269,7 @@ fn manual_edits_validate_the_final_terrain_and_site_positions_as_one_change() {
         y: old_city.y,
         biome: Biome::Ocean,
         biome_id: None,
+        region_id: None,
     };
     let new = AtlasSite {
         place_id: "atlas_ca0d5e04895f4ea49eb1ed57c15fe3eb".into(),
@@ -326,6 +328,7 @@ fn manual_edits_reject_ambiguous_and_invalid_batches_but_allow_an_empty_catalog(
         y: site.y,
         biome: Biome::Ocean,
         biome_id: None,
+        region_id: None,
     };
     let id = site.place_id.clone();
     let mut invalid_site = site.clone();

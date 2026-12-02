@@ -89,16 +89,22 @@ pub(super) fn configured_record(
         .filter(|v| !v.is_null())
         .map(SavedAtlas::from_record)
         .transpose()?;
-    let mut plan = match raw {
-        Some(raw) => {
-            serde_json::from_value(raw.clone()).map_err(|e| StoreError::Payload(e.to_string()))?
-        }
-        None => prior
-            .as_ref()
-            .map(SavedAtlas::generation)
-            .unwrap_or_default(),
-    };
-    let custom = plan.factions.is_some() || prior.as_ref().is_some_and(|s| s.custom_factions);
+    let mut plan = prior
+        .as_ref()
+        .map(SavedAtlas::generation)
+        .unwrap_or_default();
+    if let Some(options) = raw {
+        let fields = options
+            .as_object()
+            .ok_or_else(|| StoreError::Payload("atlas_generation must be an object".into()))?;
+        plan = plan.with_options(fields).map_err(StoreError::Payload)?;
+    }
+    let custom = plan.factions.is_some()
+        || plan
+            .regions
+            .iter()
+            .any(|region| region.faction_id.is_some())
+        || prior.as_ref().is_some_and(|s| s.custom_factions);
     if plan.factions.is_none() {
         plan.factions = Some(match &prior {
             Some(saved) if saved.custom_factions => saved.map.factions.clone(),
@@ -115,11 +121,12 @@ pub(super) fn configured_record(
     } else {
         let seed = plan.seed.unwrap_or_else(|| map_seed(id));
         SavedAtlas {
-            map: WorldAtlas::generate_with_factions(
+            map: WorldAtlas::generate_with_regions(
                 seed,
                 plan.settings,
                 plan.biomes,
                 plan.factions.unwrap_or_default(),
+                plan.regions,
             )
             .map_err(StoreError::Payload)?,
             art: String::new(),
@@ -144,6 +151,7 @@ impl SavedAtlas {
             biomes: self.map.biomes.clone(),
             illustrate: self.illustrate,
             factions: self.custom_factions.then(|| self.map.factions.clone()),
+            regions: self.map.regions.clone(),
         }
     }
     pub fn revision(&self) -> String {
@@ -317,19 +325,25 @@ impl WorldStore {
             }
         }
         let previous = SavedAtlas::from_record(env.atlas.clone()).ok();
-        let custom =
-            plan.factions.is_some() || previous.as_ref().is_some_and(|s| s.custom_factions);
         let mut campaign_art = BTreeMap::new();
+        let previous_custom = previous.as_ref().is_some_and(|s| s.custom_factions);
         if let Some(saved) = previous {
             campaign_art = saved.campaign_art;
             if preserve_palette {
                 plan.biomes = saved.map.biomes;
+                plan.regions = saved.map.regions;
                 plan.illustrate = saved.illustrate;
             }
             if plan.factions.is_none() && saved.custom_factions {
                 plan.factions = Some(saved.map.factions);
             }
         }
+        let custom = previous_custom
+            || plan.factions.is_some()
+            || plan
+                .regions
+                .iter()
+                .any(|region| region.faction_id.is_some());
         let seed = match plan.seed {
             Some(seed) => seed,
             None => {
@@ -341,8 +355,14 @@ impl WorldStore {
         let factions = plan
             .factions
             .unwrap_or_else(|| setting_factions(&env.payload));
-        let map = WorldAtlas::generate_with_factions(seed, plan.settings, plan.biomes, factions)
-            .map_err(StoreError::Payload)?;
+        let map = WorldAtlas::generate_with_regions(
+            seed,
+            plan.settings,
+            plan.biomes,
+            factions,
+            plan.regions,
+        )
+        .map_err(StoreError::Payload)?;
         let saved = SavedAtlas {
             map,
             art: String::new(),
@@ -639,6 +659,7 @@ mod tests {
             y: existing.y,
             biome: Biome::Ocean,
             biome_id: None,
+            region_id: None,
         };
         let invalid = AtlasEdits {
             tiles: vec![flooded.clone()],

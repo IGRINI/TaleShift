@@ -1,9 +1,9 @@
-use std::{future::Future, pin::Pin};
+use std::{collections::BTreeMap, future::Future, pin::Pin};
 
 use gml_agents::architect_map::ArchitectMap;
 use gml_llm::ModelBinding;
 use gml_persistence::{world_store::atlas::SavedAtlas, StoreError};
-use gml_world::atlas::{AtlasBiome, AtlasFaction, WorldAtlas};
+use gml_world::atlas::{AtlasGeneration, AtlasRegion, WorldAtlas};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -29,14 +29,48 @@ enum Action {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Options {
-    seed: Option<u32>,
-    #[serde(default)]
-    settings: Map<String, Value>,
-    biomes: Option<Vec<AtlasBiome>>,
-    factions: Option<Vec<AtlasFaction>>,
-    illustrate: Option<bool>,
+struct Options(Map<String, Value>);
+
+impl Options {
+    fn generation(
+        self,
+        current: Option<&SavedAtlas>,
+        regenerate: bool,
+    ) -> Result<AtlasGeneration, String> {
+        let mut base = current.map(SavedAtlas::generation).unwrap_or_default();
+        if regenerate {
+            base.seed = None;
+        } else if self
+            .0
+            .get("settings")
+            .and_then(Value::as_object)
+            .is_some_and(|s| s.keys().any(|key| key != "km_per_hex"))
+            || self.0.contains_key("seed")
+        {
+            return Err("Configure preserves the layout. Use generate for a new seed, dimensions or distribution.".into());
+        }
+        let recipe = base.with_options(&self.0)?;
+        if !regenerate && !AtlasRegion::same_layout(&base.regions, &recipe.regions) {
+            return Err("Use generate to add, remove, move or resize continents. Configure can edit the existing regions' names, biomes, factions and visual styles.".into());
+        }
+        Ok(recipe)
+    }
+}
+
+fn region_biome_hexes(map: &WorldAtlas) -> BTreeMap<&str, BTreeMap<&str, usize>> {
+    let mut counts = BTreeMap::<_, BTreeMap<_, usize>>::new();
+    if !map.regions.is_empty() {
+        for tile in &map.tiles {
+            if let Some(region_id) = tile.region_id.as_deref() {
+                *counts
+                    .entry(region_id)
+                    .or_default()
+                    .entry(tile.biome_id())
+                    .or_default() += 1;
+            }
+        }
+    }
+    counts
 }
 
 impl WorldMapTools {
@@ -100,30 +134,7 @@ impl WorldMapTools {
             Err(StoreError::Payload(_)) if regenerate => None,
             Err(why) => return Err(why.to_string()),
         };
-        let mut recipe = current
-            .as_ref()
-            .map(SavedAtlas::generation)
-            .unwrap_or_default();
-        if !regenerate {
-            if options.settings.keys().any(|key| key != "km_per_hex") || options.seed.is_some() {
-                return Err("Configure preserves the layout. Use generate for a new seed, dimensions or distribution.".into());
-            }
-        } else {
-            recipe.seed = options.seed;
-        }
-        let mut merged = serde_json::to_value(recipe.settings).map_err(|why| why.to_string())?;
-        merged.as_object_mut().unwrap().extend(options.settings);
-        recipe.settings = serde_json::from_value(merged).map_err(|why| why.to_string())?;
-        if let Some(biomes) = options.biomes {
-            recipe.biomes = biomes;
-        }
-        if options.factions.is_some() {
-            recipe.factions = options.factions;
-        }
-        if let Some(illustrate) = options.illustrate {
-            recipe.illustrate = illustrate;
-        }
-        recipe.validate()?;
+        let recipe = options.generation(current.as_ref(), regenerate)?;
         let base = current.as_ref().map(SavedAtlas::revision);
         let id = self.world_id.clone();
         let store = self.app.world_store.clone();
@@ -185,6 +196,7 @@ impl WorldMapTools {
             "world_id":self.world_id, "initial_creation":self.initial_creation, "seed":saved.map.seed, "settings":saved.map.settings,
             "auto_illustrate":saved.illustrate,
             "biomes":saved.map.biomes, "tiles":saved.map.tiles.len(), "sites":saved.map.sites.len(),
+            "regions":saved.map.regions, "region_biome_hexes":region_biome_hexes(&saved.map),
             "factions":saved.map.factions, "road_segments":saved.map.geography.roads.len(),
             "bridges":saved.map.geography.bridges.len(),
             "river_segments":saved.map.geography.rivers.len(), "lake_hexes":saved.map.geography.lakes.len(),
