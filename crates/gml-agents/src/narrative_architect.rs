@@ -186,6 +186,25 @@ struct Author<'a> {
     instructions: String,
     references: &'a [String],
     creative_mode: bool,
+    rejected_edit: std::sync::Mutex<Option<String>>,
+}
+
+impl Author<'_> {
+    fn edited_draft(&self, draft: &Value, args: &Map<String, Value>) -> Result<Value, String> {
+        let allowed = fields(self.kind);
+        if let Some(key) = args.keys().find(|key| allowed.get(*key).is_none()) {
+            return Err(format!("Unsupported Narrative draft field: {key}"));
+        }
+        let mut next = draft.clone();
+        merge(&mut next, &Value::Object(args.clone()), "");
+        match self.kind {
+            NativeStudio::Character => {
+                merge_character(self.source, Some(&public_character(self.source)), &next)?;
+            }
+            NativeStudio::Story => gml_world::narrative_setup::validate_story(&next)?,
+        }
+        Ok(next)
+    }
 }
 
 impl ArchitectConfig for Author<'_> {
@@ -236,25 +255,10 @@ impl ArchitectConfig for Author<'_> {
         let result = match name {
             "read_narrative_draft" => draft.to_string(),
             "edit_narrative_draft" => {
-                let allowed = fields(self.kind);
-                if let Some(key) = args.keys().find(|key| allowed.get(*key).is_none()) {
-                    return ToolApplication {
-                        args: visible_args,
-                        changed: false,
-                        result: format!("Unsupported Narrative draft field: {key}. Correct the fields and retry."),
-                    };
-                }
-                let mut next = draft.clone();
-                merge(&mut next, &patch, "");
-                let checked = match self.kind {
-                    NativeStudio::Character => {
-                        merge_character(self.source, Some(&public_character(self.source)), &next)
-                            .map(|_| ())
-                    }
-                    NativeStudio::Story => gml_world::narrative_setup::validate_story(&next),
-                };
+                let checked = self.edited_draft(draft, args);
+                *self.rejected_edit.lock().unwrap() = checked.as_ref().err().cloned();
                 match checked {
-                    Ok(()) => {
+                    Ok(next) => {
                         changed = next != *draft;
                         *draft = next;
                         if changed {
@@ -309,21 +313,19 @@ pub async fn turn(
         NativeStudio::Story => "story",
         NativeStudio::Character => "character",
     });
-    architect_turn(
-        &Author {
-            kind,
-            source: draft,
-            instructions,
-            references: refs,
-            creative_mode,
-        },
-        client,
-        history,
-        draft,
-        message,
-        sink,
-    )
-    .await
+    let author = Author {
+        kind,
+        source: draft,
+        instructions,
+        references: refs,
+        creative_mode,
+        rejected_edit: Default::default(),
+    };
+    let output = architect_turn(&author, client, history, draft, message, sink).await?;
+    match author.rejected_edit.into_inner().unwrap() {
+        Some(reason) => Err(BackendError(reason)),
+        None => Ok(output),
+    }
 }
 
 pub async fn build_seed(client: &dyn Backend, brief: &str) -> Result<Value, BackendError> {

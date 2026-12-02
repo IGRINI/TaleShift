@@ -42,6 +42,22 @@ async fn character_architect_reports_the_invalid_draft_field() {
 }
 
 #[tokio::test]
+async fn character_architect_reports_an_uncorrected_model_edit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    let spy = install_identity_spy(&mut state);
+    let invalid = json!({"name":"Aron","skills":{"archery":12}});
+    spy.lock().unwrap().scripted_calls.push_back(ParsedCall::new(
+        "edit_narrative_draft", invalid.as_object().unwrap().clone(), "invalid",
+    ));
+    let (_, bytes) = post(&state, "/character-architect/chat", json!({"ruleset_id":MODE,"message":"Create Aron"})).await;
+    let event = architect_result(&bytes);
+    assert_eq!(event["kind"], "architect_error");
+    assert!(event["data"].as_str().unwrap().contains("skills.archery = 12"));
+    assert_eq!(event["character"]["payload"]["player_character"], json!({}));
+}
+
+#[tokio::test]
 async fn narrative_character_library_preserves_hidden_facts_across_public_edits() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);
