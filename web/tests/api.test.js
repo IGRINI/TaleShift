@@ -26,6 +26,50 @@ test("replacing a base portrait sends the original file to the selected characte
   assert.deepEqual(await api.replaceBasePortrait("chat one", "npc/two", file), { ok: true });
 });
 
+test("uploading atlas art sends the original bytes for the selected world and revision", async (t) => {
+  const file = new Blob(["atlas"], { type: "image/webp" });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "/worlds/world%2Fone/atlas/art?base_revision=r+1");
+    assert.equal(init.method, "PUT");
+    assert.equal(init.headers.get("Content-Type"), "image/webp");
+    assert.equal(init.body, file);
+    return Response.json({ ok: true, art_url: "/world-assets/world/painted.webp" });
+  });
+  assert.equal((await api.uploadAtlasArt("world/one", "r 1", file)).art_url, "/world-assets/world/painted.webp");
+});
+
+test("atlas export downloads the named ZIP and reports stale revisions without starting a download", async (t) => {
+  const clicks = [];
+  const originalDocument = globalThis.document;
+  t.after(() => {
+    if (originalDocument === undefined) delete globalThis.document;
+    else globalThis.document = originalDocument;
+  });
+  globalThis.document = {
+    body: { appendChild() {} },
+    createElement() { return { click() { clicks.push(this.download); }, remove() {} }; },
+  };
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "/worlds/world%2Fone/atlas/art/export");
+    assert.equal(init.method, "POST");
+    assert.equal(init.headers.get("Content-Type"), "application/json");
+    const body = JSON.parse(init.body);
+    if (body.base_revision === "old") {
+      assert.deepEqual(body, { base_revision: "old" });
+      return Response.json({ code: "atlas_revision_conflict" }, { status: 409 });
+    }
+    assert.deepEqual(body, { base_revision: "fresh", art_direction: "Engraved coastlines", connector_id: "portable", model_id: "artist" });
+    return new Response(new Blob(["zip"], { type: "application/zip" }), {
+      headers: { "Content-Disposition": 'attachment; filename="world-art.zip"' },
+    });
+  });
+  await api.exportAtlasArt("world/one", {
+    base_revision: "fresh", art_direction: "Engraved coastlines", connector_id: "portable", model_id: "artist",
+  });
+  await assert.rejects(api.exportAtlasArt("world/one", { base_revision: "old" }), error => error.httpStatus === 409);
+  assert.deepEqual(clicks, ["world-art.zip"]);
+});
+
 test("turn cancellation is addressed by chat and request id", async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {

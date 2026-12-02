@@ -4,7 +4,8 @@ import { api } from "../api.js";
 import { artPending, atlasGeneration, generationIssue, generationPayload } from "../atlasGeneration.js";
 import useAtlasSummary from "../useAtlasSummary.js";
 import AtlasGenerationFields from "./AtlasGenerationFields.jsx";
-import AtlasArtStatus, { AtlasReferenceLink } from "./AtlasArtStatus.jsx";
+import AtlasArtFiles from "./AtlasArtFiles.jsx";
+import AtlasArtStatus from "./AtlasArtStatus.jsx";
 import ImageThumbnail from "./ImagePreview.jsx";
 
 export function useWorldAtlasSetup(world, imageEnabled) {
@@ -68,7 +69,6 @@ export default function WorldAtlasSetup({ world, setup, disabled, imageEnabled, 
         placeholder={t("setup.artPlaceholder")} disabled={working} /></label>
     {image && <ImageThumbnail className="world-visual-thumb" src={image} alt={t("illustration")} caption={t("setup.open")}
       onOpen={id && !working ? onOpen : undefined} />}
-    {id && data?.revision && !setup.dirty && <AtlasReferenceLink id={id} revision={data.revision} />}
     <div className="atlas-setup-actions">
       <button type="button" className="btn" disabled={working || !!issue || conflict}
         onClick={() => generate(false)}>{t(!id ? "setup.createDraft" : data?.revision ? "regenerate" : "setup.generate")}</button>
@@ -76,6 +76,9 @@ export default function WorldAtlasSetup({ world, setup, disabled, imageEnabled, 
         onClick={() => generate(true)}>{t("draw")}</button>}
       {id && <button type="button" className="btn" disabled={working} onClick={onOpen}>{t("setup.open")}</button>}
     </div>
+    {id && data?.revision && <AtlasArtFiles id={id} revision={data.revision} artDirection={prompt} binding={binding} dirty={setup.dirty}
+      disabled={working || conflict} onBusy={setBusy} onError={setError}
+      onConflict={() => setConflict(true)} onUploaded={summary.refresh} />}
     {busy && <p className="atlas-note" role="status">{t(busy)}</p>}
     <AtlasArtStatus state={data?.art_status} />
     {conflict && <div role="alert" className="atlas-edit-error">

@@ -222,6 +222,15 @@ export const api = {
   regenerateAtlas: (id, body) => _post(`/worlds/${encodeURIComponent(id)}/atlas/regenerate`, body),
   editAtlas: (id, body) => _post(`/worlds/${encodeURIComponent(id)}/atlas/edit`, body),
   drawAtlas: (id, body) => _post(`/worlds/${encodeURIComponent(id)}/atlas/art`, body),
+  uploadAtlasArt: (id, revision, file, mediaType = file.type) =>
+    getJSON(withQuery(`/worlds/${encodeURIComponent(id)}/atlas/art`, { base_revision: revision }), {
+      method: "PUT", headers: { "Content-Type": mediaType }, body: file,
+    }),
+  exportAtlasArt: (id, body) =>
+    api.downloadExport(`/worlds/${encodeURIComponent(id)}/atlas/art/export`, `atlas-${id}.zip`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
 
   createChat: (body) => _post("/chats", body),
 
@@ -373,8 +382,8 @@ export const api = {
   // failed export reports the backend message instead of navigating the SPA away).
   // The download filename comes from Content-Disposition when present, else the
   // supplied fallback. Throws on network/error so the caller can show it inline.
-  async downloadExport(url, fallbackName) {
-    const r = await uiFetch(url);
+  async downloadExport(url, fallbackName, init) {
+    const r = await uiFetch(url, init);
     if (!r.ok) {
       let data = {};
       try {
@@ -382,10 +391,12 @@ export const api = {
       } catch {
         /* fall through to the generic error below */
       }
-      throw new Error(safeServerText(
+      const error = new Error(safeServerText(
         data,
         apiText("exportFailed", `Export failed (${r.status})`, { status: r.status })
       ));
+      error.httpStatus = r.status;
+      throw error;
     }
     const blob = await r.blob();
     const name = filenameFromContentDisposition(r.headers.get("Content-Disposition")) || fallbackName;

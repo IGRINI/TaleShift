@@ -14,6 +14,8 @@ New Game and the Library open in **Narrative** by default. Select **DnD** for a 
 
 In the world studio, tell the architect where the continents lie, who lives on each and which landscapes dominate. For example, ask for a volcanic demon homeland in the center, surrounded by human lowlands, elven forests and dwarven canyonlands. The hex map places the continents, biomes and settlements accordingly. When illustration is enabled, the artist receives their mapped positions, colors and architectural styles.
 
+To illustrate a saved map with another model, download its prompt and reference from the world studio or the world map. The ZIP contains the English prompt in `map-prompt.txt` and the matching `map-reference.png`. Give both to the image model and keep the reference's framing so the hexes and settlements line up. Upload the finished PNG, JPEG or WebP as the map illustration. Export and upload work with built-in image generation turned off. Translating localized map descriptions uses the configured prompt text model.
+
 In **Narrative**, try *The Blackwood Crossing*. Play the ferrymaster facing an orc at the landing. The GM compares established abilities, training and circumstances, and the decision journal records each contested outcome. The **Bestiary** tab lets you edit creatures, organize them into named collections, set a collection's art style, share illustrated sets and assign creatures to a world.
 
 In any ruleset, ask an adventurers’ guild about work or speak to an NPC who needs help. Open the **Quest journal** on the right to compare the offers, check the destination, difficulty and payment, and accept a job. The journal tracks your arrival and completed objectives as you play.

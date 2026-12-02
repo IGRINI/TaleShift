@@ -148,9 +148,17 @@
   "generating": "Generating the map…",
   "draw": "Draw from hex map",
   "artReference": "View generation reference",
+  "artFiles": {
+    "export": "Download prompt and reference (.zip)",
+    "upload": "Upload map illustration",
+    "hint": "Give the image model the prompt and PNG from the ZIP. Keep the reference proportions and upload the finished PNG, JPEG or WebP (up to {{mib}} MiB).",
+    "unsaved": "Apply the map settings before exporting the reference or uploading an illustration.",
+    "uploading": "Saving the map illustration…",
+    "exporting": "Preparing the prompt and reference…"
+  },
   "artHint": "The reference marks places, roads and bridges. The map adds city and region names over the finished illustration.",
-  "artFogHint": "Turn off both fog settings to draw a new illustration. With terrain fog on, artwork appears at discovered places.",
-  "artDisabled": "Enable image generation in Settings to draw the illustrated map.",
+  "artFogHint": "Turn off both fog settings to draw, upload or export the full map. With terrain fog on, artwork appears at discovered places.",
+  "artDisabled": "Enable image generation in Settings to draw a map within TaleShift.",
   "legend": "Map legend",
   "geography": {
     "layer": "Waterways, islands and roads", "river": "River", "lake": "Lake", "island": "Small island",

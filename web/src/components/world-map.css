@@ -128,6 +128,11 @@
 .atlas-toggle input { margin: 0; }
 .atlas-note, .atlas-site p { margin: 8px 0 0; color: var(--text-3); font-size: 12px; }
 .atlas-reference-link { display: block; width: fit-content; margin: 8px 0; color: var(--brand-text); font-size: 12px; }
+.atlas-art-files .atlas-setup-actions { align-items: stretch; }
+.atlas-art-upload { position: relative; overflow: hidden; }
+.atlas-art-upload input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
+.atlas-art-upload:focus-within { outline: 2px solid var(--brand-text); outline-offset: 2px; }
+.atlas-art-upload:has(input:disabled) { opacity: 0.45; cursor: default; }
 .atlas-cell-caption { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
 .atlas-cell-caption code { color: var(--text-2); font: 12px var(--font-mono); }
 .atlas-cell-caption span, .atlas-legend li { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }

@@ -55,6 +55,20 @@ test("legacy Russian server errors are localized without exposing raw detail", a
   assert.equal(serverMessageDetail(raw), raw);
 });
 
+test("atlas upload limits and background translation failures use localized messages", async () => {
+  const t = await localeTranslator("ru");
+  const dimensions = localizeServerMessage({
+    code: "atlas_image_dimensions", params: { max_side: 8192, max_megapixels: 32 },
+  }, t);
+  assert.match(dimensions, /8192/);
+  assert.match(dimensions, /32 мегапиксел/);
+  const translation = localizeServerMessage({
+    status: "failed", code: "atlas_translation_failed", error: "English translator detail",
+  }, t);
+  assert.match(translation, /модель подготовки промптов/);
+  assert.doesNotMatch(translation, /translator detail/);
+});
+
 test("legacy architect errors map to their user-safe category", async () => {
   const t = await localeTranslator("en");
 

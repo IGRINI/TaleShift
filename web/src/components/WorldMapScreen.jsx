@@ -5,19 +5,19 @@ import { atlasBiomes, atlasGeneration, artPending, biomeId, biomeLabel, generati
 import { startMapDraft } from "../worldMapEdits.js";
 import { atlasGeography, featuresAt, mapSiteKind } from "../worldMapGeography.js";
 import AtlasGenerationFields, { AtlasScale } from "./AtlasGenerationFields.jsx";
-import AtlasArtStatus, { AtlasReferenceLink } from "./AtlasArtStatus.jsx";
+import AtlasArtFiles from "./AtlasArtFiles.jsx";
+import AtlasArtStatus from "./AtlasArtStatus.jsx";
 import Icon from "./Icon.jsx";
 import WorldMapViewport from "./WorldMapViewport.jsx";
 import WorldMapEditor from "./WorldMapEditor.jsx";
 import "./world-map.css";
 
-function Generator({ data, busy, onGenerate, imageEnabled }) {
+function Generator({ data, busy, value, onChange, onGenerate, imageEnabled }) {
   const { t } = useTranslation("atlas");
-  const [value, setValue] = useState(() => atlasGeneration({ ...data, seed: "" }, imageEnabled));
   return <details className="atlas-section" open>
     <summary>{t("generator")}</summary>
     <form onSubmit={event => { event.preventDefault(); if (!generationIssue(value)) onGenerate(generationPayload(value)); }}>
-      <AtlasGenerationFields value={value} onChange={setValue} disabled={busy} currentSeed={data?.seed} imageEnabled={imageEnabled} />
+      <AtlasGenerationFields value={value} onChange={onChange} disabled={busy} currentSeed={data?.seed} imageEnabled={imageEnabled} />
       <button type="submit" className="btn primary" disabled={busy || !!generationIssue(value)}><Icon name="refresh" size={14} />{t(data?.atlas ? "regenerate" : "setup.generate")}</button>
     </form>
     <p className="atlas-note">{t("generatorScope")}</p>
@@ -90,9 +90,18 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
   const [pending, setPending] = useState("");
   const [actionError, setActionError] = useState("");
   const [conflict, setConflict] = useState(false);
+  const [generationEdit, setGenerationEdit] = useState(null);
   const requestKey = JSON.stringify([id, scope, fog, dungeonFog, preview, revision, isWorld ? null : turnRevision]);
   const current = result?.key === requestKey ? result : null;
   const data = current?.data;
+  const savedRecipe = useMemo(() => isWorld ? atlasGeneration({ ...data, seed: "" }, imageEnabled) : null, [data, isWorld, imageEnabled]);
+  const activeEdit = generationEdit && generationEdit.revision === data?.revision && generationEdit.fog === fog;
+  const generatorDirty = Boolean(activeEdit && generationEdit.dirty);
+  const generatorValue = activeEdit ? generationEdit.value : savedRecipe;
+  function changeGeneration(value) {
+    const dirty = JSON.stringify(generationPayload(value)) !== JSON.stringify(generationPayload(savedRecipe));
+    setGenerationEdit({ revision: data?.revision, fog, value, dirty });
+  }
   const atlas = data?.atlas;
   const geography = useMemo(() => atlasGeography(atlas), [atlas]);
   const full = !fog && !dungeonFog;
@@ -156,6 +165,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
       if (!response.ok) throw new Error(response.error);
       if (kind === "drawing") setShowArt(true);
       else {
+        setGenerationEdit(null);
         resetSelection();
         setShowArt(Boolean(body.illustrate));
         setPreview(null);
@@ -236,15 +246,21 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
         <p className="atlas-note">{t(isWorld ? "previewHint" : "debugHint")}</p>
         {isWorld && preview && <button className="btn small" onClick={() => { resetSelection(); setPreview(null); }}>{t("resetPreview")}</button>}
       </details>
-      {isWorld && current && <Generator key={data?.revision || "initial"} data={data} imageEnabled={imageEnabled}
+      {isWorld && current && <Generator data={data} imageEnabled={imageEnabled} value={generatorValue} onChange={changeGeneration}
         busy={!!pending || conflict} onGenerate={body => mutate("generating", { ...body, ...binding })} />}
       {isWorld && atlas && <section className="atlas-section">
         <h3>{t("illustration")}</h3>
-        <button className="btn" disabled={!imageEnabled || !full || !!pending || conflict || rendering} onClick={() => mutate("drawing", { seed: data.seed, settings: data.settings, ...binding })}>
+        <button className="btn" disabled={!imageEnabled || !full || !!pending || conflict || rendering || generatorDirty} onClick={() => mutate("drawing", { seed: data.seed, settings: data.settings, ...binding })}>
           <Icon name="image" size={14} />{t("draw")}
         </button>
-        <p className="atlas-note">{t(!imageEnabled ? "artDisabled" : full ? "artHint" : "artFogHint")}</p>
-        {full && data.revision && <AtlasReferenceLink id={id} revision={data.revision} />}
+        <p className="atlas-note">{t(!full ? "artFogHint" : imageEnabled ? "artHint" : "artDisabled")}</p>
+        {full && data.revision && <AtlasArtFiles id={id} revision={data.revision} binding={binding} dirty={generatorDirty}
+          disabled={!!pending || conflict} onBusy={setPending} onError={setActionError} onConflict={() => setConflict(true)}
+          onUploaded={response => {
+            setShowArt(true);
+            setResult({ key: requestKey, data: response });
+            onWorldUpdated?.();
+          }} />}
         <AtlasArtStatus state={data?.art_status} />
       </section>}
       {(pending || actionError) && <p className={actionError ? "notice notice--error" : "atlas-note"} role={actionError ? "alert" : "status"}>

@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { localizeServerMessage } from "../serverMessages.js";
 import { useImageViewerPortal } from "./ImagePreview.jsx";
 
 export function AtlasReferenceLink({ id, revision }) {
@@ -20,7 +21,8 @@ export default function AtlasArtStatus({ state }) {
   const { t } = useTranslation("atlas");
   if (!state?.status || state.status === "none") return null;
   const failed = state.status === "failed";
+  const detail = failed && (state.code ? localizeServerMessage(state, t) : state.error);
   return <p className={failed ? "notice notice--error" : "atlas-note"} role={failed ? "alert" : "status"}>
-    {t("setup.artState." + state.status)}{failed && state.error ? " " + state.error : ""}
+    {t("setup.artState." + state.status)}{detail ? " " + detail : ""}
   </p>;
 }
