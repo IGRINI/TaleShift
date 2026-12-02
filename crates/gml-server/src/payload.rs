@@ -162,6 +162,7 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
     data.insert("entities".to_string(), entities);
     data.insert("status_labels".to_string(), status_labels());
     data.insert("npcs".to_string(), npcs);
+    data.insert("visuals".to_string(), crate::visuals::deferred::status(runtime));
     Value::Object(data)
 }
 

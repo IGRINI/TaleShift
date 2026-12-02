@@ -503,6 +503,7 @@ export default function App() {
       visuals: s.visuals || null,
     };
     publishServerState(nextSrv, { animateLocationChange });
+    store.updateNpcPortraits(s.visuals?.portraits);
     for (const picture of s.visuals?.pictures || []) {
       store.updateIllustration(picture.id, picture.url, picture.status);
     }

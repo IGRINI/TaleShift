@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use gml_orchestrator::session::PortraitReference;
 use gml_persistence::{DialogRuntime, DialogVisualAsset, LocationArtMeta};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use super::dialog::{self, Candidate, Kind, PortraitTarget};
 use super::illustrations;
@@ -259,7 +259,9 @@ fn apply_asset(
         ) {
             enqueue_asset(rt, next, &work.request, work.turn);
         }
-    } else {
+    } else if let Some(url) =
+        crate::safe_dialog_visual_url(&rt.visual_assets.characters[&candidate.key].url)
+    {
         for row in &mut rt.transcript {
             if row["turn"].as_i64().is_some_and(|t| t >= work.turn)
                 && matches!(
@@ -268,10 +270,9 @@ fn apply_asset(
                 )
                 && row.pointer("/event/data/npc_id").and_then(Value::as_str)
                     == Some(candidate.key.as_str())
-                && row.pointer("/event/data/portrait_url").is_none()
             {
-                row["event"]["data"]["portrait_url"] =
-                    json!(rt.visual_assets.characters[&candidate.key].url);
+                row["event"]["data"]["portrait_url"] = json!(url);
+                row["portrait_updated"] = Value::Bool(true);
             }
         }
     }
@@ -378,8 +379,9 @@ pub(crate) fn schedule(state: &AppState, chat_id: &str) {
     );
 }
 
-pub(crate) fn picture_statuses(rt: &DialogRuntime) -> Vec<Value> {
-    rt.transcript
+pub(crate) fn status(rt: &DialogRuntime) -> Value {
+    let pictures: Vec<_> = rt
+        .transcript
         .iter()
         .filter(|row| {
             row.pointer("/event/kind").and_then(Value::as_str)
@@ -388,5 +390,21 @@ pub(crate) fn picture_statuses(rt: &DialogRuntime) -> Vec<Value> {
         .filter_map(|row| row.pointer("/event/data"))
         .filter(|data| data.get("status").is_some())
         .map(|data| json!({"id": data["id"], "status": data["status"], "url": data["image_url"]}))
-        .collect()
+        .collect();
+    let portraits: Map<String, Value> = rt
+        .transcript
+        .iter()
+        .filter(|row| row["portrait_updated"].as_bool() == Some(true))
+        .filter_map(|row| {
+            let sid = row.pointer("/event/sid")?.as_str()?;
+            let url = row.pointer("/event/data/portrait_url")?.as_str()?;
+            Some((sid.to_owned(), json!(url)))
+        })
+        .collect();
+    json!({
+        "pending": !rt.visual_assets.pending.is_empty(),
+        "chat_id": rt.chat_id,
+        "pictures": pictures,
+        "portraits": portraits,
+    })
 }

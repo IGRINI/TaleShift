@@ -1923,18 +1923,16 @@ async fn state_value(state: &AppState) -> Result<Value, Response> {
 async fn state_value_for_chat(state: &AppState, chat_id: String) -> Result<Value, Response> {
     let cfg = state.config.clone();
     let settings = state.settings.clone();
-    let (mut value, pending, pictures) = with_chat(state, chat_id.clone(), move |rt| {
+    let (value, pending) = with_chat(state, chat_id.clone(), move |rt| {
         (
             payload::state(rt, &cfg, &settings),
             !rt.visual_assets.pending.is_empty(),
-            visuals::deferred::picture_statuses(rt),
         )
     })
     .await?;
     if pending {
         visuals::deferred::schedule(state, &chat_id);
     }
-    value["visuals"] = json!({"pending": pending, "chat_id": chat_id, "pictures": pictures});
     Ok(value)
 }
 

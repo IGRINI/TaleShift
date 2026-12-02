@@ -106,48 +106,137 @@ async fn uploaded_portraits_are_saved_verbatim_in_the_chosen_chat_and_used_by_sc
 }
 
 #[tokio::test]
-async fn narrative_npc_card_edit_automatically_replaces_the_scene_portrait() {
+async fn narrative_npc_card_edit_replaces_the_portrait_in_the_same_turns_replies() {
     let tmp = tempfile::tempdir().unwrap();
-    let (state, _) = image_state(&tmp);
-    state.settings.update(json!({"image_redraw_min_turns":0}).as_object());
+    let (state, images) = image_state(&tmp);
+    state
+        .settings
+        .update(json!({"image_redraw_min_turns":0}).as_object());
     get(&state, "/state").await;
     let chat = state.store.active_chat_id("shared").unwrap().unwrap();
     let mut runtime = state.store.load_chat("shared", &chat).unwrap();
     let world = &mut runtime.session.world;
-    world.activate_narrative(&json!({
-        "player_character":{"name":"Courier"}, "npcs":{"guide":{"name":"Guide"}}
-    })).unwrap();
-    let guide = json!({"npc_id":"guide","name":"Guide","persona":"","voice":"","knowledge":"",
+    world
+        .activate_narrative(&json!({
+            "player_character":{"name":"Courier"}, "npcs":{"borin":{"name":"Borin"}}
+        }))
+        .unwrap();
+    let borin = json!({"npc_id":"borin","name":"Borin","persona":"","voice":"","knowledge":"",
         "secret":"","goals":"","current_appearance":"In a wool coat"});
-    world.npcs.insert("guide".into(), serde_json::from_value(guide).unwrap());
+    world
+        .npcs
+        .insert("borin".into(), serde_json::from_value(borin).unwrap());
+    world
+        .set_npc_presence("borin", true, "", true, true, "", "")
+        .unwrap();
     state.store.save_owned(runtime).unwrap();
 
     let base = portrait_file(ImageFormat::Png, [40, 50, 60]);
-    assert_eq!(upload(&state, &chat, "guide", base).await.0, StatusCode::OK);
-    redraw(&state, "portrait", "guide").await;
-    let mut runtime = state.store.load_chat("shared", &chat).unwrap();
-    let previous = runtime.visual_assets.characters["guide"].clone();
-    assert!(previous.has_scene_portrait());
-    let (_, reply) = gml_orchestrator::run_tool_collect(&mut runtime.session, "update_character",
-        &json!({"target":"npc","npc_id":"guide","fields":{"name":"Ada","public_label":"Ada",
-            "current_appearance":"In a linen shirt"},"reason":"The guide removes her coat"})).await;
-    assert!(reply.full.contains("current_appearance"), "{}", reply.model);
-    state.store.save_owned(runtime).unwrap();
-    let (_, turn) = post_turn_request(&state, "Wait here.", Some("guide-changed")).await;
-    assert_successful_done(&turn);
+    assert_eq!(upload(&state, &chat, "borin", base).await.0, StatusCode::OK);
+    redraw(&state, "portrait", "borin").await;
+    let (_, first_turn) =
+        post_turn_request(&state, "Ask Borin about the road.", Some("borin-first")).await;
+    assert_successful_done(&first_turn);
+    assert!(
+        first_turn.contains(r#""kind":"npc_speech""#),
+        "{first_turn}"
+    );
 
-    timeout(Duration::from_secs(8), async {
+    let duration = Duration::from_secs(8);
+    let until_visuals_ready = || async {
         loop {
-            let runtime = state.store.load_chat("shared", &chat).unwrap();
-            let portrait = &runtime.visual_assets.characters["guide"];
-            if portrait.url != previous.url {
-                assert!(portrait.look.contains("linen shirt"));
-                assert_eq!(portrait.base, previous.base);
-                break;
+            let (_, body) = get(&state, "/state").await;
+            let state: Value = serde_json::from_slice(&body).unwrap();
+            if state["visuals"]["pending"] == false {
+                break state;
             }
             tokio::time::sleep(Duration::from_millis(30)).await;
         }
-    }).await.expect("the changed look should publish a new scene portrait");
+    };
+    timeout(duration, until_visuals_ready()).await.unwrap();
+    let runtime = state.store.load_chat("shared", &chat).unwrap();
+    let previous = runtime.visual_assets.characters["borin"].clone();
+    assert!(previous.has_scene_portrait());
+
+    images.artist.gm_calls.lock().unwrap().extend([
+        gml_types::ParsedCall::new("ask_npc", json!({
+            "npc_id":"borin", "situation":"The player asks about Borin's coat."
+        }).as_object().unwrap().clone(), "borin-talk"),
+        gml_types::ParsedCall::new("update_character", json!({
+            "target":"npc", "npc_id":"borin", "fields":{"current_appearance":"In a linen shirt"},
+            "reason":"Borin removes the wool coat."
+        }).as_object().unwrap().clone(), "borin-coat"),
+    ]);
+    images
+        .artist
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(visual_artist::profile(
+            "A paper menagerie on a linen shirt.",
+        ));
+    let (_, turn) =
+        post_turn_request(&state, "Ask Borin about the coat.", Some("borin-changed")).await;
+    assert_successful_done(&turn);
+    let speech = turn.find(r#""kind":"npc_speech""#).expect("Borin spoke");
+    let appearance = turn
+        .find(r#""kind":"character_update""#)
+        .expect("Borin changed clothes");
+    assert!(speech < appearance, "{turn}");
+
+    timeout(duration, images.started.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    let (_, body) = get(&state, "/state").await;
+    let pending: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(pending["visuals"]["pending"], true);
+    assert_eq!(pending["visuals"]["portraits"], json!({}));
+    images.release.add_permits(1);
+
+    let current = timeout(duration, until_visuals_ready())
+        .await
+        .expect("the changed look should publish a new scene portrait");
+    let runtime = state.store.load_chat("shared", &chat).unwrap();
+    let portrait = &runtime.visual_assets.characters["borin"];
+    assert_ne!(portrait.url, previous.url);
+    assert!(portrait.look.contains("linen shirt"));
+    assert_eq!(portrait.base, previous.base);
+    let nearby = current["npcs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|npc| npc["id"] == "borin")
+        .unwrap();
+    assert_eq!(nearby["portrait_url"], portrait.url);
+
+    let (_, body) = get(&state, "/transcript").await;
+    let transcript: Value = serde_json::from_slice(&body).unwrap();
+    for kind in ["npc_start", "npc_speech"] {
+        for (turn, expected) in [(1, &previous.url), (2, &portrait.url)] {
+            let mut rows = transcript["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|event| {
+                    event["kind"] == kind
+                        && event["turn"] == turn
+                        && event["data"]["npc_id"] == "borin"
+                })
+                .peekable();
+            assert!(rows.peek().is_some(), "{kind} on turn {turn}");
+            for event in rows {
+                assert_eq!(event["data"]["portrait_url"], *expected);
+                let sid = event["sid"].as_str().unwrap();
+                if turn == 2 {
+                    assert_eq!(current["visuals"]["portraits"][sid], *expected);
+                } else {
+                    assert!(current["visuals"]["portraits"].get(sid).is_none());
+                }
+            }
+        }
+    }
 }
 
 #[tokio::test]

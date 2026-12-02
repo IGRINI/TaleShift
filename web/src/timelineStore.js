@@ -462,6 +462,18 @@ export function createTimeline() {
       turnCheckpoint = null;
       notify();
     },
+    updateNpcPortraits(portraits) {
+      if (!portraits || !Object.keys(portraits).length) return;
+      let changed = false;
+      arr.forEach((message, index) => {
+        if (message.type !== "npc" || !Object.hasOwn(portraits, message.sid)) return;
+        const url = portraits[message.sid];
+        if (!url || message.portrait_url === url) return;
+        update(index, { portrait_url: url });
+        changed = true;
+      });
+      if (changed) notify();
+    },
     // A picture of a character was drawn again: show the new file in its row.
     updateIllustration(illustrationId, imageUrl, status = "ready") {
       const index = arr.findIndex(

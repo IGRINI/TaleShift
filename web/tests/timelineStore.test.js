@@ -86,6 +86,26 @@ test("restored player rows preserve turn rollback metadata", () => {
   );
 });
 
+test("a portrait redraw updates its NPC reply without changing earlier replies", () => {
+  const store = createTimeline();
+  const npc = { npc_id: "borin", portrait_url: "/old.png" };
+  store.dispatchMany([
+    { kind: "npc_start", agent: "Borin", sid: "s1", data: npc },
+    { kind: "npc_speech", agent: "Borin", sid: "s1", data: { ...npc, response: "Earlier." } },
+    { kind: "npc_start", agent: "Borin", sid: "s2", data: npc },
+    { kind: "npc_speech", agent: "Borin", sid: "s2", data: { ...npc, response: "This turn." } },
+  ]);
+  const before = store.getSnapshot();
+
+  store.updateNpcPortraits({ s2: "/new.png" });
+
+  const after = store.getSnapshot();
+  assert.equal(after[0], before[0]);
+  assert.deepEqual(after[1], { ...before[1], portrait_url: "/new.png" });
+  store.updateNpcPortraits({ s2: "/new.png" });
+  assert.equal(store.getSnapshot(), after);
+});
+
 test("a terminal receipt can enable the latest streamed player row", () => {
   const store = createTimeline();
   store.beginTurn();

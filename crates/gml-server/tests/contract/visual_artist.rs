@@ -5,6 +5,7 @@ use std::sync::Mutex;
 #[derive(Default)]
 pub(super) struct Artist {
     pub hold_second_species: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    pub gm_calls: Mutex<VecDeque<gml_types::ParsedCall>>,
     pub replies: Mutex<VecDeque<Value>>,
     pub requests: Mutex<Vec<Value>>,
     pub prompt_calls: Mutex<Vec<(String, String, Option<bool>)>>,
@@ -138,6 +139,21 @@ impl Backend for ArtistBackend {
         role: &str,
         sink: &mut (dyn DeltaSink + Send),
     ) -> Result<ChatStreamOutput, BackendError> {
+        if role == "gm" && t.is_some() {
+            if let Some(call) = self.artist.gm_calls.lock().unwrap().pop_front() {
+                let assistant_msg = json!({"role":"assistant", "tool_calls":[{
+                    "id":call.id, "type":"function",
+                    "function":{"name":call.name, "arguments":json!(call.arguments).to_string()}
+                }]});
+                return Ok(ChatStreamOutput {
+                    thinking: String::new(),
+                    content: String::new(),
+                    assistant_msg,
+                    calls: vec![call],
+                    stats: Map::new(),
+                });
+            }
+        }
         self.gm.chat_stream(m, t, think, role, sink).await
     }
 
