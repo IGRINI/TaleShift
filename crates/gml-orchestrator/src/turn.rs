@@ -644,9 +644,7 @@ async fn drive(
         };
     }
 
-    if !session.mechanical_input && session.turn_player_event.is_none() {
-        session.record_public("player", "speech", player_text, "");
-    }
+    session.record_remaining_player_input();
 
     finalize_turn_time(session);
     let compact_client = session.client.clone();
@@ -717,6 +715,10 @@ async fn generate_pre_tool_prelude(
     content_rating: ContentRating,
     sink: &Sink,
 ) -> String {
+    let player_text = crate::player_input::in_world_text(player_text);
+    if player_text.is_empty() {
+        return String::new();
+    }
     let sid = session.next_sid();
     let calls_value: Vec<Value> = calls
         .iter()
@@ -733,7 +735,7 @@ async fn generate_pre_tool_prelude(
         gml_agents::gm_prelude_stream(
             client.as_ref(),
             &mut session.world,
-            player_text,
+            &player_text,
             &calls_value,
             PRELUDE_CALLBRIEF_CHARS,
             content_rating,

@@ -1,0 +1,3 @@
+Read each PLAYER ACTION message according to the player's notation. Unquoted text describes actions, intentions and delivery. Words in "…", «…», “…” or „…“ are the player character's exact speech. Preserve the wording and respect who can hear it. Use the same notation for the playable messages in ask_player options.
+
+Square brackets enclose an out-of-character request addressed to you as GM, even within speech. Quoted examples inside the brackets belong to the request. Respond to it as GM or apply it to the narration, for example by revising a description, moving the story ahead or easing the tension. Keep the request private when briefing NPCs and recording in-world facts. A message consisting only of a bracketed request declares no character action or dialogue.

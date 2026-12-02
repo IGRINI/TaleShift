@@ -312,7 +312,7 @@
     "regenerateLocation": "Generate the location picture again"
   },
   "composer": {
-    "placeholder": "Player action…",
+    "placeholder": "Action, “speech”, [request to the GM]…",
     "stop": "Stop",
     "send": "Send",
     "stopSubtitle": "Stop the current generation.",

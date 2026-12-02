@@ -18,6 +18,25 @@ fn content(message: &Value) -> &str {
 }
 
 #[test]
+fn both_rulesets_receive_the_player_notation_as_system_guidance() {
+    let input = "Киваю. «Входи». [Перейдём к утру.]";
+    let action = gml_agents::gm_user_message(input);
+    for campaign in [world(), World::new_campaign_for_locale(gml_types::ContentLocale::Russian)] {
+        let messages = gm_policy_request_messages(
+            &campaign,
+            std::slice::from_ref(&action),
+            "",
+            GmRequestPolicy::default(),
+        );
+        let messages = messages.as_array().unwrap();
+        assert!(messages.iter().any(|message| message["role"] == "system"
+            && content(message).contains("character's exact speech")
+            && content(message).contains("out-of-character request")));
+        assert_eq!(messages.last().unwrap()["content"], format!("PLAYER ACTION:\n{input}"));
+    }
+}
+
+#[test]
 fn default_policy_adds_only_the_rating_block() {
     let world = world();
     let messages = gm_policy_request_messages(&world, &[], "", GmRequestPolicy::default());
@@ -58,7 +77,9 @@ fn creative_mode_follows_the_rating_and_leaves_the_rest_of_the_request_alone() {
     assert_eq!(messages[2]["role"], "system");
     assert!(content(&messages[2]).starts_with("CREATIVE MODE is ON."));
     assert!(content(&messages[2]).contains("FREE ROLEPLAY POLICY"));
-    assert!(content(&messages[3]).starts_with("WORLD SETUP"));
+    assert_eq!(messages[3]["role"], "system");
+    assert!(content(&messages[3]).contains("out-of-character request"));
+    assert!(content(&messages[4]).starts_with("WORLD SETUP"));
 
     let plain = gm_request_messages(&world, &[], summary);
     assert_eq!(messages.len(), plain.len() + 2);

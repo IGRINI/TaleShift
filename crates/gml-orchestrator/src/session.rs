@@ -16,6 +16,7 @@ use gml_world::{MemoryTier, MemoryTruthStatus, MemoryUnit, World, WorldEvent};
 
 use crate::compact::{empty_usage, usage_from_payload};
 use crate::pictures::PictureRequest;
+use crate::player_input::PlayerInput;
 
 /// A synchronous factory for per-NPC clients — the Rust stand-in for Python's
 /// module-level `make_client()`. `ensure_npc_client` calls this to spin up a
@@ -1805,37 +1806,43 @@ impl Session {
         };
         witnesses.insert("player".to_string());
         witnesses.insert(npc_id.to_string());
-        if self.mechanical_input { return witnesses; }
-        match self.turn_player_event {
-            None => {
-                let seq = self.next_seq();
-                let ev = WorldEvent {
-                    seq,
-                    turn: self.turn,
-                    time_minutes: self.current_game_minutes(),
-                    actor: "player".to_string(),
-                    kind: "speech".to_string(),
-                    response: String::new(),
-                    beats: Vec::new(),
-                    speech: self.last_player_action.clone(),
-                    action: String::new(),
-                    witnesses: witnesses.clone(),
-                };
-                self.events.push(ev);
-                self.turn_player_event = Some(self.events.len() - 1);
-                if let Some(event) = self.events.last().cloned() {
-                    self.record_event_memory(&event);
-                }
-                witnesses
-            }
-            Some(idx) => {
-                let ev = &mut self.events[idx];
-                for w in &witnesses {
-                    ev.witnesses.insert(w.clone());
-                }
-                ev.witnesses.clone()
-            }
+        self.record_player_input(witnesses)
+    }
+
+    pub(crate) fn record_remaining_player_input(&mut self) {
+        if self.turn_player_event.is_none() {
+            self.record_player_input(self.present());
         }
+    }
+
+    fn record_player_input(&mut self, witnesses: BTreeSet<String>) -> BTreeSet<String> {
+        if self.mechanical_input {
+            return witnesses;
+        }
+        if let Some(index) = self.turn_player_event {
+            let event = &mut self.events[index];
+            event.witnesses.extend(witnesses);
+            return event.witnesses.clone();
+        }
+        let Some(input) = PlayerInput::parse(&self.last_player_action) else {
+            return witnesses;
+        };
+        let event = WorldEvent {
+            seq: self.next_seq(),
+            turn: self.turn,
+            time_minutes: self.current_game_minutes(),
+            actor: "player".to_string(),
+            kind: if input.speech.is_empty() { "action" } else { "speech" }.to_owned(),
+            response: input.visible,
+            beats: Vec::new(),
+            speech: input.speech,
+            action: input.action,
+            witnesses: witnesses.clone(),
+        };
+        self.record_event_memory(&event);
+        self.turn_player_event = Some(self.events.len());
+        self.events.push(event);
+        witnesses
     }
 
     /// `draft(npc_id, speech, action, claims, user_message, assistant_message, witnesses)`.
@@ -1979,6 +1986,9 @@ impl Session {
 
     fn render_event(&self, e: &WorldEvent) -> String {
         if e.actor == "player" {
+            if !e.response.is_empty() {
+                return format!("Player: {}", e.response);
+            }
             if !e.speech.is_empty() && !e.action.is_empty() {
                 return format!("Player: «{}» [{}]", e.speech, e.action);
             }

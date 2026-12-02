@@ -1,4 +1,5 @@
 import Icon from "./Icon.jsx";
+import PlayerTextInput from "./PlayerTextInput.jsx";
 import { useRef, useState, useEffect, useCallback, useContext } from "react";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import { fmtK } from "../util.js";
@@ -551,14 +552,14 @@ export default function Composer({
           ) : null}
           <div className="composer">
             <div className="inp-wrap">
-              <textarea
+              <PlayerTextInput
                 id="inp"
-                ref={ref}
+                inputRef={ref}
                 rows={1}
                 value={value}
                 placeholder={t("composer.placeholder")}
                 autoComplete="off"
-                onChange={(e) => setValue(e.target.value)}
+                onValueChange={setValue}
                 onKeyDown={onKeyDown}
               />
               <div className="composer-actions">

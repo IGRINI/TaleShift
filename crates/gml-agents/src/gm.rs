@@ -1,7 +1,7 @@
 //! GM message assembly — faithful port of the GM-side functions in `agents.py`.
 //!
 //! Cache-prefix discipline (PORT_PLAN §4.1): the request is
-//! `[system GM_SYSTEM][system world_setup (PUBLIC INTRO only)]`
+//! `[system GM_SYSTEM][system player input format][system world_setup (PUBLIC INTRO only)]`
 //! `[optional system "STORY SO FAR (compact): "+summary]`
 //! `[*append-only gm_messages]`.
 //! The live request splices the settings-driven policy blocks (content rating,
@@ -184,6 +184,7 @@ pub fn gm_user_message(player_text: &str) -> Value {
 pub fn gm_request_messages(world: &World, gm_messages: &[Value], summary: &str) -> Vec<Value> {
     let mut messages = vec![
         json!({"role": "system", "content": crate::rules::system(world.ruleset())}),
+        json!({"role": "system", "content": render(PromptId::GmPlayerInputFormat, json!({}))}),
         json!({"role": "system", "content": gm_world_setup(world)}),
     ];
     if !summary.is_empty() {
@@ -210,7 +211,7 @@ pub struct GmRequestPolicy {
 }
 
 /// [`gm_request_messages`] with the policy blocks spliced in at index 1:
-/// `[system][content rating][creative mode?][world setup]...`.
+/// `[system][content rating][creative mode?][player input format][world setup]...`.
 pub fn gm_policy_request_messages(
     world: &World,
     gm_messages: &[Value],

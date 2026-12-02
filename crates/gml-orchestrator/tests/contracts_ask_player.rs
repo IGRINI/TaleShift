@@ -478,10 +478,17 @@ fn run_turn_bare_ask_player_emits_prelude_before_options() {
     let mut s = session(client.clone());
     let settings = settings_options_on();
     settings.update(json!({"gm_content_rating": "adult"}).as_object());
-    let events = tokio_block_on(run_turn(&mut s, &settings, "Что можно сделать?"));
+    let input = "Осматриваюсь. [Покажи варианты.]";
+    let events = tokio_block_on(run_turn(&mut s, &settings, input));
 
     let requests = client.request_log.lock().unwrap();
     assert_eq!(requests.len(), 3);
+    assert!(requests[0].contains(&gml_agents::gm_user_message(input)));
+    let prelude = requests[1].last().unwrap()["content"].as_str().unwrap();
+    assert!(prelude.contains("Осматриваюсь.") && !prelude.contains("Покажи варианты"));
+    let player = s.events.iter().find(|event| event.actor == "player").unwrap();
+    assert_eq!(player.action, "Осматриваюсь.");
+    assert!(player.speech.is_empty());
     for request in requests.iter() {
         assert!(request.iter().any(|message| {
             message["role"] == "system"

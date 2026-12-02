@@ -1,4 +1,5 @@
 import Icon from "./Icon.jsx";
+import PlayerTextInput from "./PlayerTextInput.jsx";
 import { memo, useCallback, useContext, useState } from "react";
 import MarkdownText, { MarkdownInline } from "./MarkdownText.jsx";
 import Spoiler from "./Spoiler.jsx";
@@ -275,10 +276,10 @@ function PlayerMessage({ m, onEditFrom, onBranchFrom, historyBusy }) {
       ) : null}
       {mode ? (
         <div className="player-message-editor">
-          <textarea
+          <PlayerTextInput
             rows={3}
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onValueChange={setDraft}
             onKeyDown={(event) => {
               if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();

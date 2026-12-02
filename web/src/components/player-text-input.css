@@ -1,0 +1,18 @@
+.player-input { position: relative; width: 100%; min-width: 0; }
+.player-input-layer {
+  display: block; width: 100%; margin: 0; letter-spacing: normal;
+  white-space: pre-wrap; overflow-wrap: break-word; scrollbar-gutter: stable;
+}
+.player-input textarea { position: relative; }
+.player-input-highlight {
+  position: absolute; inset: 0; overflow: hidden; color: transparent;
+  pointer-events: none; user-select: none;
+}
+.player-input-highlight span {
+  border-radius: 0.3em; box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+.player-input-speech { background-color: rgb(105 185 247 / 30%); }
+.player-input-aside { background-color: rgb(175 128 245 / 32%); }
+@media (forced-colors: active) {
+  .player-input-highlight { visibility: hidden; }
+}

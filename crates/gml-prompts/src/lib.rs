@@ -39,6 +39,7 @@ pub enum PromptId {
     NarrationConversational,
     NarrationAtmospheric,
     GmContentRating,
+    GmPlayerInputFormat,
     GmCreativeMode,
     ImagePromptContentRating,
     WorldArchitectSystem,
@@ -131,6 +132,7 @@ impl PromptId {
         Self::NarrationConversational,
         Self::NarrationAtmospheric,
         Self::GmContentRating,
+        Self::GmPlayerInputFormat,
         Self::GmCreativeMode,
         Self::ImagePromptContentRating,
         Self::WorldArchitectSystem,
@@ -223,6 +225,7 @@ impl PromptId {
             Self::NarrationConversational => "narration/conversational.prompt.md",
             Self::NarrationAtmospheric => "narration/atmospheric.prompt.md",
             Self::GmContentRating => "gm/content_rating.prompt.md",
+            Self::GmPlayerInputFormat => "gm/player_input_format.prompt.md",
             Self::GmCreativeMode => "gm/creative_mode.prompt.md",
             Self::ImagePromptContentRating => "shared/image_prompt_content_rating.prompt.md",
             Self::WorldArchitectSystem => "architects/world/system.prompt.md",
@@ -740,7 +743,7 @@ mod tests {
     const NPC_COMPACT_SYSTEM_SHA: &str =
         "2c69ebe1cc98a78ba229533d5903884c3597eec91b966aec3554db0c05a401c3";
     const GM_COMPACT_SYSTEM_SHA: &str =
-        "33bb15fd2904ca47d324238c3e15d75458c48ce246b16beb54a26b7f8de651c8";
+        "606bb3cb303249acf0ec0fd2d3184e4edbaec8c52b24722d2e1440d1f06bd415";
     // Byte-identity against the golden fixtures (raw include_bytes! avoids any
     // EOL ambiguity).
     macro_rules! assert_bytes_eq {

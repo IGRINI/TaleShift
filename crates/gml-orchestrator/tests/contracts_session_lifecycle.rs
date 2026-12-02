@@ -280,6 +280,32 @@ fn room_observations_are_witness_scoped_and_compact() {
 }
 
 #[test]
+fn player_directions_stay_out_of_witnessed_events_and_memory() {
+    let mut s = session();
+    s.turn = 1;
+    s.last_player_action = "Киваю. «Тише[снизь напряжение]!» Отхожу. [Повтори „вход“.]".to_owned();
+    s.record_player_for("borin");
+    let event = s.events.last().unwrap();
+    assert_eq!(event.speech, "Тише!");
+    assert_eq!(event.action, "Киваю. Отхожу.");
+    assert_eq!(event.response, "Киваю. «Тише!» Отхожу.");
+    s.turn += 1;
+    let observed = s.observations("lysa");
+    assert!(observed.contains("Киваю. «Тише!»"));
+    for text in [observed, serde_json::to_string(&s.world.world_canon.memory.units).unwrap()] {
+        assert!(!text.contains("снизь напряжение") && !text.contains("Повтори"));
+    }
+
+    s.turn_player_event = None;
+    s.last_player_action = "[Ускорь события [до рассвета]".to_owned();
+    let event_count = s.events.len();
+    let memory_count = s.world.world_canon.memory.units.len();
+    s.record_player_for_direct("borin");
+    assert_eq!(s.events.len(), event_count);
+    assert_eq!(s.world.world_canon.memory.units.len(), memory_count);
+}
+
+#[test]
 fn room_observation_digest_folds_long_raw_event_tails() {
     let mut s = session();
     s.turn = 1;
