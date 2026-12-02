@@ -50,6 +50,8 @@ async fn manual_atlas_edits_survive_export_and_apply_only_to_future_campaigns() 
     let id = create_saved_world(&state, "Marsh Coast").await;
     let url = format!("/worlds/{id}/atlas");
     let original = success(get(&state, &url).await);
+    let preview = success(get(&state, &format!("{url}?fog=true&dungeon_fog=true")).await);
+    assert_eq!(revision(&preview), revision(&original));
     let original_version = state.world_store.world_version(&id).unwrap();
     let hero = create_test_character(&state).await;
     let launch = json!({"world_id":id,"story_id":"procedural","character_id":hero,"activate":true});

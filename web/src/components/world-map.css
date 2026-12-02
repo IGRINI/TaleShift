@@ -143,6 +143,17 @@
 .atlas-current-seed { padding: 3px 0; border: 0; background: none; color: var(--brand-text); font: inherit; font-size: 11px; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .atlas-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0; margin: 0; }
 .atlas-sidebar .notice { margin-top: 12px; }
+.atlas-editor-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
+.atlas-editor-actions, .atlas-tool-switch, .atlas-palette { display: flex; flex-wrap: wrap; gap: 6px; }
+.atlas-tool-switch > button { flex: 1; }
+.atlas-tool-switch [aria-pressed="true"], .atlas-palette [aria-pressed="true"] { border-color: var(--brand-text); color: var(--brand-text); }
+.atlas-palette { margin: 12px 0; }
+.atlas-palette i { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 2px; }
+.atlas-site-fields { display: grid; gap: 9px; }
+.atlas-site-fields label { display: grid; gap: 4px; font-size: 12px; color: var(--text-2); }
+.atlas-site-fields .control { width: 100%; }
+.atlas-site-fields textarea { resize: vertical; }
+.atlas-editor-move p, .atlas-edit-error p { font-size: 13px; color: var(--text-2); }
 @media (max-width: 760px) {
   .atlas-layout { display: flex; flex-direction: column; overflow: auto; }
   .atlas-map-panel { flex: none; height: clamp(280px, 55dvh, 550px); padding: 8px; }

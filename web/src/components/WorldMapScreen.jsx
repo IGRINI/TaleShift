@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
 import { biomeColors } from "../worldMapGeometry.js";
+import { startMapDraft } from "../worldMapEdits.js";
 import Icon from "./Icon.jsx";
 import WorldMapViewport from "./WorldMapViewport.jsx";
+import WorldMapEditor from "./WorldMapEditor.jsx";
 import "./world-map.css";
 
 const limits = { width: [16, 80], height: [12, 60], continents: [1, 8], land_percent: [20, 75], site_density: [1, 30] };
@@ -72,7 +74,7 @@ function Inspector({ atlas, selected, onFocus, onPreview }) {
   </section>;
 }
 
-function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpdated }) {
+function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpdated, draft, setDraft }) {
   const { t } = useTranslation("atlas");
   const isWorld = scope === "world";
   const [fog, setFog] = useState(!isWorld), [dungeonFog, setDungeonFog] = useState(!isWorld);
@@ -84,13 +86,16 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
   const [result, setResult] = useState(null);
   const [pending, setPending] = useState("");
   const [actionError, setActionError] = useState("");
+  const [conflict, setConflict] = useState(false);
   const requestKey = JSON.stringify([id, scope, fog, dungeonFog, preview, revision, isWorld ? null : turnRevision]);
   const current = result?.key === requestKey ? result : null;
   const data = current?.data;
   const atlas = data?.atlas;
   const full = !fog && !dungeonFog;
   const artUrl = showArt ? data?.art_url : "";
+  const editing = isWorld && Boolean(draft);
   useEffect(() => {
+    if (editing) return;
     const controller = new AbortController();
     api.worldAtlas(scope, id, { fog, dungeonFog, preview }, controller.signal).then(data => {
       if (!controller.signal.aborted) setResult({ key: requestKey, data: data.ok ? data : null, error: data.ok ? "" : data.error });
@@ -98,10 +103,11 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
       if (!controller.signal.aborted) setResult({ key: requestKey, error: error.message });
     });
     return () => controller.abort();
-  }, [scope, id, fog, dungeonFog, preview, requestKey]);
+  }, [scope, id, fog, dungeonFog, preview, requestKey, editing]);
 
   function resetSelection() { setSelected(null); setFocus(null); }
   function changeFog(setter, value) {
+    setConflict(false); setActionError("");
     resetSelection();
     setter(value);
   }
@@ -116,7 +122,9 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
     setPending(kind);
     setActionError("");
     try {
-      const response = kind === "drawing" ? await api.drawAtlas(id, body) : await api.regenerateAtlas(id, body);
+      const request = { ...body, base_revision: data?.revision };
+      const response = kind === "drawing" ? await api.drawAtlas(id, request) : await api.regenerateAtlas(id, request);
+      if (response.httpStatus === 409) { setConflict(true); return; }
       if (!response.ok) throw new Error(response.error);
       if (kind === "drawing") setShowArt(true);
       else {
@@ -130,6 +138,36 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
       setActionError(error.message);
     } finally { setPending(""); }
   }
+  async function saveEdits(patch) {
+    if (!editing || draft.saving) return;
+    setDraft(current => ({ ...current, saving: true, error: "" }));
+    try {
+      const response = await api.editAtlas(id, patch);
+      if (response.httpStatus === 409) {
+        setDraft(current => ({ ...current, saving: false, conflict: true }));
+        return;
+      }
+      if (!response.ok) throw new Error(response.error);
+      setResult({ key: requestKey, data: response });
+      setDraft(null);
+      onWorldUpdated?.();
+    } catch (error) {
+      setDraft(current => ({ ...current, saving: false, error: error.message }));
+    }
+  }
+  async function reloadDraft() {
+    setDraft(current => ({ ...current, saving: true }));
+    try {
+      const fresh = await api.worldAtlas("world", id, { fog: false, dungeonFog: false });
+      if (!fresh.ok) throw new Error(fresh.error);
+      setResult({ key: requestKey, data: fresh });
+      setDraft(startMapDraft(fresh));
+    } catch (error) {
+      setDraft(current => ({ ...current, saving: false, error: error.message }));
+    }
+  }
+  if (editing) return <WorldMapEditor draft={draft} setDraft={setDraft} onSave={saveEdits} onClose={() => setDraft(null)}
+    onReload={reloadDraft} grid={grid} setGrid={setGrid} />;
   return <div className="atlas-layout">
     <div className="atlas-map-panel">
       {atlas ? <WorldMapViewport key={`${atlas.width}:${atlas.height}:${data.seed ?? ""}`} atlas={atlas}
@@ -145,6 +183,11 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
       </div>}
     </div>
     <aside className="atlas-sidebar" aria-label={t("controls")}>
+      {isWorld && full && data?.revision && <section className="atlas-section">
+        <button className="btn primary" disabled={!!pending || conflict} onClick={() => {
+          setActionError(""); setDraft(startMapDraft(data));
+        }}><Icon name="pen" size={14} />{t("manual.open")}</button>
+      </section>}
       <details className="atlas-section" open>
         <summary>{t("layers")}</summary>
         <Toggle checked={grid} onChange={setGrid}>{t("grid")}</Toggle>
@@ -161,16 +204,20 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
         {isWorld && preview && <button className="btn small" onClick={() => { resetSelection(); setPreview(null); }}>{t("resetPreview")}</button>}
       </details>
       {isWorld && data?.settings && <Generator key={JSON.stringify([data.seed, data.settings])} settings={data.settings}
-        seed={data.seed} busy={!!pending} onGenerate={body => mutate("generating", body)} />}
+        seed={data.seed} busy={!!pending || conflict} onGenerate={body => mutate("generating", body)} />}
       {isWorld && atlas && <section className="atlas-section">
         <h3>{t("illustration")}</h3>
-        <button className="btn" disabled={!imageEnabled || !full || !!pending} onClick={() => mutate("drawing", { seed: data.seed, settings: data.settings, ...binding })}>
+        <button className="btn" disabled={!imageEnabled || !full || !!pending || conflict} onClick={() => mutate("drawing", { seed: data.seed, settings: data.settings, ...binding })}>
           <Icon name="image" size={14} />{t("draw")}
         </button>
         <p className="atlas-note">{t(!imageEnabled ? "artDisabled" : full ? "artHint" : "artFogHint")}</p>
       </section>}
       {(pending || actionError) && <p className={actionError ? "notice notice--error" : "atlas-note"} role={actionError ? "alert" : "status"}>
         {actionError || t(pending)}</p>}
+      {conflict && <div className="atlas-edit-error" role="alert">
+        <p>{t("manual.updated")}</p>
+        <button className="btn small" onClick={() => { setConflict(false); setRevision(n => n + 1); }}>{t("manual.reload")}</button>
+      </div>}
       {atlas && <details className="atlas-section">
         <summary>{t("legend")}</summary>
         <ul className="atlas-legend">{Object.entries(biomeColors).map(([biome, color]) => <li key={biome}>
@@ -181,9 +228,12 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
 }
 
 export default function WorldMapScreen({ chatId, chatTitle, chatWorldId, chatWorldTitle, worlds, initialWorldId, loading, imageEnabled,
-  turnRevision, onOpenLibrary, binding, onWorldUpdated }) {
+  turnRevision, onOpenLibrary, binding, onWorldUpdated, drafts, setDrafts }) {
   const { t } = useTranslation("atlas");
-  const [choice, setChoice] = useState(initialWorldId ? "world:" + initialWorldId : "");
+  const [choice, setChoice] = useState(() => {
+    const worldId = initialWorldId || drafts.keys().next().value;
+    return worldId ? "world:" + worldId : "";
+  });
   const mapWorlds = chatId && chatWorldId && !worlds.some(world => world.id === chatWorldId)
     ? [{ id: chatWorldId, title: chatWorldTitle }, ...worlds] : worlds;
   const choices = [
@@ -201,11 +251,19 @@ export default function WorldMapScreen({ chatId, chatTitle, chatWorldId, chatWor
       {!!choices.length && <select className="control" aria-label={t("source")} value={source?.key || ""}
         onChange={e => setChoice(e.target.value)}>
         {!source && <option value="">{t("loading")}</option>}
-        {choices.map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
+        {choices.map(item => <option key={item.key} value={item.key}>{item.title}{item.scope === "world" && drafts.has(item.id) ? " · " + t("manual.draft") : ""}</option>)}
       </select>}
     </div>
     {source ? <AtlasPanel key={source.key} scope={source.scope} id={source.id} imageEnabled={imageEnabled}
-      turnRevision={turnRevision} binding={binding} onWorldUpdated={onWorldUpdated} />
+      turnRevision={turnRevision} binding={binding} onWorldUpdated={onWorldUpdated} draft={source.scope === "world" && drafts.get(source.id)}
+      setDraft={update => setDrafts(previous => {
+        const next = new Map(previous);
+        if (typeof update === "function") {
+          if (previous.has(source.id)) next.set(source.id, update(previous.get(source.id)));
+        } else if (update === null) next.delete(source.id);
+        else next.set(source.id, update);
+        return next;
+      })} />
       : <div className="atlas-placeholder" role="status">{t(loading ? "loading" : "noWorld")}
         {!loading && <button className="btn" onClick={onOpenLibrary}>{t("library")}</button>}</div>}
   </main>;

@@ -29,6 +29,18 @@ export function hitHex(px, py, width, height) {
   return x >= 0 && x < width && r >= 0 && r < height ? { x: x || 0, y: r || 0 } : null;
 }
 
+export function extendBrushStroke(cells, from, to, width, height) {
+  const start = from || to;
+  const dx = to.x - start.x, dy = to.y - start.y;
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / (RADIUS / 2)));
+  const initialSize = cells.size;
+  for (let i = 1; i <= steps; i++) {
+    const hex = hitHex(start.x + dx * i / steps, start.y + dy * i / steps, width, height);
+    if (hex) cells.set(hex.y * width + hex.x, hex);
+  }
+  return cells.size !== initialSize;
+}
+
 const hexShape = `l${HALF_WIDTH.toFixed(3)},5v10l-${HALF_WIDTH.toFixed(3)},5l-${HALF_WIDTH.toFixed(3)},-5v-10Z`;
 
 export function hexPath(x, y) {

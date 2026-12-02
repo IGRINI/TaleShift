@@ -1,6 +1,6 @@
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { atlasLayers, biomeColors, clampCamera, hexCenter, hexPath, hitHex, mapBounds } from "../worldMapGeometry.js";
+import { atlasLayers, biomeColors, clampCamera, extendBrushStroke, hexCenter, hexPath, hitHex, mapBounds } from "../worldMapGeometry.js";
 import Icon from "./Icon.jsx";
 
 const marks = {
@@ -51,11 +51,12 @@ function svgPoint(svg, clientX, clientY) {
   return matrix && new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
 }
 
-export default function WorldMapViewport({ atlas, grid, markers, artUrl, selected, onSelect, focus, currentHex }) {
+export default function WorldMapViewport({ atlas, grid, markers, artUrl, selected, onSelect, onActivate, onPaintStroke, paintColor, focus, currentHex }) {
   const { t } = useTranslation("atlas");
   const id = useId();
   const svg = useRef(null);
   const drag = useRef(null);
+  const [strokePath, setStrokePath] = useState("");
   const bounds = useMemo(() => mapBounds(atlas.width, atlas.height), [atlas.width, atlas.height]);
   const full = useMemo(() => ({ x: bounds.w / 2, y: bounds.h / 2, zoom: 1 }), [bounds]);
   const [camera, setCamera] = useState(full);
@@ -70,6 +71,7 @@ export default function WorldMapViewport({ atlas, grid, markers, artUrl, selecte
     const node = svg.current;
     function wheel(event) {
       event.preventDefault();
+      if (drag.current?.cells) return;
       const at = svgPoint(node, event.clientX, event.clientY);
       if (!at) return;
       const factor = event.deltaY < 0 ? 1.2 : 1 / 1.2;
@@ -82,33 +84,72 @@ export default function WorldMapViewport({ atlas, grid, markers, artUrl, selecte
     return () => node.removeEventListener("wheel", wheel);
   }, [bounds]);
 
+  function extendStroke(stroke, event) {
+    const node = svg.current;
+    const bounds = node.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) {
+      stroke.last = null;
+      return;
+    }
+    const point = svgPoint(node, event.clientX, event.clientY);
+    if (!point) return;
+    if (extendBrushStroke(stroke.cells, stroke.last, point, atlas.width, atlas.height)) {
+      setStrokePath(Array.from(stroke.cells.values(), cell => hexPath(cell.x, cell.y)).join(""));
+    }
+    stroke.last = point;
+  }
+  function cancelGesture() {
+    drag.current = null;
+    setStrokePath("");
+  }
   function start(event) {
-    if (!event.isPrimary || event.button !== 0) return;
+    if (!event.isPrimary || drag.current || (event.button !== 0 && event.button !== 1)) return;
     const matrix = svg.current.getScreenCTM();
     if (!matrix) return;
+    event.preventDefault();
     event.currentTarget.focus({ preventScroll: true });
-    drag.current = { px: event.clientX, py: event.clientY, camera, scale: matrix.a, moved: false };
+    const panOnly = event.button === 1 || event.shiftKey;
+    if (onPaintStroke && !panOnly) {
+      drag.current = { id: event.pointerId, cells: new Map(), last: null };
+      extendStroke(drag.current, event);
+    } else {
+      drag.current = { id: event.pointerId, px: event.clientX, py: event.clientY, camera, scale: matrix.a, moved: false, panOnly };
+    }
     event.currentTarget.setPointerCapture(event.pointerId);
   }
   function move(event) {
     const d = drag.current;
-    if (!d || !event.isPrimary) return;
+    if (!d || event.pointerId !== d.id) return;
+    if (d.cells) {
+      extendStroke(d, event);
+      return;
+    }
     const dx = event.clientX - d.px, dy = event.clientY - d.py;
     d.moved ||= Math.hypot(dx, dy) > 4;
     if (d.moved) setCamera(clampCamera({ ...d.camera, x: d.camera.x - dx / d.scale, y: d.camera.y - dy / d.scale }, bounds));
   }
   function end(event) {
     const d = drag.current;
-    if (!d || !event.isPrimary) return;
-    drag.current = null;
-    if (d.moved) return;
+    if (!d || event.pointerId !== d.id) return;
+    if (d.cells) {
+      extendStroke(d, event);
+      if (d.cells.size) onPaintStroke?.(Array.from(d.cells.values()));
+      cancelGesture();
+      return;
+    }
+    cancelGesture();
+    if (d.moved || d.panOnly) return;
     const at = svgPoint(svg.current, event.clientX, event.clientY);
-    if (at) onSelect(hitHex(at.x, at.y, atlas.width, atlas.height));
+    if (at) (onActivate || onSelect)(hitHex(at.x, at.y, atlas.width, atlas.height));
   }
   function stepZoom(factor) {
     setCamera(c => clampCamera({ ...c, zoom: c.zoom * factor }, bounds));
   }
   function navigate(event) {
+    if (drag.current) {
+      if (event.key === "Escape") cancelGesture();
+      return;
+    }
     const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
     if (delta) {
       const cell = selected || hitHex(x, y, atlas.width, atlas.height) || { x: 0, y: 0 };
@@ -118,18 +159,22 @@ export default function WorldMapViewport({ atlas, grid, markers, artUrl, selecte
       };
       onSelect(next);
       setCamera(c => clampCamera({ ...c, ...hexCenter(next.x, next.y) }, bounds));
-    } else if (event.key === "+" || event.key === "=") stepZoom(1.35);
+    } else if (event.key === "Enter" && onActivate && selected) onActivate(selected);
+    else if (event.key === "+" || event.key === "=") stepZoom(1.35);
     else if (event.key === "-") stepZoom(1 / 1.35);
     else if (event.key === "Home") setCamera(full);
     else return;
     event.preventDefault();
   }
   return <div className="atlas-viewport">
-    <svg ref={svg} tabIndex={0} role="group" aria-label={t("mapControls")}
+    <svg ref={svg} tabIndex={0} role="group" aria-label={t(onActivate ? "manual.mapControls" : "mapControls")}
       viewBox={`${x - viewW / 2} ${y - viewH / 2} ${viewW} ${viewH}`}
       onPointerDown={start} onPointerMove={move} onPointerUp={end}
-      onLostPointerCapture={() => { drag.current = null; }} onKeyDown={navigate}>
+      onPointerCancel={cancelGesture} onLostPointerCapture={event => {
+        if (event.pointerId === drag.current?.id) cancelGesture();
+      }} onKeyDown={navigate}>
       <Terrain atlas={atlas} grid={grid} markers={markers} artUrl={artUrl} id={id} />
+      {strokePath && <path d={strokePath} fill={paintColor} fillOpacity=".85" stroke="white" strokeWidth=".45" pointerEvents="none" />}
       {currentHex && <path d={hexPath(currentHex.x, currentHex.y)} fill="none" stroke="#a8e8fd" strokeWidth="2.2" strokeDasharray="4 1.5">
         <title>{t("currentHex")}</title>
       </path>}

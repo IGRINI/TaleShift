@@ -108,15 +108,11 @@ fn studio_response(id: &str, saved: &SavedAtlas, query: &MapQuery) -> Result<Val
     let discovery = studio_discovery(map, query)?;
     let fog = query.fog.unwrap_or(false);
     let dungeon_fog = query.dungeon_fog.unwrap_or(false);
-    let mut result = json!({
+    Ok(json!({
         "ok":true, "atlas":map.view(&discovery, fog, dungeon_fog),
-        "seed":map.seed, "settings":map.settings,
+        "seed":map.seed, "settings":map.settings, "revision":saved.revision(),
         "art_url":illustration::url(id, None, &saved.art, query)
-    });
-    if !fog && !dungeon_fog {
-        result["revision"] = json!(saved.revision());
-    }
-    Ok(result)
+    }))
 }
 
 async fn studio(

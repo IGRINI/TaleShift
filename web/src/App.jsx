@@ -376,6 +376,14 @@ export default function App() {
   const [worldsError, setWorldsError] = useState("");
   const [selectedWorldId, setSelectedWorldId] = useState("");
   const [atlasWorldId, setAtlasWorldId] = useState("");
+  const [atlasDrafts, setAtlasDrafts] = useState(() => new Map());
+  const unsavedMap = Array.from(atlasDrafts.values()).some(draft => draft.atlas !== draft.base);
+  useEffect(() => {
+    if (!unsavedMap) return;
+    const confirmExit = event => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", confirmExit);
+    return () => window.removeEventListener("beforeunload", confirmExit);
+  }, [unsavedMap]);
   const [chatActionBusy, setChatActionBusy] = useState(false);
   const [stories, setStories] = useState([]);
   const [storiesLoading, setStoriesLoading] = useState(true);
@@ -2599,6 +2607,7 @@ export default function App() {
             разделов; на десктопе вне игры прячется CSS'ом (.sidebar-off-game) */}
         {mainView === "atlas" ? (
           <WorldMapScreen chatId={activeChatId} worlds={worlds} initialWorldId={atlasWorldId}
+            drafts={atlasDrafts} setDrafts={setAtlasDrafts}
             loading={worldsLoading || chatsLoading} imageEnabled={settings.image_enabled === true}
             chatTitle={mapChat?.title} chatWorldId={mapChat?.world_id || srv.worldRef?.id} chatWorldTitle={mapChat?.world_title}
             turnRevision={runUsage.turns} onOpenLibrary={showLibrary} binding={srv.modelBinding} onWorldUpdated={refreshWorlds} />

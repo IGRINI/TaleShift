@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { api } from "../src/api.js";
-import { clampCamera, hexCenter, hitHex, mapBounds } from "../src/worldMapGeometry.js";
+import { clampCamera, extendBrushStroke, hexCenter, hitHex, mapBounds } from "../src/worldMapGeometry.js";
 
 test("the hex under the cursor follows the pointy-top odd-row layout even near the coast of the map", () => {
   for (let y = 0; y < 5; y++) {
@@ -22,6 +22,14 @@ test("zooming out recenters the whole map and panning keeps it in view at the ma
   const bounds = { w: 200, h: 100 };
   assert.deepEqual(clampCamera({ x: 222, y: -3, zoom: 0.1 }, bounds), { x: 100, y: 50, zoom: 1 });
   assert.deepEqual(clampCamera({ x: 222, y: -3, zoom: 12 }, bounds), { x: 190, y: 5, zoom: 10 });
+});
+
+test("one brush gesture covers skipped pointer samples and visits a hex only once", () => {
+  const cells = new Map(), start = hexCenter(1, 3), end = hexCenter(9, 3);
+  assert.equal(extendBrushStroke(cells, null, start, 12, 8), true);
+  assert.equal(extendBrushStroke(cells, start, end, 12, 8), true);
+  assert.equal(extendBrushStroke(cells, end, start, 12, 8), false);
+  assert.deepEqual([...cells.values()], Array.from({ length: 9 }, (_, i) => ({ x: i + 1, y: 3 })));
 });
 
 test("terrain and dungeon fog are transmitted independently, including explicit false", async (t) => {

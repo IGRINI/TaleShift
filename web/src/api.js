@@ -217,6 +217,7 @@ export const api = {
       preview_y: preview?.y, preview_site: preview?.place_id,
     }), { signal }),
   regenerateAtlas: (id, body) => _post(`/worlds/${encodeURIComponent(id)}/atlas/regenerate`, body),
+  editAtlas: (id, body) => _post(`/worlds/${encodeURIComponent(id)}/atlas/edit`, body),
   drawAtlas: (id, body) => _post(`/worlds/${encodeURIComponent(id)}/atlas/art`, body),
 
   createChat: (body) => _post("/chats", body),
