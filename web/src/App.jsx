@@ -47,6 +47,7 @@ import LocationMapOverlay from "./components/LocationMapOverlay.jsx";
 import { normalizeEntities } from "./entityContext.js";
 import { useDevSettings, computeVisibility, VisibilityContext, isMessageVisible } from "./devSettings.js";
 import { useInterfaceSettings } from "./interfaceSettings.js";
+import useMainView from "./useMainView.js";
 import {
   createLocationTransition,
   hasLocationGraph,
@@ -322,6 +323,7 @@ export default function App() {
   const [locationMapOpen, setLocationMapOpen] = useState(false);
   const [settings, setSettings] = useState(EMPTY_SETTINGS);
   const [settingsOptions, setSettingsOptions] = useState(EMPTY_SETTINGS_OPTIONS);
+  const [initialStateLoading, setInitialStateLoading] = useState(true);
   const [runUsage, setRunUsage] = useState(EMPTY_RUN_USAGE);
   const [contextUsage, setContextUsage] = useState(EMPTY_CONTEXT_USAGE);
   const [connectors, setConnectors] = useState([]);
@@ -402,13 +404,15 @@ export default function App() {
   const [playerOptions, setPlayerOptions] = useState(null);
   const [debugOpen, setDebugOpen] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
-  // Router: chat | library | world-studio | story-studio | character-studio | image
-  const [mainView, setMainView] = useState("chat");
+  const { mainView, setMainView, imageLabEnabled, imageLabVisible } = useMainView({
+    developerMode: dev.developerMode,
+    imageEnabled: settings.image_enabled,
+    initialStateLoading,
+  });
   const selectedWorld = useMemo(
     () => (Array.isArray(worlds) ? worlds : []).find((world) => sameChatId(world.id, selectedWorldId)) || null,
     [worlds, selectedWorldId]
   );
-  const imageLabEnabled = !!dev.developerMode && settings.image_enabled === true;
 
   // Auto-generate TTS as GM/NPC lines finalize, read live inside the stream closure.
   const ttsEnabledRef = useRef(false);
@@ -773,7 +777,9 @@ export default function App() {
         const s = await api.state();
         setStateFromServer(s);
       } catch (e) {
-      notify(userErrorText(e, appText("errors.stateLoad")));
+        notify(userErrorText(e, appText("errors.stateLoad")));
+      } finally {
+        setInitialStateLoading(false);
       }
       await loadConnectors();
       try {
@@ -1459,12 +1465,6 @@ export default function App() {
       /* localStorage unavailable (private mode) — non-fatal */
     }
   }, [chatsOpen]);
-
-  useEffect(() => {
-    if (mainView === "image" && !imageLabEnabled) {
-      setMainView("chat");
-    }
-  }, [imageLabEnabled, mainView]);
 
   // ---- studios ----
   const openWorldStudio = useCallback(
@@ -2541,7 +2541,7 @@ export default function App() {
         onNavImage={showImage}
         onNavBestiary={showBestiary}
         onOpenSearch={openGlobalSearch}
-        imageLabEnabled={imageLabEnabled}
+        imageLabEnabled={imageLabVisible}
         srv={srv}
         sidecarStatus={sidecarStatus}
         connectors={connectors}
@@ -2583,7 +2583,7 @@ export default function App() {
           onNavLibrary={showLibrary}
           onNavImage={showImage}
           onNavBestiary={showBestiary}
-          imageLabEnabled={imageLabEnabled}
+          imageLabEnabled={imageLabVisible}
         />
         {/* дровер смонтирован во всех вьюхах: на мобилке он носит навигацию
             разделов; на десктопе вне игры прячется CSS'ом (.sidebar-off-game) */}
@@ -2716,10 +2716,10 @@ export default function App() {
               />
             </div>
           </main>
-        ) : mainView === "image" && imageLabEnabled ? (
-          <main className="image-lab-pane">
+        ) : mainView === "image" && imageLabVisible ? (
+          <main className="image-lab-pane" aria-busy={!imageLabEnabled}>
             <ImageLabPanel
-              locked={interactionBusy}
+              locked={interactionBusy || !imageLabEnabled}
               sidecarStatus={sidecarStatus}
               model={settings?.image_model}
               historyEnabled={settings.image_debug === true}
