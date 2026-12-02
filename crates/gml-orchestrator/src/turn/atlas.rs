@@ -90,9 +90,17 @@ fn perform(canon: &mut WorldCanon, args: &Value) -> Result<Value, String> {
                     "site_known": site.is_some_and(|s| canon.atlas_discovery.known_sites.contains(&s.place_id))}));
             }
             let id = args["place_id"].as_str().unwrap_or(&canon.player_place_id);
-            let site = canon
-                .atlas_site_for_place(id)
-                .ok_or("No mapped site at this place")?;
+            let Some(site) = canon.atlas_site_for_place(id) else {
+                let place = canon.place(id).ok_or("Unknown canonical place_id. Use search for atlas sites.")?;
+                let hex = canon.atlas_hex_for_place(id);
+                return Ok(json!({
+                    "place_id":id, "name":place.name, "hex":hex, "site":null,
+                    "geography":hex.and_then(|hex| atlas.local_geography(hex)),
+                    "biome_definition":hex.and_then(|hex| atlas.biome_at(hex)),
+                    "terrain_known":hex.is_some_and(|hex| canon.atlas_discovery.known_tiles.contains(&hex)),
+                    "km_per_hex":atlas.settings.km_per_hex,
+                }));
+            };
             Ok(
                 json!({"site":site, "biome":atlas.tile(site.hex()).map(|tile|tile.biome_id()), "km_per_hex":atlas.settings.km_per_hex,
                 "geography":atlas.local_geography(site.hex()), "seaport":atlas.is_seaport(site),

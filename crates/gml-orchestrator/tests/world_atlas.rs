@@ -158,6 +158,18 @@ async fn locating_unmapped_camp_records_visited_terrain_without_revealing_dungeo
     camp.mark_visited();
     world.world_canon.insert_place(camp);
     let mut session = Session::with_world(client(), world, Arc::new(client));
+    let inspect = json!({"op":"inspect","place_id":"camp"});
+    let (_, reply) = run_tool_collect(&mut session, "world_atlas", &inspect).await;
+    let unmapped: Value = serde_json::from_str(&reply.model).unwrap();
+    assert_eq!(unmapped["place_id"], "camp");
+    assert_eq!(unmapped["name"], "Camp");
+    assert!(unmapped["hex"].is_null());
+    let (_, unknown) = run_tool_collect(
+        &mut session,
+        "world_atlas",
+        &json!({"op":"inspect","place_id":"missing_place"}),
+    ).await;
+    assert!(unknown.model.contains("invalid_atlas_action"));
     let (_, reply) = run_tool_collect(
         &mut session,
         "world_atlas",
@@ -168,6 +180,12 @@ async fn locating_unmapped_camp_records_visited_terrain_without_revealing_dungeo
         serde_json::from_str::<Value>(&reply.model).unwrap()["ok"],
         true
     );
+    let (_, reply) = run_tool_collect(&mut session, "world_atlas", &inspect).await;
+    let located: Value = serde_json::from_str(&reply.model).unwrap();
+    assert_eq!(located["hex"], json!(dungeon.hex()));
+    assert!(located["geography"].is_object());
+    assert!(located["site"].is_null());
+    assert!(!reply.model.contains(&dungeon.place_id));
     let canon = &session.world.world_canon;
     assert_eq!(canon.atlas_hex_for_place("camp"), Some(dungeon.hex()));
     assert!(canon.atlas_discovery.visited_tiles.contains(&dungeon.hex()));
