@@ -55,7 +55,8 @@ async fn world_architect_operates_the_new_package_map_across_rulesets() {
             for (id, args) in [
                 (
                     "generate",
-                    json!({"action":"generate","seed":81,"settings":{"height":30},"illustrate":false}),
+                    json!({"action":"generate","seed":81,
+                        "settings":{"height":30,"river_density":0,"lake_density":3,"island_density":1},"illustrate":false}),
                 ),
                 ("inspect", json!({"action":"inspect"})),
             ] {
@@ -86,6 +87,13 @@ async fn world_architect_operates_the_new_package_map_across_rulesets() {
         assert_eq!(actual["settings"]["height"], 30);
         assert_eq!(actual["settings"]["width"], 97);
         assert_eq!(actual["settings"]["km_per_hex"], 230);
+        assert_eq!(actual["settings"]["river_density"], 0);
+        assert_eq!(actual["settings"]["lake_density"], 3);
+        assert_eq!(actual["settings"]["island_density"], 1);
+        assert!(actual["atlas"]["geography"]["rivers"]
+            .as_array()
+            .unwrap()
+            .is_empty());
         let spy = spy.lock().unwrap();
         let schema = spy.tools[0]
             .as_array()
@@ -107,6 +115,19 @@ async fn world_architect_operates_the_new_package_map_across_rulesets() {
         assert_eq!(details["initial_creation"], true);
         assert_eq!(details["biomes"], palette);
         assert_eq!(details["tiles"], 97 * 30);
+        for (total, feature) in [
+            ("river_segments", "rivers"),
+            ("lake_hexes", "lakes"),
+            ("small_island_hexes", "islands"),
+        ] {
+            assert_eq!(
+                details[total],
+                actual["atlas"]["geography"][feature]
+                    .as_array()
+                    .unwrap()
+                    .len()
+            );
+        }
     }
 }
 

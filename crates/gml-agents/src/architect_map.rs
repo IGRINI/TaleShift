@@ -18,6 +18,8 @@ pub(crate) fn schema(images: bool) -> Value {
         json!(["inspect", "configure", "generate"])
     };
     let count = |min, max| json!({"type":"integer","minimum":min,"maximum":max});
+    let density = json!({"type":"integer","minimum":0,"maximum":3,
+        "description":"Amount to add when generating new geography: 0 none, 1 sparse, 2 normal, 3 frequent."});
     let terrain = [
         "ocean",
         "coast",
@@ -38,6 +40,7 @@ pub(crate) fn schema(images: bool) -> Value {
             "settings":{"type":"object","additionalProperties":false,"properties":{
                 "width":count(16,160), "height":count(12,120), "continents":count(1,8),
                 "land_percent":count(20,75), "site_density":count(1,30),
+                "river_density":density, "lake_density":density, "island_density":density,
                 "km_per_hex":{"type":"integer","minimum":1,"maximum":10000,"description":"Kilometres between adjacent hex centres. Use a larger value for a physically larger world."}
             }},
             "biomes":{"type":"array","description":"Optional full biome palette. Choose terrain for its generation behaviour, descriptive names and colours for this particular world.","items":{

@@ -95,7 +95,15 @@ pub(crate) async fn render(
     .map_err(internal)?;
     let lore = &world["world_lore"];
     let palette = serde_json::to_string(&saved.map.biomes).map_err(|e| internal(e.to_string()))?;
-    let prompt = format!("Redraw the attached terrain map as a top-down cartographic illustration for this setting. Match its orientation, framing, coastlines and biome boundaries exactly. Use this colour key to depict the actual terrain of each biome: {palette}. Keep the terrain free of text, markers, buildings, legends and borders. Map art direction: {}", lore["world_map_prompt_en"].as_str().unwrap_or_default());
+    let prompt = format!(
+        "Redraw the attached terrain map as a top-down cartographic illustration for this setting. \
+         Match its orientation, framing, coastlines and biome boundaries exactly. Keep the small \
+         offshore islands and enclosed lakes where shown. Thin strokes across the land mark river \
+         courses; trace their tributary junctions and outlets into the same bodies of water. \
+         Use this colour key to depict the terrain of each biome: {palette}. Keep the terrain free \
+         of text, markers, buildings, legends and borders. Map art direction: {}",
+        lore["world_map_prompt_en"].as_str().unwrap_or_default()
+    );
     let setting = [
         &world["title"],
         &lore["genre"],

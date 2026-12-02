@@ -180,6 +180,8 @@ impl WorldMapTools {
             "world_id":self.world_id, "initial_creation":self.initial_creation, "seed":saved.map.seed, "settings":saved.map.settings,
             "auto_illustrate":saved.illustrate,
             "biomes":saved.map.biomes, "tiles":saved.map.tiles.len(), "sites":saved.map.sites.len(),
+            "river_segments":saved.map.geography.rivers.len(), "lake_hexes":saved.map.geography.lakes.len(),
+            "small_island_hexes":saved.map.geography.islands.len(),
             "illustration":illustration,
             "art_url":super::illustration::url(&self.world_id, None, &saved.art, &super::MapQuery::default()),
         }))

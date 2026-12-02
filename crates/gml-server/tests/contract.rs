@@ -13,6 +13,8 @@
 
 #[path = "contract/atlas.rs"]
 mod atlas;
+#[path = "contract/atlas_waters.rs"]
+mod atlas_waters;
 #[path = "contract/architect_atlas.rs"]
 mod architect_atlas;
 #[path = "contract/atlas_edits.rs"]
