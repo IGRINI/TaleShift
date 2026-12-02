@@ -41,6 +41,7 @@ import ScenePanel from "./components/ScenePanel.jsx";
 import QuestJournal from "./components/QuestJournal.jsx";
 import Toasts, { useToasts } from "./components/Toasts.jsx";
 import BestiaryScreen from "./components/BestiaryScreen.jsx";
+import WorldMapScreen from "./components/WorldMapScreen.jsx";
 import ImageLabPanel from "./components/ImageLabPanel.jsx";
 import GlobalSearchPalette from "./components/GlobalSearchPalette.jsx";
 import LocationMapOverlay from "./components/LocationMapOverlay.jsx";
@@ -374,6 +375,7 @@ export default function App() {
   const [worldsLoading, setWorldsLoading] = useState(true);
   const [worldsError, setWorldsError] = useState("");
   const [selectedWorldId, setSelectedWorldId] = useState("");
+  const [atlasWorldId, setAtlasWorldId] = useState("");
   const [chatActionBusy, setChatActionBusy] = useState(false);
   const [stories, setStories] = useState([]);
   const [storiesLoading, setStoriesLoading] = useState(true);
@@ -1454,6 +1456,11 @@ export default function App() {
     setStatus("");
     setMainView("bestiary");
   }, []);
+  const showAtlas = () => {
+    setAtlasWorldId(mainView === "world-studio" ? selectedWorldId : "");
+    setStatus("");
+    setMainView("atlas");
+  };
   const openGlobalSearch = useCallback(() => setGlobalSearchOpen(true), []);
   const closeGlobalSearch = useCallback(() => setGlobalSearchOpen(false), []);
 
@@ -2512,6 +2519,7 @@ export default function App() {
     [models, srv.modelBinding]
   );
   const interactionBusy = busy || chatActionBusy;
+  const mapChat = chats.find(chat => sameChatId(chat.id, activeChatId));
   const isGame = mainView === "chat";
   const locationMapAvailable = hasLocationGraph(srv.locationGraph);
   const speechToTextEnabled = Boolean(
@@ -2540,6 +2548,7 @@ export default function App() {
         onNavLibrary={showLibrary}
         onNavImage={showImage}
         onNavBestiary={showBestiary}
+        onNavAtlas={showAtlas}
         onOpenSearch={openGlobalSearch}
         imageLabEnabled={imageLabVisible}
         srv={srv}
@@ -2583,11 +2592,17 @@ export default function App() {
           onNavLibrary={showLibrary}
           onNavImage={showImage}
           onNavBestiary={showBestiary}
+          onNavAtlas={showAtlas}
           imageLabEnabled={imageLabVisible}
         />
         {/* дровер смонтирован во всех вьюхах: на мобилке он носит навигацию
             разделов; на десктопе вне игры прячется CSS'ом (.sidebar-off-game) */}
-        {mainView === "bestiary" ? (
+        {mainView === "atlas" ? (
+          <WorldMapScreen chatId={activeChatId} worlds={worlds} initialWorldId={atlasWorldId}
+            loading={worldsLoading || chatsLoading} imageEnabled={settings.image_enabled === true}
+            chatTitle={mapChat?.title} chatWorldId={mapChat?.world_id || srv.worldRef?.id} chatWorldTitle={mapChat?.world_title}
+            turnRevision={runUsage.turns} onOpenLibrary={showLibrary} binding={srv.modelBinding} onWorldUpdated={refreshWorlds} />
+        ) : mainView === "bestiary" ? (
           <BestiaryScreen binding={srv.modelBinding} imageEnabled={settings.image_enabled === true} />
         ) : mainView === "library" ? (
           <main className="world-creation-pane">

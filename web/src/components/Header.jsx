@@ -957,6 +957,7 @@ export default function Header({
   onNavLibrary,
   onNavImage,
   onNavBestiary,
+  onNavAtlas,
   onOpenSearch,
   imageLabEnabled = false,
   srv,
@@ -1012,7 +1013,8 @@ export default function Header({
   const isGame = mainView === "chat";
   const isImage = mainView === "image";
   const isBestiary = mainView === "bestiary";
-  const isLibrary = !isGame && !isImage && !isBestiary;
+  const isAtlas = mainView === "atlas";
+  const isLibrary = !isGame && !isImage && !isBestiary && !isAtlas;
 
   return (
     <header>
@@ -1062,6 +1064,10 @@ export default function Header({
         >
           <Icon name="d20" size={14} />
           <span>{t("common:nav.game")}</span>
+        </button>
+        <button type="button" className={"header-nav-btn" + (isAtlas ? " active" : "")}
+          onClick={onNavAtlas} aria-current={isAtlas ? "page" : undefined}>
+          <Icon name="map" size={14} /><span>{t("atlas:title")}</span>
         </button>
         <button
           type="button"

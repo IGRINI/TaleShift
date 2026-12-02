@@ -1,0 +1,145 @@
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { atlasLayers, biomeColors, clampCamera, hexCenter, hexPath, hitHex, mapBounds } from "../worldMapGeometry.js";
+import Icon from "./Icon.jsx";
+
+const marks = {
+  city: "M-3.5,2.8V-2.5h1.4v1.4h1.4v-1.4H.7v1.4h1.4v-1.4h1.4v5.3ZM-.7,2.8V1h1.4v1.8",
+  village: "M-3.5,-.4 0,-3.3 3.5,-.4M-2.6,-.9v3.7h5.2V-.9",
+  forest: "M0,-3.7 -3,1.8h6ZM0,1.8v1.8",
+  cave: "M-3.8,2.5Q-3,-3 .2,-3t3.6,5.5ZM-1.4,2.5q.5,-3.5 1.5,-3.5t1.4,3.5",
+  dungeon: "M-3.4,-3.1h1.6v2h2v2h2V3H4M-3.4,3H.8",
+  temple: "M-3.5,-1.3 0,-3.5 3.5,-1.3ZM-2.4,0v2.8M0,0v2.8M2.4,0v2.8M-3.3,3.1h6.6",
+  ruin: "M-3.2,3V-2.5l1.5,1.2L0,-3v2.5l1.4,1v-1l1.8,-1V3ZM-1,3v-2h1.5v2",
+  shrine: "M0,-3.8 2.6,-.5 0,2.7 -2.6,-.5ZM-2,3.4h4",
+  landmark: "M0,-3.2v6.6m0,-6.4 3.4,1.1L0,-.2M-2,3.3h4",
+};
+
+const Terrain = memo(function Terrain({ atlas, grid, markers, artUrl, id }) {
+  const { t } = useTranslation("atlas");
+  const layers = useMemo(() => atlasLayers(atlas.tiles), [atlas.tiles]);
+  const { w, h } = mapBounds(atlas.width, atlas.height);
+  return <>
+    <defs>
+      <pattern id={id + "-fog"} width="10" height="10" patternUnits="userSpaceOnUse">
+        <rect width="10" height="10" fill="#26353b" />
+        <path d="M-1,1l2,-2M0,10 10,0m-1,11 2,-2" stroke="#304147" strokeWidth=".55" />
+      </pattern>
+      {Object.entries(marks).map(([kind, d]) => <g key={kind} id={id + kind}>
+        <circle r="5.6" fill={kind === "dungeon" || kind === "cave" ? "#4c4146" : "#37433e"} stroke="#f1dfb8" strokeWidth=".65" />
+        <path d={d} stroke="#fff1cd" strokeWidth=".9" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+      </g>)}
+    </defs>
+    <rect width={w} height={h} fill={`url(#${id}-fog)`} />
+    {layers.map(({ biome, cells }) => <path key={biome} d={cells} fill={biomeColors[biome]} stroke={biomeColors[biome]} strokeWidth=".35" />)}
+    {artUrl
+      ? <image href={artUrl} width={w} height={h} preserveAspectRatio="none" />
+      : layers.map(({ biome, marks: d }) => <path key={biome} d={d} fill="none" stroke="#233f41" strokeWidth=".85" opacity=".38" strokeLinecap="round" />)}
+    {grid && layers.map(({ biome, cells }) => <path key={biome} d={cells} fill="none" stroke="#263c40" strokeWidth=".52" opacity=".43" />)}
+    {markers && atlas.sites.map(site => {
+      const { x, y } = hexCenter(site.x, site.y);
+      return <g key={site.place_id} transform={`translate(${x} ${y})`}>
+        <title>{site.name} · {t("kinds." + site.kind)}</title>
+        <use href={"#" + id + site.kind} />
+      </g>;
+    })}
+  </>;
+});
+
+function svgPoint(svg, clientX, clientY) {
+  const matrix = svg?.getScreenCTM();
+  return matrix && new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
+}
+
+export default function WorldMapViewport({ atlas, grid, markers, artUrl, selected, onSelect, focus, currentHex }) {
+  const { t } = useTranslation("atlas");
+  const id = useId();
+  const svg = useRef(null);
+  const drag = useRef(null);
+  const bounds = useMemo(() => mapBounds(atlas.width, atlas.height), [atlas.width, atlas.height]);
+  const full = useMemo(() => ({ x: bounds.w / 2, y: bounds.h / 2, zoom: 1 }), [bounds]);
+  const [camera, setCamera] = useState(full);
+  const { zoom, x, y } = camera;
+  const viewW = bounds.w / zoom, viewH = bounds.h / zoom;
+
+  useEffect(() => {
+    if (focus) setCamera(c => clampCamera({ ...hexCenter(focus.x, focus.y), zoom: Math.max(c.zoom, 2) }, bounds));
+  }, [focus, bounds]);
+
+  useEffect(() => {
+    const node = svg.current;
+    function wheel(event) {
+      event.preventDefault();
+      const at = svgPoint(node, event.clientX, event.clientY);
+      if (!at) return;
+      const factor = event.deltaY < 0 ? 1.2 : 1 / 1.2;
+      setCamera(c => {
+        const z = Math.max(1, Math.min(10, c.zoom * factor));
+        return clampCamera({ zoom: z, x: at.x + (c.x - at.x) * c.zoom / z, y: at.y + (c.y - at.y) * c.zoom / z }, bounds);
+      });
+    }
+    node.addEventListener("wheel", wheel, { passive: false });
+    return () => node.removeEventListener("wheel", wheel);
+  }, [bounds]);
+
+  function start(event) {
+    if (!event.isPrimary || event.button !== 0) return;
+    const matrix = svg.current.getScreenCTM();
+    if (!matrix) return;
+    event.currentTarget.focus({ preventScroll: true });
+    drag.current = { px: event.clientX, py: event.clientY, camera, scale: matrix.a, moved: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+  function move(event) {
+    const d = drag.current;
+    if (!d || !event.isPrimary) return;
+    const dx = event.clientX - d.px, dy = event.clientY - d.py;
+    d.moved ||= Math.hypot(dx, dy) > 4;
+    if (d.moved) setCamera(clampCamera({ ...d.camera, x: d.camera.x - dx / d.scale, y: d.camera.y - dy / d.scale }, bounds));
+  }
+  function end(event) {
+    const d = drag.current;
+    if (!d || !event.isPrimary) return;
+    drag.current = null;
+    if (d.moved) return;
+    const at = svgPoint(svg.current, event.clientX, event.clientY);
+    if (at) onSelect(hitHex(at.x, at.y, atlas.width, atlas.height));
+  }
+  function stepZoom(factor) {
+    setCamera(c => clampCamera({ ...c, zoom: c.zoom * factor }, bounds));
+  }
+  function navigate(event) {
+    const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+    if (delta) {
+      const cell = selected || hitHex(x, y, atlas.width, atlas.height) || { x: 0, y: 0 };
+      const next = {
+        x: Math.max(0, Math.min(atlas.width - 1, cell.x + delta[0])),
+        y: Math.max(0, Math.min(atlas.height - 1, cell.y + delta[1])),
+      };
+      onSelect(next);
+      setCamera(c => clampCamera({ ...c, ...hexCenter(next.x, next.y) }, bounds));
+    } else if (event.key === "+" || event.key === "=") stepZoom(1.35);
+    else if (event.key === "-") stepZoom(1 / 1.35);
+    else if (event.key === "Home") setCamera(full);
+    else return;
+    event.preventDefault();
+  }
+  return <div className="atlas-viewport">
+    <svg ref={svg} tabIndex={0} role="group" aria-label={t("mapControls")}
+      viewBox={`${x - viewW / 2} ${y - viewH / 2} ${viewW} ${viewH}`}
+      onPointerDown={start} onPointerMove={move} onPointerUp={end}
+      onLostPointerCapture={() => { drag.current = null; }} onKeyDown={navigate}>
+      <Terrain atlas={atlas} grid={grid} markers={markers} artUrl={artUrl} id={id} />
+      {currentHex && <path d={hexPath(currentHex.x, currentHex.y)} fill="none" stroke="#a8e8fd" strokeWidth="2.2" strokeDasharray="4 1.5">
+        <title>{t("currentHex")}</title>
+      </path>}
+      {selected && <path d={hexPath(selected.x, selected.y)} fill="none" stroke="#ffe8aa" strokeWidth="2" />}
+    </svg>
+    {!atlas.tiles.length && <span className="atlas-fog-note">{t("uncharted")}</span>}
+    <div className="atlas-zoom" role="group" aria-label={t("zoom")}>
+      <button className="icon-btn" type="button" aria-label={t("zoomOut")} disabled={zoom <= 1} onClick={() => stepZoom(1 / 1.35)}><Icon name="minus" /></button>
+      <button className="btn small" type="button" title={t("fit")} aria-label={t("fit")} onClick={() => setCamera(full)}>{Math.round(zoom * 100)}%</button>
+      <button className="icon-btn" type="button" aria-label={t("zoomIn")} disabled={zoom >= 10} onClick={() => stepZoom(1.35)}><Icon name="plus" /></button>
+    </div>
+  </div>;
+}

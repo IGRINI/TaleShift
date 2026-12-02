@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 const STORAGE_KEY = "gmlab.mainView";
-const MAIN_TABS = new Set(["chat", "library", "bestiary", "image"]);
+const MAIN_TABS = new Set(["chat", "library", "bestiary", "image", "atlas"]);
 
 function readMainView() {
   try {

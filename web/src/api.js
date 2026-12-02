@@ -211,6 +211,14 @@ export const api = {
 
   worlds: (ruleset) => getJSON(withQuery("/worlds", { ruleset_id: ruleset })),
 
+  worldAtlas: (scope, id, { fog, dungeonFog, preview }, signal) =>
+    getJSON(withQuery(`/${scope === "world" ? "worlds" : "chats"}/${encodeURIComponent(id)}/atlas`, {
+      fog: String(fog), dungeon_fog: String(dungeonFog), preview_x: preview?.x,
+      preview_y: preview?.y, preview_site: preview?.place_id,
+    }), { signal }),
+  regenerateAtlas: (id, body) => _post(`/worlds/${encodeURIComponent(id)}/atlas/regenerate`, body),
+  drawAtlas: (id, body) => _post(`/worlds/${encodeURIComponent(id)}/atlas/art`, body),
+
   createChat: (body) => _post("/chats", body),
 
   createWorld: (body) => _post("/worlds", body),

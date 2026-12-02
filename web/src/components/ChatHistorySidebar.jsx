@@ -69,6 +69,7 @@ export default function ChatHistorySidebar({
   onNavLibrary,
   onNavImage,
   onNavBestiary,
+  onNavAtlas,
   imageLabEnabled = false,
 }) {
   const { i18n, t } = useTranslation("game");
@@ -139,7 +140,8 @@ export default function ChatHistorySidebar({
   const isGameView = mainView === "chat";
   const isImageView = mainView === "image";
   const isBestiaryView = mainView === "bestiary";
-  const isLibraryView = !isGameView && !isImageView && !isBestiaryView;
+  const isAtlasView = mainView === "atlas";
+  const isLibraryView = !isGameView && !isImageView && !isBestiaryView && !isAtlasView;
   // Выбор раздела закрывает дровер (актуально только на мобилке — на десктопе
   // секция разделов скрыта CSS'ом и сюда не попасть).
   const pickNav = (fn) => () => {
@@ -229,6 +231,10 @@ export default function ChatHistorySidebar({
             onClick={pickNav(onNavGame)}
           >
             <Icon name="d20" size={15} /> {t("history.nav.game")}
+          </button>
+          <button type="button" className={"sidebar-nav-item" + (isAtlasView ? " is-current" : "")}
+            onClick={pickNav(onNavAtlas)} aria-current={isAtlasView ? "page" : undefined}>
+            <Icon name="map" size={15} /> {t("atlas:title")}
           </button>
           <button
             type="button"

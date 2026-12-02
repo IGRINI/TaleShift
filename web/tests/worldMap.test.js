@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { api } from "../src/api.js";
+import { clampCamera, hexCenter, hitHex, mapBounds } from "../src/worldMapGeometry.js";
+
+test("the hex under the cursor follows the pointy-top odd-row layout even near the coast of the map", () => {
+  for (let y = 0; y < 5; y++) {
+    for (let x = 0; x < 5; x++) {
+      const center = hexCenter(x, y);
+      for (const [dx, dy] of [[0, 0], [0, -9.9], [0, 9.9], [8.6, 0], [-8.6, 0]]) {
+        assert.deepEqual(hitHex(center.x + dx, center.y + dy, 5, 5), { x, y });
+      }
+    }
+  }
+  assert.equal(hitHex(0, 0, 5, 5), null);
+  assert.equal(hitHex(0, 25, 5, 5), null);
+  const bounds = mapBounds(5, 5);
+  assert.equal(hitHex(bounds.w, bounds.h, 5, 5), null);
+});
+
+test("zooming out recenters the whole map and panning keeps it in view at the maximum zoom", () => {
+  const bounds = { w: 200, h: 100 };
+  assert.deepEqual(clampCamera({ x: 222, y: -3, zoom: 0.1 }, bounds), { x: 100, y: 50, zoom: 1 });
+  assert.deepEqual(clampCamera({ x: 222, y: -3, zoom: 12 }, bounds), { x: 190, y: 5, zoom: 10 });
+});
+
+test("terrain and dungeon fog are transmitted independently, including explicit false", async (t) => {
+  const urls = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    urls.push(url);
+    return Response.json({ ok: true, atlas: { width: 16, height: 12, tiles: [], sites: [] }, art_url: url + "&art=1" });
+  });
+  const campaign = await api.worldAtlas("chat", "one/two", { fog: false, dungeonFog: true });
+  const preview = await api.worldAtlas("world", "library", { fog: true, dungeonFog: false, preview: { x: 0, y: 0, place_id: "a b" } });
+  assert.deepEqual(urls, [
+    "/chats/one%2Ftwo/atlas?fog=false&dungeon_fog=true",
+    "/worlds/library/atlas?fog=true&dungeon_fog=false&preview_x=0&preview_y=0&preview_site=a+b",
+  ]);
+  assert.equal(campaign.art_url, urls[0] + "&art=1");
+  assert.equal(preview.art_url, urls[1] + "&art=1");
+});
