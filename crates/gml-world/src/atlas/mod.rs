@@ -1,0 +1,350 @@
+mod generator;
+mod sites;
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AtlasSettings {
+    pub width: u16,
+    pub height: u16,
+    pub continents: u8,
+    pub land_percent: u8,
+    pub site_density: u8,
+}
+
+impl Default for AtlasSettings {
+    fn default() -> Self {
+        Self {
+            width: 48,
+            height: 32,
+            continents: 4,
+            land_percent: 45,
+            site_density: 10,
+        }
+    }
+}
+
+impl AtlasSettings {
+    pub fn validate(&self) -> Result<(), String> {
+        for (name, value, min, max) in [
+            ("width", self.width, 16, 80),
+            ("height", self.height, 12, 60),
+            ("continents", self.continents.into(), 1, 8),
+            ("land_percent", self.land_percent.into(), 20, 75),
+            ("site_density", self.site_density.into(), 1, 30),
+        ] {
+            if !(min..=max).contains(&value) {
+                return Err(format!("{name} must be between {min} and {max}"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Pointy-top hex, with odd rows offset by one half-column to the right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct AtlasHex {
+    pub x: u16,
+    pub y: u16,
+}
+
+impl AtlasHex {
+    pub fn distance(self, other: Self) -> u16 {
+        let axial = |hex: Self| (i32::from(hex.x) - i32::from(hex.y / 2), i32::from(hex.y));
+        let (q1, r1) = axial(self);
+        let (q2, r2) = axial(other);
+        let (dq, dr) = (q1 - q2, r1 - r2);
+        dq.abs()
+            .max(dr.abs())
+            .max((dq + dr).abs())
+            .min(i32::from(u16::MAX)) as u16
+    }
+
+    pub(super) fn neighbors(self, width: u16, height: u16) -> impl Iterator<Item = Self> {
+        let x = i32::from(self.x);
+        let y = i32::from(self.y);
+        let offset = y % 2;
+        [
+            (x + 1, y),
+            (x - 1, y),
+            (x + offset - 1, y - 1),
+            (x + offset, y - 1),
+            (x + offset - 1, y + 1),
+            (x + offset, y + 1),
+        ]
+        .into_iter()
+        .filter(move |&(x, y)| {
+            (0..i32::from(width)).contains(&x) && (0..i32::from(height)).contains(&y)
+        })
+        .map(|(x, y)| Self {
+            x: x as u16,
+            y: y as u16,
+        })
+    }
+
+    fn index(self, width: u16) -> usize {
+        usize::from(self.y) * usize::from(width) + usize::from(self.x)
+    }
+}
+
+macro_rules! atlas_labels {
+    ($name:ident { $($variant:ident => $label:literal),+ $(,)? }) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        pub enum $name {
+            $(#[serde(rename = $label)] $variant),+
+        }
+
+        impl $name {
+            pub fn as_str(self) -> &'static str {
+                match self { $(Self::$variant => $label),+ }
+            }
+        }
+    };
+}
+
+atlas_labels!(Biome {
+    Ocean => "ocean", Coast => "coast", Plains => "plains", Forest => "forest",
+    Desert => "desert", Wetlands => "wetlands", Hills => "hills", Mountains => "mountains",
+    Tundra => "tundra",
+});
+
+impl Biome {
+    pub fn is_land(self) -> bool {
+        !matches!(self, Self::Ocean | Self::Coast)
+    }
+}
+
+atlas_labels!(SiteKind {
+    City => "city", Village => "village", Forest => "forest", Cave => "cave",
+    Dungeon => "dungeon", Temple => "temple", Ruin => "ruin", Shrine => "shrine",
+    Landmark => "landmark",
+});
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AtlasTile {
+    pub x: u16,
+    pub y: u16,
+    pub biome: Biome,
+}
+
+impl AtlasTile {
+    pub fn hex(&self) -> AtlasHex {
+        AtlasHex {
+            x: self.x,
+            y: self.y,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AtlasSite {
+    pub place_id: String,
+    pub name: String,
+    pub kind: SiteKind,
+    pub x: u16,
+    pub y: u16,
+    pub buildings: Vec<String>,
+    pub floors: Option<u8>,
+}
+
+impl AtlasSite {
+    pub fn hex(&self) -> AtlasHex {
+        AtlasHex {
+            x: self.x,
+            y: self.y,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldAtlas {
+    pub seed: u32,
+    pub settings: AtlasSettings,
+    pub tiles: Vec<AtlasTile>,
+    pub sites: Vec<AtlasSite>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AtlasView {
+    pub width: u16,
+    pub height: u16,
+    pub tiles: Vec<AtlasTile>,
+    pub sites: Vec<AtlasSite>,
+}
+
+impl WorldAtlas {
+    pub fn generate(seed: u32, settings: AtlasSettings) -> Result<Self, String> {
+        settings.validate()?;
+        let mut tiles = generator::terrain(seed, &settings);
+        let sites = sites::populate(seed, &settings, &mut tiles);
+        Ok(Self {
+            seed,
+            settings,
+            tiles,
+            sites,
+        })
+    }
+
+    pub fn site(&self, place_id: &str) -> Option<&AtlasSite> {
+        self.sites.iter().find(|site| site.place_id == place_id)
+    }
+
+    pub fn tile(&self, hex: AtlasHex) -> Option<&AtlasTile> {
+        if hex.x >= self.settings.width || hex.y >= self.settings.height {
+            return None;
+        }
+        self.tiles.get(hex.index(self.settings.width))
+    }
+
+    pub fn start_hex(&self) -> AtlasHex {
+        let center = AtlasHex {
+            x: self.settings.width / 2,
+            y: self.settings.height / 2,
+        };
+        let occupied: BTreeSet<_> = self.sites.iter().map(AtlasSite::hex).collect();
+        self.tiles
+            .iter()
+            .filter(|tile| tile.biome.is_land() && !occupied.contains(&tile.hex()))
+            .map(AtlasTile::hex)
+            .min_by_key(|hex| hex.distance(center))
+            .unwrap_or(center)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        self.settings.validate()?;
+        let width = self.settings.width;
+        let total = usize::from(width) * usize::from(self.settings.height);
+        if self.tiles.len() != total
+            || self
+                .tiles
+                .iter()
+                .enumerate()
+                .any(|(i, tile)| tile.x >= width || tile.hex().index(width) != i)
+        {
+            return Err("atlas tiles must cover the grid exactly once in row order".into());
+        }
+        let land_count = self
+            .tiles
+            .iter()
+            .filter(|tile| tile.biome.is_land())
+            .count();
+        if self.sites.len() >= land_count || land_count == total || self.sites.is_empty() {
+            return Err("atlas must have water, sites and unoccupied land".into());
+        }
+        let mut ids = BTreeSet::new();
+        let mut hexes = BTreeSet::new();
+        for site in &self.sites {
+            let valid_id = site.place_id.strip_prefix("atlas_").is_some_and(|id| {
+                !id.is_empty()
+                    && id.len() <= 64
+                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            });
+            let settlement = matches!(site.kind, SiteKind::City | SiteKind::Village);
+            if !valid_id
+                || !ids.insert(&site.place_id)
+                || !hexes.insert(site.hex())
+                || !self
+                    .tile(site.hex())
+                    .is_some_and(|tile| tile.biome.is_land())
+                || site.name.trim().is_empty()
+                || site.name.len() > 200
+                || (site.kind == SiteKind::Dungeon) != site.floors.is_some()
+                || site.floors == Some(0)
+                || settlement == site.buildings.is_empty()
+                || site.buildings.len() > 64
+                || site
+                    .buildings
+                    .iter()
+                    .any(|b| b.trim().is_empty() || b.len() > 200)
+            {
+                return Err("invalid atlas site id, position or metadata".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn view(&self, discovery: &AtlasDiscovery, fog: bool, dungeon_fog: bool) -> AtlasView {
+        let known_tile = |hex: AtlasHex| {
+            discovery.known_tiles.contains(&hex) || discovery.visited_tiles.contains(&hex)
+        };
+        let sites = self
+            .sites
+            .iter()
+            .filter_map(|site| {
+                let known = discovery.known_sites.contains(&site.place_id);
+                let needs_discovery = if site.kind == SiteKind::Dungeon {
+                    dungeon_fog
+                } else {
+                    fog
+                };
+                if (needs_discovery && !known) || (fog && !known_tile(site.hex())) {
+                    return None;
+                }
+                let mut visible = site.clone();
+                if fog && !discovery.visited_tiles.contains(&site.hex()) {
+                    visible.buildings.clear();
+                    visible.floors = None;
+                }
+                Some(visible)
+            })
+            .collect();
+        AtlasView {
+            width: self.settings.width,
+            height: self.settings.height,
+            tiles: self
+                .tiles
+                .iter()
+                .filter(|tile| !fog || known_tile(tile.hex()))
+                .cloned()
+                .collect(),
+            sites,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AtlasDiscovery {
+    pub known_tiles: BTreeSet<AtlasHex>,
+    pub visited_tiles: BTreeSet<AtlasHex>,
+    pub known_sites: BTreeSet<String>,
+}
+
+impl AtlasDiscovery {
+    pub fn visit_tile(&mut self, atlas: &WorldAtlas, hex: AtlasHex) -> bool {
+        if atlas.tile(hex).is_none() {
+            return false;
+        }
+        let learned = self.known_tiles.insert(hex);
+        self.visited_tiles.insert(hex) || learned
+    }
+
+    pub fn learn_tile(&mut self, atlas: &WorldAtlas, hex: AtlasHex) -> bool {
+        hex.x < atlas.settings.width
+            && hex.y < atlas.settings.height
+            && self.known_tiles.insert(hex)
+    }
+
+    pub fn learn_site(&mut self, atlas: &WorldAtlas, place_id: &str) -> bool {
+        let Some(site) = atlas.site(place_id) else {
+            return false;
+        };
+        let new_tile = self.known_tiles.insert(site.hex());
+        self.known_sites.insert(site.place_id.clone()) || new_tile
+    }
+
+    pub fn visit_site(&mut self, atlas: &WorldAtlas, place_id: &str) -> bool {
+        let Some(site) = atlas.site(place_id) else {
+            return false;
+        };
+        let hex = site.hex();
+        let first_visit = self.visited_tiles.insert(hex);
+        self.learn_site(atlas, place_id) || first_visit
+    }
+}
+
+#[cfg(test)]
+mod tests;
