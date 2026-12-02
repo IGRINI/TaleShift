@@ -38,3 +38,19 @@ test("variants of the same terrain have separate SVG layers and are distinguisha
   const reverted = reviseMap(edited, paintCells(edited.atlas, [{ x: 1, y: 0 }], "forest"));
   assert.deepEqual(mapPatch(reverted).tiles, []);
 });
+
+test("generation preserves an explicit faction catalogue and leaves automatic lore selection available", () => {
+  assert.equal(Object.hasOwn(generationPayload(atlasGeneration()), "factions"), false);
+  assert.deepEqual(generationPayload(atlasGeneration({ factions: [] })).factions, []);
+  const raw = { id: "canopy_court", name: "  Двор крон ", culture: "Эльфы", architecture: "Мосты в кронах " };
+  const plan = atlasGeneration({ factions: [raw] });
+  assert.equal(generationIssue(plan), "");
+  assert.deepEqual(generationPayload(plan).factions, [{ ...raw, name: "Двор крон", architecture: "Мосты в кронах" }]);
+  assert.equal(generationIssue({ ...plan, factions: [raw, raw] }), "invalidFaction");
+  const automatic = atlasGeneration({ factions: [raw], custom_factions: false });
+  assert.equal(automatic.factions[0].name, raw.name);
+  automatic.settings.width = 120;
+  assert.equal(Object.hasOwn(generationPayload(automatic), "factions"), false);
+  assert.equal(generationPayload({ ...automatic, factions: [{ ...raw, name: "Ольховый двор" }] }).factions[0].name, "Ольховый двор");
+  assert.equal(Object.hasOwn(generationPayload({ ...automatic, factions: [{ ...raw, name: raw.name.trim() }] }), "factions"), false);
+});

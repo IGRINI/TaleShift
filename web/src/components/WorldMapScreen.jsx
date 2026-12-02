@@ -5,7 +5,7 @@ import { atlasBiomes, atlasGeneration, artPending, biomeId, biomeLabel, generati
 import { startMapDraft } from "../worldMapEdits.js";
 import { atlasGeography, featuresAt, mapSiteKind } from "../worldMapGeography.js";
 import AtlasGenerationFields, { AtlasScale } from "./AtlasGenerationFields.jsx";
-import AtlasArtStatus from "./AtlasArtStatus.jsx";
+import AtlasArtStatus, { AtlasReferenceLink } from "./AtlasArtStatus.jsx";
 import Icon from "./Icon.jsx";
 import WorldMapViewport from "./WorldMapViewport.jsx";
 import WorldMapEditor from "./WorldMapEditor.jsx";
@@ -32,6 +32,7 @@ function Toggle({ checked, onChange, children, disabled }) {
 function Inspector({ atlas, geography, selected, onFocus, onPreview }) {
   const { t, i18n } = useTranslation("atlas");
   const sites = useMemo(() => [...atlas.sites].sort((a, b) => a.name.localeCompare(b.name, i18n.language)), [atlas.sites, i18n.language]);
+  const factions = useMemo(() => new Map((atlas.factions || []).map(row => [row.id, row])), [atlas.factions]);
   const tile = selected && atlas.tiles.find(cell => cell.x === selected.x && cell.y === selected.y);
   const biome = tile && atlasBiomes(atlas).find(row => row.id === biomeId(tile));
   const atCell = selected ? sites.filter(site => site.x === selected.x && site.y === selected.y) : [];
@@ -42,7 +43,9 @@ function Inspector({ atlas, geography, selected, onFocus, onPreview }) {
       if (site) onFocus({ x: site.x, y: site.y });
     }}>
       <option value="">{t("chooseSite")}</option>
-      {sites.map(site => <option key={site.place_id} value={site.place_id}>{site.name} · {t("kinds." + mapSiteKind(site, geography))}</option>)}
+      {sites.map(site => <option key={site.place_id} value={site.place_id}>
+        {[site.name, t("kinds." + mapSiteKind(site, geography)), factions.get(site.faction_id)?.name].filter(Boolean).join(" · ")}
+      </option>)}
     </select>
     {selected ? <>
       <div className="atlas-cell-caption"><code>{selected.x}, {selected.y}</code>
@@ -50,13 +53,21 @@ function Inspector({ atlas, geography, selected, onFocus, onPreview }) {
         {tile && featuresAt(geography, tile).map(feature => <span key={feature}>{t("geography." + feature)}</span>)}
       </div>
       {biome?.description && <p className="atlas-note">{biome.description}</p>}
-      {atCell.map(site => <article className="atlas-site" key={site.place_id}>
-        <span>{t("kinds." + mapSiteKind(site, geography))}</span><h4>{site.name}</h4>
-        {!!site.floors && <p>{t("floors", { floors: site.floors })}</p>}
-        {site.buildings?.length > 0 && <><h5>{t("buildings")}</h5>
-          <ul>{site.buildings.map(building => <li key={building}>{t("building." + building, { defaultValue: building })}</li>)}</ul></>}
-        {onPreview && <button className="btn small" onClick={() => onPreview({ ...selected, place_id: site.place_id })}>{t("previewSite")}</button>}
-      </article>)}
+      {atCell.map(site => {
+        const faction = factions.get(site.faction_id);
+        return <article className="atlas-site" key={site.place_id}>
+          <span>{t("kinds." + mapSiteKind(site, geography))}</span><h4>{site.name}</h4>
+          {faction && <dl className="atlas-site-faction">
+            <dt>{t("faction")}</dt><dd>{faction.name}</dd>
+            {faction.culture && <><dt>{t("culture")}</dt><dd>{faction.culture}</dd></>}
+            {faction.architecture && <><dt>{t("architecture")}</dt><dd>{faction.architecture}</dd></>}
+          </dl>}
+          {!!site.floors && <p>{t("floors", { floors: site.floors })}</p>}
+          {site.buildings?.length > 0 && <><h5>{t("buildings")}</h5>
+            <ul>{site.buildings.map(building => <li key={building}>{t("building." + building, { defaultValue: building })}</li>)}</ul></>}
+          {onPreview && <button className="btn small" onClick={() => onPreview({ ...selected, place_id: site.place_id })}>{t("previewSite")}</button>}
+        </article>;
+      })}
       {onPreview && <button className="btn small" onClick={() => onPreview(selected)}>{t("previewTerrain")}</button>}
     </> : <p className="atlas-note">{t("inspectHint")}</p>}
   </section>;
@@ -68,6 +79,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
   const [fog, setFog] = useState(!isWorld), [dungeonFog, setDungeonFog] = useState(!isWorld);
   const [preview, setPreview] = useState(null);
   const [grid, setGrid] = useState(true), [markers, setMarkers] = useState(true);
+  const [showLabels, setShowLabels] = useState(true);
   const [showGeography, setShowGeography] = useState(true);
   const [showArt, setShowArt] = useState(true);
   const [selected, setSelected] = useState(null), [focus, setFocus] = useState(null);
@@ -181,11 +193,13 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
     }
   }
   if (editing) return <WorldMapEditor draft={draft} setDraft={setDraft} onSave={saveEdits} onClose={() => setDraft(null)}
-    onReload={reloadDraft} grid={grid} setGrid={setGrid} showGeography={showGeography} setShowGeography={setShowGeography} />;
+    onReload={reloadDraft} grid={grid} setGrid={setGrid} showGeography={showGeography} setShowGeography={setShowGeography}
+    showLabels={showLabels} setShowLabels={setShowLabels} />;
   return <div className="atlas-layout">
     <div className="atlas-map-panel">
       {atlas ? <WorldMapViewport key={`${atlas.width}:${atlas.height}:${data.seed ?? ""}`} atlas={atlas}
-        geography={geography} showGeography={showGeography} grid={grid} markers={markers} artUrl={artUrl} selected={selected} onSelect={setSelected} focus={focus} currentHex={data.current_hex} />
+        geography={geography} showGeography={showGeography} grid={grid} markers={markers} showLabels={showLabels} artUrl={artUrl}
+        selected={selected} onSelect={setSelected} focus={focus} currentHex={data.current_hex} />
         : <div className="atlas-placeholder" role="status">{current ? (current.error || t("noAtlas")) : t("loading")}
           {current?.error && <button className="btn" onClick={() => setRevision(n => n + 1)}>{t("retry")}</button>}</div>}
       {atlas && <div className="atlas-map-footer">
@@ -207,6 +221,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
         <summary>{t("layers")}</summary>
         <Toggle checked={grid} onChange={setGrid}>{t("grid")}</Toggle>
         <Toggle checked={markers} onChange={setMarkers}>{t("markers")}</Toggle>
+        <Toggle checked={showLabels} onChange={setShowLabels}>{t("labels")}</Toggle>
         {geography.hasFeatures && <Toggle checked={showGeography} onChange={setShowGeography}>{t("geography.layer")}</Toggle>}
         {data?.art_url && <Toggle checked={showArt} onChange={setShowArt}>{t("illustration")}</Toggle>}
       </details>
@@ -227,6 +242,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
           <Icon name="image" size={14} />{t("draw")}
         </button>
         <p className="atlas-note">{t(!imageEnabled ? "artDisabled" : full ? "artHint" : "artFogHint")}</p>
+        {full && data.revision && <AtlasReferenceLink id={id} revision={data.revision} />}
         <AtlasArtStatus state={data?.art_status} />
       </section>}
       {(pending || actionError) && <p className={actionError ? "notice notice--error" : "atlas-note"} role={actionError ? "alert" : "status"}>
@@ -240,6 +256,8 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
         <ul className="atlas-legend">{atlasBiomes(atlas).map(row => <li key={row.id} title={row.description}>
           <i style={{ backgroundColor: row.color }} />{biomeLabel(t, row)}</li>)}
           {geography.rivers.size > 0 && <li><svg aria-hidden="true" viewBox="0 0 16 12"><path d="M1 10Q5 10 6 6T15 2" fill="none" stroke={geography.waterColor} strokeWidth="2.7" /></svg>{t("geography.river")}</li>}
+          {geography.roads.size > 0 && <li><svg aria-hidden="true" viewBox="0 0 16 12"><path d="M1 9Q8 9 15 3" fill="none" stroke="#ebcf96" strokeWidth="2" /></svg>{t("geography.road")}</li>}
+          {geography.bridges.size > 0 && <li><svg aria-hidden="true" viewBox="0 0 16 12"><path d="M5 0Q7 6 11 12" fill="none" stroke={geography.waterColor} strokeWidth="3" /><path d="M2 5h12v3H2z" fill="#f3d9aa" stroke="#765638" /></svg>{t("geography.bridge")}</li>}
           {geography.lakes.size > 0 && <li><svg aria-hidden="true" viewBox="0 0 16 12"><ellipse cx="8" cy="6" rx="7" ry="4.3" fill={geography.waterColor} stroke="#c6d9db" /><path d="M4 6q2 1.4 4 0t4 0" fill="none" stroke="white" /></svg>{t("geography.lake")}</li>}
           {geography.islands.size > 0 && <li><svg aria-hidden="true" viewBox="0 0 16 12"><path d="m2 6 3-4 6 1 3 4-4 3-6-1Z" fill="#728474" stroke="#f5e8c9" /></svg>{t("geography.island")}</li>}
         </ul>

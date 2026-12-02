@@ -3,10 +3,11 @@ import { useTranslation } from "react-i18next";
 import { atlasBiomes, biomeId, biomeLabel } from "../atlasGeneration.js";
 import { isSettlement, isWater, mapPatch, newSite, paintCells, putSite, reviseMap, siteAt, siteIssue, siteKinds, undoMapEdit, withKind } from "../worldMapEdits.js";
 import { atlasGeography, featuresAt, mapSiteKind } from "../worldMapGeography.js";
+import { draftLabels } from "../worldMapLabels.js";
 import Icon from "./Icon.jsx";
 import WorldMapViewport from "./WorldMapViewport.jsx";
 
-function SiteFields({ site, onChange, onMove, onRemove }) {
+function SiteFields({ site, factions, onChange, onMove, onRemove }) {
   const { t } = useTranslation("atlas");
   const buildings = t("building", { returnObjects: true });
   const codes = new Map(Object.entries(buildings).map(([code, label]) => [label, code]));
@@ -17,6 +18,12 @@ function SiteFields({ site, onChange, onMove, onRemove }) {
       onChange={event => onChange(withKind(site, event.target.value))}>
       {siteKinds.map(kind => <option value={kind} key={kind}>{t("kinds." + kind)}</option>)}
     </select></label>
+    {isSettlement(site.kind) && factions?.length > 0 && <label>{t("faction")}
+      <select className="control" value={site.faction_id || ""} onChange={event => onChange({ ...site, faction_id: event.target.value || null })}>
+        <option value="">{t("manual.unassigned")}</option>
+        {factions.map(faction => <option key={faction.id} value={faction.id}>{faction.name}</option>)}
+      </select>
+    </label>}
     {isSettlement(site.kind) && <label>{t("manual.buildings")}
       <textarea className="control" rows={4} value={site.buildings.map(b => Object.hasOwn(buildings, b) ? buildings[b] : b).join("\n")}
         onChange={event => onChange({ ...site, buildings: event.target.value.split("\n").map(line => codes.get(line) ?? line) })} />
@@ -32,7 +39,7 @@ function SiteFields({ site, onChange, onMove, onRemove }) {
   </div>;
 }
 
-export default function WorldMapEditor({ draft, setDraft, onSave, onClose, onReload, grid, setGrid, showGeography, setShowGeography }) {
+export default function WorldMapEditor({ draft, setDraft, onSave, onClose, onReload, grid, setGrid, showGeography, setShowGeography, showLabels, setShowLabels }) {
   const { t, i18n } = useTranslation("atlas");
   const [tool, setTool] = useState("places");
   const [biome, setBiome] = useState("forest");
@@ -45,10 +52,18 @@ export default function WorldMapEditor({ draft, setDraft, onSave, onClose, onRel
   const brush = catalog.find(row => row.id === biome) || catalog[0];
   const patch = useMemo(() => mapPatch(draft), [draft]);
   const changes = patch.tiles.length + patch.sites.length + patch.removed_sites.length;
-  const coastlineChanged = patch.tiles.some(tile => isWater(tile.biome) !== isWater(draft.base.tiles[tile.y * atlas.width + tile.x].biome));
+  const topologyChanged = useMemo(() => {
+    if (patch.tiles.some(tile => draft.base.tiles[tile.y * atlas.width + tile.x].biome !== tile.biome)) return true;
+    if (atlas.sites === draft.base.sites) return false;
+    const position = site => site.y * atlas.width + site.x;
+    const previous = new Set(draft.base.sites.filter(site => isSettlement(site.kind)).map(position));
+    const towns = atlas.sites.filter(site => isSettlement(site.kind));
+    return towns.length !== previous.size || towns.some(site => !previous.has(position(site)));
+  }, [patch.tiles, atlas.width, atlas.sites, draft.base]);
+  const labels = useMemo(() => draftLabels(atlas, draft.base), [atlas, draft.base]);
   const portIds = atlas === draft.base ? atlas.port_ids : undefined;
   const geography = useMemo(() => atlasGeography({ ...atlas, port_ids: portIds }),
-    [atlas.tiles, atlas.biomes, atlas.geography, atlas.width, atlas.height, atlas.river_color, portIds]);
+    [atlas.tiles, atlas.biomes, atlas.geography, atlas.width, atlas.height, atlas.river_color, atlas.surveyed_paths, atlas.path_bends, portIds]);
   const site = siteAt(atlas, selected);
   const tile = selected && atlas.tiles[selected.y * atlas.width + selected.x];
   const moving = movingId && atlas.sites.find(row => row.place_id === movingId);
@@ -104,7 +119,7 @@ export default function WorldMapEditor({ draft, setDraft, onSave, onClose, onRel
   }
   return <div className="atlas-layout">
     <div className="atlas-map-panel">
-      <WorldMapViewport atlas={atlas} geography={geography} showGeography={showGeography} grid={grid} markers selected={selected} onSelect={setSelected} onActivate={activate}
+      <WorldMapViewport atlas={atlas} labels={labels} showLabels={showLabels} geography={geography} showGeography={showGeography} grid={grid} markers selected={selected} onSelect={setSelected} onActivate={activate}
         onPaintStroke={tool === "paint" && !draft.saving ? paint : undefined} paintColor={brush?.color} focus={focus} />
       <div className="atlas-map-footer">
         <span>{moving ? t("manual.moveHint", { name: moving.name }) : t(tool === "paint" ? "manual.paintHint" : "manual.placeHint")}</span>
@@ -124,8 +139,8 @@ export default function WorldMapEditor({ draft, setDraft, onSave, onClose, onRel
         </div>
         <p className="atlas-note" role="status">{t("manual.changeCount", { value: changes })}</p>
         <p className="atlas-note">{t("generatorScope")}</p>
-        {draft.hasIllustration && patch.tiles.length > 0 && <p className="atlas-note">{t("manual.redraw")}</p>}
-        {coastlineChanged && <p className="atlas-note">{t("geography.afterPaint")}</p>}
+        {draft.hasIllustration && changes > 0 && <p className="atlas-note">{t("manual.redraw")}</p>}
+        {topologyChanged && <p className="atlas-note">{t("geography.afterPaint")}</p>}
         {draft.conflict && <div className="atlas-edit-error" role="alert">
           <p>{t("manual.conflict")}</p>
           <button className="btn small" disabled={draft.saving} onClick={onReload}>{t("manual.reloadDiscard")}</button>
@@ -144,6 +159,7 @@ export default function WorldMapEditor({ draft, setDraft, onSave, onClose, onRel
               <i style={{ backgroundColor: row.color }} />{biomeLabel(t, row)}</button>)}
           </div>}
           <label className="atlas-toggle"><input type="checkbox" checked={grid} onChange={event => setGrid(event.target.checked)} />{t("grid")}</label>
+          <label className="atlas-toggle"><input type="checkbox" checked={showLabels} onChange={e => setShowLabels(e.target.checked)} />{t("labels")}</label>
           {geography.hasFeatures && <label className="atlas-toggle"><input type="checkbox" checked={showGeography} onChange={e => setShowGeography(e.target.checked)} />{t("geography.layer")}</label>}
         </section>
         {tool === "places" && <section className="atlas-section">
@@ -165,7 +181,7 @@ export default function WorldMapEditor({ draft, setDraft, onSave, onClose, onRel
             <div className="atlas-cell-caption"><code>{tile.x}, {tile.y}</code><span>{biomeLabel(t, catalog.find(row => row.id === biomeId(tile)))}</span>
               {featuresAt(geography, tile).map(feature => <span key={feature}>{t("geography." + feature)}</span>)}
             </div>
-            {site ? <SiteFields site={site} onChange={row => change(putSite(atlas, row))} onMove={() => { setMovingId(site.place_id); setIssue(""); }}
+            {site ? <SiteFields site={site} factions={atlas.factions} onChange={row => change(putSite(atlas, row))} onMove={() => { setMovingId(site.place_id); setIssue(""); }}
               onRemove={() => change({ ...atlas, sites: atlas.sites.filter(row => row.place_id !== site.place_id) })} />
               : <button className="btn small" disabled={isWater(tile.biome)}
                 onClick={() => change(putSite(atlas, newSite(selected, t("manual.untitled"))))}>

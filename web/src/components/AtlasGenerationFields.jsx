@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { atlasLimits, biomeLabel, generationIssue, terrainTypes, worldSpan } from "../atlasGeneration.js";
+import { atlasLimits, biomeLabel, customFactions, generationIssue, terrainTypes, worldSpan } from "../atlasGeneration.js";
 import { biomeColors } from "../worldMapGeometry.js";
 
 const presets = {
@@ -31,6 +31,13 @@ export default function AtlasGenerationFields({ value, onChange, disabled, curre
     while (value.biomes.some(row => row.id === "biome_" + number)) number++;
     updateBiomes([...value.biomes, { id: "biome_" + number, terrain: "forest", color: biomeColors.forest,
       name: t("setup.newBiome", { number }), description: "" }]);
+  }
+  const factions = value.factions || [];
+  const setFactions = factions => onChange({ ...value, factions });
+  function addFaction() {
+    let number = 1;
+    while (factions.some(row => row.id === "faction_" + number)) number++;
+    setFactions([...factions, { id: "faction_" + number, name: t("setup.newFaction", { number }), culture: "", architecture: "" }]);
   }
   const issue = generationIssue(value);
   return <fieldset className="atlas-generation-fields" disabled={disabled}>
@@ -72,6 +79,19 @@ export default function AtlasGenerationFields({ value, onChange, disabled, curre
         <button type="button" className="btn small" onClick={() => updateBiomes(value.biomes.filter(item => item.id !== row.id))}>{t("setup.removeBiome")}</button>
       </details>)}
       <button type="button" className="btn small" disabled={value.biomes.length >= 64} onClick={addBiome}>{t("setup.addBiome")}</button>
+    </details>
+    <details className="atlas-biome-catalog">
+      <summary>{customFactions(value) ? t("setup.factions", { count: factions.length }) : t("setup.factionsFromLore")}</summary>
+      {factions.map(row => <details className="atlas-biome-row" key={row.id}>
+        <summary>{row.name || t("faction")}</summary>
+        {[["name", "setup.factionName", 100], ["culture", "culture", 200], ["architecture", "architecture", 500]].map(([key, label, max]) =>
+          <label key={key}>{t(label)}<textarea className="control" rows={key === "architecture" ? 2 : 1}
+            value={row[key]} maxLength={max}
+            onChange={event => setFactions(factions.map(item => item.id === row.id ? { ...item, [key]: event.target.value } : item))} />
+          </label>)}
+        <button type="button" className="btn small" onClick={() => setFactions(factions.filter(item => item.id !== row.id))}>{t("setup.removeFaction")}</button>
+      </details>)}
+      <button type="button" className="btn small" disabled={factions.length >= 32} onClick={addFaction}>{t("setup.addFaction")}</button>
     </details>
     <label className="atlas-toggle"><input type="checkbox" checked={value.illustrate}
       onChange={e => onChange({ ...value, illustrate: e.target.checked })} />{t("setup.autoArt")}</label>

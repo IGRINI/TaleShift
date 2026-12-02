@@ -1,7 +1,8 @@
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { atlasLayers, biomeColors, clampCamera, extendBrushStroke, hexCenter, hexPath, hitHex, mapBounds } from "../worldMapGeometry.js";
-import { mapSiteKind } from "../worldMapGeography.js";
+import { mapSiteKind, siteMarkers } from "../worldMapGeography.js";
+import { knownLabels, layoutLabels } from "../worldMapLabels.js";
 import Icon from "./Icon.jsx";
 
 const marks = {
@@ -21,6 +22,7 @@ const Terrain = memo(function Terrain({ atlas, geography, showGeography, grid, m
   const { t } = useTranslation("atlas");
   const layers = useMemo(() => atlasLayers(atlas.tiles), [atlas.tiles]);
   const colors = useMemo(() => new Map((atlas.biomes || []).map(row => [row.id, row.color])), [atlas.biomes]);
+  const factions = useMemo(() => new Map((atlas.factions || []).map(row => [row.id, row.name])), [atlas.factions]);
   const { w, h } = mapBounds(atlas.width, atlas.height);
   return <>
     <defs>
@@ -32,36 +34,64 @@ const Terrain = memo(function Terrain({ atlas, geography, showGeography, grid, m
         <circle r="5.6" fill={kind === "port" ? "#254d59" : kind === "dungeon" || kind === "cave" ? "#4c4146" : "#37433e"} stroke="#f1dfb8" strokeWidth=".65" />
         <path d={d} stroke="#fff1cd" strokeWidth=".9" fill="none" strokeLinecap="round" strokeLinejoin="round" />
       </g>)}
+      <g id={id + "-bridge"}>
+        <path d="M-3.1,-1.3h6.2v2.6h-6.2Z" fill="#f3d9aa" />
+        <path d="M-3.4,-1.8v.55h6.8v-.55M-3.4,1.8v-.55h6.8v.55" fill="none" stroke="#573c2b" strokeWidth=".85" />
+      </g>
     </defs>
     <rect width={w} height={h} fill={`url(#${id}-fog)`} />
     {layers.map(({ biome, terrain, cells }) => <path key={biome} d={cells} fill={colors.get(biome) || biomeColors[terrain]}
       stroke={colors.get(biome) || biomeColors[terrain]} strokeWidth=".35" />)}
-    {artUrl
-      ? <image href={artUrl} width={w} height={h} preserveAspectRatio="none" />
-      : layers.map(({ biome, marks: d }) => <path key={biome} d={d} fill="none" stroke="#233f41" strokeWidth=".85" opacity=".38" strokeLinecap="round" />)}
+    {layers.map(({ biome, marks: d }) => <path key={biome} d={d} fill="none" stroke="#233f41" strokeWidth=".85" opacity=".38" strokeLinecap="round" />)}
+    {artUrl && <image href={artUrl} width={w} height={h} preserveAspectRatio="none" />}
     {grid && layers.map(({ biome, cells }) => <path key={biome} d={cells} fill="none" stroke="#263c40" strokeWidth=".52" opacity=".43" />)}
-    {showGeography && <g className="atlas-waterways" pointerEvents="none" strokeLinecap="round" strokeLinejoin="round" opacity={artUrl ? ".78" : "1"}>
+    {showGeography && <g pointerEvents="none" strokeLinecap="round" strokeLinejoin="round" opacity={artUrl ? ".85" : "1"}>
       {geography.lakePath && <g>
         <path d={geography.lakePath} fill="white" opacity=".18" />
         <path d={geography.lakeCoast} fill="none" stroke="white" strokeWidth=".9" opacity=".58" />
         <path d={geography.lakeRipples} fill="none" stroke="white" strokeWidth=".8" opacity=".62" />
       </g>}
       {geography.islandCoast && <path d={geography.islandCoast} fill="none" stroke="#f5e8c9" strokeWidth="1.25" opacity=".75" />}
+      {geography.roadPath && <g fill="none">
+        <path d={geography.roadPath} stroke="#765638" strokeWidth="1.65" />
+        <path d={geography.roadPath} stroke="#ebcf96" strokeWidth=".9" />
+      </g>}
       {geography.riverStrokes.map(({ d, width }) => <g key={width} fill="none">
         <path d={d} stroke="#253e47" strokeWidth={width + .34} opacity=".34" />
         <path d={d} stroke={geography.waterColor} strokeWidth={width} />
         <path d={d} stroke="white" strokeWidth={width} opacity=".30" />
       </g>)}
+      {geography.bridgeMarks.map(({ x, y, angle }, i) => <use key={i} href={"#" + id + "-bridge"}
+        transform={`translate(${x} ${y}) rotate(${angle})`} />)}
     </g>}
-    {markers && atlas.sites.map(site => {
-      const { x, y } = hexCenter(site.x, site.y);
+    {markers.map(({ site, x, y, scale }) => {
       const kind = mapSiteKind(site, geography);
-      return <g key={site.place_id} transform={`translate(${x} ${y})`}>
-        <title>{site.name} · {t("kinds." + kind)}</title>
+      return <g key={site.place_id} transform={`translate(${x} ${y}) scale(${scale})`}>
+        <title>{[site.name, t("kinds." + kind), factions.get(site.faction_id)].filter(Boolean).join(" · ")}</title>
         <use href={"#" + id + kind} />
       </g>;
     })}
   </>;
+});
+
+const MapLabels = memo(function MapLabels({ atlas, labels, geography, markers, bounds, scale, camera, viewport }) {
+  const measure = useMemo(() => {
+    const ctx = document.createElement("canvas").getContext("2d");
+    if (!ctx) return (text, font) => [...text].length * Number(font.match(/(\d+)px/)[1]) * .65;
+    return (text, font) => { ctx.font = font; return ctx.measureText(text).width; };
+  }, []);
+  const known = useMemo(() => knownLabels(labels, atlas.sites, geography.tiles), [labels, atlas.sites, geography.tiles]);
+  const layout = useMemo(() => layoutLabels(known, markers, bounds, scale, measure), [known, markers, bounds, scale, measure]);
+  if (!scale) return null;
+  const halfW = viewport.w / (2 * scale), halfH = viewport.h / (2 * scale);
+  return <g className="atlas-map-labels" pointerEvents="none" strokeWidth={scale ? 2.8 / scale : 0}>
+    {layout.filter(({ box }) => box.left < camera.x + halfW && box.right > camera.x - halfW &&
+      box.top < camera.y + halfH && box.bottom > camera.y - halfH).map(({ kind, hex, text, lines, weight, style, fontSize, step, x, y }) =>
+      <text key={kind + ":" + hex.x + "," + hex.y} aria-label={text} x={x} y={y} textAnchor="middle" dominantBaseline="central"
+        fill={kind === "region" ? "#254c43" : "#302b25"} fontSize={fontSize} fontWeight={weight} fontStyle={style}>
+        {lines.map((line, i) => <tspan key={i} x={x} y={y + i * step}>{line}</tspan>)}
+      </text>)}
+  </g>;
 });
 
 function svgPoint(svg, clientX, clientY) {
@@ -69,17 +99,33 @@ function svgPoint(svg, clientX, clientY) {
   return matrix && new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
 }
 
-export default function WorldMapViewport({ atlas, geography, showGeography, grid, markers, artUrl, selected, onSelect, onActivate, onPaintStroke, paintColor, focus, currentHex }) {
+export default function WorldMapViewport({ atlas, geography, showGeography, grid, markers, showLabels, labels = atlas.labels, artUrl, selected, onSelect, onActivate, onPaintStroke, paintColor, focus, currentHex }) {
   const { t } = useTranslation("atlas");
   const id = useId();
   const svg = useRef(null);
   const drag = useRef(null);
   const [strokePath, setStrokePath] = useState("");
+  const symbols = useMemo(() => markers ? siteMarkers(atlas.sites, showGeography ? geography.bridgeMarks : []) : [],
+    [markers, atlas.sites, showGeography, geography.bridgeMarks]);
   const bounds = useMemo(() => mapBounds(atlas.width, atlas.height), [atlas.width, atlas.height]);
   const full = useMemo(() => ({ x: bounds.w / 2, y: bounds.h / 2, zoom: 1 }), [bounds]);
   const [camera, setCamera] = useState(full);
+  const [viewport, setViewport] = useState({ w: 0, h: 0 });
+  const fitScale = Math.min(viewport.w / bounds.w, viewport.h / bounds.h);
   const { zoom, x, y } = camera;
   const viewW = bounds.w / zoom, viewH = bounds.h / zoom;
+
+  useEffect(() => {
+    const node = svg.current;
+    function resize() {
+      const { width, height } = node.getBoundingClientRect();
+      setViewport(size => size.w === width && size.h === height ? size : { w: width, h: height });
+    }
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (focus) setCamera(c => clampCamera({ ...hexCenter(focus.x, focus.y), zoom: Math.max(c.zoom, 2) }, bounds));
@@ -191,7 +237,9 @@ export default function WorldMapViewport({ atlas, geography, showGeography, grid
       onPointerCancel={cancelGesture} onLostPointerCapture={event => {
         if (event.pointerId === drag.current?.id) cancelGesture();
       }} onKeyDown={navigate}>
-      <Terrain atlas={atlas} geography={geography} showGeography={showGeography} grid={grid} markers={markers} artUrl={artUrl} id={id} />
+      <Terrain atlas={atlas} geography={geography} showGeography={showGeography} grid={grid} markers={symbols} artUrl={artUrl} id={id} />
+      {showLabels && <MapLabels atlas={atlas} labels={labels} geography={geography} markers={symbols}
+        bounds={bounds} scale={fitScale * zoom} camera={camera} viewport={viewport} />}
       {strokePath && <path d={strokePath} fill={paintColor} fillOpacity=".85" stroke="white" strokeWidth=".45" pointerEvents="none" />}
       {currentHex && <path d={hexPath(currentHex.x, currentHex.y)} fill="none" stroke="#a8e8fd" strokeWidth="2.2" strokeDasharray="4 1.5">
         <title>{t("currentHex")}</title>

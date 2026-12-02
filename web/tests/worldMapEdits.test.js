@@ -57,6 +57,16 @@ test("site metadata is validated according to its kind before save", () => {
   assert.equal(settlement.floors, null);
 });
 
+test("ownership-only edits are saved and non-settlements lose their previous owner", () => {
+  const draft = openEditor(), city = draft.atlas.sites[0];
+  const owned = { ...city, faction_id: "elves" };
+  const editor = reviseMap(draft, putSite(draft.atlas, owned));
+  assert.deepEqual(mapPatch(editor).sites, [owned]);
+  assert.equal(withKind(owned, "village").faction_id, "elves");
+  assert.equal(withKind(owned, "temple").faction_id, undefined);
+  assert.deepEqual(mapPatch(reviseMap(editor, putSite(editor.atlas, { ...owned, faction_id: null }))).sites, []);
+});
+
 test("world edits use an explicit base revision and preserve conflicts for editor recovery", async t => {
   let posted;
   t.mock.method(globalThis, "fetch", async (url, init) => {

@@ -4,7 +4,7 @@ import { api } from "../api.js";
 import { artPending, atlasGeneration, generationIssue, generationPayload } from "../atlasGeneration.js";
 import useAtlasSummary from "../useAtlasSummary.js";
 import AtlasGenerationFields from "./AtlasGenerationFields.jsx";
-import AtlasArtStatus from "./AtlasArtStatus.jsx";
+import AtlasArtStatus, { AtlasReferenceLink } from "./AtlasArtStatus.jsx";
 import ImageThumbnail from "./ImagePreview.jsx";
 
 export function useWorldAtlasSetup(world, imageEnabled) {
@@ -66,7 +66,9 @@ export default function WorldAtlasSetup({ world, setup, disabled, imageEnabled, 
     <label className="world-field"><span>{t("setup.artDirection")}</span>
       <textarea className="control" rows={2} value={prompt} onChange={e => onPrompt(e.target.value)}
         placeholder={t("setup.artPlaceholder")} disabled={working} /></label>
-    {image && <ImageThumbnail className="world-visual-thumb" src={image} alt={t("illustration")} caption={t("illustration")} />}
+    {image && <ImageThumbnail className="world-visual-thumb" src={image} alt={t("illustration")} caption={t("setup.open")}
+      onOpen={id && !working ? onOpen : undefined} />}
+    {id && data?.revision && !setup.dirty && <AtlasReferenceLink id={id} revision={data.revision} />}
     <div className="atlas-setup-actions">
       <button type="button" className="btn" disabled={working || !!issue || conflict}
         onClick={() => generate(false)}>{t(!id ? "setup.createDraft" : data?.revision ? "regenerate" : "setup.generate")}</button>

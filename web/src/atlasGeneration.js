@@ -14,21 +14,37 @@ const defaultBiomes = terrainTypes.map(terrain => ({ id: terrain, terrain, color
 export function atlasGeneration(raw, illustrate = true) {
   const rows = Array.isArray(raw?.biomes) ? raw.biomes : [];
   const usable = rows.length > 0 && rows.every(row => row && typeof row.id === "string" && terrainTypes.includes(row.terrain));
+  const factions = Array.isArray(raw?.factions) ? raw.factions.map(({ id, name, culture, architecture }) => ({
+    id, name: name ?? "", culture: culture ?? "", architecture: architecture ?? "",
+  })) : undefined;
   return {
     settings: { ...defaultSettings, ...raw?.settings },
     seed: raw?.seed ?? "", biomes: usable ? rows.map(row => ({
       id: row.id, terrain: row.terrain, color: row.color || biomeColors[row.terrain],
       name: typeof row.name === "string" ? row.name : "", description: typeof row.description === "string" ? row.description : "",
     })) : defaultBiomes,
+    factions, loreFactions: raw?.custom_factions === false ? factions : undefined,
     illustrate: typeof raw?.illustrate === "boolean" ? raw.illustrate : illustrate,
   };
 }
 
+export function customFactions({ factions, loreFactions }) {
+  if (!factions || factions === loreFactions) return undefined;
+  const trim = ({ id, name, culture, architecture }) => ({
+    id, name: name.trim(), culture: culture.trim(), architecture: architecture.trim(),
+  });
+  const profiles = factions.map(trim);
+  if (loreFactions && JSON.stringify(profiles) === JSON.stringify(loreFactions.map(trim))) return undefined;
+  return profiles;
+}
+
 export function generationPayload(value) {
+  const factions = customFactions(value);
   return {
     settings: Object.fromEntries(Object.keys(atlasLimits).map(key => [key, Number(value.settings[key])])),
     ...(value.seed === "" || value.seed == null ? {} : { seed: Number(value.seed) }),
     biomes: value.biomes.map(row => ({ ...row, name: row.name.trim(), description: row.description.trim() })),
+    ...(factions && { factions }),
     illustrate: value.illustrate,
   };
 }
@@ -43,6 +59,10 @@ export function generationIssue(value) {
   if (!value.biomes.some(water) || !value.biomes.some(row => !water(row))) return "needLandWater";
   if (value.biomes.length > 64 || value.biomes.some(row => (!row.name.trim() && row.id !== row.terrain) ||
     [...row.name].length > 100 || [...row.description].length > 1000)) return "invalidBiome";
+  const factions = value.factions || [];
+  if (factions.length > 32 || new Set(factions.map(row => row.id)).size !== factions.length ||
+    factions.some(row => !/^[a-z0-9_-]{1,64}$/.test(row.id) || !row.name.trim() || [...row.name].length > 100 ||
+      [...row.culture].length > 200 || [...row.architecture].length > 500)) return "invalidFaction";
   return "";
 }
 

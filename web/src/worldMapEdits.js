@@ -51,10 +51,12 @@ export function putSite(atlas, site) {
 }
 
 export function withKind(site, kind) {
-  return {
+  const updated = {
     ...site, kind, buildings: isSettlement(kind) ? (site.buildings.length ? site.buildings : ["market"]) : [],
     floors: kind === "dungeon" ? (site.floors ?? 1) : null,
   };
+  if (!isSettlement(kind)) delete updated.faction_id;
+  return updated;
 }
 
 export function newSite(cell, name) {
@@ -69,6 +71,7 @@ function normalized(site) {
 
 function sameSite(a, b) {
   return a.name === b.name && a.kind === b.kind && a.x === b.x && a.y === b.y && a.floors === b.floors &&
+    (a.faction_id ?? null) === (b.faction_id ?? null) &&
     a.buildings.length === b.buildings.length && a.buildings.every((value, i) => value === b.buildings[i]);
 }
 

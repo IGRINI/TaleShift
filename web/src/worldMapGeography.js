@@ -1,5 +1,6 @@
 import { biomeColors, hexCenter, hexPath } from "./worldMapGeometry.js";
 import { isWater } from "./worldMapEdits.js";
+import { crossingMark, riverCurve, roadCurve, segmentPath, visibleBends } from "./worldMapPaths.js";
 
 const key = ({ x, y }) => x + "," + y;
 
@@ -22,16 +23,56 @@ function shore(cell, tiles, waterOutside) {
   }).join("");
 }
 
-function riverCurve(from, to) {
-  const a = hexCenter(from.x, from.y), b = hexCenter(to.x, to.y);
-  const side = (from.x + from.y + to.x * 2 + to.y * 3) % 2 ? 1 : -1;
-  const bend = side * (0.18 + (from.x * 3 + from.y * 7 + to.x + to.y) % 4 * 0.035);
-  const cx = (a.x + b.x) / 2 - (b.y - a.y) * bend;
-  const cy = (a.y + b.y) / 2 + (b.x - a.x) * bend;
-  return `M${a.x.toFixed(2)},${a.y}Q${cx.toFixed(2)},${cy.toFixed(2)} ${b.x.toFixed(2)},${b.y}`;
+function roadNetwork(geography, tiles, outgoing, corners) {
+  const roads = new Set(), bridges = new Set(), curves = new Map(), bridgeMarks = [];
+  const edgeKey = ({ from, to }) => key(from) + ":" + key(to);
+  for (const edge of geography?.roads || []) {
+    const from = tiles.get(key(edge.from)), to = tiles.get(key(edge.to));
+    if (!from || !to || isWater(from.biome) || isWater(to.biome)) continue;
+    roads.add(key(from));
+    roads.add(key(to));
+    curves.set(edgeKey(edge), roadCurve(edge));
+  }
+  for (const { hex, road, river, road_t } of geography?.bridges || []) {
+    const curve = curves.get(edgeKey(road));
+    const stream = outgoing.get(key(river.from));
+    if (!curve || !stream || key(stream.to) !== key(river.to) || !tiles.has(key(hex))) continue;
+    bridgeMarks.push(crossingMark(curve, hex, road_t / 1000));
+    bridges.add(key(hex));
+  }
+  const bends = visibleBends(corners, curves.values());
+  const paths = Array.from(curves.values(), curve => segmentPath(curve, bends));
+  return { roads, bridges, bridgeMarks, roadPath: paths.concat([...bends.values()]).join("") };
 }
 
-function riverStrokes(outgoing, inbound) {
+export function siteMarkers(sites, crossings = []) {
+  const cells = new Map();
+  for (const mark of crossings) {
+    const id = key(mark.hex);
+    if (!cells.has(id)) cells.set(id, []);
+    cells.get(id).push(mark);
+  }
+  return sites.map(site => {
+    const center = hexCenter(site.x, site.y), bridges = cells.get(key(site));
+    if (!bridges) return { ...center, scale: 1, site };
+    const clearance = (x, y) => Math.min(...bridges.map(bridge => {
+      const angle = bridge.angle * Math.PI / 180, dx = Math.cos(angle), dy = Math.sin(angle);
+      const along = Math.max(-3.4, Math.min(3.4, (x - bridge.x) * dx + (y - bridge.y) * dy));
+      return Math.hypot(x - bridge.x - along * dx, y - bridge.y - along * dy);
+    }));
+    if (clearance(center.x, center.y) > 7.5) return { ...center, scale: 1, site };
+    let best = -1, point;
+    for (let i = 0; i < 6; i++) {
+      const angle = -Math.PI / 2 + i * Math.PI / 3;
+      const x = center.x + 4.5 * Math.cos(angle), y = center.y + 4.5 * Math.sin(angle);
+      const distance = clearance(x, y);
+      if (distance > best) { best = distance; point = { x, y }; }
+    }
+    return { ...point, scale: .73, site };
+  });
+}
+
+function riverStrokes(outgoing, inbound, corners) {
   const main = new Set();
   for (const [junction, count] of inbound) {
     if (count < 2) continue;
@@ -42,10 +83,12 @@ function riverStrokes(outgoing, inbound) {
     }
   }
   const streams = [], channels = [];
+  const bends = visibleBends(corners, outgoing.values());
   for (const [id, edge] of outgoing) {
     const paths = main.has(id) ? channels : streams;
-    paths.push(riverCurve(edge.from, edge.to));
+    paths.push(segmentPath(riverCurve(edge), bends));
   }
+  for (const [id, path] of bends) (main.has(id) ? channels : streams).push(path);
   return [{ width: 1.15, d: streams.join("") }, { width: 2.45, d: channels.join("") }].filter(stroke => stroke.d);
 }
 
@@ -81,12 +124,21 @@ export function atlasGeography(atlas) {
     if (isWater(dest.biome)) mouths.add(key(from));
   }
   const water = atlas?.biomes?.find(b => b.terrain === "coast") || atlas?.biomes?.find(b => isWater(b.terrain));
+  const network = roadNetwork(geography, tiles, outgoing, atlas?.path_bends?.roads);
+  const hasFeatures = lakes.size + islands.size + rivers.size + network.roads.size > 0;
+  for (const { hex, road, river, bridge } of atlas?.surveyed_paths || []) {
+    const id = key(hex);
+    if (!tiles.has(id)) continue;
+    if (river) rivers.add(id);
+    if (road) network.roads.add(id);
+    if (bridge) network.bridges.add(id);
+  }
   return {
     tiles, lakes, islands, rivers, inbound, mouths, width: atlas?.width, height: atlas?.height,
     ports: Array.isArray(atlas?.port_ids) ? new Set(atlas.port_ids) : null,
-    hasFeatures: lakes.size + islands.size + rivers.size > 0,
+    ...network, hasFeatures,
     lakePath: lakePaths.join(""), lakeRipples: lakeRipples.join(""), lakeCoast: lakeCoast.join(""),
-    islandCoast: islandCoast.join(""), riverStrokes: riverStrokes(outgoing, inbound),
+    islandCoast: islandCoast.join(""), riverStrokes: riverStrokes(outgoing, inbound, atlas?.path_bends?.rivers),
     waterColor: atlas?.river_color || water?.color || biomeColors.coast,
   };
 }
@@ -101,6 +153,8 @@ export function featuresAt(geography, cell) {
     if (confluence) features.push("confluence");
     if (!mouth && !confluence) features.push("river");
   }
+  if (geography.roads.has(id)) features.push("road");
+  if (geography.bridges.has(id)) features.push("bridge");
   return features;
 }
 

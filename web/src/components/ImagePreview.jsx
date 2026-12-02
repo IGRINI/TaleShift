@@ -302,7 +302,7 @@ export function ZoomableImage({
   );
 }
 
-export default function ImageThumbnail({ src, alt = "", caption = "", className = "" }) {
+export default function ImageThumbnail({ src, alt = "", caption = "", className = "", onOpen }) {
   const { t } = useTranslation("game");
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState(false);
@@ -323,7 +323,7 @@ export default function ImageThumbnail({ src, alt = "", caption = "", className 
         type="button"
         className={["image-thumb", loaded ? "loaded" : "", error ? "error" : "", className].filter(Boolean).join(" ")}
         onClick={() => {
-          if (!error) openViewer();
+          if (!error) (onOpen || openViewer)();
         }}
         disabled={error}
         title={title || undefined}

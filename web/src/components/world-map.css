@@ -57,6 +57,12 @@
 }
 .atlas-viewport > svg:active { cursor: grabbing; }
 .atlas-viewport > svg:focus-visible { outline-offset: -3px; }
+.atlas-map-labels {
+  font-family: system-ui, sans-serif;
+  paint-order: stroke fill;
+  stroke: #fff1d2;
+  stroke-linejoin: round;
+}
 .atlas-zoom {
   position: absolute;
   right: 12px;
@@ -121,6 +127,7 @@
 .atlas-toggle { display: flex; align-items: center; gap: 8px; width: fit-content; margin: 7px 0; font-size: 13px; }
 .atlas-toggle input { margin: 0; }
 .atlas-note, .atlas-site p { margin: 8px 0 0; color: var(--text-3); font-size: 12px; }
+.atlas-reference-link { display: block; width: fit-content; margin: 8px 0; color: var(--brand-text); font-size: 12px; }
 .atlas-cell-caption { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
 .atlas-cell-caption code { color: var(--text-2); font: 12px var(--font-mono); }
 .atlas-cell-caption span, .atlas-legend li { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
@@ -131,6 +138,9 @@
 .atlas-site h5 { margin: 8px 0 4px; font-size: 12px; color: var(--text-2); }
 .atlas-site ul { padding-left: 19px; margin: 4px 0; font-size: 13px; }
 .atlas-site .btn { margin-top: 8px; }
+.atlas-site-faction { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; margin: 8px 0; font-size: 12px; }
+.atlas-site-faction dt { color: var(--text-3); }
+.atlas-site-faction dd { margin: 0; overflow-wrap: anywhere; }
 .atlas-generator {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
