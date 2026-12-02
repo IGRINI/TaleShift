@@ -76,9 +76,9 @@ pub use gm::{
 pub use location::{generate_location, location_generator_messages};
 pub use npc::{
     historical_npc_message, is_npc_card_message, npc_card_block, npc_card_message,
-    npc_card_update_message, npc_messages_have_card, npc_request_messages, npc_system_message,
-    npc_user_message, npc_user_message_with_contact, NPC_CARD_HEADER, NPC_CARD_UPDATE_HEADER,
-    NPC_PERCEPTION_BRIEF_RULES,
+    npc_card_update_message, npc_messages_have_card, npc_messages_have_reply, npc_request_messages,
+    npc_system_message, npc_user_message, npc_user_message_with_contact, strip_npc_memory_recap,
+    NPC_CARD_HEADER, NPC_CARD_UPDATE_HEADER, NPC_PERCEPTION_BRIEF_RULES,
 };
 pub use seed::{build_world_seed, extract_scene_delta};
 pub use story_architect::{

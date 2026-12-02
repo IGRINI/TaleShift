@@ -24,7 +24,7 @@ use gml_llm::backend::{
 };
 use gml_mock::{mock_stats, MockClient};
 use gml_orchestrator::session::default_client_factory;
-use gml_orchestrator::Session;
+use gml_orchestrator::{run_tool_collect, Session};
 use gml_types::NpcBeat;
 
 /// Default story seed from a HERMETIC store over a tempdir. There is no global
@@ -584,6 +584,7 @@ struct IdentityClient {
     model: Mutex<String>,
     session_id: Mutex<String>,
     thread_id: Mutex<String>,
+    requests: Mutex<Vec<Value>>,
 }
 
 impl IdentityClient {
@@ -592,6 +593,7 @@ impl IdentityClient {
             model: Mutex::new("mock".to_string()),
             session_id: Mutex::new(String::new()),
             thread_id: Mutex::new(default_thread.to_string()),
+            requests: Mutex::new(Vec::new()),
         }
     }
 }
@@ -656,19 +658,16 @@ impl Backend for IdentityClient {
     }
     async fn chat_stream(
         &self,
-        _m: &Value,
-        _t: Option<&Value>,
-        _th: Option<bool>,
-        _r: &str,
-        _s: &mut (dyn DeltaSink + Send),
+        messages: &Value,
+        tools: Option<&Value>,
+        think: Option<bool>,
+        role: &str,
+        sink: &mut (dyn DeltaSink + Send),
     ) -> Result<ChatStreamOutput, BackendError> {
-        Ok(ChatStreamOutput {
-            thinking: String::new(),
-            content: String::new(),
-            calls: vec![],
-            assistant_msg: json!({"role": "assistant", "content": ""}),
-            stats: mock_stats(),
-        })
+        self.requests.lock().unwrap().push(messages.clone());
+        MockClient::new()
+            .chat_stream(messages, tools, think, role, sink)
+            .await
     }
     async fn chat_json_stream(
         &self,
@@ -681,6 +680,98 @@ impl Backend for IdentityClient {
             data: Map::new(),
             stats: mock_stats(),
         })
+    }
+}
+
+#[tokio::test]
+async fn ask_npc_sends_committed_replies_in_thread_order_after_loading_an_old_save() {
+    let mut s = session();
+    let ask = |situation: &str| json!({"npc_id": "borin", "situation": situation});
+    run_tool_collect(&mut s, "ask_npc", &ask("Who has the key?")).await;
+    let first = s.pending["borin"].assistant_message.clone().unwrap();
+    s.commit_turn();
+    run_tool_collect(&mut s, "ask_npc", &ask("What about the door?")).await;
+    let mut correction = ask("What about the door?");
+    correction["correction"] = json!("Keep your voice down.");
+    run_tool_collect(&mut s, "ask_npc", &correction).await;
+    let second = s.pending["borin"].assistant_message.clone().unwrap();
+    assert_ne!(first, second);
+    let recap = s.commit_text("borin");
+    assert!(recap.contains("My visible turn:"));
+    let current = s.pending["borin"].user_message.as_ref().unwrap();
+    assert!(!current["content"].as_str().unwrap().contains("YOUR MEMORY"));
+
+    let mut save = s.to_payload();
+    save["npc_messages"]["borin"][1] = gml_agents::npc_user_message(
+        "Who has the key?",
+        "The bell rang.",
+        "(nothing yet)",
+        None,
+        &[],
+        "",
+    );
+    save["pending"]["borin"]["user_message"] = gml_agents::npc_user_message_with_contact(
+        "What about the door?",
+        "A minute ago.",
+        "The door opened.",
+        &recap,
+        Some("Keep your voice down."),
+        &[],
+        "",
+    );
+    let npc = Arc::new(IdentityClient::new("restored-thread"));
+    let child = npc.clone();
+    let mut restored =
+        Session::from_payload(&save, s.client.clone(), Arc::new(move || child.clone())).unwrap();
+    restored.commit_turn();
+    let saved = &restored.npc_messages["borin"];
+    assert!(saved
+        .iter()
+        .all(|m| !m["content"].as_str().unwrap().contains("YOUR MEMORY")));
+
+    run_tool_collect(&mut restored, "ask_npc", &ask("Where do we go?")).await;
+    let requests = npc.requests.lock().unwrap();
+    let messages = requests.last().unwrap().as_array().unwrap();
+    let replies: Vec<_> = messages
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .collect();
+    assert_eq!(replies, [&first, &second]);
+    let briefs: Vec<_> = messages
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .map(|m| m["content"].as_str().unwrap())
+        .collect();
+    assert!(briefs
+        .iter()
+        .all(|brief| !brief.contains("YOUR MEMORY") && !brief.contains(&recap)));
+    let previous: Value = serde_json::from_str(first["content"].as_str().unwrap()).unwrap();
+    let speech = previous["speech"].as_str().unwrap();
+    assert!(!speech.is_empty() && briefs.iter().all(|brief| !brief.contains(speech)));
+    assert!(briefs[1].contains("The bell rang."));
+    assert!(briefs[2].contains("The door opened."));
+    assert!(briefs[2].contains("Keep your voice down."));
+    assert!(briefs.last().unwrap().contains("Where do we go?"));
+}
+
+#[tokio::test]
+async fn ask_npc_recovers_commitments_only_memory_once() {
+    let mut s = session();
+    let old = "My visible turn: I lent you the brass key.";
+    s.commitments
+        .insert("borin".to_string(), vec![old.to_string()]);
+    for question in ["Who has the key?", "Which door does it open?"] {
+        run_tool_collect(
+            &mut s,
+            "ask_npc",
+            &json!({"npc_id": "borin", "situation": question}),
+        )
+        .await;
+        s.commit_turn();
+        assert_eq!(s.npc_summaries["borin"], old);
+        assert!(s.npc_messages["borin"]
+            .iter()
+            .all(|m| !m["content"].as_str().unwrap().contains(old)));
     }
 }
 

@@ -6023,7 +6023,6 @@ only absence, travel/search, or generic scene response."
 
     let observations = session.observations(&resolved);
     let last_contact = session.npc_last_contact_text(&resolved);
-    let commitments = session.commit_text(&resolved);
     session.snapshot_shown(&resolved);
     let brief = situation.trim().to_string();
     // brief is guaranteed non-empty (checked by caller), but Python re-checks.
@@ -6037,13 +6036,32 @@ only absence, travel/search, or generic scene response."
     // notice on a card_revision bump — BEFORE the request history is read below.
     session.ensure_npc_card_injected(&resolved);
 
+    let history = session
+        .npc_messages
+        .get(&resolved)
+        .cloned()
+        .unwrap_or_default();
+    let mut summary = session
+        .npc_summaries
+        .get(&resolved)
+        .cloned()
+        .unwrap_or_default();
+    if summary.trim().is_empty() && !gml_agents::npc_messages_have_reply(&history) {
+        summary = session.commit_text(&resolved);
+        if !summary.is_empty() {
+            session
+                .npc_summaries
+                .insert(resolved.clone(), summary.clone());
+        }
+    }
+
     sink.emit(ev(
         event_kind::NPC_HISTORY,
         Some(&npc_name),
         json!({
             "npc_id": resolved,
-            "messages": session.npc_messages.get(&resolved).map(|m| m.len()).unwrap_or(0),
-            "has_summary": session.npc_summaries.get(&resolved).map(|s| !s.trim().is_empty()).unwrap_or(false),
+            "messages": history.len(),
+            "has_summary": !summary.trim().is_empty(),
             "text": session.npc_history_text(&resolved, 6),
         }),
         None,
@@ -6058,23 +6076,12 @@ only absence, travel/search, or generic scene response."
     if let Some(narrative) = &session.world.narrative {
         scene_slice.push_str(&format!("\nNarrative: {}", narrative.npc_context(&session.world,&resolved)));
     }
-    let history = session
-        .npc_messages
-        .get(&resolved)
-        .cloned()
-        .unwrap_or_default();
-    let summary = session
-        .npc_summaries
-        .get(&resolved)
-        .cloned()
-        .unwrap_or_default();
-
     // Build the user_message exactly as agents.npc_user_message (for history).
     let user_message = gml_agents::npc_user_message_with_contact(
         &brief,
         &last_contact,
         &observations,
-        &commitments,
+        "",
         correction.as_deref(),
         &constraints,
         &scene_slice,

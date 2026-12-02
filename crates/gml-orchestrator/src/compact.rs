@@ -391,7 +391,7 @@ pub async fn maybe_compact(session: &mut Session, client: &dyn Backend) {
 /// `_maybe_compact_npc(session, npc, client)`.
 pub async fn maybe_compact_npc(session: &mut Session, npc_id: &str, client: &dyn Backend) {
     let npc_history_tokens = session.compaction.npc_history_tokens;
-    let npc_keep_exchanges = session.compaction.npc_keep_exchanges;
+    let keep = session.compaction.npc_keep_exchanges.max(0) as usize;
     let msgs = session
         .npc_messages
         .get(npc_id)
@@ -403,13 +403,16 @@ pub async fn maybe_compact_npc(session: &mut Session, npc_id: &str, client: &dyn
     let starts: Vec<usize> = msgs
         .iter()
         .enumerate()
-        .filter(|(_, m)| m.get("role").and_then(Value::as_str) == Some("user"))
+        .filter(|(_, m)| m["role"] == "user" && !gml_agents::is_npc_card_message(m))
         .map(|(i, _)| i)
         .collect();
-    if (starts.len() as i64) <= npc_keep_exchanges {
+    if starts.len() <= keep {
         return;
     }
-    let cut = starts[starts.len() - npc_keep_exchanges.max(0) as usize];
+    let cut = starts
+        .get(starts.len() - keep)
+        .copied()
+        .unwrap_or(msgs.len());
     let old: Vec<Value> = msgs[..cut].to_vec();
     let recent: Vec<Value> = msgs[cut..].to_vec();
     let old_text = old
@@ -426,6 +429,9 @@ pub async fn maybe_compact_npc(session: &mut Session, npc_id: &str, client: &dyn
     let base = format!("{prev_summary}\n{old_text}").trim().to_string();
     let clip = session.compaction.compact_input_chars.max(0) as usize;
     let summary = summarize_npc_history(client, &session.world, &base, clip).await;
+    if summary.is_empty() {
+        return;
+    }
     session.npc_summaries.insert(npc_id.to_string(), summary);
     session.npc_messages.insert(npc_id.to_string(), recent);
 }

@@ -20,10 +20,10 @@ YOUR CURRENT SCENE SLICE (what is actually around you):
 << scene_slice >><% endif %><% if constraints %>
 
 VISIBLE SCENE LIMITS (physical facts you must obey):
-<< constraints >><% endif %>
+<< constraints >><% endif %><% if commitments %>
 
 YOUR MEMORY (what you've already said/done — stay consistent):
-<< commitments >>
+<< commitments >><% endif %>
 
 << observation_heading >>:
 << observations >><% if feedback %>

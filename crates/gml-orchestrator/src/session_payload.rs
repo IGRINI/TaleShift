@@ -397,7 +397,11 @@ impl Session {
 
         let mut npc_messages: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         for (k, v) in json_dict(data.get("npc_messages")) {
-            npc_messages.insert(k, json_list(&v));
+            let mut messages = json_list(&v);
+            for message in &mut messages {
+                gml_agents::strip_npc_memory_recap(message);
+            }
+            npc_messages.insert(k, messages);
         }
         session.npc_messages = npc_messages;
 
@@ -674,10 +678,10 @@ fn pending_from_payload(v: Option<&Value>) -> BTreeMap<String, PendingDraft> {
             Value::Object(ref m) => m.clone(),
             _ => continue,
         };
-        let user_message = match m.get("user_message") {
-            Some(Value::Object(_)) => m.get("user_message").cloned(),
-            _ => None,
-        };
+        let mut user_message = m.get("user_message").filter(|msg| msg.is_object()).cloned();
+        if let Some(msg) = &mut user_message {
+            gml_agents::strip_npc_memory_recap(msg);
+        }
         let assistant_message = match m.get("assistant_message") {
             Some(Value::Object(_)) => m.get("assistant_message").cloned(),
             _ => None,

@@ -536,6 +536,53 @@ fn npc_compaction_folds_prior_npc_summary() {
     assert_eq!(kept[0]["content"].as_str().unwrap(), "keep u");
 }
 
+#[test]
+fn npc_card_updates_do_not_displace_recent_exchanges() {
+    let mut s = session();
+    s.compaction.npc_history_tokens = 1;
+    s.compaction.npc_keep_exchanges = 2;
+    let recent = [
+        umsg("Who has the key?"),
+        amsg("I do."),
+        umsg("NPC CARD UPDATED:\nThe innkeeper now wears a hat."),
+        umsg("Will you lend it to me?"),
+        amsg("Until tomorrow."),
+    ];
+    let mut history = vec![umsg("Previous visit"), amsg("The inn is full.")];
+    history.extend_from_slice(&recent);
+    s.npc_messages.insert("borin".to_string(), history);
+    tokio_block_on(maybe_compact_npc(
+        &mut s,
+        "borin",
+        &MarkerCompactClient::new(),
+    ));
+    assert_eq!(s.npc_messages["borin"], recent);
+    assert_eq!(s.npc_summaries["borin"], "npc compact summary");
+}
+
+#[test]
+fn npc_compaction_with_zero_retention_requires_a_nonempty_summary() {
+    let mut s = session();
+    s.compaction.npc_history_tokens = 1;
+    s.compaction.npc_keep_exchanges = 0;
+    let history = vec![umsg("Who has the key?"), amsg("I do.")];
+    s.npc_messages.insert("borin".to_string(), history.clone());
+    s.npc_summaries
+        .insert("borin".to_string(), "Previous visit".to_string());
+    let mut client = MarkerCompactClient::new();
+    client.npc_summary.clear();
+    tokio_block_on(maybe_compact_npc(&mut s, "borin", &client));
+    assert_eq!(s.npc_messages["borin"], history);
+    assert_eq!(s.npc_summaries["borin"], "Previous visit");
+    tokio_block_on(maybe_compact_npc(
+        &mut s,
+        "borin",
+        &MarkerCompactClient::new(),
+    ));
+    assert!(s.npc_messages["borin"].is_empty());
+    assert_eq!(s.npc_summaries["borin"], "npc compact summary");
+}
+
 /// Review fix (major): a snapshot sitting INSIDE the retained keep-window (the
 /// legacy-save lazy injection lands at the END of the loaded history) must be
 /// STRIPPED by compaction — exactly one WORLD SNAPSHOT survives, at index 0.

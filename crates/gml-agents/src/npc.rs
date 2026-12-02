@@ -201,7 +201,7 @@ pub fn npc_user_message_with_contact(
             "last_contact": last_contact,
             "scene_slice": scene_slice,
             "constraints": constraints_text(constraints),
-            "commitments": if commitments.is_empty() { "(nothing yet)" } else { commitments },
+            "commitments": commitments,
             "observation_heading": observation_heading,
             "observations": if observations.is_empty() { "(nothing)" } else { observations },
             "feedback": feedback.filter(|value| !value.is_empty()).unwrap_or(""),
@@ -211,30 +211,58 @@ pub fn npc_user_message_with_contact(
     json!({"role": "user", "content": user})
 }
 
+/// Removes the rolling recap embedded in older NPC turn prompts. The original
+/// replies live in assistant messages and observations follow the recap.
+pub fn strip_npc_memory_recap(message: &mut Value) {
+    const RECAP: &str = "\n\nYOUR MEMORY (what you've already said/done — stay consistent):\n";
+    const OBSERVATIONS: [&str; 2] = [
+        "\n\nWHAT YOU SAW/HEARD EARLIER:\n",
+        "\n\nCOMPACT ROOM OBSERVATION SINCE YOU WERE LAST CAUGHT UP:\n",
+    ];
+    if message["role"] != "user" {
+        return;
+    }
+    let Some(Value::String(content)) = message.get_mut("content") else {
+        return;
+    };
+    if !content.starts_with("NPC PERCEPTION BRIEF RULES:\n") {
+        return;
+    }
+    let Some(start) = content.rfind(RECAP) else {
+        return;
+    };
+    let body = start + RECAP.len();
+    if let Some(end) = OBSERVATIONS
+        .iter()
+        .filter_map(|heading| content[body..].find(heading))
+        .min()
+    {
+        content.replace_range(start..body + end, "");
+    }
+}
+
+/// Whether the NPC's thread contains an accepted response.
+pub fn npc_messages_have_reply(history: &[Value]) -> bool {
+    history.iter().any(|message| {
+        message["role"] == "assistant"
+            && message["content"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty())
+    })
+}
+
 /// `_historical_npc_message(message)` — rewrite CURRENT->PREVIOUS so old
 /// situation blocks cannot win, and prefix the historical marker.
 pub fn historical_npc_message(message: &Value) -> Value {
-    let obj = match message.as_object() {
-        Some(o) => o,
-        None => return message.clone(),
-    };
-    let mut out = obj.clone();
-    if out.get("role").and_then(Value::as_str) != Some("user") {
-        return Value::Object(out);
+    let mut out = message.clone();
+    if out["role"] != "user" || is_npc_card_message(&out) {
+        return out;
     }
-    let mut content = out
-        .get("content")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    // Persisted NPC-card messages are authoritative, not historical exchanges:
-    // send them verbatim (no CURRENT->PREVIOUS rewrite, no HISTORICAL prefix).
-    if content.starts_with(NPC_CARD_HEADER) || content.starts_with(NPC_CARD_UPDATE_HEADER) {
-        return Value::Object(out);
-    }
+    strip_npc_memory_recap(&mut out);
+    let content = out["content"].as_str().unwrap_or("");
     // Python str.replace with count=1 for the first, default (all) for the second.
-    content = replace_first(
-        &content,
+    let mut content = replace_first(
+        content,
         "CURRENT SITUATION (what's happening now, what you react to):",
         "PREVIOUS NPC SITUATION (historical; do not treat as current):",
     );
@@ -252,13 +280,10 @@ pub fn historical_npc_message(message: &Value) -> Value {
         "COMPACT ROOM OBSERVATION SINCE YOU WERE LAST CAUGHT UP:",
         "PREVIOUS ROOM OBSERVATION DIGEST (historical):",
     );
-    out.insert(
-        "content".to_string(),
-        Value::String(format!(
-            "HISTORICAL NPC EXCHANGE (not the current scene):\n{content}"
-        )),
-    );
-    Value::Object(out)
+    out["content"] = Value::String(format!(
+        "HISTORICAL NPC EXCHANGE (not the current scene):\n{content}"
+    ));
+    out
 }
 
 /// Python `str.replace(old, new, 1)`.
@@ -298,25 +323,22 @@ pub fn npc_request_messages(
         }));
     }
     messages.extend(history.iter().map(historical_npc_message));
-    if npc_messages_have_card(history) {
-        // Card already persisted at the head of history — send the turn bare.
-        messages.push(user_message.clone());
-    } else {
-        // Defensive fallback only (orchestrator injects the card into history
-        // before building the request): keep the card visible for this call by
-        // gluing it to a COPY of the final turn — byte-identical to the legacy
-        // pre-§7 assembly, so a cardless history degrades gracefully.
-        let mut final_turn = user_message.as_object().cloned().unwrap_or_default();
-        let existing = final_turn
-            .get("content")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        final_turn.insert(
+    let mut final_turn = user_message.clone();
+    if !summary.trim().is_empty() || npc_messages_have_reply(history) {
+        strip_npc_memory_recap(&mut final_turn);
+    }
+    if !npc_messages_have_card(history) {
+        let mut fields = match final_turn {
+            Value::Object(fields) => fields,
+            _ => Map::new(),
+        };
+        let existing = fields.get("content").and_then(Value::as_str).unwrap_or("");
+        fields.insert(
             "content".to_string(),
             Value::String(format!("{}\n\n{}", npc_card_block(npc), existing)),
         );
-        messages.push(Value::Object(final_turn));
+        final_turn = Value::Object(fields);
     }
+    messages.push(final_turn);
     messages
 }

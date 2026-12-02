@@ -95,3 +95,35 @@ fn request_without_card_in_history_falls_back_to_gluing_the_card() {
         "final turn text is preserved"
     );
 }
+
+#[test]
+fn supplied_recap_is_only_used_when_there_is_no_thread_memory() {
+    let npc = sample_npc();
+    let card = npc_card_message(&npc);
+    let turn = npc_user_message(
+        "Where is it?",
+        "You heard a bell.",
+        "The key is hidden.",
+        None,
+        &[],
+        "",
+    );
+    let reply = json!({"role": "assistant", "content": "The key is hidden."});
+    for (history, summary) in [
+        (vec![card.clone(), reply.clone()], ""),
+        (vec![card], "You hid the key."),
+    ] {
+        let request = npc_request_messages(&npc, &history, summary, &turn);
+        let latest = content(request.last().unwrap());
+        assert!(!latest.contains("YOUR MEMORY"));
+        assert!(!latest.contains("The key is hidden."));
+        assert!(latest.contains("Where is it?"));
+        assert!(latest.contains("You heard a bell."));
+        assert!(
+            request.contains(&reply)
+                || request
+                    .iter()
+                    .any(|m| content(m).contains("You hid the key."))
+        );
+    }
+}
