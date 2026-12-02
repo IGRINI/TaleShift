@@ -36,24 +36,49 @@ impl From<BestiaryError> for crate::share::ShareError {
 pub(super) fn take_world_assignment(
     archive: &mut crate::share::Archive,
     kind: crate::share::PackageKind,
-) -> Result<Option<(String, Vec<CreatureTemplate>)>, crate::share::ShareError> {
+) -> Result<Option<WorldAssignment>, crate::share::ShareError> {
     use crate::share::{PackageKind, ShareError};
-    let (id, prefix) = match kind {
-        PackageKind::World => (archive.manifest_id(PackageKind::World), ""),
+    let (manifest, prefix) = match kind {
+        PackageKind::World => (archive.manifest(PackageKind::World), ""),
         PackageKind::Story if archive.has_baked_world() => (
-            archive.subtree("world/").manifest_id(PackageKind::World),
+            archive.subtree("world/").manifest(PackageKind::World),
             "world/",
         ),
         _ => return Ok(None),
     };
     let cards = archive.take_creature_cards(prefix)?;
+    let id = manifest
+        .as_ref()
+        .and_then(|m| m["id"].as_str())
+        .map(str::trim)
+        .map(str::to_owned);
+    let book_ids: Vec<String> = manifest
+        .as_ref()
+        .and_then(|m| m.pointer("/payload/bestiary_collection_ids"))
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(|why| ShareError::Unrecognized(format!("invalid linked bestiaries: {why}")))?
+        .unwrap_or_default();
+    let books = archive.take_linked_books(prefix, &book_ids)?;
     match id.filter(|id| validate_world_id_segment(id)) {
-        Some(id) => Ok(Some((id, cards))),
-        None if cards.is_empty() => Ok(None),
+        Some(world_id) => Ok(Some(WorldAssignment {
+            world_id,
+            cards,
+            book_ids,
+            books,
+        })),
+        None if cards.is_empty() && book_ids.is_empty() => Ok(None),
         None => Err(ShareError::Unrecognized(
             "an embedded bestiary requires a valid world id".into(),
         )),
     }
+}
+
+pub(super) struct WorldAssignment {
+    pub world_id: String,
+    pub cards: Vec<CreatureTemplate>,
+    pub book_ids: Vec<String>,
+    pub books: Vec<gml_world::bestiary::CollectionPack>,
 }
 
 pub(super) fn routes() -> Router<AppState> {

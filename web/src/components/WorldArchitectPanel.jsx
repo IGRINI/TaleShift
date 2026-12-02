@@ -25,6 +25,7 @@ import { createServerMessageError, localizeServerMessage } from "../serverMessag
 import { localizedWorldPresetValues, WORLD_PRESETS } from "./worldPresets.js";
 import { LEGACY, NARRATIVE } from "./RulesetPicker.jsx";
 import BestiaryPanel from "./BestiaryPanel.jsx";
+import WorldBestiaryLinks from "./WorldBestiaryLinks.jsx";
 import { fateWorldReady } from "../fateStudio.js";
 
 const DEFAULT_WORLD_DRAFT = {
@@ -77,6 +78,7 @@ const VISUAL_OUTPUT_FIELDS = VISUAL_PROMPT_FIELDS.map(([, , outputField]) => [ou
 
 function cleanWorldDraft(draft) {
   return {
+    bestiary_collection_ids: draft.bestiary_collection_ids || [],
     title: textValue(draft.title),
     genre: textValue(draft.genre),
     tone: textValue(draft.tone),
@@ -93,6 +95,7 @@ function worldDraftFromSaved(world, defaults, defaultTitles) {
   const savedTitle = textValue(world.title);
   const title = isDraft && defaultTitles.has(savedTitle) ? "" : savedTitle;
   return {
+    bestiary_collection_ids: world.bestiary_collection_ids || [],
     title: title || textValue(world.world_lore?.name),
     genre: textValue(world.genre) || defaults.genre,
     tone: textValue(world.tone) || defaults.tone,
@@ -848,6 +851,8 @@ export default function WorldArchitectPanel({
                 disabled={locked}
               />
             </label>
+            <WorldBestiaryLinks selected={worldDraft.bestiary_collection_ids}
+              onChange={ids => updateWorldDraft("bestiary_collection_ids", ids)} />
 
             <div className="world-field-grid">
               <label className="world-field">

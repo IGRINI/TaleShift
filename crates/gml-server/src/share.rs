@@ -93,6 +93,42 @@ pub const MAX_TOTAL_UNCOMPRESSED_BYTES: u64 = 128 * 1024 * 1024; // 128 MiB
 pub const MAX_ENTRY_COUNT: usize = 4096;
 
 impl Archive {
+    pub(crate) fn take_linked_books(
+        &mut self,
+        prefix: &str,
+        ids: &[String],
+    ) -> Result<Vec<gml_world::bestiary::CollectionPack>, ShareError> {
+        let directory = format!("{prefix}bestiary-books/");
+        let mut books = Vec::new();
+        for id in ids {
+            if !gml_world::bestiary::valid_id(id) {
+                return Err(ShareError::Unrecognized(
+                    "invalid linked bestiary id".into(),
+                ));
+            }
+            let book_dir = format!("{directory}{id}/");
+            let Some(bytes) = self.entries.remove(&format!("{book_dir}book.json")) else {
+                continue;
+            };
+            let mut pack: gml_world::bestiary::CollectionPack = serde_json::from_slice(&bytes)
+                .map_err(|why| ShareError::Unrecognized(why.to_string()))?;
+            if &pack.collection.id != id || !pack.creatures.is_empty() {
+                return Err(ShareError::Unrecognized(format!(
+                    "invalid embedded bestiary {id}"
+                )));
+            }
+            pack.creatures = self.take_creature_cards(&book_dir)?;
+            pack.validate().map_err(ShareError::Unrecognized)?;
+            books.push(pack);
+        }
+        if self.entries.keys().any(|name| name.starts_with(&directory)) {
+            return Err(ShareError::Unrecognized(
+                "unexpected entries in embedded bestiaries".into(),
+            ));
+        }
+        Ok(books)
+    }
+
     pub(crate) fn take_creature_cards(
         &mut self,
         prefix: &str,
@@ -385,13 +421,38 @@ pub fn zip_dir(dir: &Path, prefix: &str) -> Result<Vec<u8>, ShareError> {
 pub(crate) fn zip_world(
     dir: &Path,
     creatures: &[gml_world::bestiary::CreatureTemplate],
+    books: &[gml_world::bestiary::CollectionPack],
 ) -> Result<Vec<u8>, ShareError> {
     let mut buf = Vec::new();
     let mut zip = ZipWriter::new(Cursor::new(&mut buf));
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    add_world(&mut zip, dir, "", &options, creatures)?;
+    add_world(&mut zip, dir, "", &options, creatures, books)?;
     zip.finish().map_err(|e| ShareError::Zip(e.to_string()))?;
-    Ok(buf)
+    checked_world_archive(buf)
+}
+
+fn checked_world_archive(bytes: Vec<u8>) -> Result<Vec<u8>, ShareError> {
+    let mut zip =
+        ZipArchive::new(Cursor::new(&bytes)).map_err(|e| ShareError::Zip(e.to_string()))?;
+    if zip.len() > MAX_ENTRY_COUNT {
+        return Err(ShareError::Zip(
+            "world package exceeds the archive entry limit".into(),
+        ));
+    }
+    let mut total = 0u64;
+    for i in 0..zip.len() {
+        let entry = zip
+            .by_index_raw(i)
+            .map_err(|e| ShareError::Zip(e.to_string()))?;
+        total = total.saturating_add(entry.size());
+        if total > MAX_TOTAL_UNCOMPRESSED_BYTES || entry.size() > MAX_ENTRY_UNCOMPRESSED_BYTES {
+            return Err(ShareError::Zip(
+                "world package exceeds the archive size limit".into(),
+            ));
+        }
+    }
+    drop(zip);
+    Ok(bytes)
 }
 
 fn add_world<W: Write + std::io::Seek>(
@@ -400,8 +461,55 @@ fn add_world<W: Write + std::io::Seek>(
     prefix: &str,
     options: &SimpleFileOptions,
     creatures: &[gml_world::bestiary::CreatureTemplate],
+    books: &[gml_world::bestiary::CollectionPack],
 ) -> Result<(), ShareError> {
-    add_dir_recursive_filtered(zip, dir, dir, prefix, options, &["bestiary"])?;
+    let manifest =
+        std::fs::read(dir.join("world.json")).map_err(|e| ShareError::Io(e.to_string()))?;
+    let package: Value =
+        serde_json::from_slice(&manifest).map_err(|e| ShareError::Unrecognized(e.to_string()))?;
+    let links: Vec<String> = package
+        .pointer("/payload/bestiary_collection_ids")
+        .map(|ids| serde_json::from_value(ids.clone()))
+        .transpose()
+        .map_err(|e| ShareError::Unrecognized(e.to_string()))?
+        .unwrap_or_default();
+    if !links.iter().eq(books.iter().map(|b| &b.collection.id)) {
+        return Err(ShareError::Unrecognized(
+            "the world's bestiary links changed during export; retry".into(),
+        ));
+    }
+    add_dir_recursive_filtered(
+        zip,
+        dir,
+        dir,
+        prefix,
+        options,
+        &["world.json", "bestiary", "bestiary-books"],
+    )?;
+    zip.start_file(format!("{prefix}world.json"), *options)
+        .map_err(|e| ShareError::Zip(e.to_string()))?;
+    zip.write_all(&manifest)
+        .map_err(|e| ShareError::Io(e.to_string()))?;
+    for pack in books {
+        let folder = format!("{prefix}bestiary-books/{}/", pack.collection.id);
+        let header = serde_json::json!({"format":pack.format, "collection":pack.collection, "image_prompts":pack.image_prompts, "creatures":[]});
+        let mut write = |path: String, bytes: Vec<u8>| -> Result<(), ShareError> {
+            zip.start_file(path, *options)
+                .map_err(|e| ShareError::Zip(e.to_string()))?;
+            zip.write_all(&bytes)
+                .map_err(|e| ShareError::Io(e.to_string()))
+        };
+        write(
+            format!("{folder}book.json"),
+            serde_json::to_vec(&header).map_err(|e| ShareError::Io(e.to_string()))?,
+        )?;
+        for card in &pack.creatures {
+            write(
+                format!("{folder}bestiary/{}.json", card.id),
+                serde_json::to_vec(card).map_err(|e| ShareError::Io(e.to_string()))?,
+            )?;
+        }
+    }
     for creature in creatures {
         zip.start_file(format!("{prefix}bestiary/{}.json", creature.id), *options)
             .map_err(|e| ShareError::Zip(e.to_string()))?;
@@ -418,7 +526,7 @@ pub fn zip_story_with_world(
     world_dir: &Path,
     story_manifest: &[u8],
 ) -> Result<Vec<u8>, ShareError> {
-    zip_story_with_creatures(story_dir, world_dir, story_manifest, &[])
+    zip_story_with_creatures(story_dir, world_dir, story_manifest, &[], &[])
 }
 
 pub(crate) fn zip_story_with_creatures(
@@ -426,6 +534,7 @@ pub(crate) fn zip_story_with_creatures(
     world_dir: &Path,
     story_manifest: &[u8],
     creatures: &[gml_world::bestiary::CreatureTemplate],
+    books: &[gml_world::bestiary::CollectionPack],
 ) -> Result<Vec<u8>, ShareError> {
     let mut buf = Vec::new();
     {
@@ -448,10 +557,10 @@ pub(crate) fn zip_story_with_creatures(
         zip.write_all(story_manifest)
             .map_err(|e| ShareError::Io(e.to_string()))?;
         // Baked world under world/.
-        add_world(&mut zip, world_dir, "world/", &options, creatures)?;
+        add_world(&mut zip, world_dir, "world/", &options, creatures, books)?;
         zip.finish().map_err(|e| ShareError::Zip(e.to_string()))?;
     }
-    Ok(buf)
+    checked_world_archive(buf)
 }
 
 fn add_dir_recursive<W: Write + std::io::Seek>(

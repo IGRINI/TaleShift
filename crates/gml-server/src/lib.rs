@@ -1566,6 +1566,9 @@ fn world_payload_from_body(map: &Map<String, Value>, draft_mode: bool) -> Result
     if world_lore.is_object() {
         payload.insert("world_lore".to_string(), world_lore.clone());
     }
+    if let Some(books) = map.get("bestiary_collection_ids") {
+        payload.insert("bestiary_collection_ids".into(), books.clone());
+    }
     let status = body_str(map, "status");
     if status.eq_ignore_ascii_case("draft") || draft_mode {
         payload.insert("status".to_string(), Value::String("draft".to_string()));
@@ -5191,6 +5194,9 @@ fn draft_payload_fields(draft: &Value) -> Map<String, Value> {
     let Some(map) = draft.as_object() else {
         return payload;
     };
+    if let Some(books) = map.get("bestiary_collection_ids") {
+        payload.insert("bestiary_collection_ids".into(), books.clone());
+    }
     insert_string_field(&mut payload, "title", body_str_any(map, &["title"]));
     insert_string_field(&mut payload, "genre", body_str_any(map, &["genre"]));
     insert_string_field(&mut payload, "tone", body_str_any(map, &["tone"]));
@@ -5231,6 +5237,9 @@ async fn persist_world_payload(
     world_id: Option<String>,
     mut payload: Value,
 ) -> Result<(Value, Vec<Value>), Response> {
+    let linked_books = payload.get("bestiary_collection_ids")
+        .map(|value| serde_json::from_value::<Vec<String>>(value.clone()))
+        .transpose().map_err(|error| package_rules::bad(error.to_string()))?;
     let mode = package_rules::immutable(
         world_id
             .as_ref()
@@ -5313,11 +5322,16 @@ async fn persist_world_payload(
 
     let store_for_write = store.clone();
     let target_for_store = target_id.clone();
+    let catalog = state.store.clone();
     let res = tokio::task::spawn_blocking(move || {
         // Both create and update funnel through update_world now: the package
         // already exists (we allocated it above for a create), and update's
         // shallow merge over an empty payload is identical to a fresh create.
-        let world = store_for_write.update_world(&target_for_store, payload)?;
+        let save = || store_for_write.update_world(&target_for_store, payload);
+        let world = match linked_books {
+            Some(books) => catalog.with_world_book_links(&target_for_store, &books, save)?,
+            None => save()?,
+        };
         let worlds = store_for_write.list_worlds()?;
         Ok::<(Value, Vec<Value>), gml_persistence::StoreError>((world, worlds))
     })
@@ -5338,7 +5352,7 @@ async fn persist_world_payload(
                 &json!({"ok": false, "error": format!("world not found: {id}")}),
             ))
         }
-        Ok(Err(gml_persistence::StoreError::Payload(error))) if mode != Ruleset::DndLegacy => {
+        Ok(Err(gml_persistence::StoreError::Payload(error))) => {
             if freshly_created {
                 rollback_created(&store, &state.config, &target_id).await;
             }
@@ -7190,7 +7204,7 @@ async fn post_delete_world(State(state): State<AppState>, AxPath(id): AxPath<Str
             .as_ref()
             .and_then(|row| package_rules::row(row).ok())
             .unwrap_or_default();
-        let result = store.delete_world(&world_id)?;
+        let result = db.with_world_book_links(&world_id, &[], || store.delete_world(&world_id))?;
         if result.get("deleted").and_then(Value::as_bool) != Some(true) {
             let reason = result
                 .get("reason")
@@ -10402,7 +10416,8 @@ async fn get_world_export(
             let dir = store.world_dir(&id);
             let creatures =
                 catalog.assigned_bestiary(&id, share::MAX_TOTAL_UNCOMPRESSED_BYTES as usize)?;
-            Ok(Some(share::zip_world(&dir, &creatures)?))
+            let books = catalog.linked_bestiary_packs(&id, share::MAX_TOTAL_UNCOMPRESSED_BYTES as usize)?;
+            Ok(Some(share::zip_world(&dir, &creatures, &books)?))
         })
         .await;
 
@@ -10514,8 +10529,9 @@ async fn get_story_export(
             let manifest_bytes = serde_json::to_vec(&manifest)
                 .map_err(|e| share::ShareError::Io(format!("serialize story.json: {e}")))?;
             let creatures = bestiary::story_archive_cards(&catalog, &world_id, &manifest)?;
+            let books = catalog.linked_bestiary_packs(&world_id, share::MAX_TOTAL_UNCOMPRESSED_BYTES as usize)?;
             let bytes =
-                share::zip_story_with_creatures(&story_dir, &world_dir, &manifest_bytes, &creatures)?;
+                share::zip_story_with_creatures(&story_dir, &world_dir, &manifest_bytes, &creatures, &books)?;
             Ok(Some(bytes))
         })
         .await;
@@ -10609,8 +10625,8 @@ async fn post_library_import(
                     Ok((kind, id))
                 }
             };
-            if let Some((world_id, creatures)) = assignment {
-                import_state.store.replace_world_bestiary_with(&world_id, &creatures, install)
+            if let Some(assignment) = assignment {
+                import_state.store.restore_world_bestiaries(&assignment.world_id, &assignment.cards, &assignment.book_ids, &assignment.books, install)
             } else {
                 install()
             }

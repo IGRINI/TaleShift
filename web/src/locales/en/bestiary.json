@@ -1,5 +1,10 @@
 {
   "title": "Bestiary",
+  "worldLinks": {
+    "title": "Linked bestiaries",
+    "hint": "Select the books the GM can draw creatures from. Their membership updates live. Individually assigned creatures stay available. Leave all books unchecked to include the global catalog.",
+    "retry": "Retry"
+  },
   "progress": {
     "title": "Architect activity",
     "debug": "Debug messages",

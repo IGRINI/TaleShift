@@ -236,6 +236,10 @@ impl DialogStore {
             return Err(BestiaryError::Invalid("the default bestiary receives new GM and Architect creatures and cannot be deleted".into()));
         }
         self.collection_write(|db| {
+            let linked: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM bestiary_world_books WHERE book=?1)", [id], |r| r.get(0))?;
+            if linked {
+                return Err(BestiaryError::Invalid("remove this bestiary from its linked worlds before deleting it".into()));
+            }
             if db.execute("DELETE FROM bestiary_collections WHERE id=?1", [id])? == 0 {
                 return Err(BestiaryError::Missing(id.into()));
             }
@@ -352,7 +356,7 @@ impl DialogStore {
         }
         self.collection_write(|db| {
             let visible: bool = db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM bestiary_scopes WHERE creature_id=?1 AND scope IN ('',?2))",
+                &format!("SELECT EXISTS(SELECT 1 FROM bestiary_creatures c WHERE c.id=?1 AND {})", super::world_books::visible("?2")),
                 params![creature, world],
                 |row| row.get(0),
             )?;
@@ -487,35 +491,57 @@ impl DialogStore {
     pub fn export_bestiary_collection(&self, id: &str) -> Result<CollectionPack> {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
-        let collection = require_collection(&tx, id)?;
-        let mut stmt=tx.prepare("SELECT c.payload,coalesce(m.image,c.image),m.image_prompt FROM bestiary_members m JOIN bestiary_creatures c
-            ON c.id=m.creature_id WHERE m.collection_id=?1 ORDER BY c.id")?;
-        let mut rows = stmt.query([id])?;
-        let mut creatures = Vec::new();
-        let mut image_prompts = BTreeMap::new();
-        let mut bytes = 0;
-        while let Some(row) = rows.next()? {
-            let payload: String = row.get(0)?;
-            let image: String = row.get(1)?;
-            let mut card: CreatureTemplate = serde_json::from_str(&payload)?;
-            card.image = image;
-            let prompt: String = row.get(2)?;
-            if !prompt.is_empty() {
-                image_prompts.insert(card.id.clone(), prompt);
-            }
-            bytes += serde_json::to_vec(&card)?.len();
-            if bytes > MAX_COLLECTION_BYTES || creatures.len() >= MAX_COLLECTION_SIZE {
-                return Err(BestiaryError::Invalid(
-                    "bestiary collection exceeds archive size limit".into(),
-                ));
-            }
-            creatures.push(card);
-        }
-        Ok(CollectionPack {
-            format: COLLECTION_FORMAT.into(),
-            collection,
-            creatures,
-            image_prompts,
-        })
+        export_collection(&tx, id)
     }
+}
+
+pub(super) fn export_collection(tx: &Connection, id: &str) -> Result<CollectionPack> {
+    let collection = require_collection(tx, id)?;
+    let mut stmt=tx.prepare("SELECT c.payload,coalesce(m.image,c.image),m.image_prompt FROM bestiary_members m JOIN bestiary_creatures c
+            ON c.id=m.creature_id WHERE m.collection_id=?1 ORDER BY c.id")?;
+    let mut rows = stmt.query([id])?;
+    let mut creatures = Vec::new();
+    let mut image_prompts = BTreeMap::new();
+    let mut bytes = 0;
+    while let Some(row) = rows.next()? {
+        let payload: String = row.get(0)?;
+        let image: String = row.get(1)?;
+        let mut card: CreatureTemplate = serde_json::from_str(&payload)?;
+        card.image = image;
+        let prompt: String = row.get(2)?;
+        if !prompt.is_empty() {
+            image_prompts.insert(card.id.clone(), prompt);
+        }
+        bytes += serde_json::to_vec(&card)?.len();
+        if bytes > MAX_COLLECTION_BYTES || creatures.len() >= MAX_COLLECTION_SIZE {
+            return Err(BestiaryError::Invalid(
+                "bestiary collection exceeds archive size limit".into(),
+            ));
+        }
+        creatures.push(card);
+    }
+    Ok(CollectionPack {
+        format: COLLECTION_FORMAT.into(),
+        collection,
+        creatures,
+        image_prompts,
+    })
+}
+
+pub(super) fn restore_missing_collection(db: &Connection, pack: &CollectionPack) -> Result<()> {
+    let id = &pack.collection.id;
+    pack.validate().map_err(BestiaryError::Invalid)?;
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bestiary_collections WHERE id=?1)",
+        [id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Ok(());
+    }
+    create_collection(db, &pack.collection)?;
+    import_cards(db, id, None, &pack.creatures, true)?;
+    for (species, prompt) in &pack.image_prompts {
+        image_prompts::write(db, id, species, prompt)?;
+    }
+    Ok(())
 }

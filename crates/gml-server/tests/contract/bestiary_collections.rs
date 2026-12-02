@@ -11,6 +11,9 @@ mod generation;
 #[path = "bestiary_revisions.rs"]
 mod revisions;
 
+#[path = "world_bestiary_links.rs"]
+mod world_links;
+
 const PIXEL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
 
 fn ok((status, body): (StatusCode, Vec<u8>)) -> Value {

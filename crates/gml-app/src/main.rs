@@ -408,6 +408,10 @@ async fn build_app() -> Result<App, String> {
         Err(e) => tracing::warn!("world migration failed (continuing): {e}"),
     }
 
+    if let Err(why) = store.index_world_bestiaries(&world_store) {
+        tracing::warn!("world bestiary references could not be refreshed: {why}");
+    }
+
     // Filesystem story package store (source of truth for stories): materializes
     // the three built-in default packages on first run, then scans the library.
     let story_store = Arc::new(std::sync::Mutex::new(

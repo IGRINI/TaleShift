@@ -13,9 +13,8 @@ fn scoped_card(
     id: &str,
 ) -> Result<CreatureTemplate> {
     let payload: String = db.query_row(
-        "SELECT c.payload FROM bestiary_creatures c WHERE c.id=?1
-         AND (?2 IS NULL OR EXISTS (SELECT 1 FROM bestiary_scopes s WHERE s.creature_id=c.id AND s.scope IN ('',?2)))
-         AND (?3 IS NULL OR EXISTS (SELECT 1 FROM bestiary_members m WHERE m.creature_id=c.id AND m.collection_id=?3))",
+        &format!("SELECT c.payload FROM bestiary_creatures c WHERE c.id=?1 AND {}
+         AND (?3 IS NULL OR EXISTS (SELECT 1 FROM bestiary_members m WHERE m.creature_id=c.id AND m.collection_id=?3))", super::world_books::visible("?2")),
         params![id, world, collection], |row| row.get(0),
     ).optional()?.ok_or_else(|| BestiaryError::Missing(id.into()))?;
     Ok(serde_json::from_str(&payload)?)

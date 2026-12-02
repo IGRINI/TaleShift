@@ -21,3 +21,6 @@
 .narrative-journal { margin:.5rem 1rem; max-height:16rem; overflow:auto; }
 .narrative-journal details { padding:.35rem .7rem; }
 .narrative-journal summary { cursor:pointer; }
+.world-book-links p { margin: 0; color: var(--text-2); font-size: 13px; }
+.world-book-options { display: grid; gap: 5px; max-height: 12rem; overflow: auto; }
+.world-book-options label { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }

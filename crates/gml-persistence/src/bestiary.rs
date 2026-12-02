@@ -9,13 +9,13 @@ use std::collections::BTreeSet;
 mod collections;
 pub mod portraits;
 mod revisions;
+mod world_books;
 
 const FILTERS: &str = "
     FROM bestiary_creatures c
     LEFT JOIN bestiary_members m ON m.creature_id=c.id AND m.collection_id=?11
     LEFT JOIN bestiary_scope_art a ON a.creature_id=c.id AND a.scope=?1
-    WHERE (?1 IS NULL OR EXISTS (SELECT 1 FROM bestiary_scopes s
-        WHERE s.creature_id=c.id AND s.scope IN ('',?1)))
+    WHERE {visible}
     AND (?2 IS NULL OR instr(c.search_text, ?2)>0)
     AND (?3 IS NULL OR EXISTS (SELECT 1 FROM bestiary_tags t WHERE t.creature_id=c.id AND t.kind='biome' AND t.value=?3))
     AND (?4 IS NULL OR EXISTS (SELECT 1 FROM bestiary_tags t WHERE t.creature_id=c.id AND t.kind='faction' AND t.value=?4))
@@ -64,6 +64,7 @@ pub(super) fn initialize(connection: &Connection) -> Result<(), StoreError> {
     )?;
     let tx = rusqlite::Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
     collections::initialize(&tx)?;
+    world_books::initialize(&tx)?;
     portraits::initialize(&tx)?;
     if tx.execute(
         "INSERT OR IGNORE INTO bestiary_migrations(name) VALUES ('creature_sizes_v1')",
@@ -299,8 +300,10 @@ fn rows(
     if let Some(id) = query.collection_id.as_deref() {
         collections::require_collection(db, id)?;
     }
+    let filters = FILTERS.replace("{visible}", &world_books::visible("?1"));
+    let image = world_books::image("?1");
     let mut stmt = db.prepare(&format!("SELECT c.payload,
-        (CASE WHEN ?11 IS NULL THEN coalesce(a.image,c.image) ELSE coalesce(m.image,c.image) END)<>'' {FILTERS}"))?;
+        (CASE WHEN ?11 IS NULL THEN {image} ELSE coalesce(m.image,c.image) END)<>'' {filters}"))?;
     let mut matches = stmt.query(params![
         query.world_id,
         term(&query.q),
@@ -344,9 +347,11 @@ fn creature_by_id(
     if !valid_id(id) {
         return Err(BestiaryError::Invalid("invalid creature id".into()));
     }
-    let stored=db.query_row("SELECT c.payload,coalesce(a.image,c.image) FROM bestiary_creatures c
+    let image = world_books::image("?2");
+    let visible = world_books::visible("?2");
+    let stored=db.query_row(&format!("SELECT c.payload,{image} FROM bestiary_creatures c
         LEFT JOIN bestiary_scope_art a ON a.creature_id=c.id AND a.scope=?2 WHERE c.id=?1 AND
-        (?2 IS NULL OR EXISTS (SELECT 1 FROM bestiary_scopes s WHERE s.creature_id=c.id AND s.scope IN ('',?2)))",
+        {visible}"),
         params![id,world_id],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?))).optional()?;
     stored
         .map(|(payload, image)| {
@@ -407,10 +412,28 @@ impl DialogStore {
     where
         E: From<BestiaryError>,
     {
+        self.restore_world_bestiaries(world_id, creatures, &[], &[], install)
+    }
+
+    pub fn restore_world_bestiaries<T, E>(
+        &self,
+        world_id: &str,
+        creatures: &[CreatureTemplate],
+        book_ids: &[String],
+        books: &[gml_world::bestiary::CollectionPack],
+        install: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<BestiaryError>,
+    {
         let mut db = self.connect().map_err(BestiaryError::from)?;
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(BestiaryError::from)?;
+        for pack in books {
+            collections::restore_missing_collection(&tx, pack)?;
+        }
+        world_books::set(&tx, world_id, book_ids)?;
         tx.execute("DELETE FROM bestiary_scopes WHERE scope=?1", [world_id])
             .map_err(BestiaryError::from)?;
         tx.execute("DELETE FROM bestiary_scope_art WHERE scope=?1", [world_id])

@@ -236,7 +236,8 @@ impl DialogStore {
             && tx.execute(
                 "UPDATE bestiary_portrait_jobs SET waiting=1
             WHERE species=?1 AND state='pending' AND NOT EXISTS
-            (SELECT 1 FROM bestiary_scope_art WHERE scope=?2 AND creature_id=?1)",
+            (SELECT 1 FROM bestiary_scope_art WHERE scope=?2 AND creature_id=?1)
+            AND (SELECT b.image FROM bestiary_linked_members b WHERE b.world=?2 AND b.creature_id=?1 ORDER BY b.position LIMIT 1) IS NULL",
                 params![species, world],
             )? > 0;
         tx.commit()?;
@@ -257,7 +258,8 @@ pub(super) fn statuses(
         "SELECT j.species,j.state FROM bestiary_portrait_jobs j WHERE j.state IN ('pending','failed')
         AND j.species IN (SELECT value FROM json_each(?1))
         AND NOT EXISTS(SELECT 1 FROM bestiary_members m WHERE m.creature_id=j.species AND m.collection_id=?2 AND m.image IS NOT NULL)
-        AND (?2 IS NOT NULL OR NOT EXISTS(SELECT 1 FROM bestiary_scope_art a WHERE a.creature_id=j.species AND a.scope=?3))",
+        AND (?2 IS NOT NULL OR (NOT EXISTS(SELECT 1 FROM bestiary_scope_art a WHERE a.creature_id=j.species AND a.scope=?3)
+            AND (SELECT b.image FROM bestiary_linked_members b WHERE b.world=?3 AND b.creature_id=j.species ORDER BY b.position LIMIT 1) IS NULL))",
     )?;
     let rows = stmt.query_map(params![serde_json::to_string(ids)?, book, world], |r| {
         Ok((r.get(0)?, r.get(1)?))

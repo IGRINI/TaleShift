@@ -44,11 +44,12 @@ impl DialogStore {
             return Err(BestiaryError::Invalid("select one portrait scope".into()));
         }
         self.connect()?.query_row(
-            "SELECT coalesce(b.style_override,''),coalesce(m.image_prompt,''),json_extract(c.payload,'$.size')
-             FROM bestiary_creatures c LEFT JOIN bestiary_members m ON m.creature_id=c.id AND m.collection_id=?1
+            &format!("SELECT coalesce(b.style_override,''),coalesce(m.image_prompt,''),json_extract(c.payload,'$.size')
+             FROM bestiary_creatures c LEFT JOIN bestiary_members m ON m.creature_id=c.id AND m.collection_id=coalesce(?1,
+                    (SELECT l.book FROM bestiary_linked_members l WHERE l.world=?2 AND l.creature_id=c.id ORDER BY l.position LIMIT 1))
              LEFT JOIN bestiary_collections b ON b.id=m.collection_id
              WHERE c.id=?3 AND (?1 IS NULL OR b.id IS NOT NULL)
-             AND (?2 IS NULL OR EXISTS (SELECT 1 FROM bestiary_scopes s WHERE s.creature_id=c.id AND s.scope IN ('',?2)))",
+             AND {}", super::super::world_books::visible("?2")),
             params![book,world,species], |r| Ok((r.get(0)?,r.get(1)?,super::super::read_size(r,2)?))
         ).optional()?.ok_or_else(||BestiaryError::Missing(species.into()))
     }

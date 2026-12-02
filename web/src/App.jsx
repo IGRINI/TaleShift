@@ -1666,6 +1666,7 @@ export default function App() {
         population: textValue(draft?.population),
         public_premise: textValue(draft?.publicPremise),
         world_lore: draft?.worldLore && typeof draft.worldLore === "object" ? draft.worldLore : null,
+        bestiary_collection_ids: draft?.bestiary_collection_ids || [],
         status: "ready",
       };
       setChatActionBusy(true);
