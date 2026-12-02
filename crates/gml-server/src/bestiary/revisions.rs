@@ -1,15 +1,16 @@
-use super::{blocking, check_scope, invalid, parse, AppState, Error};
+use super::{activity, blocking, check_scope, invalid, parse, AppState, Error};
 use crate::{
     architect_state_parts, load_world_architect_state, ok_json, resolve_architect_binding,
     ArchitectStateParts,
 };
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::Router;
 use bytes::Bytes;
 use gml_agents::bestiary_generator::ProposalError;
+use gml_world::bestiary::CreatureTemplate;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -65,7 +66,11 @@ struct Revision {
     binding: Map<String, Value>,
 }
 
-async fn revise(State(app): State<AppState>, body: Bytes) -> Result<Response, Error> {
+async fn revise(
+    State(app): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, Error> {
     let request: Revision = parse(&body)?;
     let prompt = request.prompt.trim();
     if prompt.is_empty() || prompt.chars().count() > 8000 {
@@ -73,9 +78,56 @@ async fn revise(State(app): State<AppState>, body: Bytes) -> Result<Response, Er
             "expected an editing instruction of 1–8000 characters",
         ));
     }
+    check_scope(&app, request.world_id.as_deref())?;
+    let state = app.clone();
+    Ok(
+        activity::respond(&app, activity::requested(&headers), async move {
+            revise_cards(state, request)
+                .await
+                .map_err(|Error(status, reason)| (status, json!({"ok":false,"error":reason})))
+        })
+        .await,
+    )
+}
+
+async fn revise_cards(app: AppState, request: Revision) -> Result<Value, Error> {
+    let world = request.world_id.clone();
+    let collection = request.collection_id.clone();
+    let mut run = app.bestiary_generations.begin();
+    activity::report(
+        || json!({"stage":"revising","job":run.id.to_string(),"total":request.ids.len()}),
+    );
+    let cancelled = || json!({"ok":true,"cancelled":true,"ids":[],"changed_count":0});
+    let Some(prepared) = run.until_cancelled(prepare_edits(&app, request)).await else {
+        return Ok(cancelled());
+    };
+    let changes = prepared?;
+    let registry = app.bestiary_generations.clone();
+    let id = run.id;
+    let save = blocking(move || {
+        let changed_count = app.store.revise_bestiary_selection_if(
+            world.as_deref(),
+            collection.as_deref(),
+            &changes,
+            || registry.claim_commit(id),
+        )?;
+        Ok(changed_count.map(|count| {
+            let ids: Vec<_> = changes.into_iter().map(|(_, card)| card.id).collect();
+            json!({"ok":true,"ids":ids,"changed_count":count})
+        }))
+    });
+    match run.until_cancelled(save).await {
+        Some(result) => Ok(result?.unwrap_or_else(cancelled)),
+        None => Ok(cancelled()),
+    }
+}
+
+async fn prepare_edits(
+    app: &AppState,
+    request: Revision,
+) -> Result<Vec<(CreatureTemplate, CreatureTemplate)>, Error> {
     let world = request.world_id;
     let collection = request.collection_id;
-    check_scope(&app, world.as_deref())?;
     let (cards, types, book) = {
         let store = app.store.clone();
         let world = world.clone();
@@ -92,8 +144,8 @@ async fn revise(State(app): State<AppState>, body: Bytes) -> Result<Response, Er
         })
         .await?
     };
-    let (world_context, stored) = architect_context(&app, world.as_deref()).await?;
-    let binding = resolve_architect_binding(&app, &request.binding, &stored)
+    let (world_context, stored) = architect_context(app, world.as_deref()).await?;
+    let binding = resolve_architect_binding(app, &request.binding, &stored)
         .await
         .map_err(invalid)?;
     let (client, _, _) = app
@@ -104,9 +156,9 @@ async fn revise(State(app): State<AppState>, body: Bytes) -> Result<Response, Er
     let language = request
         .response_language
         .unwrap_or_else(|| app.settings.response_language(None));
-    let changes = gml_agents::bestiary_revision::revise(
+    gml_agents::bestiary_revision::revise(
         client.as_ref(),
-        prompt,
+        request.prompt.trim(),
         cards,
         &setting,
         types,
@@ -116,21 +168,5 @@ async fn revise(State(app): State<AppState>, body: Bytes) -> Result<Response, Er
     .map_err(|why| match why {
         ProposalError::Backend(reason) => Error(StatusCode::BAD_GATEWAY, reason),
         ProposalError::Invalid(reason) => Error(StatusCode::UNPROCESSABLE_ENTITY, reason),
-    })?;
-    let (ids, changed_count) = blocking(move || {
-        let changed_count = app.store.revise_bestiary_selection(
-            world.as_deref(),
-            collection.as_deref(),
-            &changes,
-        )?;
-        let ids = changes
-            .into_iter()
-            .map(|(_, card)| card.id)
-            .collect::<Vec<_>>();
-        Ok((ids, changed_count))
     })
-    .await?;
-    Ok(ok_json(
-        &json!({"ok":true,"ids":ids,"changed_count":changed_count}),
-    ))
 }

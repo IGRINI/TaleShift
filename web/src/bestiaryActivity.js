@@ -26,19 +26,22 @@ export function setBestiaryDebug(debug) {
   update({ debug });
 }
 
-export async function cancelBestiaryGeneration() {
-  const { activity, busy } = state;
-  if (!busy || !activity?.job || activity.cancelling) return;
-  const job = activity.job;
-  update({ activity: { ...activity, cancelling: true, cancelError: "" } });
+async function sendCancellation({ job, operation }) {
   try {
-    const result = await api.cancelBestiaryGeneration(job);
+    const result = await (operation === "revision" ? api.cancelBestiaryJob(job) : api.cancelBestiaryGeneration(job));
     if (!result.ok) throw new Error(result.error);
   } catch (error) {
     if (state.busy && state.activity?.job === job) {
       update({ activity: { ...state.activity, cancelling: false, cancelError: error.message } });
     }
   }
+}
+
+export async function cancelBestiaryJob() {
+  const { activity, busy } = state;
+  if (!busy || !activity || activity.cancelling || (!activity.job && activity.operation !== "revision")) return;
+  update({ activity: { ...activity, cancelling: true, cancelError: "" } });
+  if (activity.job) await sendCancellation(activity);
 }
 
 function report(event) {
@@ -50,11 +53,15 @@ function report(event) {
   const entry = { ...event, elapsed: Date.now() - activity.started };
   const sameDraft = event.stage === "draft" && last?.stage === "draft"
     && last.attempt === event.attempt && last.first === event.first;
-  const events = sameDraft ? activity.events.slice(0, -1) : activity.events;
+  const sameRevision = event.stage === "revising" && last?.stage === "revising";
+  const events = sameDraft || sameRevision ? activity.events.slice(0, -1) : activity.events;
   const next = { ...activity, events: [...events, entry] };
-  if (event.stage === "context") { next.job = event.job; next.total = event.total; }
+  if (event.job) next.job = event.job;
+  if (event.stage === "context") next.total = event.total;
+  if (event.stage === "revising") next.operation = "revision";
   if (event.stage === "published") next.published = event.current;
   update({ activity: next, version: state.version + (event.stage === "published" ? 1 : 0) });
+  if (event.job && !activity.job && next.cancelling) void sendCancellation(next);
 }
 
 export async function runBestiaryAction(action, { writes = true, activity = null } = {}) {
@@ -62,9 +69,10 @@ export async function runBestiaryAction(action, { writes = true, activity = null
   update({ busy: true, error: "", saved: false, activity: activity && { ...activity, started: Date.now(), events: [] } });
   try {
     await action(report);
-    const cancelled = state.activity?.events.at(-1)?.stage === "cancelled";
-    update({ busy: false, saved: writes && (!cancelled || state.activity.published > 0),
-      version: state.version + (writes ? 1 : 0) });
+    const stage = state.activity?.events.at(-1)?.stage;
+    const completedWrite = writes && stage !== "revisionCancelled";
+    update({ busy: false, saved: completedWrite && (stage !== "cancelled" || state.activity.published > 0),
+      version: state.version + (completedWrite ? 1 : 0) });
   } catch (error) {
     const message = error.message || String(error);
     report({ stage: "failed", message, reason: error.detail, status: error.status });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bestiaryProgress, cancelBestiaryGeneration, runBestiaryAction, setBestiaryDebug, subscribeBestiary } from "../src/bestiaryActivity.js";
+import { bestiaryProgress, cancelBestiaryJob, runBestiaryAction, setBestiaryDebug, subscribeBestiary } from "../src/bestiaryActivity.js";
 import { generateSpecies, reviseSpecies } from "../src/bestiaryImages.js";
 
 test("reopening the library observes an in-flight write and refreshes once when it completes", async () => {
@@ -111,6 +111,39 @@ test("the revision result distinguishes saved changes, unchanged cards and older
   }
 });
 
+test("cancelling a revision waits for the server job and honours the committed outcome", async t => {
+  const encoder = new TextEncoder();
+  let stream, cancelled;
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (path, opts) => {
+    calls.push(path);
+    if (path === "/bestiary/jobs/revision-17/cancel") return Response.json({ ok: true, active: cancelled });
+    assert.equal(opts.headers.get("Accept"), "text/event-stream");
+    return new Response(new ReadableStream({ start(c) { stream = c; } }), { headers: { "content-type": "text/event-stream" } });
+  });
+  const send = (kind, data) => stream.enqueue(encoder.encode("data: " + JSON.stringify({ kind, data }) + "\n\n"));
+  for (cancelled of [true, false]) {
+    calls.length = 0;
+    const version = bestiaryProgress().version;
+    const work = runBestiaryAction(report => reviseSpecies({ ids: ["owl"], prompt: "Update loot" }, report),
+      { activity: { subject: "Forest" } });
+    if (cancelled) await cancelBestiaryJob();
+    send("progress", { stage: "revising", job: "revision-17", total: 1 });
+    await new Promise(resolve => setImmediate(resolve));
+    await Promise.all([cancelBestiaryJob(), cancelBestiaryJob()]);
+    assert.deepEqual(calls, ["/bestiary/actions/revise", "/bestiary/jobs/revision-17/cancel"]);
+    assert.equal(bestiaryProgress().busy, true);
+    assert.equal(bestiaryProgress().activity.cancelling, true);
+    send("result", cancelled ? { ok: true, cancelled: true, ids: [], changed_count: 0 }
+      : { ok: true, ids: ["owl"], changed_count: 1 });
+    stream.close();
+    await work;
+    assert.equal(bestiaryProgress().activity.events.at(-1).stage, cancelled ? "revisionCancelled" : "revisionSaved");
+    assert.equal(bestiaryProgress().saved, !cancelled);
+    assert.equal(bestiaryProgress().version, version + (cancelled ? 0 : 1));
+  }
+});
+
 test("publishing refreshes the book while generation runs and cancel waits for the server count", async t => {
   const encoder = new TextEncoder();
   let stream;
@@ -127,7 +160,7 @@ test("publishing refreshes the book while generation runs and cancel waits for t
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(bestiaryProgress().busy, true);
   assert.equal(bestiaryProgress().version, version + 1);
-  await Promise.all([cancelBestiaryGeneration(), cancelBestiaryGeneration()]);
+  await Promise.all([cancelBestiaryJob(), cancelBestiaryJob()]);
   assert.equal(fetch.mock.callCount(), 2);
   assert.equal(bestiaryProgress().activity.cancelling, true);
   send("result", { ok: true, cancelled: true, creatures: [{ name: "Heron" }] });

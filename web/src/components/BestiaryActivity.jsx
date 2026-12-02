@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import { bestiaryProgress, cancelBestiaryGeneration, setBestiaryDebug, subscribeBestiary } from "../bestiaryActivity.js";
+import { bestiaryProgress, cancelBestiaryJob, setBestiaryDebug, subscribeBestiary } from "../bestiaryActivity.js";
 import "./bestiary-activity.css";
 
 function stageText(event, t) {
@@ -16,7 +16,7 @@ function stageText(event, t) {
   return event.received ? `${text} · ${t("progress.received", { value: event.received })}` : text;
 }
 
-export default function BestiaryActivity() {
+export default function BestiaryActivity({ revisionFormVisible = false }) {
   const { t } = useTranslation("bestiary");
   const { activity, busy, debug } = useSyncExternalStore(subscribeBestiary, bestiaryProgress);
   const [now, setNow] = useState(Date.now);
@@ -36,13 +36,15 @@ export default function BestiaryActivity() {
   const previous = failed && events.at(-2);
   const elapsed = busy ? Math.max(0, now - started) : current.elapsed || 0;
   const drawing = events.findLast(event => event.stage === "drawing");
+  const revision = activity.operation === "revision";
+  const showCancel = busy && (revision ? !revisionFormVisible : !!activity.job);
   return <section className="bestiary-activity" aria-label={t("progress.title")}>
     <header>
       <strong>{subject || t("progress.title")}</strong>
       {activity.total != null && <span>{t("progress.tally", { current: activity.published || 0, total: activity.total })}</span>}
       <span>{t("progress.seconds", { seconds: Math.floor(elapsed / 1000) })}</span>
-      {busy && activity.job && <button type="button" className="btn" disabled={activity.cancelling}
-        onClick={cancelBestiaryGeneration}>{t(activity.cancelling ? "progress.stopping" : "progress.cancel")}</button>}
+      {showCancel && <button type="button" className="btn" disabled={activity.cancelling}
+        onClick={cancelBestiaryJob}>{t(activity.cancelling ? "progress.stopping" : revision ? "common:actions.cancel" : "progress.cancel")}</button>}
       <button type="button" className="btn quiet" aria-expanded={debug}
         onClick={() => setBestiaryDebug(!debug)}>{t("progress.debug")}</button>
     </header>

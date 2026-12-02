@@ -32,6 +32,14 @@ impl BestiaryGenerations {
             .get(&id)
             .is_some_and(|stop| stop.send(true).is_ok())
     }
+
+    pub(super) fn claim_commit(&self, id: Uuid) -> bool {
+        self.active
+            .lock()
+            .unwrap()
+            .remove(&id)
+            .is_some_and(|stop| !*stop.borrow())
+    }
 }
 
 pub(super) struct Generation {
@@ -48,7 +56,7 @@ impl Generation {
     pub async fn until_cancelled<T>(&mut self, work: impl Future<Output = T>) -> Option<T> {
         tokio::select! {
             biased;
-            _ = self.cancelled.wait_for(|stop| *stop) => None,
+            Ok(_) = self.cancelled.wait_for(|stop| *stop) => None,
             value = work => Some(value),
         }
     }

@@ -34,7 +34,6 @@ impl Backend for Script {
         think: Option<bool>,
         role: &str,
     ) -> Result<Map<String, Value>, BackendError> {
-        assert_eq!((think, role), (Some(true), "gm"));
         let body = messages
             .as_array()
             .unwrap()
@@ -42,6 +41,12 @@ impl Backend for Script {
             .filter(|m| m["role"] == "user")
             .find_map(|m| serde_json::from_str::<Value>(m["content"].as_str()?).ok())
             .unwrap();
+        let expected_think = if body.get("prompt").is_some() {
+            None
+        } else {
+            Some(true)
+        };
+        assert_eq!((think, role), (expected_think, "gm"));
         self.requests.lock().unwrap().push(body);
         let response = self
             .responses
@@ -49,6 +54,9 @@ impl Backend for Script {
             .unwrap()
             .pop_front()
             .expect("unexpected generation request");
+        if response.is_null() {
+            return std::future::pending().await;
+        }
         if let Some(message) = response.as_str() {
             return Err(BackendError::new(message));
         }
@@ -110,6 +118,84 @@ fn script(app: &mut AppState, steps: Vec<Value>) -> Arc<Script> {
         DialogStore::new(app.store.db_path().to_owned(), factory, app.config.clone()).unwrap(),
     );
     provider
+}
+
+#[tokio::test]
+async fn cancelling_a_revision_discards_prepared_batches_and_allows_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mock_state(&dir);
+    let ids = ["deer", "dragon", "orc_sentry", "salt_hare", "signal_raven"].map(str::to_owned);
+    let before = app
+        .store
+        .bestiary_revision_selection(None, None, &ids)
+        .unwrap();
+    let edits = |ids: &[String]| {
+        json!({"edits": ids.iter().map(|id|
+        json!({"id": id, "changes": {"loot_notes": "A new trophy."}})
+    ).collect::<Vec<_>>()})
+    };
+    let provider = script(
+        &mut app,
+        vec![
+            edits(&ids[..4]),
+            Value::Null,
+            edits(&ids[..4]),
+            edits(&ids[4..]),
+        ],
+    );
+    let request = json!({"ids":ids, "prompt":"Update their trophies"});
+    let route = "/bestiary/actions/revise";
+    let response = build_router(app.clone())
+        .oneshot(
+            Request::post(route)
+                .header("Accept", "text/event-stream")
+                .body(Body::from(request.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut body = response.into_body();
+    let job = timeout(Duration::from_secs(5), async {
+        loop {
+            let frame = body.frame().await.unwrap().unwrap().into_data().unwrap();
+            if let Some(id) = sse_payloads(std::str::from_utf8(&frame).unwrap())
+                .into_iter()
+                .find_map(|e| e["data"]["job"].as_str().map(str::to_owned))
+            {
+                break id;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    timeout(Duration::from_secs(5), async {
+        while provider.requests.lock().unwrap().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let cancel = format!("/bestiary/jobs/{job}/cancel");
+    assert_eq!(ok(post(&app, &cancel, json!({})).await)["active"], true);
+    let bytes = timeout(Duration::from_secs(5), body.collect())
+        .await
+        .unwrap()
+        .unwrap()
+        .to_bytes();
+    let events = sse_payloads(std::str::from_utf8(&bytes).unwrap());
+    let result = events.iter().find(|e| e["kind"] == "result").unwrap();
+    assert_eq!(
+        result["data"],
+        json!({"ok":true,"ids":[],"changed_count":0,"cancelled":true})
+    );
+    assert_eq!(
+        app.store
+            .bestiary_revision_selection(None, None, &ids)
+            .unwrap(),
+        before
+    );
+    assert_eq!(ok(post(&app, &cancel, json!({})).await)["active"], false);
+    assert_eq!(ok(post(&app, route, request).await)["changed_count"], 5);
 }
 
 #[tokio::test]

@@ -64,6 +64,17 @@ impl DialogStore {
         collection: Option<&str>,
         changes: &[(CreatureTemplate, CreatureTemplate)],
     ) -> Result<usize> {
+        self.revise_bestiary_selection_if(world, collection, changes, || true)
+            .map(|count| count.expect("an unconditional revision commits"))
+    }
+
+    pub fn revise_bestiary_selection_if(
+        &self,
+        world: Option<&str>,
+        collection: Option<&str>,
+        changes: &[(CreatureTemplate, CreatureTemplate)],
+        commit: impl FnOnce() -> bool,
+    ) -> Result<Option<usize>> {
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut changed_count = 0;
@@ -83,7 +94,11 @@ impl DialogStore {
                 changed_count += 1;
             }
         }
-        tx.commit()?;
-        Ok(changed_count)
+        if commit() {
+            tx.commit()?;
+            Ok(Some(changed_count))
+        } else {
+            Ok(None)
+        }
     }
 }

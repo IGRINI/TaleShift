@@ -7,6 +7,7 @@
     "received": "{{value}} characters received",
     "start": "Sending the request…",
     "revising": "The Architect is reviewing the selected cards ({{total}})…",
+    "revisionCancelled": "Update cancelled. The selected cards are unchanged.",
     "revisionSaved": "Updated {{changed}} of {{total}} selected cards.",
     "revisionUnchanged": "The Architect reviewed all {{total}} selected cards and left them unchanged.",
     "revisionReviewed": "The server processed all {{total}} selected cards.",

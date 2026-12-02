@@ -21,8 +21,8 @@ export async function generateSpecies(request, report) {
 export async function reviseSpecies(request, report) {
   const total = request.ids.length;
   report({ stage: "revising", total });
-  const result = await api.reviseCreatures(request);
-  if (result?.httpStatus === 404 && result.serverDetail === "not found") {
+  const result = await api.reviseCreatures(request, report);
+  if (result?.httpStatus === 404 && result.detail === "not found") {
     const error = new Error(runtimeText("bestiary:revisionUnavailable", {
       defaultValue: "This server does not support creature updates. Restart TaleShift with the updated build, then retry.",
     }));
@@ -32,7 +32,11 @@ export async function reviseSpecies(request, report) {
   requireOk(result);
   const expected = new Set(request.ids);
   const changed = result.changed_count;
-  if (result.ok !== true || !Array.isArray(result.ids) || result.ids.length !== total ||
+  if (result.ok === true && result.cancelled === true && changed === 0 && Array.isArray(result.ids) && result.ids.length === 0) {
+    report({ stage: "revisionCancelled" });
+    return result;
+  }
+  if (result.ok !== true || result.cancelled === true || !Array.isArray(result.ids) || result.ids.length !== total ||
       !result.ids.every(id => expected.delete(id)) ||
       (changed !== undefined && (!Number.isInteger(changed) || changed < 0 || changed > total))) {
     throw new Error(runtimeText("bestiary:revisionUnconfirmed", {

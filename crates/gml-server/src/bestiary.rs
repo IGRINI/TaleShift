@@ -67,7 +67,8 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route("/bestiary/export", get(export_query).post(export_selected))
         .route("/bestiary/generate", post(generate))
-        .route("/bestiary/generate/{job}/cancel", post(cancel_generation))
+        .route("/bestiary/generate/{job}/cancel", post(cancel_job))
+        .route("/bestiary/jobs/{job}/cancel", post(cancel_job))
         .route("/encounter-art/{digest}", get(encounter_image))
         .route("/bestiary/{id}", get(detail))
         .route(
@@ -520,11 +521,11 @@ async fn generate(
     )
 }
 
-async fn cancel_generation(
+async fn cancel_job(
     State(app): State<AppState>,
     Path(job): Path<String>,
 ) -> Result<Response, Error> {
-    let id = uuid::Uuid::parse_str(&job).map_err(|_| invalid("invalid generation id"))?;
+    let id = uuid::Uuid::parse_str(&job).map_err(|_| invalid("invalid bestiary job id"))?;
     Ok(ok_json(
         &json!({"ok":true,"active":app.bestiary_generations.cancel(id)}),
     ))

@@ -187,7 +187,7 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
   const notice = (!activity && actionError) || bookError || result.error;
   const status = <>
     {notice && <p role="alert" className="lib-notice lib-notice--error">{notice}</p>}
-    {activity ? <BestiaryActivity /> : !notice && (busy || saved)
+    {activity ? <BestiaryActivity revisionFormVisible={dialog?.type === "revise" && !discarding} /> : !notice && (busy || saved)
       ? <p className="book-status" role="status">{t(busy ? "working" : "saved")}</p> : null}
   </>;
   const titles = { create: "newBook", settings: "bookSettings", pick: "addFrom", species: "newSpecies", edit: "editSpecies", variant: "duplicate",
@@ -240,7 +240,7 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
     {dialog && <Modal wide={["profile","edit","species","variant","pick"].includes(dialog.type)} className="book-dialog"
       title={dialog.type === "profile" ? currentCard.name : t(titles[dialog.type])} subtitle={dialog.type === "generate" ? book?.name : undefined} onClose={closeDialog}>
       <div hidden={discarding} onChangeCapture={() => { if (["create","settings","species","edit","variant","generate","revise"].includes(dialog.type)) dirty.current = true; }}>
-      {dialog.type === "revise" && <BestiaryRevisionForm count={selectedIds.length} busy={busy} onSubmit={prompt => save(
+      {dialog.type === "revise" && <BestiaryRevisionForm count={selectedIds.length} busy={busy} activity={activity} onCancel={() => show(null)} onSubmit={prompt => save(
         report => reviseSpecies({ ids: selectedIds, prompt, collection_id: bookId, ...binding }, report),
         () => { dirty.current = false; }, { activity: { subject: book.name } })} />}
       {dialog.type === "create" && <CollectionForm busy={busy} onSubmit={data => save(() => api.createBestiary(data), r => choose(r.collection.id))} />}

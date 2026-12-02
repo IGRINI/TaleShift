@@ -70,6 +70,18 @@ async fn a_concurrent_manual_edit_rolls_back_the_whole_revision() {
             (before.clone(), after)
         })
         .collect::<Vec<_>>();
+    assert_eq!(
+        app.store
+            .revise_bestiary_selection_if(None, Some("default"), &changes, || false)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        app.store
+            .bestiary_revision_selection(None, Some("default"), &ids)
+            .unwrap(),
+        cards
+    );
     let mut manual = cards[1].clone();
     manual.name = "Manually edited".into();
     app.store

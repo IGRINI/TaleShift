@@ -96,7 +96,8 @@ function withQuery(path, params) {
 export const api = {
   bestiary: (filters, signal) => getJSON(withQuery("/bestiary", filters), { signal }),
   creatureTypes: signal => getJSON("/bestiary/taxonomy/types", { signal }),
-  reviseCreatures: body => _post("/bestiary/actions/revise", body),
+  reviseCreatures: (body, onProgress) => bestiaryRequest("/bestiary/actions/revise", body, onProgress),
+  cancelBestiaryJob: job => _post(`/bestiary/jobs/${encodeURIComponent(job)}/cancel`),
   importCreatures: body => _post("/bestiary/import", body),
   exportCreatures: body => _post("/bestiary/export", body),
   generateCreatures: (body, onProgress) => bestiaryRequest("/bestiary/generate", body, onProgress),

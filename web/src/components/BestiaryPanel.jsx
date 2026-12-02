@@ -28,6 +28,7 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
   const file = useRef(null);
   const packTooLarge = selection.length > maxBestiaryPackSize;
   const revisionTooLarge = selection.length > maxBestiarySelection;
+  const revisionFormVisible = revising && selection.length > 0 && !revisionTooLarge;
   useEffect(() => {
     setSelection([]);
     setRevising(false);
@@ -82,7 +83,7 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
       </div>
       {packTooLarge && <small>{t("packLimit", { limit: maxBestiaryPackSize })}</small>}
       {revisionTooLarge && <small>{t("selectionLimit", { limit: maxBestiarySelection })}</small>}
-      {revising && !!selection.length && !revisionTooLarge && <BestiaryRevisionForm count={selection.length} busy={busy} onSubmit={prompt => runBestiaryAction(
+      {revisionFormVisible && <BestiaryRevisionForm count={selection.length} busy={busy} activity={activity} onCancel={() => setRevising(false)} onSubmit={prompt => runBestiaryAction(
         report => reviseSpecies({ ids: selection, prompt, world_id: worldId || undefined, ...binding }, report),
         { activity: { subject: fixedWorld?.title || worlds.find(w => w.id === worldId)?.title || t("entireCatalog") } })} />}
       {worlds.length > 0 && !fixedWorld && <div className="bestiary-actions"><label>{t("destination")}
@@ -100,7 +101,7 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
         <label>{t("count")}<input type="number" min="1" max="20" disabled={busy} value={count} onChange={e => setCount(e.target.value)} required /></label>
         <button className="btn primary" disabled={busy || !brief.trim()}>{t("generate")}</button></form></details>
       {(error || (!activity && actionError)) && <p role="alert" className="lib-notice lib-notice--error">{error || actionError}</p>}
-      {activity ? <BestiaryActivity /> : (busy || didSave) && <p role="status">{t(busy ? "working" : "saved")}</p>}
+      {activity ? <BestiaryActivity revisionFormVisible={revisionFormVisible} /> : (busy || didSave) && <p role="status">{t(busy ? "working" : "saved")}</p>}
       {loading ? <p role="status">{t("loading")}</p> : <div className="bestiary-list">
         {!error && !creatures.length && <p>{t("empty")}</p>}
         {creatures.map(c => <article key={c.id}>
