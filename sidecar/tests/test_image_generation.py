@@ -425,9 +425,7 @@ class ReferenceImageTests(unittest.TestCase):
         captured.clear()
         with self.assertRaises(image.ImageRequestError):
             image._upload_references([uploaded, original, original], report_prepared=captured.append)
-        self.assertEqual(len(captured[0]), 2)
-        self.assertIsNone(captured[0][0])
-        self.assertEqual(base64.b64decode(captured[0][1]), self.upload.call_args.args[0])
+        self.assertEqual(captured, [[None]])
 
     def test_upload_posts_multipart_and_returns_the_comfy_relative_name(self):
         class Response:

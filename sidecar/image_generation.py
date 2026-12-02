@@ -439,9 +439,9 @@ def _upload_references(blobs: list[bytes], *, standard_edit: bool = False, repor
         for blob in blobs:
             prepared = _prepare_reference(blob, standard_edit_source=standard_edit and not names)
             digest = hashlib.sha1(prepared).hexdigest()[:16]
+            names.append(_comfy_upload(prepared, f"gmlab_ref_{digest}.png"))
             if report_prepared is not None:
                 capture.append(None if prepared == blob else base64.b64encode(prepared).decode("ascii"))
-            names.append(_comfy_upload(prepared, f"gmlab_ref_{digest}.png"))
     finally:
         if capture and (any(item is not None for item in capture) or len(capture) != len(blobs)):
             report_prepared(capture)
