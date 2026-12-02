@@ -1,5 +1,39 @@
 {
   "title": "World map",
+  "setup": {
+    "intro": "Saving a new world generates its hex map. The illustration uses that terrain as its reference.",
+    "scale": "{{km}} km between neighboring hex centers · map spans about {{width}} × {{height}} km",
+    "extent": "{{width}} × {{height}} km",
+    "presets": { "region": "Region", "continent": "Continent", "planet": "Planet" },
+    "palette": "World biomes ({{count}})",
+    "biomeName": "Biome name",
+    "biomeDescription": "Description",
+    "terrain": "Terrain type",
+    "color": "Map color",
+    "addBiome": "Add biome",
+    "removeBiome": "Remove biome",
+    "newBiome": "New biome {{number}}",
+    "needLandWater": "Include at least one land biome and one water biome.",
+    "invalidBiome": "Give each custom biome a name of up to 100 characters and a description of up to 1,000 characters.",
+    "invalidSettings": "Enter a whole number within the range shown for each setting.",
+    "invalidSeed": "Choose a whole seed from 0 to 4,294,967,295 or leave the field empty.",
+    "autoArt": "Draw the illustration after generating terrain",
+    "artDirection": "Map illustration style",
+    "artPlaceholder": "For example, a weathered nautical chart or a satellite survey",
+    "createDraft": "Create draft world and generate map",
+    "generate": "Generate hex map",
+    "open": "Open interactive map",
+    "openSettings": "Configure this world's map",
+    "tool": { "inspect": "Inspect world map", "generate": "Generate procedural map", "illustrate": "Draw map from terrain" },
+    "step": "{{km}} km per hex",
+    "artState": {
+      "queued": "Terrain ready. Illustration queued.",
+      "generating": "Drawing the world map from its terrain…",
+      "ready": "World map illustration ready.",
+      "failed": "The illustration could not be completed. You can draw it again.",
+      "disabled": "Terrain ready. Turn on image generation in Settings to draw the illustration."
+    }
+  },
   "manual": {
     "open": "Edit map",
     "title": "Map editor",
@@ -85,6 +119,7 @@
   "reuseSeed": "Reuse the current seed",
   "currentSeed": "Use seed {{seed}}",
   "fields": {
+    "km_per_hex": "Kilometers per hex",
     "width": "Width (hexes)",
     "height": "Height (hexes)",
     "continents": "Continents",

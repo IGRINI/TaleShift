@@ -211,6 +211,7 @@ export const api = {
 
   worlds: (ruleset) => getJSON(withQuery("/worlds", { ruleset_id: ruleset })),
 
+  worldAtlasSummary: (id, signal) => getJSON(withQuery(`/worlds/${encodeURIComponent(id)}/atlas`, { summary: "true" }), { signal }),
   worldAtlas: (scope, id, { fog, dungeonFog, preview }, signal) =>
     getJSON(withQuery(`/${scope === "world" ? "worlds" : "chats"}/${encodeURIComponent(id)}/atlas`, {
       fog: String(fog), dungeon_fog: String(dungeonFog), preview_x: preview?.x,

@@ -179,7 +179,7 @@
         "placeholder": "for example: tense"
       },
       "worldSize": {
-        "label": "World size",
+        "label": "World scope in the story",
         "placeholder": "For example: one continent; a school within a vast magical society; a galactic sector with dozens of planets."
       },
       "population": {
@@ -253,7 +253,7 @@
       "play": "▶ Play in this world",
       "createStory": "+ Create story"
     },
-    "saveNote": "A name, genre, tone, world size, population, and either a public description or world bible are required. Saving does not start a chat."
+    "saveNote": "To save a playable world, fill in the name, genre, tone, population, and either the public description or the world bible."
   },
   "story": {
     "kicker": "story creation",

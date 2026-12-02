@@ -619,6 +619,20 @@ function toolView(name, args, statusLabels, t) {
       };
     }
 
+    case "world_map": {
+      const settings = args.settings || {};
+      const action = ["inspect", "generate", "illustrate"].includes(args.action) ? args.action : "inspect";
+      return {
+        icon: <Icon name="map" size={14} />, accent: ACCENT.draft_world_bible,
+        title: t("atlas:setup.tool." + action),
+        body: <div className="tc-chips">
+          {settings.width && settings.height && <Badge>{settings.width} × {settings.height}</Badge>}
+          {settings.km_per_hex && <Badge>{t("atlas:setup.step", { km: settings.km_per_hex })}</Badge>}
+          {Array.isArray(args.biomes) && <Badge>{t("atlas:setup.palette", { count: args.biomes.length })}</Badge>}
+        </div>,
+      };
+    }
+
     case "draft_world_bible": {
       const lore = args.world_lore && typeof args.world_lore === "object" ? args.world_lore : {};
       const sections = BIBLE_SECTIONS

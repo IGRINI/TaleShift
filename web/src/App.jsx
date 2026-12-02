@@ -1667,7 +1667,10 @@ export default function App() {
         public_premise: textValue(draft?.publicPremise),
         world_lore: draft?.worldLore && typeof draft.worldLore === "object" ? draft.worldLore : null,
         bestiary_collection_ids: draft?.bestiary_collection_ids || [],
-        status: "ready",
+        status: draft?.asDraft ? "draft" : "ready",
+        ...(draft?.atlasGeneration && { atlas_generation: draft.atlasGeneration, base_revision: draft.atlasRevision }),
+        connector_id: draft?.connector_id,
+        model_id: draft?.model_id,
       };
       setChatActionBusy(true);
       setStatus(appText("status.savingWorld"));
@@ -2665,6 +2668,8 @@ export default function App() {
                 onArchitectStream={onWorldArchitectStream}
                 onArchitectAttach={onWorldArchitectAttach}
                 onGenerateImage={onGenerateImage}
+                onOpenAtlas={showAtlas}
+                imageEnabled={settings.image_enabled === true}
                 onPlayWorld={onPlayWorld}
                 onCreateStory={onCreateStory}
               />

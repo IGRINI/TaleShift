@@ -1,39 +1,23 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
-import { biomeColors } from "../worldMapGeometry.js";
+import { atlasBiomes, atlasGeneration, artPending, biomeId, biomeLabel, generationIssue, generationPayload } from "../atlasGeneration.js";
 import { startMapDraft } from "../worldMapEdits.js";
+import AtlasGenerationFields, { AtlasScale } from "./AtlasGenerationFields.jsx";
+import AtlasArtStatus from "./AtlasArtStatus.jsx";
 import Icon from "./Icon.jsx";
 import WorldMapViewport from "./WorldMapViewport.jsx";
 import WorldMapEditor from "./WorldMapEditor.jsx";
 import "./world-map.css";
 
-const limits = { width: [16, 80], height: [12, 60], continents: [1, 8], land_percent: [20, 75], site_density: [1, 30] };
-
-function Generator({ settings, seed, busy, onGenerate }) {
+function Generator({ data, busy, onGenerate, imageEnabled }) {
   const { t } = useTranslation("atlas");
-  const [values, setValues] = useState(settings);
-  const [newSeed, setNewSeed] = useState("");
-  function submit(event) {
-    event.preventDefault();
-    const body = { settings: Object.fromEntries(Object.keys(limits).map(key => [key, Number(values[key])])) };
-    if (newSeed !== "") body.seed = Number(newSeed);
-    onGenerate(body);
-  }
+  const [value, setValue] = useState(() => atlasGeneration({ ...data, seed: "" }, imageEnabled));
   return <details className="atlas-section" open>
     <summary>{t("generator")}</summary>
-    <form className="atlas-generator" onSubmit={submit}>
-      <label className="atlas-seed">{t("seed")}
-        <input className="control" type="number" disabled={busy} min="0" max="4294967295" step="1"
-          value={newSeed} onChange={e => setNewSeed(e.target.value)} placeholder={t("randomSeed")} />
-      </label>
-      <button type="button" className="atlas-current-seed" disabled={busy} onClick={() => setNewSeed(String(seed))}
-        title={t("reuseSeed")}>{t("currentSeed", { seed: String(seed) })}</button>
-      {Object.entries(limits).map(([field, [min, max]]) => <label key={field}>{t("fields." + field)}
-        <input className="control" type="number" required disabled={busy} min={min} max={max} step="1"
-          value={values[field]} onChange={e => setValues(prev => ({ ...prev, [field]: e.target.value }))} />
-      </label>)}
-      <button type="submit" className="btn primary" disabled={busy}><Icon name="refresh" size={14} />{t("regenerate")}</button>
+    <form onSubmit={event => { event.preventDefault(); if (!generationIssue(value)) onGenerate(generationPayload(value)); }}>
+      <AtlasGenerationFields value={value} onChange={setValue} disabled={busy} currentSeed={data?.seed} imageEnabled={imageEnabled} />
+      <button type="submit" className="btn primary" disabled={busy || !!generationIssue(value)}><Icon name="refresh" size={14} />{t(data?.atlas ? "regenerate" : "setup.generate")}</button>
     </form>
     <p className="atlas-note">{t("generatorScope")}</p>
   </details>;
@@ -48,6 +32,7 @@ function Inspector({ atlas, selected, onFocus, onPreview }) {
   const { t, i18n } = useTranslation("atlas");
   const sites = useMemo(() => [...atlas.sites].sort((a, b) => a.name.localeCompare(b.name, i18n.language)), [atlas.sites, i18n.language]);
   const tile = selected && atlas.tiles.find(cell => cell.x === selected.x && cell.y === selected.y);
+  const biome = tile && atlasBiomes(atlas).find(row => row.id === biomeId(tile));
   const atCell = selected ? sites.filter(site => site.x === selected.x && site.y === selected.y) : [];
   return <section className="atlas-section">
     <h3>{t("inspect")}</h3>
@@ -60,8 +45,9 @@ function Inspector({ atlas, selected, onFocus, onPreview }) {
     </select>
     {selected ? <>
       <div className="atlas-cell-caption"><code>{selected.x}, {selected.y}</code>
-        <span><i style={{ backgroundColor: biomeColors[tile?.biome] }} />{tile ? t("biomes." + tile.biome) : t("unseen")}</span>
+        <span><i style={{ backgroundColor: biome?.color }} />{tile ? biomeLabel(t, biome) : t("unseen")}</span>
       </div>
+      {biome?.description && <p className="atlas-note">{biome.description}</p>}
       {atCell.map(site => <article className="atlas-site" key={site.place_id}>
         <span>{t("kinds." + site.kind)}</span><h4>{site.name}</h4>
         {!!site.floors && <p>{t("floors", { floors: site.floors })}</p>}
@@ -80,7 +66,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
   const [fog, setFog] = useState(!isWorld), [dungeonFog, setDungeonFog] = useState(!isWorld);
   const [preview, setPreview] = useState(null);
   const [grid, setGrid] = useState(true), [markers, setMarkers] = useState(true);
-  const [showArt, setShowArt] = useState(false);
+  const [showArt, setShowArt] = useState(true);
   const [selected, setSelected] = useState(null), [focus, setFocus] = useState(null);
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState(null);
@@ -104,6 +90,30 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
     });
     return () => controller.abort();
   }, [scope, id, fog, dungeonFog, preview, requestKey, editing]);
+  const rendering = artPending(data?.art_status);
+  useEffect(() => {
+    if (!isWorld || !rendering || editing) return;
+    const controller = new AbortController();
+    let timer;
+    async function poll() {
+      try {
+        const summary = await api.worldAtlasSummary(id, controller.signal);
+        if (controller.signal.aborted) return;
+        if (!summary.ok) throw new Error(summary.error);
+        if (artPending(summary.art_status)) {
+          setResult(old => old?.key === requestKey ? { ...old, data: { ...old.data, art_status: summary.art_status } } : old);
+          timer = setTimeout(poll, 2000);
+        } else setRevision(n => n + 1);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setActionError(error.message);
+          timer = setTimeout(poll, 5000);
+        }
+      }
+    }
+    timer = setTimeout(poll, 1500);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [isWorld, id, rendering, editing, requestKey]);
 
   function resetSelection() { setSelected(null); setFocus(null); }
   function changeFog(setter, value) {
@@ -129,7 +139,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
       if (kind === "drawing") setShowArt(true);
       else {
         resetSelection();
-        setShowArt(false);
+        setShowArt(Boolean(body.illustrate));
         setPreview(null);
         onWorldUpdated?.();
       }
@@ -178,6 +188,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
         <span>{t("tileCount", { visible: atlas.tiles.length, total: atlas.width * atlas.height })}</span>
         <span>{t("siteCount", { total: atlas.sites.length })}</span>
         <span>{atlas.width} × {atlas.height}</span>
+        <AtlasScale settings={atlas} />
         {data.current_hex && <button className="btn small" onClick={() => { setSelected(data.current_hex); setFocus({ ...data.current_hex }); }}>
           <Icon name="target" size={14} />{t("currentHex")}</button>}
       </div>}
@@ -203,14 +214,15 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
         <p className="atlas-note">{t(isWorld ? "previewHint" : "debugHint")}</p>
         {isWorld && preview && <button className="btn small" onClick={() => { resetSelection(); setPreview(null); }}>{t("resetPreview")}</button>}
       </details>
-      {isWorld && data?.settings && <Generator key={JSON.stringify([data.seed, data.settings])} settings={data.settings}
-        seed={data.seed} busy={!!pending || conflict} onGenerate={body => mutate("generating", body)} />}
+      {isWorld && current && <Generator key={data?.revision || "initial"} data={data} imageEnabled={imageEnabled}
+        busy={!!pending || conflict} onGenerate={body => mutate("generating", { ...body, ...binding })} />}
       {isWorld && atlas && <section className="atlas-section">
         <h3>{t("illustration")}</h3>
-        <button className="btn" disabled={!imageEnabled || !full || !!pending || conflict} onClick={() => mutate("drawing", { seed: data.seed, settings: data.settings, ...binding })}>
+        <button className="btn" disabled={!imageEnabled || !full || !!pending || conflict || rendering} onClick={() => mutate("drawing", { seed: data.seed, settings: data.settings, ...binding })}>
           <Icon name="image" size={14} />{t("draw")}
         </button>
         <p className="atlas-note">{t(!imageEnabled ? "artDisabled" : full ? "artHint" : "artFogHint")}</p>
+        <AtlasArtStatus state={data?.art_status} />
       </section>}
       {(pending || actionError) && <p className={actionError ? "notice notice--error" : "atlas-note"} role={actionError ? "alert" : "status"}>
         {actionError || t(pending)}</p>}
@@ -220,8 +232,8 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
       </div>}
       {atlas && <details className="atlas-section">
         <summary>{t("legend")}</summary>
-        <ul className="atlas-legend">{Object.entries(biomeColors).map(([biome, color]) => <li key={biome}>
-          <i style={{ backgroundColor: color }} />{t("biomes." + biome)}</li>)}</ul>
+        <ul className="atlas-legend">{atlasBiomes(atlas).map(row => <li key={row.id} title={row.description}>
+          <i style={{ backgroundColor: row.color }} />{biomeLabel(t, row)}</li>)}</ul>
       </details>}
     </aside>
   </div>;
@@ -253,6 +265,9 @@ export default function WorldMapScreen({ chatId, chatTitle, chatWorldId, chatWor
         {!source && <option value="">{t("loading")}</option>}
         {choices.map(item => <option key={item.key} value={item.key}>{item.title}{item.scope === "world" && drafts.has(item.id) ? " · " + t("manual.draft") : ""}</option>)}
       </select>}
+      {source?.scope === "chat" && chatWorldId && <button className="btn small" type="button" onClick={() => setChoice("world:" + chatWorldId)}>
+        {t("setup.openSettings")}
+      </button>}
     </div>
     {source ? <AtlasPanel key={source.key} scope={source.scope} id={source.id} imageEnabled={imageEnabled}
       turnRevision={turnRevision} binding={binding} onWorldUpdated={onWorldUpdated} draft={source.scope === "world" && drafts.get(source.id)}

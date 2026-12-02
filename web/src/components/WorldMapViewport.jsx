@@ -18,6 +18,7 @@ const marks = {
 const Terrain = memo(function Terrain({ atlas, grid, markers, artUrl, id }) {
   const { t } = useTranslation("atlas");
   const layers = useMemo(() => atlasLayers(atlas.tiles), [atlas.tiles]);
+  const colors = useMemo(() => new Map((atlas.biomes || []).map(row => [row.id, row.color])), [atlas.biomes]);
   const { w, h } = mapBounds(atlas.width, atlas.height);
   return <>
     <defs>
@@ -31,7 +32,8 @@ const Terrain = memo(function Terrain({ atlas, grid, markers, artUrl, id }) {
       </g>)}
     </defs>
     <rect width={w} height={h} fill={`url(#${id}-fog)`} />
-    {layers.map(({ biome, cells }) => <path key={biome} d={cells} fill={biomeColors[biome]} stroke={biomeColors[biome]} strokeWidth=".35" />)}
+    {layers.map(({ biome, terrain, cells }) => <path key={biome} d={cells} fill={colors.get(biome) || biomeColors[terrain]}
+      stroke={colors.get(biome) || biomeColors[terrain]} strokeWidth=".35" />)}
     {artUrl
       ? <image href={artUrl} width={w} height={h} preserveAspectRatio="none" />
       : layers.map(({ biome, marks: d }) => <path key={biome} d={d} fill="none" stroke="#233f41" strokeWidth=".85" opacity=".38" strokeLinecap="round" />)}

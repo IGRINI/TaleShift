@@ -139,6 +139,17 @@
 }
 .atlas-generator label { display: grid; gap: 3px; font-size: 12px; color: var(--text-2); }
 .atlas-generator input { width: 100%; }
+.atlas-generation-fields { min-width: 0; border: 0; padding: 0; margin: 0 0 8px; }
+.atlas-size-presets, .atlas-setup-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.atlas-scale { color: var(--text-2); font-size: 12px; margin: 8px 0; }
+.atlas-map-footer .atlas-scale { margin: 0; }
+.atlas-biome-catalog { margin: 12px 0; }
+.atlas-biome-catalog summary { cursor: pointer; font-size: 13px; }
+.atlas-biome-row { margin: 6px 0; padding: 6px 8px; border-left: 2px solid var(--border-1); }
+.atlas-biome-row label { display: grid; gap: 4px; margin: 6px 0; font-size: 12px; color: var(--text-2); }
+.atlas-biome-row i { display: inline-block; width: 11px; height: 11px; margin-right: 7px; border-radius: 2px; }
+.world-atlas-setup h3 { margin: 0; font-size: 15px; }
+.world-atlas-setup .atlas-generation-fields { margin-top: 8px; }
 .atlas-generator .btn { grid-column: 1 / -1; margin-top: 4px; }
 .atlas-current-seed { padding: 3px 0; border: 0; background: none; color: var(--brand-text); font: inherit; font-size: 11px; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .atlas-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0; margin: 0; }

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { biomeColors } from "../worldMapGeometry.js";
+import { atlasBiomes, biomeId, biomeLabel } from "../atlasGeneration.js";
 import { isSettlement, isWater, mapPatch, newSite, paintCells, putSite, reviseMap, siteAt, siteIssue, siteKinds, undoMapEdit, withKind } from "../worldMapEdits.js";
 import Icon from "./Icon.jsx";
 import WorldMapViewport from "./WorldMapViewport.jsx";
@@ -40,6 +40,8 @@ export default function WorldMapEditor({ draft, setDraft, onSave, onClose, onRel
   const [movingId, setMovingId] = useState(null);
   const [issue, setIssue] = useState("");
   const { atlas } = draft;
+  const catalog = useMemo(() => atlasBiomes(atlas), [atlas.biomes, draft.base]);
+  const brush = catalog.find(row => row.id === biome) || catalog[0];
   const patch = useMemo(() => mapPatch(draft), [draft]);
   const changes = patch.tiles.length + patch.sites.length + patch.removed_sites.length;
   const site = siteAt(atlas, selected);
@@ -58,9 +60,10 @@ export default function WorldMapEditor({ draft, setDraft, onSave, onClose, onRel
   }
   function paint(cells) {
     if (draft.saving || !cells.length) return;
-    const occupied = isWater(biome) ? new Set(atlas.sites.map(row => row.y * atlas.width + row.x)) : null;
+    if (!brush) return;
+    const occupied = isWater(brush.terrain) ? new Set(atlas.sites.map(row => row.y * atlas.width + row.x)) : null;
     const valid = occupied ? cells.filter(cell => !occupied.has(cell.y * atlas.width + cell.x)) : cells;
-    change(paintCells(atlas, valid, biome));
+    change(paintCells(atlas, valid, brush.terrain, brush.id));
     if (valid.length !== cells.length) setIssue("occupiedWater");
     setSelected(cells.at(-1));
   }
@@ -97,7 +100,7 @@ export default function WorldMapEditor({ draft, setDraft, onSave, onClose, onRel
   return <div className="atlas-layout">
     <div className="atlas-map-panel">
       <WorldMapViewport atlas={atlas} grid={grid} markers selected={selected} onSelect={setSelected} onActivate={activate}
-        onPaintStroke={tool === "paint" && !draft.saving ? paint : undefined} paintColor={biomeColors[biome]} focus={focus} />
+        onPaintStroke={tool === "paint" && !draft.saving ? paint : undefined} paintColor={brush?.color} focus={focus} />
       <div className="atlas-map-footer">
         <span>{moving ? t("manual.moveHint", { name: moving.name }) : t(tool === "paint" ? "manual.paintHint" : "manual.placeHint")}</span>
       </div>
@@ -130,9 +133,9 @@ export default function WorldMapEditor({ draft, setDraft, onSave, onClose, onRel
               onClick={() => switchTool(value)}>{t("manual." + value)}</button>)}
           </div>
           {tool === "paint" && <div className="atlas-palette" role="group" aria-label={t("manual.biome")}>
-            {Object.entries(biomeColors).map(([value, color]) => <button key={value} className="btn small"
-              aria-pressed={biome === value} onClick={() => setBiome(value)}>
-              <i style={{ backgroundColor: color }} />{t("biomes." + value)}</button>)}
+            {catalog.map(row => <button key={row.id} className="btn small" title={row.description}
+              aria-pressed={brush?.id === row.id} onClick={() => setBiome(row.id)}>
+              <i style={{ backgroundColor: row.color }} />{biomeLabel(t, row)}</button>)}
           </div>}
           <label className="atlas-toggle"><input type="checkbox" checked={grid} onChange={event => setGrid(event.target.checked)} />{t("grid")}</label>
         </section>
@@ -152,7 +155,7 @@ export default function WorldMapEditor({ draft, setDraft, onSave, onClose, onRel
             <p>{t("manual.moveHint", { name: moving.name })}</p>
             <button className="btn small" onClick={() => { setMovingId(null); setIssue(""); }}>{t("manual.cancelMove")}</button>
           </div> : tile && <div className="atlas-editor-place">
-            <div className="atlas-cell-caption"><code>{tile.x}, {tile.y}</code><span>{t("biomes." + tile.biome)}</span></div>
+            <div className="atlas-cell-caption"><code>{tile.x}, {tile.y}</code><span>{biomeLabel(t, catalog.find(row => row.id === biomeId(tile)))}</span></div>
             {site ? <SiteFields site={site} onChange={row => change(putSite(atlas, row))} onMove={() => { setMovingId(site.place_id); setIssue(""); }}
               onRemove={() => change({ ...atlas, sites: atlas.sites.filter(row => row.place_id !== site.place_id) })} />
               : <button className="btn small" disabled={isWater(tile.biome)}

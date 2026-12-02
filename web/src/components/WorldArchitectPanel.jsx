@@ -27,84 +27,14 @@ import { LEGACY, NARRATIVE } from "./RulesetPicker.jsx";
 import BestiaryPanel from "./BestiaryPanel.jsx";
 import WorldBestiaryLinks from "./WorldBestiaryLinks.jsx";
 import { fateWorldReady } from "../fateStudio.js";
+import WorldAtlasSetup, { useWorldAtlasSetup } from "./WorldAtlasSetup.jsx";
+import { worldSpan } from "../atlasGeneration.js";
 
-const DEFAULT_WORLD_DRAFT = {
-  title: "",
-  genre: "fantasy",
-  tone: "tense",
-  worldSize: "",
-  population: "",
-  publicPremise: "",
-  worldLore: null,
-};
-
-const LORE_PREVIEW_FIELDS = [
-  ["dogmas", "dogmas"],
-  ["world_laws", "worldLaws"],
-  ["inhabitants", "inhabitants"],
-  ["creatures", "creatures"],
-  ["power_sources", "powerSources"],
-  ["technologies", "technologies"],
-  ["taboos", "taboos"],
-  ["conflicts", "conflicts"],
-  ["inspirations", "inspirations"],
-  ["regions", "regions"],
-  ["power_centers", "powerCenters"],
-  ["religions", "religions"],
-  ["gods", "gods"],
-  ["cultures", "cultures"],
-  ["history", "history"],
-  ["economy", "economy"],
-  ["daily_life", "dailyLife"],
-  ["story_hooks", "storyHooks"],
-  ["hidden_secrets", "hiddenSecrets"],
-  ["location_rules", "locationRules"],
-  ["prohibited_elements", "prohibitedElements"],
-];
-
-const VISUAL_PROMPT_FIELDS = [
-  [
-    "world_image_prompt_en",
-    "worldImage",
-    "world_image_url",
-  ],
-  [
-    "world_map_prompt_en",
-    "worldMap",
-    "world_map_url",
-  ],
-];
-const VISUAL_OUTPUT_FIELDS = VISUAL_PROMPT_FIELDS.map(([, , outputField]) => [outputField]);
-
-function cleanWorldDraft(draft) {
-  return {
-    bestiary_collection_ids: draft.bestiary_collection_ids || [],
-    title: textValue(draft.title),
-    genre: textValue(draft.genre),
-    tone: textValue(draft.tone),
-    worldSize: textValue(draft.worldSize),
-    population: textValue(draft.population),
-    publicPremise: textValue(draft.publicPremise),
-    worldLore: draft.worldLore && typeof draft.worldLore === "object" ? draft.worldLore : null,
-  };
-}
-
-function worldDraftFromSaved(world, defaults, defaultTitles) {
-  if (!world || typeof world !== "object") return { ...defaults };
-  const isDraft = textValue(world.status) === "draft";
-  const savedTitle = textValue(world.title);
-  const title = isDraft && defaultTitles.has(savedTitle) ? "" : savedTitle;
-  return {
-    bestiary_collection_ids: world.bestiary_collection_ids || [],
-    title: title || textValue(world.world_lore?.name),
-    genre: textValue(world.genre) || defaults.genre,
-    tone: textValue(world.tone) || defaults.tone,
-    worldSize: textValue(world.world_size),
-    population: textValue(world.population),
-    publicPremise: textValue(world.public_premise) || textValue(world.world_lore?.public_premise),
-    worldLore: world.world_lore && typeof world.world_lore === "object" ? world.world_lore : null,
-  };
-}
+import {
+  DEFAULT_WORLD_DRAFT, LORE_PREVIEW_FIELDS, VISUAL_OUTPUT_FIELDS, VISUAL_PROMPT_FIELDS,
+  applyPresetValues, cleanWorldDraft, finalizeWorldLore, loreArray, loreFieldText,
+  loreHasContent, mergeArchitectDraft, worldDraftFromSaved,
+} from "./worldStudioDraft.js";
 
 // Restore the visible conversation from the server's architect block
 // (`GET /worlds/{id}/architect` → `{architect: {messages}}`). The chat lives in
@@ -115,98 +45,6 @@ function architectMessagesFromChat(architect, intro) {
   return messages.length > 0
     ? messages
     : [{ role: "assistant", content: intro, uiFallback: true }];
-}
-
-function mergeArchitectDraft(current, draft) {
-  if (!draft || typeof draft !== "object") return current;
-  const lore = draft.world_lore && typeof draft.world_lore === "object" ? draft.world_lore : null;
-  return {
-    ...current,
-    title: textValue(draft.title) || current.title,
-    genre: textValue(draft.genre) || current.genre,
-    tone: textValue(draft.tone) || current.tone,
-    worldSize: textValue(draft.world_size) || current.worldSize,
-    population: textValue(draft.population) || current.population,
-    publicPremise: textValue(draft.public_premise) || current.publicPremise,
-    worldLore: lore ? normalizeWorldLore(lore, draft) : current.worldLore,
-  };
-}
-
-function normalizeWorldLore(lore, draft) {
-  const next = { ...lore };
-  if (!textValue(next.name)) next.name = textValue(draft.title);
-  if (!textValue(next.genre)) next.genre = textValue(draft.genre);
-  if (!textValue(next.tone)) next.tone = textValue(draft.tone);
-  if (!textValue(next.world_size)) next.world_size = textValue(draft.world_size);
-  if (!textValue(next.population)) next.population = textValue(draft.population);
-  if (!textValue(next.public_premise)) next.public_premise = textValue(draft.public_premise);
-  return next;
-}
-
-function loreArray(value) {
-  return Array.isArray(value) ? value.map(textValue).filter(Boolean) : [];
-}
-
-function applyPresetValues(current, preset) {
-  return {
-    ...current,
-    ...preset.values,
-  };
-}
-
-// A world is "creatable" once it has any real lore — a public/hidden premise or
-// at least one filled list field. Used both for the gate and the readiness chip.
-function loreHasContent(lore) {
-  if (!lore || typeof lore !== "object") return false;
-  if (textValue(lore.public_premise) || textValue(lore.hidden_premise)) return true;
-  return LORE_PREVIEW_FIELDS.some(([field]) => loreArray(lore[field]).length > 0);
-}
-
-// Render a list lore field as newline-separated text for the manual textareas.
-function loreFieldText(lore, field) {
-  if (Array.isArray(lore?.[field])) return lore[field].join("\n");
-  if (typeof lore?.[field] === "string") return lore[field];
-  return "";
-}
-
-// Build the final world_lore object on submit: clean list fields (trim + drop
-// empties), keep a non-empty hidden premise, and backfill name/genre/tone/
-// world-size/public premise from the top-level draft so manual worlds are valid.
-function finalizeWorldLore(payload) {
-  const source = payload.worldLore && typeof payload.worldLore === "object" ? payload.worldLore : {};
-  const lore = { ...source };
-  for (const [field] of LORE_PREVIEW_FIELDS) {
-    if (field in lore) {
-      const items = loreArray(lore[field]);
-      if (items.length) lore[field] = items;
-      else delete lore[field];
-    }
-  }
-  // Open questions are conversational (the architect asks them in chat), never a
-  // stored bible field.
-  delete lore.open_questions;
-  const hidden = textValue(lore.hidden_premise);
-  if (hidden) lore.hidden_premise = hidden;
-  else delete lore.hidden_premise;
-  for (const [field] of VISUAL_PROMPT_FIELDS) {
-    const prompt = textValue(lore[field]);
-    if (prompt) lore[field] = prompt;
-    else delete lore[field];
-  }
-  for (const [field] of VISUAL_OUTPUT_FIELDS) {
-    const url = textValue(lore[field]);
-    if (url) lore[field] = url;
-    else delete lore[field];
-  }
-  if (!textValue(lore.public_premise) && textValue(payload.publicPremise)) {
-    lore.public_premise = textValue(payload.publicPremise);
-  }
-  if (!textValue(lore.name)) lore.name = textValue(payload.title);
-  if (!textValue(lore.genre)) lore.genre = textValue(payload.genre);
-  if (!textValue(lore.tone)) lore.tone = textValue(payload.tone);
-  if (!textValue(lore.world_size)) lore.world_size = textValue(payload.worldSize);
-  if (!textValue(lore.population)) lore.population = textValue(payload.population);
-  return lore;
 }
 
 function visualPromptSnapshot(lore) {
@@ -244,6 +82,8 @@ export default function WorldArchitectPanel({
   onArchitectStream,
   onArchitectAttach,
   onGenerateImage,
+  onOpenAtlas,
+  imageEnabled,
   onPlayWorld,
   onCreateStory,
   responseLanguage = DEFAULT_LANGUAGE,
@@ -325,8 +165,9 @@ export default function WorldArchitectPanel({
   } = useConnectorModelBinding(initialModelBinding, connectors, models);
   const bindingContextPending = (world?.id ?? null) !== loadedWorldIdRef.current;
   const worldPayload = useMemo(() => cleanWorldDraft(worldDraft), [worldDraft]);
+  const atlasSetup = useWorldAtlasSetup(world, imageEnabled);
   const savedPayload = useMemo(() => cleanWorldDraft(worldDraftFromSaved(world, worldDraftDefaults, defaultWorldTitles)), [world, worldDraftDefaults, defaultWorldTitles]);
-  const unsavedWorld = nativeLore && JSON.stringify(worldPayload) !== JSON.stringify(savedPayload);
+  const unsavedWorld = atlasSetup.dirty || (nativeLore && JSON.stringify(worldPayload) !== JSON.stringify(savedPayload));
   // "Filled" for the bible label / auto-open = real DETAIL (hidden premise or any
   // list field), not just a public premise mirrored from the top-level field —
   // otherwise the label reads "заполнена" while every detail field is empty.
@@ -338,15 +179,14 @@ export default function WorldArchitectPanel({
   }, [worldPayload.worldLore]);
   // Creatable manually too: the basics plus either a public premise or any lore.
   const loreReady = !!textValue(worldPayload.publicPremise) || loreFilled;
-  const worldCreateLocked = locked || architectBusy || (nativeLore ? !fateWorldReady(worldPayload, loreFilled) : (
+  const worldCreateLocked = locked || architectBusy || !!atlasSetup.issue || (nativeLore ? !fateWorldReady(worldPayload, loreFilled) : (
     !worldPayload.title ||
     !worldPayload.genre ||
     !worldPayload.tone ||
-    !worldPayload.worldSize ||
     !worldPayload.population ||
     !loreReady));
   const architectLocked =
-    locked || architectBusy || bindingContextPending || bindingLoading || bindingLoadFailed
+    locked || architectBusy || !!atlasSetup.issue || bindingContextPending || bindingLoading || bindingLoadFailed
     || !bindingReady(modelBinding, connectors, models);
 
   useEffect(() => {
@@ -483,14 +323,13 @@ export default function WorldArchitectPanel({
       if (typeof onGenerateImage !== "function") {
         throw new Error(t("world.errors.imageUnavailable"));
       }
-      const isMap = outputField === "world_map_url";
       const data = await onGenerateImage({
         prompt,
-        world_visual: isMap ? "map" : "cover",
+        world_visual: "cover",
         setting_context: visualSetting,
         connector_id: modelBinding?.connector_id,
         model_id: modelBinding?.model_id,
-        width: isMap ? 1536 : 1024,
+        width: 1024,
         height: 1024,
       });
       if (!data.ok) throw new Error(data.error || t("world.errors.imageNotGenerated"));
@@ -567,14 +406,23 @@ export default function WorldArchitectPanel({
     return () => window.clearTimeout(timer);
   }, [worldDraft.worldLore, imageJobs, locked, architectBusy, onGenerateImage, enqueueVisualGeneration]);
 
-  const submitWorld = async (event) => {
-    event.preventDefault();
-    if (worldCreateLocked) return;
-    const saved = await onCreateWorld?.({ ...worldPayload, worldLore: finalizeWorldLore(worldPayload) });
+  const saveWorld = async (asDraft = false) => {
+    const span = worldSpan(atlasSetup.value.settings);
+    const payload = { ...worldPayload, worldSize: worldPayload.worldSize || t("atlas:setup.extent", {
+      width: Math.round(span.width), height: Math.round(span.height),
+    }) };
+    const saved = await onCreateWorld?.({ ...payload, worldLore: finalizeWorldLore(payload),
+      atlasGeneration: atlasSetup.recipe, atlasRevision: atlasSetup.revision, asDraft, ...modelBinding });
     // Adopt the server-rewritten image URLs (/world-assets/<id>/<file>) so the
     // preview points at the package asset instead of the volatile sidecar URL.
     if (nativeLore && saved) setWorldDraft(worldDraftFromSaved(saved, worldDraftDefaults, defaultWorldTitles));
     else adoptPersistedImageUrls(saved);
+    if (saved) atlasSetup.reload();
+    return saved;
+  };
+  const submitWorld = async (event) => {
+    event.preventDefault();
+    if (!worldCreateLocked) await saveWorld();
   };
 
   // Overlay the persisted world's image fields onto the live draft. The server
@@ -633,6 +481,7 @@ export default function WorldArchitectPanel({
               {
                 message: text,
                 draft: worldPayload,
+                ...(atlasSetup.recipe && { atlas_generation: atlasSetup.recipe, base_revision: atlasSetup.revision }),
                 connector_id: modelBinding.connector_id,
                 model_id: modelBinding.model_id,
               },
@@ -678,6 +527,7 @@ export default function WorldArchitectPanel({
             // URLs the server rewrote to. Adopt those last so the preview is
             // stable across sidecar restarts and image-gen toggles.
             adoptPersistedImageUrls(data.world);
+            atlasSetup.reload();
             // The world we just created/updated is ours — keep the `world` prop
             // sync (App.setSelectedWorldId) from wiping this live conversation.
             if (data.world?.id) loadedWorldIdRef.current = data.world.id;
@@ -905,6 +755,9 @@ export default function WorldArchitectPanel({
               />
             </label>
 
+            <WorldAtlasSetup key={world?.id || ""} world={world} setup={atlasSetup} disabled={locked || architectBusy}
+              imageEnabled={imageEnabled} binding={modelBinding} onCreate={() => saveWorld(true)} onOpen={onOpenAtlas}
+              prompt={worldDraft.worldLore?.world_map_prompt_en || ""} onPrompt={value => updateLoreText("world_map_prompt_en", value)} />
             {visualPromptSnapshot(worldDraft.worldLore).some(({ prompt, imageUrl }) => prompt || imageUrl) && (
               <div className="world-visual-gallery" aria-label={t("world.visual.galleryAriaLabel")}>
                 <div className="world-visual-gallery-head">

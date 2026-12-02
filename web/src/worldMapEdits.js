@@ -27,13 +27,16 @@ export function undoMapEdit(draft) {
   return { ...draft, atlas: draft.history.at(-1), history: draft.history.slice(0, -1) };
 }
 
-export function paintCells(atlas, cells, biome) {
+export function paintCells(atlas, cells, biome, id = biome) {
   const tiles = atlas.tiles.slice();
   let changed = false;
   for (const cell of cells) {
     const index = cell.y * atlas.width + cell.x;
-    if (tiles[index].biome === biome) continue;
-    tiles[index] = { ...tiles[index], biome };
+    if (tiles[index].biome === biome && (tiles[index].biome_id || biome) === id) continue;
+    const tile = { ...tiles[index], biome };
+    if (id === biome) delete tile.biome_id;
+    else tile.biome_id = id;
+    tiles[index] = tile;
     changed = true;
   }
   return changed ? { ...atlas, tiles } : atlas;
@@ -82,7 +85,7 @@ export function mapPatch(draft) {
   }
   return {
     base_revision: draft.revision,
-    tiles: atlas.tiles.filter((tile, i) => tile.biome !== base.tiles[i].biome),
+    tiles: atlas.tiles.filter((tile, i) => tile.biome !== base.tiles[i].biome || (tile.biome_id || tile.biome) !== (base.tiles[i].biome_id || base.tiles[i].biome)),
     sites, removed_sites: [...originals.keys()],
   };
 }

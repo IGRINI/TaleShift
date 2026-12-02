@@ -62,10 +62,11 @@ const terrainMarks = {
 export function atlasLayers(tiles) {
   const byBiome = new Map();
   for (const tile of tiles) {
-    let layer = byBiome.get(tile.biome);
+    const id = tile.biome_id || tile.biome;
+    let layer = byBiome.get(id);
     if (!layer) {
-      layer = { biome: tile.biome, cells: [], marks: [] };
-      byBiome.set(tile.biome, layer);
+      layer = { biome: id, terrain: tile.biome, cells: [], marks: [] };
+      byBiome.set(id, layer);
     }
     layer.cells.push(hexPath(tile.x, tile.y));
     if ((tile.x * 13 + tile.y * 19 + tile.x * tile.y) % 7 === 0 && terrainMarks[tile.biome]) {
@@ -73,8 +74,8 @@ export function atlasLayers(tiles) {
       layer.marks.push(`M${x.toFixed(2)},${y}${terrainMarks[tile.biome]}`);
     }
   }
-  return [...byBiome.values()].map(({ biome, cells, marks }) => ({
-    biome, cells: cells.join(""), marks: marks.join(""),
+  return [...byBiome.values()].map(({ biome, terrain, cells, marks }) => ({
+    biome, terrain, cells: cells.join(""), marks: marks.join(""),
   }));
 }
 
