@@ -184,6 +184,7 @@ pub struct AppState {
     pub turn_registry: Arc<TurnRegistry>,
     pub architect_registry: Arc<ArchitectRegistry>,
     pub bestiary_generations: Arc<BestiaryGenerations>,
+    pub atlas_jobs: Arc<atlas::jobs::AtlasArtJobs>,
     /// Resolved path to the built SPA `index.html` (`web/dist/index.html`).
     pub index_html: Arc<Option<std::path::PathBuf>>,
 }
@@ -1576,6 +1577,15 @@ fn world_payload_from_body(map: &Map<String, Value>, draft_mode: bool) -> Result
         payload.insert("status".to_string(), Value::String("ready".to_string()));
     }
     insert_architect_persistence_fields(&mut payload, map);
+    if let Some(generation) = map.get("atlas_generation") {
+        let plan: gml_world::atlas::AtlasGeneration = serde_json::from_value(generation.clone())
+            .map_err(|why| why.to_string())?;
+        plan.validate()?;
+        payload.insert("atlas_generation".into(), json!(plan));
+        if let Some(revision) = map.get("base_revision").and_then(Value::as_str) {
+            payload.insert("_atlas_base_revision".into(), json!(revision));
+        }
+    }
     Ok(Value::Object(payload))
 }
 
@@ -2692,6 +2702,7 @@ async fn post_save_character(
 struct ArchitectStreamSink {
     tx: tokio::sync::mpsc::UnboundedSender<Value>,
     bestiary: Option<gml_agents::bestiary_tools::ArchitectBestiary>,
+    world_map: Option<atlas::architect::WorldMapTools>,
 }
 
 impl ArchitectStreamSink {
@@ -2701,6 +2712,7 @@ impl ArchitectStreamSink {
     ) -> Self {
         Self {
             tx: tx.clone(),
+            world_map: None,
             bestiary: Some(gml_agents::bestiary_tools::ArchitectBestiary {
                 catalog: bestiary::portraits::author_catalog(app, binding),
                 world_id: world_id.to_owned(),
@@ -2713,6 +2725,9 @@ impl ArchitectStreamSink {
 }
 
 impl gml_agents::ArchitectStream for ArchitectStreamSink {
+    fn world_map(&mut self) -> Option<&mut (dyn gml_agents::architect_map::ArchitectMap + '_)> {
+        self.world_map.as_mut().map(|map| map as &mut dyn gml_agents::architect_map::ArchitectMap)
+    }
     fn bestiary(&self) -> Option<&gml_agents::bestiary_tools::ArchitectBestiary> {
         self.bestiary.as_ref()
     }
@@ -2940,9 +2955,18 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
         // first turn; apply the client draft as a plain update otherwise. With
         // no client draft and an existing world, the content is NOT rewritten.
         let creating = world_id.is_none();
-        let content_result = if creating || client_draft.is_some() {
+        let map_recipe = data.get("atlas_generation").or_else(|| client_draft.as_ref()?.get("atlas_generation"));
+        let draw_after_creation = (creating || map_recipe.is_some())
+            && map_recipe.and_then(|recipe| recipe.get("illustrate")).and_then(Value::as_bool) != Some(false);
+        let content_result = if creating || client_draft.is_some() || map_recipe.is_some() {
             let mut payload =
                 architect_world_payload(client_draft.as_ref().unwrap_or(&Value::Null));
+            if let Some(recipe) = map_recipe {
+                payload["atlas_generation"] = recipe.clone();
+                if let Some(revision) = data.get("base_revision").and_then(Value::as_str) {
+                    payload["_atlas_base_revision"] = json!(revision);
+                }
+            }
             package_rules::stamp(&mut payload, mode);
             persist_world_payload(&app, world_id.clone(), payload).await
         } else {
@@ -2950,10 +2974,14 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
         };
         let (mut world, mut worlds) = match content_result {
             Ok(saved) => saved,
-            Err(_resp) => {
+            Err(resp) => {
+                let status = resp.status();
+                let detail = axum::body::to_bytes(resp.into_body(), 65536).await.ok()
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
                 let _ = tx.send(json!({
                     "kind": "architect_error",
-                    "data": "Failed to save the world draft.",
+                    "data": detail.as_ref().and_then(|body| body["error"].as_str()).unwrap_or("Failed to save the world draft."),
+                    "status":status.as_u16(),
                 }));
                 return;
             }
@@ -3048,6 +3076,7 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
         };
         client.set_session_identity(cache_session_id.as_deref(), cache_thread_id.as_deref());
         let mut sink = ArchitectStreamSink::for_world(&tx, &app, &persisted_world_id, child, Value::Null, &binding);
+        sink.world_map = Some(atlas::architect::WorldMapTools::new(&app, &persisted_world_id, &binding, creating));
         let settings = app.settings.get();
         let architect_options = gml_agents::WorldArchitectOptions {
             image_prompts: app.config.image_enabled && app.settings.image_enabled(Some(&settings)),
@@ -3104,6 +3133,21 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
                             }));
                             return;
                         }
+                    }
+                }
+                if let Some(map) = sink.world_map.as_ref() {
+                    if map.changed && output.draft.is_none() {
+                        match fetch_world_and_list(&app, &persisted_world_id).await {
+                            Ok(updated) => (world, worlds) = updated,
+                            Err(_) => {
+                                let _ = tx.send(json!({"kind":"architect_error", "data":"The map was saved, but its world could not be reloaded.", "world_id":persisted_world_id}));
+                                return;
+                            }
+                        }
+                    }
+                    if let Err(why) = map.finish(&world, draw_after_creation).await {
+                        let _ = tx.send(json!({"kind":"architect_error", "data":why, "world_id":persisted_world_id, "world":world, "worlds":worlds}));
+                        return;
                     }
                 }
                 // Chat: the ordered visible segments restore the interleaved view
@@ -4316,7 +4360,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
             }
         };
         client.set_session_identity(cache_session_id.as_deref(), cache_thread_id.as_deref());
-        let mut sink = ArchitectStreamSink { tx: tx.clone(), bestiary: None };
+        let mut sink = ArchitectStreamSink { tx: tx.clone(), bestiary: None, world_map: None };
         let architect_options = gml_agents::CharacterArchitectOptions {
             creative_mode: app.settings.creative_mode_enabled(None),
         };
@@ -5240,6 +5284,9 @@ async fn persist_world_payload(
     let linked_books = payload.get("bestiary_collection_ids")
         .map(|value| serde_json::from_value::<Vec<String>>(value.clone()))
         .transpose().map_err(|error| package_rules::bad(error.to_string()))?;
+    let expected_atlas = payload.as_object_mut()
+        .and_then(|fields| fields.remove("_atlas_base_revision"))
+        .and_then(|value| value.as_str().map(str::to_owned));
     let mode = package_rules::immutable(
         world_id
             .as_ref()
@@ -5261,8 +5308,12 @@ async fn persist_world_payload(
             let store = store.clone();
             let fallback_title =
                 content_fallback(response_content_locale(state), "Новый мир", "New World");
+            let generation = payload.as_object_mut().and_then(|p| p.remove("atlas_generation"));
             match tokio::task::spawn_blocking(move || {
                 let mut initial = json!({"title":fallback_title});
+                if let Some(plan) = generation {
+                    initial["atlas_generation"] = plan;
+                }
                 package_rules::stamp(&mut initial, mode);
                 store.create_world(initial)
             })
@@ -5327,7 +5378,9 @@ async fn persist_world_payload(
         // Both create and update funnel through update_world now: the package
         // already exists (we allocated it above for a create), and update's
         // shallow merge over an empty payload is identical to a fresh create.
-        let save = || store_for_write.update_world(&target_for_store, payload);
+        let save = || store_for_write.update_world_with_atlas_revision(
+            &target_for_store, payload, expected_atlas.as_deref(),
+        );
         let world = match linked_books {
             Some(books) => catalog.with_world_book_links(&target_for_store, &books, save)?,
             None => save()?,
@@ -5352,6 +5405,7 @@ async fn persist_world_payload(
                 &json!({"ok": false, "error": format!("world not found: {id}")}),
             ))
         }
+        Ok(Err(gml_persistence::StoreError::AtlasChanged)) => Err(atlas::revision_conflict()),
         Ok(Err(gml_persistence::StoreError::Payload(error))) => {
             if freshly_created {
                 rollback_created(&store, &state.config, &target_id).await;
@@ -6041,7 +6095,7 @@ async fn post_create_world(State(state): State<AppState>, body: Bytes) -> Respon
         }
     }
     match persist_world_payload(&state, None, payload).await {
-        Ok((world, worlds)) => ok_json(&json!({"ok": true, "world": world, "worlds": worlds})),
+        Ok((world, worlds)) => atlas::saved_world_response(&state, world, worlds, &data, true).await,
         Err(resp) => resp,
     }
 }
@@ -6069,8 +6123,9 @@ async fn post_update_world(
             )
         }
     };
+    let draw_if_missing = data.contains_key("atlas_generation") || payload["status"] == "ready";
     match persist_world_payload(&state, Some(world_id), payload).await {
-        Ok((world, worlds)) => ok_json(&json!({"ok": true, "world": world, "worlds": worlds})),
+        Ok((world, worlds)) => atlas::saved_world_response(&state, world, worlds, &data, draw_if_missing).await,
         Err(resp) => resp,
     }
 }
@@ -12034,6 +12089,7 @@ mod chat_concurrency_tests {
             turn_registry: Arc::new(TurnRegistry::default()),
             architect_registry: Arc::new(ArchitectRegistry::default()),
             bestiary_generations: Default::default(),
+            atlas_jobs: Default::default(),
             index_html: Arc::new(None),
         }
     }

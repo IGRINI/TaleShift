@@ -34,6 +34,7 @@ mod quests;
 pub mod fate_architect;
 pub mod narrative_architect;
 pub mod character;
+pub mod architect_map;
 pub mod character_architect;
 pub mod coerce;
 pub mod gm;

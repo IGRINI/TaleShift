@@ -1,6 +1,110 @@
 use super::*;
 
 #[tokio::test]
+async fn creating_a_world_saves_its_atlas_before_the_automatic_image_finishes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    images.artist.replies.lock().unwrap().push_back(json!({"setting":"islands","prompt":"Illustrate this paper menagerie atlas with top down coastlines."}));
+    let settings = json!({"width":104,"height":72,"site_density":1,"km_per_hex":200});
+    let (status,response)=timeout(Duration::from_secs(8),post(&state,"/worlds",json!({
+        "draft":true,"title":"Folded sea","world_lore":{"name":"Folded sea","public_premise":"Armadas on a paper sea."},
+        "connector_id":"artist","model_id":"artist","atlas_generation":{"seed":73,"settings":settings}
+    }))).await.expect("saving the world should not wait for an illustration");
+    assert_eq!(status, StatusCode::OK);
+    let result: Value = serde_json::from_slice(&response).unwrap();
+    let id = result["world"]["id"].as_str().unwrap();
+    let path = format!("/worlds/{id}/atlas?summary=true");
+    timeout(Duration::from_secs(8), images.started.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    let pending = image_log(&state, &path).await;
+    assert!(pending.get("atlas").is_none());
+    assert_eq!(pending["seed"], 73);
+    assert_eq!(pending["settings"]["km_per_hex"], 200);
+    assert_eq!(pending["settings"]["width"], 104);
+    assert_eq!(pending["art_status"]["status"], "generating");
+    assert_eq!(
+        state.world_store.launch_content(id).unwrap().2.tiles.len(),
+        104 * 72
+    );
+    images.release.add_permits(1);
+    let ready = timeout(Duration::from_secs(8), async {
+        loop {
+            let view = image_log(&state, &path).await;
+            if view["art_status"]["status"] == "ready" {
+                break view;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        get(&state, ready["art_url"].as_str().unwrap()).await.1,
+        STUB_PNG
+    );
+}
+
+#[tokio::test]
+async fn architect_first_turn_illustrates_the_authored_world_with_its_actual_biomes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    images.artist.replies.lock().unwrap().push_back(json!({
+        "setting":"glass fantasy", "prompt":"Purple seas meet glass fields at the supplied coastlines."
+    }));
+    let palette = json!([
+        {"id":"seas","name":"Purple seas","color":"#781070","terrain":"ocean","description":"An amethyst ocean"},
+        {"id":"glass","name":"Glass fields","color":"#b9edde","terrain":"plains","description":"A plain of glass"}
+    ]);
+    let (status, stream) = post(
+        &state,
+        "/world-architect/chat",
+        json!({
+            "message":"Build this world","connector_id":"artist","model_id":"artist",
+            "atlas_generation":{"seed":95,"biomes":palette,"illustrate":true}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let result = architect_result(&stream);
+    let id = result["world_id"].as_str().unwrap();
+    let title = result["world"]["title"].as_str().unwrap();
+    assert!(!title.is_empty());
+    let image = timeout(Duration::from_secs(8), async {
+        loop {
+            let map = image_log(&state, &format!("/worlds/{id}/atlas?summary=true")).await;
+            if let Some(url) = map["art_url"].as_str().filter(|s| !s.is_empty()) {
+                break url.to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("atlas artist should finish");
+    assert_eq!(get(&state, &image).await.1, STUB_PNG);
+    let brief = images
+        .artist
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        brief.contains("amethyst ocean") && brief.contains("#b9edde") && brief.contains(title),
+        "{brief}"
+    );
+    let refs = images.last_references.lock().unwrap();
+    let png = image::load_from_memory(&refs[0].bytes).unwrap().to_rgb8();
+    for color in [[0x78, 0x10, 0x70], [0xb9, 0xed, 0xde]] {
+        assert!(png.pixels().any(|pixel| pixel.0 == color));
+    }
+}
+
+#[tokio::test]
 async fn atlas_art_sends_a_png_and_style_and_rejects_an_obsolete_result() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, images) = image_state(&tmp);

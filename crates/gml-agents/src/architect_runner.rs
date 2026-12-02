@@ -38,6 +38,10 @@ pub const MAX_ARCHITECT_HOPS: usize = 6;
 /// tagged with a `sid` (one per agent hop) so the UI groups deltas into separate
 /// reasoning spoilers and reply bubbles, exactly like the main GM turn.
 pub trait ArchitectStream {
+    fn world_map(&mut self) -> Option<&mut (dyn crate::architect_map::ArchitectMap + '_)> {
+        None
+    }
+
     fn bestiary(&self) -> Option<&crate::bestiary_tools::ArchitectBestiary> {
         None
     }
@@ -230,14 +234,20 @@ pub async fn architect_turn(
     // The running model conversation: system (+ extra stable blocks) + history +
     // user, then assistant turns and tool results appended as the loop drives the
     // agent.
+    let mut tools = config.tools();
+    let system = if let Some(map) = stream.world_map() {
+        tools.push(crate::architect_map::schema(map.images_enabled()));
+        format!("{}\n\nYou operate the saved world map through world_map. On world creation, inspect the chosen dimensions, kilometre scale and biomes. If initial_creation is true and the setting suggests distinctive environments, populate a fitting named biome palette even when the user only asks for a new world. Call generate with the inspected seed, the complete palette, and the user's chosen dimensions and scale so those biomes appear across the fresh map. Respect explicit biome choices. For an established map, use configure to edit its palette or hex scale while preserving sites and existing assignments. Generate a replacement layout only when requested. Finish the lore before requesting artwork with illustrate. world_map_prompt_en provides art direction. Report the returned illustration status.", config.system_prompt())
+    } else {
+        config.system_prompt().to_string()
+    };
     let mut messages = architect_messages_with_system_blocks(
-        config.system_prompt(),
+        &system,
         &config.extra_system_blocks(),
         history,
         user_msg.clone(),
     );
     let mut request_messages = Value::Null;
-    let mut tools = config.tools();
     if stream.bestiary().is_some() {
         tools.push(crate::bestiary_tools::schema(true));
     }
@@ -317,7 +327,20 @@ pub async fn architect_turn(
         for (name, args, id) in &normalized {
             // The domain config folds the call into the working draft and returns
             // the args to show in the card/event plus the model-facing result.
-            let applied = if name == "bestiary" {
+            let applied = if name == "world_map" {
+                let result = match stream.world_map() {
+                    Some(map) => map.execute(args, &working_draft).await,
+                    None => Err("The world map is available in the world architect.".into()),
+                };
+                ToolApplication {
+                    args: Value::Object(args.clone()),
+                    changed: false,
+                    result: match result {
+                        Ok(value) => value.to_string(),
+                        Err(error) => format!("World map error: {error}"),
+                    },
+                }
+            } else if name == "bestiary" {
                 let arguments = Value::Object(args.clone());
                 let result = match stream.bestiary() {
                     Some(context) => crate::bestiary_tools::architect_action(context, &arguments, &working_draft).await,

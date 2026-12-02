@@ -448,6 +448,7 @@ async fn build_app() -> Result<App, String> {
         turn_registry: Arc::new(TurnRegistry::default()),
         architect_registry: Arc::new(gml_server::ArchitectRegistry::default()),
         bestiary_generations: Default::default(),
+        atlas_jobs: Default::default(),
         index_html: Arc::new(resolve_index_html(&dirs)),
     };
 

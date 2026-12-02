@@ -1,5 +1,7 @@
-mod art;
+pub(crate) mod architect;
+pub(crate) mod art;
 mod illustration;
+pub(crate) mod jobs;
 mod reference;
 
 use axum::extract::{Path, Query, State};
@@ -9,7 +11,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use gml_persistence::world_store::atlas::SavedAtlas;
 use gml_persistence::{StoreError, WorldStore};
-use gml_world::atlas::{AtlasDiscovery, AtlasEdits, AtlasHex, AtlasSettings, SiteKind, WorldAtlas};
+use gml_world::atlas::{
+    AtlasBiome, AtlasDiscovery, AtlasEdits, AtlasHex, AtlasSettings, SiteKind, WorldAtlas,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -29,11 +33,42 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/chats/{id}/atlas", get(campaign))
 }
 
+pub(super) async fn saved_world_response(
+    state: &AppState,
+    world: Value,
+    worlds: Vec<Value>,
+    request: &serde_json::Map<String, Value>,
+    draw_if_missing: bool,
+) -> Response {
+    let id = world["id"].as_str().unwrap_or_default().to_owned();
+    let source_id = id.clone();
+    let saved = stored(state, move |store| store.world_atlas(&source_id)).await;
+    let status = match saved {
+        Ok(saved)
+            if draw_if_missing
+                && saved.illustrate
+                && saved.art.is_empty()
+                && crate::image_generation_enabled(state) =>
+        {
+            match crate::requested_binding(state, request, state.store.default_binding()) {
+                Ok(binding) => {
+                    jobs::schedule(state, &id, &saved, &binding, Some(world.clone()));
+                    jobs::status(state, &id, &saved)
+                }
+                Err(message) => json!({"status":"failed","error":message}),
+            }
+        }
+        Ok(saved) => jobs::status(state, &id, &saved),
+        Err(_) => json!({"status":"failed","error":"Could not read the world map"}),
+    };
+    ok_json(&json!({"ok":true,"world":world,"worlds":worlds,"art_status":status}))
+}
+
 fn error(status: StatusCode, message: impl ToString) -> Response {
     json_response(status, &json!({"ok":false,"error":message.to_string()}))
 }
 
-fn revision_conflict() -> Response {
+pub(super) fn revision_conflict() -> Response {
     json_response(
         StatusCode::CONFLICT,
         &json!({
@@ -62,6 +97,7 @@ async fn stored<T: Send + 'static>(
 
 #[derive(Default, Deserialize)]
 struct MapQuery {
+    summary: Option<bool>,
     fog: Option<bool>,
     dungeon_fog: Option<bool>,
     preview_x: Option<u16>,
@@ -103,16 +139,25 @@ fn studio_discovery(map: &WorldAtlas, query: &MapQuery) -> Result<AtlasDiscovery
     Ok(discovery)
 }
 
-fn studio_response(id: &str, saved: &SavedAtlas, query: &MapQuery) -> Result<Value, String> {
+fn studio_response(
+    state: &AppState,
+    id: &str,
+    saved: &SavedAtlas,
+    query: &MapQuery,
+) -> Result<Value, String> {
     let map = &saved.map;
-    let discovery = studio_discovery(map, query)?;
     let fog = query.fog.unwrap_or(false);
     let dungeon_fog = query.dungeon_fog.unwrap_or(false);
-    Ok(json!({
-        "ok":true, "atlas":map.view(&discovery, fog, dungeon_fog),
+    let mut result = json!({
+        "ok":true, "biomes":map.biomes, "illustrate":saved.illustrate, "art_status":jobs::status(state,id,saved),
         "seed":map.seed, "settings":map.settings, "revision":saved.revision(),
         "art_url":illustration::url(id, None, &saved.art, query)
-    }))
+    });
+    if query.summary != Some(true) {
+        let discovery = studio_discovery(map, query)?;
+        result["atlas"] = json!(map.view(&discovery, fog, dungeon_fog));
+    }
+    Ok(result)
 }
 
 async fn studio(
@@ -120,8 +165,10 @@ async fn studio(
     Path(id): Path<String>,
     Query(query): Query<MapQuery>,
 ) -> Result<Response, Response> {
+    let app = state.clone();
     let view = stored(&state, move |store| {
-        studio_response(&id, &store.world_atlas(&id)?, &query).map_err(StoreError::Payload)
+        let saved = store.world_atlas(&id)?;
+        studio_response(&app, &id, &saved, &query).map_err(StoreError::Payload)
     })
     .await?;
     Ok(ok_json(&view))
@@ -132,6 +179,11 @@ struct GenerateRequest {
     seed: Option<u32>,
     settings: AtlasSettings,
     base_revision: Option<String>,
+    biomes: Option<Vec<AtlasBiome>>,
+    illustrate: Option<bool>,
+    connector_id: Option<String>,
+    model_id: Option<String>,
+    art_direction: Option<String>,
 }
 
 async fn regenerate(
@@ -142,22 +194,52 @@ async fn regenerate(
     let seed = request
         .seed
         .unwrap_or_else(|| uuid::Uuid::new_v4().as_u128() as u32);
-    let view = stored(&state, move |store| {
-        let saved = store.regenerate_atlas_if_current(
-            &id,
-            seed,
-            request.settings,
-            request.base_revision.as_deref(),
-        )?;
-        changed_view(&id, saved)
+    let binding_fields = json!({"connector_id":request.connector_id,"model_id":request.model_id});
+    let binding = crate::requested_binding(
+        &state,
+        binding_fields.as_object().unwrap(),
+        state.store.default_binding(),
+    )
+    .map_err(|e| error(StatusCode::BAD_REQUEST, e))?;
+    let world_id = id.clone();
+    let saved = stored(&state, move |store| {
+        let previous = store.world_atlas(&world_id).ok();
+        let mut plan = previous.map(|s| s.generation()).unwrap_or_default();
+        plan.seed = Some(seed);
+        plan.settings = request.settings;
+        if let Some(biomes) = request.biomes {
+            plan.biomes = biomes
+        }
+        if let Some(illustrate) = request.illustrate {
+            plan.illustrate = illustrate
+        }
+        store.generate_atlas(&world_id, &plan, request.base_revision.as_deref())
     })
-    .await?;
-    view.as_ref().map(ok_json).ok_or_else(revision_conflict)
+    .await?
+    .ok_or_else(revision_conflict)?;
+    if saved.illustrate && crate::image_generation_enabled(&state) {
+        let world = if let Some(direction) = request.art_direction {
+            let world_id = id.clone();
+            let mut row = stored(&state, move |store| store.get_world(&world_id)).await?;
+            row["world_lore"]["world_map_prompt_en"] = json!(direction);
+            Some(row)
+        } else {
+            None
+        };
+        jobs::schedule(&state, &id, &saved, &binding, world);
+    }
+    let view = studio_response(&state, &id, &saved, &MapQuery::default())
+        .map_err(|e| error(StatusCode::BAD_REQUEST, e))?;
+    Ok(ok_json(&view))
 }
 
-fn changed_view(id: &str, saved: Option<SavedAtlas>) -> Result<Option<Value>, StoreError> {
+fn changed_view(
+    state: &AppState,
+    id: &str,
+    saved: Option<SavedAtlas>,
+) -> Result<Option<Value>, StoreError> {
     saved
-        .map(|atlas| studio_response(id, &atlas, &MapQuery::default()))
+        .map(|atlas| studio_response(state, id, &atlas, &MapQuery::default()))
         .transpose()
         .map_err(StoreError::Payload)
 }
@@ -176,9 +258,10 @@ async fn edit(
 ) -> Result<Response, Response> {
     let request: EditRequest =
         serde_json::from_slice(&body).map_err(|why| error(StatusCode::BAD_REQUEST, why))?;
+    let app = state.clone();
     let view = stored(&state, move |store| {
         let saved = store.edit_atlas(&id, &request.base_revision, request.edits)?;
-        changed_view(&id, saved)
+        changed_view(&app, &id, saved)
     })
     .await?;
     view.as_ref().map(ok_json).ok_or_else(revision_conflict)

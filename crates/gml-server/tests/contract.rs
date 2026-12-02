@@ -13,6 +13,8 @@
 
 #[path = "contract/atlas.rs"]
 mod atlas;
+#[path = "contract/architect_atlas.rs"]
+mod architect_atlas;
 #[path = "contract/atlas_edits.rs"]
 mod atlas_edits;
 #[path = "contract/fate_decisions.rs"]
@@ -749,6 +751,7 @@ fn mock_state_with_infer_url(tmp: &tempfile::TempDir, infer_base_url: &str) -> A
         turn_registry: Arc::new(TurnRegistry::default()),
         architect_registry: Arc::new(gml_server::ArchitectRegistry::default()),
         bestiary_generations: Default::default(),
+        atlas_jobs: Default::default(),
         index_html: Arc::new(None),
     }
 }
@@ -803,6 +806,7 @@ fn mock_state(tmp: &tempfile::TempDir) -> AppState {
         turn_registry: Arc::new(TurnRegistry::default()),
         architect_registry: Arc::new(gml_server::ArchitectRegistry::default()),
         bestiary_generations: Default::default(),
+        atlas_jobs: Default::default(),
         index_html: Arc::new(None),
     }
 }
@@ -4668,6 +4672,7 @@ async fn create_saved_world(state: &AppState, title: &str) -> String {
         "/worlds",
         json!({
             "title": title,
+            "atlas_generation": {"illustrate":false},
             "genre": "fantasy isekai",
             "tone": "tense hopeful",
             "world_size": "Континент",
