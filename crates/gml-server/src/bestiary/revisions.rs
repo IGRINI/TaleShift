@@ -81,7 +81,7 @@ async fn revise(
     check_scope(&app, request.world_id.as_deref())?;
     let state = app.clone();
     Ok(
-        activity::respond(&app, activity::requested(&headers), async move {
+        activity::respond(activity::requested(&headers), async move {
             revise_cards(state, request)
                 .await
                 .map_err(|Error(status, reason)| (status, json!({"ok":false,"error":reason})))

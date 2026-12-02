@@ -129,22 +129,27 @@ pub(crate) async fn draw_portrait(
     binding: &gml_llm::ModelBinding,
     setting: &str,
 ) -> Result<Value, ImageServiceError> {
-    crate::image_debug::track(
-        state,
-        "portrait",
-        id,
-        render_portrait(state, id, character, binding, setting),
-    )
+    crate::image_debug::track(state, "portrait", id, async {
+        prepare_portrait(state, id, character, binding, setting)
+            .await?
+            .save(state, id)
+            .await
+    })
     .await
 }
 
-async fn render_portrait(
+pub(crate) struct PreparedPortrait {
+    bytes: Vec<u8>,
+    expected_reference: Option<Value>,
+}
+
+pub(crate) async fn prepare_portrait(
     state: &AppState,
     id: &str,
     character: &Value,
     binding: &gml_llm::ModelBinding,
     setting: &str,
-) -> Result<Value, ImageServiceError> {
+) -> Result<PreparedPortrait, ImageServiceError> {
     let failed = |message: String| ImageServiceError::new(StatusCode::BAD_GATEWAY, message);
     let player = character
         .pointer("/payload/player_character")
@@ -215,26 +220,36 @@ async fn render_portrait(
     )
     .await?;
     let asset = dialog_visual_asset(&generated).map_err(failed)?;
-    crate::image_debug::stage("save_portrait");
     let bytes = fetch_generated_image_bytes(state, &asset.url)
         .await
         .map_err(failed)?;
-    let store = state.character_store.clone();
-    let id = id.to_string();
-    tokio::task::spawn_blocking(move || {
-        let mut store = store.lock().expect("character store lock poisoned");
-        let latest = store.get_character(&id)?;
-        if latest.pointer("/payload/portrait_reference") != expected_reference.as_ref() {
-            return Err(StoreError::Payload(
-                "the character reference changed during generation".into(),
-            ));
-        }
-        let player = latest["payload"]["player_character"].clone();
-        save_portrait(&mut store, &id, player, &bytes)
+    Ok(PreparedPortrait {
+        bytes,
+        expected_reference,
     })
-    .await
-    .map_err(|error| failed(error.to_string()))?
-    .map_err(|error| failed(error.to_string()))
+}
+
+impl PreparedPortrait {
+    pub(crate) async fn save(self, state: &AppState, id: &str) -> Result<Value, ImageServiceError> {
+        crate::image_debug::stage("save_portrait");
+        let failed = |message: String| ImageServiceError::new(StatusCode::BAD_GATEWAY, message);
+        let store = state.character_store.clone();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            let mut store = store.lock().expect("character store lock poisoned");
+            let latest = store.get_character(&id)?;
+            if latest.pointer("/payload/portrait_reference") != self.expected_reference.as_ref() {
+                return Err(StoreError::Payload(
+                    "the character reference changed during generation".into(),
+                ));
+            }
+            let player = latest["payload"]["player_character"].clone();
+            save_portrait(&mut store, &id, player, &self.bytes)
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))?
+        .map_err(|error| failed(error.to_string()))
+    }
 }
 
 #[cfg(test)]

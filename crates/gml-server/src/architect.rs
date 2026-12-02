@@ -1,5 +1,157 @@
-use crate::Response;
+use crate::{
+    architect_feed_response, architect_state_value, json_response, ok_json, AppState,
+    ArchitectFeed, ArchitectStateParts, AxPath, ModelBinding, Response, State, StatusCode,
+};
 use serde_json::{json, Value};
+use std::{future::Future, sync::Arc};
+use tokio::sync::{mpsc, OwnedMutexGuard};
+use uuid::Uuid;
+
+#[derive(Eq, Hash, PartialEq)]
+pub(super) enum Target {
+    Package(&'static str, String),
+    Request(Uuid),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Phase {
+    Generating,
+    Cancelled,
+    Saving,
+}
+
+pub(super) struct Turn {
+    kind: &'static str,
+    feed: Arc<ArchitectFeed>,
+}
+
+impl Turn {
+    pub fn start(
+        state: &AppState,
+        kind: &'static str,
+    ) -> (Self, mpsc::UnboundedSender<Value>, Response) {
+        let feed = Arc::new(ArchitectFeed::new());
+        let id = Uuid::new_v4();
+        state
+            .architect_registry
+            .register(Target::Request(id), &feed);
+        feed.publish(json!({"kind":"architect_started","request_id":id.to_string()}));
+        let (tx, rx) = mpsc::unbounded_channel();
+        let response = architect_feed_response(feed.clone(), kind, rx);
+        (Self { kind, feed }, tx, response)
+    }
+
+    pub fn bind(&self, state: &AppState, id: &str) {
+        state
+            .architect_registry
+            .register(Target::Package(self.kind, id.into()), &self.feed);
+    }
+
+    async fn interruptible<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        let mut phase = self.feed.phase.subscribe();
+        tokio::select! {
+            biased;
+            _ = phase.wait_for(|p| *p == Phase::Cancelled) => None,
+            result = work => Some(result),
+        }
+    }
+
+    pub async fn lock(
+        &self,
+        state: &AppState,
+        id: Option<&str>,
+        message: &str,
+        tx: &mpsc::UnboundedSender<Value>,
+    ) -> Result<Option<OwnedMutexGuard<()>>, ()> {
+        let Some(id) = id else { return Ok(None) };
+        let lock = state.architect_lock(self.kind, id);
+        self.interruptible(lock.lock_owned())
+            .await
+            .map(Some)
+            .ok_or_else(|| {
+                let _ = tx.send(json!({"kind":"architect_cancelled","message":message}));
+            })
+    }
+
+    pub async fn generate<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        let result = self.interruptible(work).await?;
+        if self.feed.phase.send_if_modified(|phase| {
+            if *phase != Phase::Generating {
+                return false;
+            }
+            *phase = Phase::Saving;
+            true
+        }) {
+            self.feed.publish(json!({"kind":"architect_saving"}));
+            Some(result)
+        } else {
+            None
+        }
+    }
+
+    pub async fn cancelled(
+        &self,
+        state: &AppState,
+        id: &str,
+        stored: ArchitectStateParts,
+        binding: &ModelBinding,
+        message: &str,
+        mut event: Value,
+    ) -> Value {
+        let binding = stored.model_binding.as_ref().unwrap_or(binding);
+        event["model_binding"] = json!(binding);
+        event["messages"] = json!(stored.messages);
+        event["message"] = json!(message);
+        let previous = architect_state_value(
+            stored.messages,
+            stored.model_history,
+            stored.cache_session_id.as_deref(),
+            stored.cache_thread_id.as_deref(),
+            binding,
+        );
+        let db = state.store.clone();
+        let id = id.to_owned();
+        let kind = self.kind;
+        match tokio::task::spawn_blocking(move || db.set_architect_chat(kind, &id, &previous))
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|result| result.map_err(|e| e.to_string()))
+        {
+            Ok(()) => event["kind"] = json!("architect_cancelled"),
+            Err(error) => {
+                event["kind"] = json!("architect_error");
+                event["code"] = json!("architect_history_save_failed");
+                event["reason"] = json!(error);
+            }
+        }
+        event
+    }
+}
+
+pub(super) async fn cancel(State(state): State<AppState>, AxPath(id): AxPath<String>) -> Response {
+    let feed = Uuid::parse_str(&id)
+        .ok()
+        .and_then(|id| state.architect_registry.get(Target::Request(id)));
+    let Some(feed) = feed.filter(|feed| !feed.is_finished()) else {
+        return json_response(
+            StatusCode::NOT_FOUND,
+            &json!({"ok":false,"code":"architect_not_running"}),
+        );
+    };
+    feed.phase.send_if_modified(|phase| {
+        if *phase != Phase::Generating {
+            return false;
+        }
+        *phase = Phase::Cancelled;
+        true
+    });
+    let status = if *feed.phase.borrow() == Phase::Cancelled {
+        "cancelling"
+    } else {
+        "saving"
+    };
+    ok_json(&json!({"ok":true,"status":status}))
+}
 
 pub(super) async fn save_error(response: Response, code: &str, mut event: Value) -> Value {
     let status = response.status();

@@ -1,4 +1,4 @@
-use crate::{architect_feed_response, json_response, ok_json, AppState};
+use crate::{architect_feed_response, json_response, ok_json, ArchitectFeed};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{json, Value};
@@ -90,7 +90,6 @@ pub(crate) fn report(event: impl FnOnce() -> Value) {
 }
 
 pub(crate) async fn respond(
-    app: &AppState,
     stream: bool,
     work: impl Future<Output = Result<Value, (StatusCode, Value)>> + Send + 'static,
 ) -> Response {
@@ -111,5 +110,5 @@ pub(crate) async fn respond(
         };
         let _ = tx.send(frame);
     });
-    architect_feed_response(app, "bestiary", None, rx)
+    architect_feed_response(Arc::new(ArchitectFeed::new()), "bestiary", rx)
 }

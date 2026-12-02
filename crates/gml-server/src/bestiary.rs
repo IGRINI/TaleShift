@@ -527,7 +527,7 @@ async fn generate(
     let data: Map<String, Value> = parse(&body)?;
     let state = app.clone();
     Ok(
-        activity::respond(&app, activity::requested(&headers), async move {
+        activity::respond(activity::requested(&headers), async move {
             let mut published = Vec::new();
             generate_cards(state, data, &mut published)
                 .await

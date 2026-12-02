@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
 import ImageThumbnail from "./ImagePreview.jsx";
 import RegenerateButton from "./RegenerateButton.jsx";
+import useArchitectCancellation from "../useArchitectCancellation.js";
 import useConnectorModelBinding from "../useConnectorModelBinding.js";
 import { bindingReady } from "../connectorCatalog.js";
 import {
@@ -111,6 +112,7 @@ export default function WorldArchitectPanel({
   const [input, setInput] = useState("");
   const [architectBusy, setArchitectBusy] = useState(false);
   const [architectError, setArchitectError] = useState("");
+  const cancellation = useArchitectCancellation(t, setArchitectError);
   // The last message whose turn FAILED — powers the «Повторить» button.
   const [retryText, setRetryText] = useState("");
   const [bibleOpen, setBibleOpen] = useState(false);
@@ -453,8 +455,11 @@ export default function WorldArchitectPanel({
   // conversation rides in via `baseMessages` because the closure's `messages`
   // may predate the restore.
   const runArchitectTurn = async (text, appendUser, { attach = false, baseMessages = null } = {}) => {
+    if (architectBusyRef.current) return;
+    cancellation.begin();
     const source = baseMessages || messages;
-    const visibleMessages = appendUser
+    const last = source.at(-1);
+    const visibleMessages = appendUser && !(last?.role === "user" && last.content === text)
       ? [...source, { role: "user", content: text }]
       : [...source];
     setArchitectError("");
@@ -487,6 +492,7 @@ export default function WorldArchitectPanel({
             );
       attachResult = await transport(
         (ev) => {
+          cancellation.observe(ev);
           if (ev.kind === "architect_delta") {
             // Per-hop content/thinking delta. Reasoning streams into a collapsed
             // spoiler; reply text streams into its own bubble — like the main chat.
@@ -504,6 +510,16 @@ export default function WorldArchitectPanel({
             pushLiveTool(sid, name, args);
             if (name === "draft_world_bible") {
               setWorldDraft((current) => mergeArchitectDraft(current, args));
+            }
+          } else if (ev.kind === "architect_cancelled") {
+            if (ev.model_binding) resetModelBinding(ev.model_binding);
+            setInput(ev.message || text);
+            setMessages(ev.messages ? architectMessagesFromChat({ messages: ev.messages }, architectIntro) : source);
+            clearLive();
+            if (ev.world_id) loadedWorldIdRef.current = ev.world_id;
+            if (ev.world) {
+              setWorldDraft(worldDraftFromSaved(ev.world, worldDraftDefaults, defaultWorldTitles));
+              atlasSetup.reload();
             }
           } else if (ev.kind === "architect_error") {
             failure = ev;
@@ -554,6 +570,7 @@ export default function WorldArchitectPanel({
         clearLive();
       }
     } finally {
+      cancellation.finish();
       setArchitectBusy(false);
       architectBusyRef.current = false;
     }
@@ -572,7 +589,11 @@ export default function WorldArchitectPanel({
       return; // discovery is best-effort; the stored chat is already shown
     }
     if (loadedWorldIdRef.current !== id || architectBusyRef.current) return;
-    if (active?.active !== true) return;
+    if (active?.active !== true) {
+      const last = restoredMessages.at(-1);
+      if (last?.role === "user") setInput(current => current || last.content);
+      return;
+    }
     const attached = await runArchitectTurn("", false, {
       attach: true,
       baseMessages: restoredMessages,
@@ -643,6 +664,7 @@ export default function WorldArchitectPanel({
           input={input}
           onInputChange={setInput}
           onSend={sendArchitectMessage}
+          cancellation={cancellation}
           onRetry={retryText ? retryArchitectTurn : undefined}
           locked={architectLocked}
           connectors={connectors}

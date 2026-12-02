@@ -33,6 +33,7 @@ const KNOWN_CODES = new Set([
   "architect_story_save_failed",
   "architect_character_save_failed",
   "architect_not_running",
+  "architect_cancel_failed",
   "architect_stream_interrupted",
   "world_lore_required",
   "world_version_drift",
@@ -204,7 +205,7 @@ export function localizeServerMessage(
   if (!reason && !recognized) reason = source?.error;
   const detail = typeof reason === "string" ? displayReason(reason) : "";
   if (detail && detail !== label && !KNOWN_CODES.has(cleanCode(detail))) {
-    return !recognized && !architect ? detail : `${label} ${detail}`;
+    return !recognized && !architect && !fallbackText ? detail : `${label} ${detail}`;
   }
   const status = source?.status || source?.httpStatus;
   return !detail && architect && status ? `${label} (HTTP ${status})` : label;

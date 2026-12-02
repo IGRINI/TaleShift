@@ -94,6 +94,7 @@ function withQuery(path, params) {
 }
 
 export const api = {
+  cancelArchitect: id => _post(`/architect/turns/${encodeURIComponent(id)}/cancel`),
   bestiary: (filters, signal) => getJSON(withQuery("/bestiary", filters), { signal }),
   creatureTypes: signal => getJSON("/bestiary/taxonomy/types", { signal }),
   reviseCreatures: (body, onProgress) => bestiaryRequest("/bestiary/actions/revise", body, onProgress),

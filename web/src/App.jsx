@@ -1703,7 +1703,8 @@ export default function App() {
     const visit = studioVisitRef.current;
     return (event) => {
       if (studioVisitRef.current !== visit) return;
-      const data = event.kind === "architect_done" ? event.data : event.kind === "architect_error" ? event : null;
+      const data = event.kind === "architect_done" ? event.data
+        : ["architect_error", "architect_cancelled"].includes(event.kind) ? event : null;
       if (data && kind === "world") {
         if (Array.isArray(data.worlds)) setWorlds(data.worlds);
         const id = data.world?.id || data.world_id;

@@ -203,6 +203,7 @@ export function ArchitectChatPane({
   input,
   onInputChange,
   onSend,
+  cancellation,
   onRetry,
   locked,
   connectors,
@@ -352,9 +353,14 @@ export function ArchitectChatPane({
           rows={2}
           disabled={locked}
         />
-        <button type="button" className="btn" onClick={onSend} disabled={locked || !input.trim()}>
+        {busy ? (
+          <button type="button" className="btn" onClick={cancellation.cancel} disabled={cancellation.phase !== "generating"}>
+            {t(cancellation.phase === "saving" ? "architect.saving"
+              : cancellation.phase === "cancelling" ? "architect.cancelling" : "architect.cancel")}
+          </button>
+        ) : <button type="button" className="btn" onClick={onSend} disabled={locked || !input.trim()}>
           {t("architect.ask")}
-        </button>
+        </button>}
       </div>
       {error && (
         <div className="chat-sidebar-error inline world-architect-error">

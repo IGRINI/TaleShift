@@ -5,6 +5,7 @@ import { api } from "../api.js";
 import { narrativePlayerSheet } from "../narrativeVisibility.js";
 import { ZoomableImage } from "./ImagePreview.jsx";
 import WorldDetailModal from "./WorldDetailModal.jsx";
+import useArchitectCancellation from "../useArchitectCancellation.js";
 import useConnectorModelBinding from "../useConnectorModelBinding.js";
 import { bindingReady } from "../connectorCatalog.js";
 import { DEFAULT_LANGUAGE } from "../i18n/catalog.js";
@@ -260,6 +261,7 @@ export default function CharacterArchitectPanel({
   const [input, setInput] = useState("");
   const [architectBusy, setArchitectBusy] = useState(false);
   const [architectError, setArchitectError] = useState("");
+  const cancellation = useArchitectCancellation(t, setArchitectError);
   // The last message whose turn FAILED — powers the «Повторить» button.
   const [retryText, setRetryText] = useState("");
   const [architectUsage, setArchitectUsage] = useState(EMPTY_ARCHITECT_USAGE);
@@ -531,8 +533,11 @@ export default function CharacterArchitectPanel({
   // already carries the user message (and the failure note) from the failed
   // attempt, so only the request is repeated.
   const runArchitectTurn = async (text, appendUser, { attach = false, baseMessages = null } = {}) => {
+    if (architectBusyRef.current) return;
+    cancellation.begin();
     const source = baseMessages || messages;
-    const visibleMessages = appendUser
+    const last = source.at(-1);
+    const visibleMessages = appendUser && !(last?.role === "user" && last.content === text)
       ? [...source, { role: "user", content: text }]
       : [...source];
     setArchitectError("");
@@ -574,6 +579,7 @@ export default function CharacterArchitectPanel({
             );
       attachResult = await transport(
         (ev) => {
+          cancellation.observe(ev);
           if (ev.kind === "architect_delta") {
             const d = ev.data || {};
             const sid = textValue(d.sid) || "arch";
@@ -593,6 +599,16 @@ export default function CharacterArchitectPanel({
             if (name === "draft_player_character") {
               setSheet((current) => mergeCharacterSheet(current, args));
             }
+          } else if (ev.kind === "architect_cancelled") {
+            if (ev.model_binding) resetModelBinding(ev.model_binding);
+            setInput(ev.message || text);
+            setMessages(ev.messages ? characterMessagesFromChat({ messages: ev.messages }, greeting) : source);
+            clearLive();
+            if (ev.character_id) {
+              setCurrentCharacterId(ev.character_id);
+              loadedCharacterIdRef.current = ev.character_id;
+            }
+            if (ev.character) adoptSheet(ev.character.payload?.player_character);
           } else if (ev.kind === "architect_error") {
             failure = ev;
             if (ev.model_binding) resetModelBinding(ev.model_binding);
@@ -657,6 +673,7 @@ export default function CharacterArchitectPanel({
         clearLive();
       }
     } finally {
+      cancellation.finish();
       setArchitectBusy(false);
       architectBusyRef.current = false;
     }
@@ -675,7 +692,11 @@ export default function CharacterArchitectPanel({
       return; // discovery is best-effort; the stored chat is already shown
     }
     if (loadedCharacterIdRef.current !== id || architectBusyRef.current) return;
-    if (active?.active !== true) return;
+    if (active?.active !== true) {
+      const last = restoredMessages.at(-1);
+      if (last?.role === "user") setInput(current => current || last.content);
+      return;
+    }
     const attached = await runArchitectTurn("", false, {
       attach: true,
       baseMessages: restoredMessages,
@@ -830,6 +851,7 @@ export default function CharacterArchitectPanel({
           input={input}
           onInputChange={setInput}
           onSend={sendArchitectMessage}
+          cancellation={cancellation}
           onRetry={retryText ? retryArchitectTurn : undefined}
           locked={architectLocked}
           connectors={connectors}

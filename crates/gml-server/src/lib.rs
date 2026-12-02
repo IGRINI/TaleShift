@@ -551,6 +551,7 @@ impl TurnRegistry {
 struct ArchitectFeed {
     frames: std::sync::Mutex<(Vec<Value>, bool)>,
     progress: tokio::sync::watch::Sender<u64>,
+    phase: tokio::sync::watch::Sender<architect::Phase>,
 }
 
 impl ArchitectFeed {
@@ -559,6 +560,7 @@ impl ArchitectFeed {
         Self {
             frames: std::sync::Mutex::new((Vec::new(), false)),
             progress,
+            phase: tokio::sync::watch::channel(architect::Phase::Generating).0,
         }
     }
 
@@ -608,17 +610,13 @@ impl ArchitectFeed {
     }
 }
 
-/// Live architect turns keyed by (package kind, package id). Weak like the
-/// turn registry: entries die with their feed's last strong ref. Only turns
-/// on EXISTING packages register — a first turn creating a package has no id
-/// a reloaded panel could ask about anyway.
 #[derive(Default)]
 pub struct ArchitectRegistry {
-    feeds: std::sync::Mutex<HashMap<(String, String), Weak<ArchitectFeed>>>,
+    feeds: std::sync::Mutex<HashMap<architect::Target, Weak<ArchitectFeed>>>,
 }
 
 impl ArchitectRegistry {
-    fn register(&self, kind: &str, package_id: &str, feed: &Arc<ArchitectFeed>) {
+    fn register(&self, target: architect::Target, feed: &Arc<ArchitectFeed>) {
         const STALE_FEED_CLEANUP_INTERVAL: usize = 64;
 
         let mut feeds = self
@@ -630,21 +628,17 @@ impl ArchitectRegistry {
         {
             feeds.retain(|_, feed| feed.strong_count() > 0);
         }
-        feeds.insert(
-            (kind.to_string(), package_id.to_string()),
-            Arc::downgrade(feed),
-        );
+        feeds.insert(target, Arc::downgrade(feed));
     }
 
-    fn get(&self, kind: &str, package_id: &str) -> Option<Arc<ArchitectFeed>> {
+    fn get(&self, target: architect::Target) -> Option<Arc<ArchitectFeed>> {
         let mut feeds = self
             .feeds
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let key = (kind.to_string(), package_id.to_string());
-        let feed = feeds.get(&key).and_then(Weak::upgrade);
+        let feed = feeds.get(&target).and_then(Weak::upgrade);
         if feed.is_none() {
-            feeds.remove(&key);
+            feeds.remove(&target);
         }
         feed
     }
@@ -813,6 +807,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/model", post(post_model))
         .route("/cmd", post(post_cmd))
         .route("/architect/active", get(get_architect_active))
+        .route("/architect/turns/{request_id}/cancel", post(architect::cancel))
         .route("/architect/stream", get(get_architect_stream))
         .route("/turn", post(post_turn))
         .route("/turn/active", get(get_active_turn))
@@ -2738,22 +2733,11 @@ impl gml_agents::ArchitectStream for ArchitectStreamSink {
     }
 }
 
-/// Bridge one architect turn's channel into a replayable feed and answer with
-/// a subscriber stream. The forwarder task owns the feed's lifecycle: it
-/// drains the detached architect task's channel into the buffer and finishes
-/// the feed when that task drops its sender — so the feed reflects the turn,
-/// not any single HTTP connection. Turns on an existing package register for
-/// discovery; a create-first turn has no id a reloaded panel could ask about.
 fn architect_feed_response(
-    state: &AppState,
+    feed: Arc<ArchitectFeed>,
     kind: &'static str,
-    package_id: Option<&str>,
     rx: tokio::sync::mpsc::UnboundedReceiver<Value>,
 ) -> Response {
-    let feed = Arc::new(ArchitectFeed::new());
-    if let Some(package_id) = package_id {
-        state.architect_registry.register(kind, package_id, &feed);
-    }
     let writer = feed.clone();
     tokio::spawn(async move {
         let mut rx = rx;
@@ -2855,7 +2839,7 @@ async fn get_architect_active(
     };
     let active = state
         .architect_registry
-        .get(kind, &id)
+        .get(architect::Target::Package(kind, id.clone()))
         .is_some_and(|feed| !feed.is_finished());
     json_response(
         StatusCode::OK,
@@ -2875,7 +2859,7 @@ async fn get_architect_stream(
         Ok(target) => target,
         Err(response) => return response,
     };
-    match state.architect_registry.get(kind, &id) {
+    match state.architect_registry.get(architect::Target::Package(kind, id)) {
         Some(feed) => architect_feed_subscribe(feed),
         None => json_response(
             StatusCode::NOT_FOUND,
@@ -2923,16 +2907,14 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
         Some(world_id)
     };
 
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
-    let registry_package_id = world_id.clone();
+    let (turn, tx, response) = architect::Turn::start(&state, "world");
     let app = state.clone();
     tokio::spawn(async move {
         // Existing packages are locked before any content/chat mutation. A new
         // package has no shared id yet, so it is locked immediately after its
         // unique id is allocated and before the architect state is loaded.
-        let mut _architect_guard = match world_id.as_deref() {
-            Some(id) => Some(app.architect_lock("world", id).lock_owned().await),
-            None => None,
+        let Ok(mut _architect_guard) = turn.lock(&app, world_id.as_deref(), &message, &tx).await else {
+            return;
         };
         // Content first: create the package (applying any client draft) on the
         // first turn; apply the client draft as a plain update otherwise. With
@@ -2974,6 +2956,7 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
                     .await,
             );
         }
+        turn.bind(&app, &persisted_world_id);
 
         // Conversation state is server-side (the dialogs SQLite). Any load
         // error aborts the turn LOUDLY — running on a silently-empty history
@@ -3059,15 +3042,31 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
             image_content_rating: app.settings.image_content_rating(Some(&settings)),
             creative_mode: app.settings.creative_mode_enabled(Some(&settings)),
         };
-        let result = gml_agents::world_architect_turn_with_options(
+        let generation = gml_agents::world_architect_turn_with_options(
             client.as_ref(),
             &history,
             &draft,
             &message,
             architect_options,
             &mut sink,
-        )
-        .await;
+        );
+        let Some(result) = turn.generate(generation).await else {
+            if let Ok(saved) = fetch_world_and_list(&app, &persisted_world_id).await {
+                (world, worlds) = saved;
+            }
+            let event = turn
+                .cancelled(
+                    &app,
+                    &persisted_world_id,
+                    stored,
+                    &binding,
+                    &message,
+                    json!({"world_id":persisted_world_id,"world":world,"worlds":worlds}),
+                )
+                .await;
+            let _ = tx.send(event);
+            return;
+        };
         match result {
             Ok(output) => {
                 // Content: persist only when the model actually changed the draft
@@ -3181,7 +3180,7 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
         }
     });
 
-    architect_feed_response(&state, "world", registry_package_id.as_deref(), rx)
+    response
 }
 
 /// `GET /worlds/{id}/architect` — the world-architect panel's conversation
@@ -3250,7 +3249,7 @@ async fn get_world_architect(
 /// Append the current user message to the stored visible chat (skipping the
 /// append when an identical trailing user message is already present).
 fn visible_with_user_message(mut visible: Vec<Value>, message: &str) -> Vec<Value> {
-    let has_current_user = visible.iter().rev().any(|item| {
+    let has_current_user = visible.last().is_some_and(|item| {
         item.get("role").and_then(Value::as_str) == Some("user")
             && item
                 .get("content")
@@ -3331,14 +3330,12 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
             Err(resp) => return resp,
         };
 
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
-    let registry_package_id = story_id.clone();
+    let (turn, tx, response) = architect::Turn::start(&state, "story");
     let content_locale = response_content_locale(&state);
     let app = state.clone();
     tokio::spawn(async move {
-        let mut _architect_guard = match story_id.as_deref() {
-            Some(id) => Some(app.architect_lock("story", id).lock_owned().await),
-            None => None,
+        let Ok(mut _architect_guard) = turn.lock(&app, story_id.as_deref(), &message, &tx).await else {
+            return;
         };
         // Content first: create-on-first-turn (applying any client draft), or
         // apply the client draft as a plain plot update. With no client draft and
@@ -3367,6 +3364,7 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
                     .await,
             );
         }
+        turn.bind(&app, &persisted_story_id);
 
         // Conversation state is server-side (the dialogs SQLite). Any load
         // error aborts the turn LOUDLY — running on a silently-empty history
@@ -3450,28 +3448,45 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
         let architect_options = gml_agents::StoryArchitectOptions {
             creative_mode: app.settings.creative_mode_enabled(None),
         };
-        let result = if mode == Ruleset::Narrative {
-            gml_agents::narrative_architect::turn(
-                gml_agents::narrative_architect::NativeStudio::Story,
-                client.as_ref(),
-                &history,
-                std::slice::from_ref(&resolved.lore_block),
-                &draft,
-                &message,
-                architect_options.creative_mode,
-                &mut sink,
-            ).await
-        } else {
-            gml_agents::story_architect_turn_with_options(
-                client.as_ref(),
-                &history,
-                &resolved.lore_block,
-                &draft,
-                &message,
-                architect_options,
-                &mut sink,
-            )
-            .await
+        let generation = async {
+            if mode == Ruleset::Narrative {
+                gml_agents::narrative_architect::turn(
+                    gml_agents::narrative_architect::NativeStudio::Story,
+                    client.as_ref(),
+                    &history,
+                    std::slice::from_ref(&resolved.lore_block),
+                    &draft,
+                    &message,
+                    architect_options.creative_mode,
+                    &mut sink,
+                )
+                .await
+            } else {
+                gml_agents::story_architect_turn_with_options(
+                    client.as_ref(),
+                    &history,
+                    &resolved.lore_block,
+                    &draft,
+                    &message,
+                    architect_options,
+                    &mut sink,
+                )
+                .await
+            }
+        };
+        let Some(result) = turn.generate(generation).await else {
+            let event = turn
+                .cancelled(
+                    &app,
+                    &persisted_story_id,
+                    stored,
+                    &binding,
+                    &message,
+                    json!({"story_id":persisted_story_id,"story":story,"stories":stories}),
+                )
+                .await;
+            let _ = tx.send(event);
+            return;
         };
         match result {
             Ok(output) => {
@@ -3568,7 +3583,7 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
         }
     });
 
-    architect_feed_response(&state, "story", registry_package_id.as_deref(), rx)
+    response
 }
 
 /// The bound world resolved for a story-architect turn: the live version to pin
@@ -4194,13 +4209,11 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
         Err(resp) => return resp,
     };
 
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
-    let registry_package_id = character_id.clone();
+    let (turn, tx, response) = architect::Turn::start(&state, "character");
     let app = state.clone();
     tokio::spawn(async move {
-        let mut _architect_guard = match character_id.as_deref() {
-            Some(id) => Some(app.architect_lock("character", id).lock_owned().await),
-            None => None,
+        let Ok(mut _architect_guard) = turn.lock(&app, character_id.as_deref(), &message, &tx).await else {
+            return;
         };
         // Content first: create-on-first-turn (applying any client draft), or
         // snapshot the client draft into an existing package. With no client
@@ -4230,6 +4243,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
                     .await,
             );
         }
+        turn.bind(&app, &persisted_id);
 
         // Conversation state is server-side. A load error aborts LOUDLY —
         // running on a silently-empty history would erase the conversation.
@@ -4315,31 +4329,60 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
             Ruleset::Narrative => Some(gml_agents::narrative_architect::public_character(&draft)),
             Ruleset::DndLegacy => None,
         };
-        let result = if mode == Ruleset::Narrative {
-            gml_agents::narrative_architect::turn(
-                gml_agents::narrative_architect::NativeStudio::Character,
-                client.as_ref(),
-                &history,
-                &base.context_blocks,
-                &draft,
-                &message,
-                architect_options.creative_mode,
-                &mut sink,
-            ).await
-        } else {
-            gml_agents::character_architect_turn_with_options(
-                client.as_ref(),
-                &history,
-                &base.context_blocks,
-                &draft,
-                &message,
-                architect_options,
-                &mut sink,
+        let generation = async {
+            let output = if mode == Ruleset::Narrative {
+                gml_agents::narrative_architect::turn(
+                    gml_agents::narrative_architect::NativeStudio::Character,
+                    client.as_ref(),
+                    &history,
+                    &base.context_blocks,
+                    &draft,
+                    &message,
+                    architect_options.creative_mode,
+                    &mut sink,
+                )
+                .await
+            } else {
+                gml_agents::character_architect_turn_with_options(
+                    client.as_ref(),
+                    &history,
+                    &base.context_blocks,
+                    &draft,
+                    &message,
+                    architect_options,
+                    &mut sink,
+                )
+                .await
+            }?;
+            let portrait = prepare_character_portrait(
+                &app,
+                &persisted_id,
+                &character,
+                output.draft.as_ref(),
+                &binding,
+                &base.visual_setting,
             )
-            .await
+            .await;
+            Ok::<_, gml_llm::BackendError>((output, portrait))
+        };
+        let Some(result) = turn.generate(generation).await else {
+            rewrite_character_asset_url(&mut character);
+            rewrite_character_asset_urls(&mut characters);
+            let event = turn
+                .cancelled(
+                    &app,
+                    &persisted_id,
+                    stored,
+                    &binding,
+                    &message,
+                    json!({"character_id":persisted_id,"character":character,"characters":characters}),
+                )
+                .await;
+            let _ = tx.send(event);
+            return;
         };
         match result {
-            Ok(output) => {
+            Ok((output, portrait)) => {
                 // Content: persist only when the model actually changed the sheet.
                 if let Some(changed) = &output.draft {
                     match persist_character_payload(
@@ -4371,14 +4414,13 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
                 // generated bytes are copied into the `.gmchar` package before
                 // the response is sent, so the architect, library export and a
                 // newly launched game all reference the same image.
-                character = ensure_character_portrait(
-                    &app,
-                    &persisted_id,
-                    character,
-                    &binding,
-                    &base.visual_setting,
-                )
-                .await;
+                if let Some(portrait) = portrait {
+                    match portrait.save(&app, &persisted_id).await {
+                        Ok(saved) => character = saved,
+                        Err(error) => tracing::warn!(character_id = persisted_id, error = %error.message, "portrait save failed"),
+                    }
+                }
+                rewrite_character_asset_url(&mut character);
                 characters = {
                     let store = app
                         .character_store
@@ -4459,7 +4501,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
         }
     });
 
-    architect_feed_response(&state, "character", registry_package_id.as_deref(), rx)
+    response
 }
 
 /// `GET /characters/{id}/architect` — the character-architect panel's
@@ -9073,7 +9115,7 @@ async fn post_generate_image(
     };
     let stream = source == "bestiary" && bestiary::activity::requested(&headers);
     let app = state.clone();
-    bestiary::activity::respond(&state, stream, async move {
+    bestiary::activity::respond(stream, async move {
         image_debug::track(&app, source, &subject, async {
             let references = visuals::references::read_uploads(data.remove("references"))?;
             visuals::references::from_request(&app, data, &references).await
@@ -9934,36 +9976,32 @@ fn character_prompt_field<'a>(player: &'a Value, key: &str) -> &'a str {
         .unwrap_or_default()
 }
 
-async fn ensure_character_portrait(
+async fn prepare_character_portrait(
     state: &AppState,
     character_id: &str,
-    mut character: Value,
+    character: &Value,
+    draft: Option<&Value>,
     binding: &ModelBinding,
     setting: &str,
-) -> Value {
-    if (!character_portrait_ref(&character).is_empty()
+) -> Option<visuals::library::PreparedPortrait> {
+    if (!character_portrait_ref(character).is_empty()
         && character.pointer("/payload/portrait_reference").is_some())
         || !image_generation_enabled(state)
     {
-        rewrite_character_asset_url(&mut character);
-        return character;
+        return None;
     }
     let provider = state.settings.image_provider(None);
     if provider == IMAGE_PROVIDER_LOCAL && state.sidecar.is_none() {
-        return character;
+        return None;
     }
-    if character
-        .get("payload")
-        .and_then(|payload| payload.get("player_character"))
-        .is_none_or(|player| character_prompt_field(player, "name").is_empty())
-    {
-        return character;
+    let player = draft.unwrap_or(&character["payload"]["player_character"]);
+    if character_prompt_field(player, "name").is_empty() {
+        return None;
     }
-    match visuals::library::draw_portrait(state, character_id, &character, binding, setting).await {
-        Ok(mut saved) => {
-            rewrite_character_asset_url(&mut saved);
-            saved
-        }
+    let candidate = json!({"payload":{"player_character":player}});
+    match image_debug::track(state, "portrait", character_id,
+        visuals::library::prepare_portrait(state, character_id, &candidate, binding, setting)).await {
+        Ok(portrait) => Some(portrait),
         Err(error) => {
             tracing::warn!(
                 character_id,
@@ -9971,7 +10009,7 @@ async fn ensure_character_portrait(
                 error = %error.message,
                 "character architect portrait generation failed"
             );
-            character
+            None
         }
     }
 }

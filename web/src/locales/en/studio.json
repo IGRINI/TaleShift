@@ -10,6 +10,9 @@
     "typingElapsed": "Architect is typing… {{seconds}}s",
     "ask": "Ask",
     "retry": "Retry",
+    "cancel": "Cancel generation",
+    "cancelling": "Cancelling…",
+    "saving": "Saving…",
     "connectorModel": "Connector and model: {{title}}",
     "errors": {
       "noResponse": "The architect did not respond",

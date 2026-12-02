@@ -28,6 +28,7 @@
     "architect_story_save_failed": "The story could not be saved.",
     "architect_character_save_failed": "The character could not be saved.",
     "architect_not_running": "The architect turn is no longer running.",
+    "architect_cancel_failed": "Could not stop the architect.",
     "architect_stream_interrupted": "The connection closed before the architect confirmed saving. Reopen the draft to check its state.",
     "world_lore_required": "Create the world description first.",
     "world_version_drift": "The story was created for world version v{{authored_version}}, but v{{live_version}} is now in use. Some details may no longer match.",

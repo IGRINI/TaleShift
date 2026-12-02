@@ -10,6 +10,9 @@
     "typingElapsed": "Архитектор печатает… {{seconds}} с",
     "ask": "Спросить",
     "retry": "Повторить",
+    "cancel": "Отменить генерацию",
+    "cancelling": "Отмена…",
+    "saving": "Сохранение…",
     "connectorModel": "Коннектор и модель: {{title}}",
     "errors": {
       "noResponse": "Архитектор не ответил",

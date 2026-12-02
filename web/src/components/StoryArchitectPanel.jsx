@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
 import Spoiler from "./Spoiler.jsx";
+import useArchitectCancellation from "../useArchitectCancellation.js";
 import useConnectorModelBinding from "../useConnectorModelBinding.js";
 import { bindingReady } from "../connectorCatalog.js";
 import { DEFAULT_LANGUAGE } from "../i18n/catalog.js";
@@ -291,6 +292,7 @@ export default function StoryArchitectPanel({
   const [input, setInput] = useState("");
   const [architectBusy, setArchitectBusy] = useState(false);
   const [architectError, setArchitectError] = useState("");
+  const cancellation = useArchitectCancellation(t, setArchitectError);
   // The last message whose turn FAILED — powers the «Повторить» button.
   const [retryText, setRetryText] = useState("");
   const [architectUsage, setArchitectUsage] = useState(EMPTY_ARCHITECT_USAGE);
@@ -487,8 +489,11 @@ export default function StoryArchitectPanel({
   // already carries the user message (and the failure note) from the failed
   // attempt, so only the request is repeated.
   const runArchitectTurn = async (text, appendUser, { attach = false, baseMessages = null } = {}) => {
+    if (architectBusyRef.current) return;
+    cancellation.begin();
     const source = baseMessages || messages;
-    const visibleMessages = appendUser
+    const last = source.at(-1);
+    const visibleMessages = appendUser && !(last?.role === "user" && last.content === text)
       ? [...source, { role: "user", content: text }]
       : [...source];
     setArchitectError("");
@@ -523,6 +528,7 @@ export default function StoryArchitectPanel({
             );
       attachResult = await transport(
         (ev) => {
+          cancellation.observe(ev);
           if (ev.kind === "architect_delta") {
             const d = ev.data || {};
             const sid = textValue(d.sid) || "arch";
@@ -542,6 +548,16 @@ export default function StoryArchitectPanel({
             if (name === "draft_story_plot") {
               setStoryDraft((current) => mergeStoryDraft(current, args));
             }
+          } else if (ev.kind === "architect_cancelled") {
+            if (ev.model_binding) resetModelBinding(ev.model_binding);
+            setInput(ev.message || text);
+            setMessages(ev.messages ? architectMessagesFromChat({ messages: ev.messages }, architectIntro) : source);
+            clearLive();
+            if (ev.story_id) {
+              setCurrentStoryId(ev.story_id);
+              loadedStoryIdRef.current = ev.story_id;
+            }
+            if (ev.story) adoptStory(ev.story);
           } else if (ev.kind === "architect_error") {
             failure = ev;
             if (ev.model_binding) resetModelBinding(ev.model_binding);
@@ -601,6 +617,7 @@ export default function StoryArchitectPanel({
         clearLive();
       }
     } finally {
+      cancellation.finish();
       setArchitectBusy(false);
       architectBusyRef.current = false;
     }
@@ -619,7 +636,11 @@ export default function StoryArchitectPanel({
       return; // discovery is best-effort; the stored chat is already shown
     }
     if (loadedStoryIdRef.current !== id || architectBusyRef.current) return;
-    if (active?.active !== true) return;
+    if (active?.active !== true) {
+      const last = restoredMessages.at(-1);
+      if (last?.role === "user") setInput(current => current || last.content);
+      return;
+    }
     const attached = await runArchitectTurn("", false, {
       attach: true,
       baseMessages: restoredMessages,
@@ -693,6 +714,7 @@ export default function StoryArchitectPanel({
           input={input}
           onInputChange={setInput}
           onSend={sendArchitectMessage}
+          cancellation={cancellation}
           onRetry={retryText ? retryArchitectTurn : undefined}
           locked={architectLocked}
           connectors={connectors}
