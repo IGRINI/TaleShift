@@ -128,7 +128,7 @@ impl BackendError {
 pub trait Backend: Send + Sync {
     /// Apply the current presentation settings to a request that writes roleplay content.
     fn narrative_messages(&self, messages: Value) -> Value {
-        messages
+        crate::response_language::messages_with_narration(messages, "")
     }
 
     /// Stable connector id that created this backend. Production histories pass

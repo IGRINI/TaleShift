@@ -6,8 +6,7 @@ use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 
 use gml_prompts::{
-    narration_style_instruction, response_language_instruction,
-    RESPONSE_LANGUAGE_INSTRUCTION_PREFIX,
+    narration_instructions, response_language_instruction, RESPONSE_LANGUAGE_INSTRUCTION_PREFIX,
 };
 
 use crate::{Backend, BackendError, ChatOutput, ChatStreamOutput, DeltaSink, JsonStreamOutput};
@@ -59,6 +58,17 @@ fn append_system_instruction(messages: &mut Vec<Value>, content: String) {
     messages.insert(position, json!({"role": "system", "content": content}));
 }
 
+pub(crate) fn messages_with_narration(mut messages: Value, style_prompt: &str) -> Value {
+    if let Some(items) = messages.as_array_mut() {
+        let after_role_prompt = usize::from(items.first().is_some_and(|m| m["role"] == "system"));
+        items.insert(
+            after_role_prompt,
+            json!({"role": "system", "content": narration_instructions(style_prompt)}),
+        );
+    }
+    messages
+}
+
 fn is_response_language_instruction(message: &Value) -> bool {
     message.get("role").and_then(Value::as_str) == Some("system")
         && message
@@ -90,14 +100,8 @@ impl ResponseLanguageBackend {
 
 #[async_trait]
 impl Backend for ResponseLanguageBackend {
-    fn narrative_messages(&self, mut messages: Value) -> Value {
-        if let (Some(items), Some(instruction)) = (
-            messages.as_array_mut(),
-            narration_style_instruction(&self.source.narration_style_prompt()),
-        ) {
-            append_system_instruction(items, instruction);
-        }
-        messages
+    fn narrative_messages(&self, messages: Value) -> Value {
+        messages_with_narration(messages, &self.source.narration_style_prompt())
     }
 
     fn connector_id(&self) -> &str {

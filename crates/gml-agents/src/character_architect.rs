@@ -317,13 +317,13 @@ fn draft_player_character_schema() -> Value {
     let spell_schema = json!({
         "type": "object",
         "additionalProperties": true,
-        "description": "One known spell. The engine reads only name/level/concentration/ritual; school/range/etc. live as prose in effect.",
+        "description": "One known spell. Include its established school, range and other casting details in effect.",
         "properties": {
             "name": {"type": "string", "description": "Spell name."},
             "level": {"type": "integer", "description": "Spell level (0 = cantrip)."},
             "concentration": {"type": "boolean", "description": "true if the spell requires concentration."},
             "ritual": {"type": "boolean", "description": "true if the spell can be cast as a ritual."},
-            "effect": {"type": "string", "description": "What the spell does — prose the GM narrates."}
+            "effect": {"type": "string", "description": "What happens when the caster uses the spell."}
         },
         "required": ["name", "level"]
     });

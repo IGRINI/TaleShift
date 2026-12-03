@@ -20,7 +20,7 @@ In **Narrative**, try *The Blackwood Crossing*. Play the ferrymaster facing an o
 
 In any ruleset, ask an adventurers’ guild about work or speak to an NPC who needs help. Open the **Quest journal** on the right to compare the offers, check the destination, difficulty and payment, and accept a job. The journal tracks your arrival and completed objectives as you play.
 
-In **Settings → Model → Narration style**, choose a conversational or atmospheric style, or enter your own prompt. The default adds no style instructions. Your selection applies to new GM and NPC replies and to text created in the world, story and character studios in both rulesets.
+In **Settings → Model → Narration style**, choose a conversational or atmospheric style, or enter your own prompt. The selection applies to scenes, NPC dialogue and architect replies in both rulesets. World, story and character cards use brief factual descriptions in every style.
 
 Requested illustrations are queued. Play can continue while an image is being drawn. The finished picture appears in its original message.
 

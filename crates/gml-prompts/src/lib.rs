@@ -11,7 +11,7 @@
 mod catalog;
 mod narration;
 
-pub use narration::{narration_style_instruction, NARRATION_STYLE_PRESETS};
+pub use narration::{narration_instructions, narration_style_instruction, NARRATION_STYLE_PRESETS};
 
 use std::collections::HashMap;
 use std::sync::LazyLock;

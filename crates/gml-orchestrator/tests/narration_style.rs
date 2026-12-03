@@ -40,10 +40,9 @@ impl Recorder {
         &self.mock
     }
 
-    fn assert_style(&self, instruction: &str, enabled: bool) {
+    fn assert_writing_instructions(&self, base: &str, expected: Option<&str>) {
         let requests = std::mem::take(&mut *self.requests.lock().unwrap());
         assert!(!requests.is_empty(), "expected a request to the model");
-        let header = instruction.split_once(CUSTOM).unwrap().0;
         for request in requests {
             let messages = request.as_array().unwrap();
             let author = messages[0]["content"]
@@ -52,19 +51,13 @@ impl Recorder {
                 .lines()
                 .next()
                 .unwrap();
-            let style_blocks: Vec<_> = messages
+            let instructions: Vec<_> = messages
                 .iter()
-                .filter(|message| {
-                    message["content"]
-                        .as_str()
-                        .is_some_and(|text| text.starts_with(header))
-                })
+                .take_while(|message| message["role"] == "system")
+                .filter_map(|message| message["content"].as_str())
+                .filter(|text| text.starts_with(base))
                 .collect();
-            assert_eq!(style_blocks.len(), usize::from(enabled), "{author}");
-            if enabled {
-                assert_eq!(style_blocks[0]["role"], "system", "{author}");
-                assert_eq!(style_blocks[0]["content"], instruction, "{author}");
-            }
+            assert_eq!(instructions.as_slice(), expected.as_slice(), "{author}");
         }
     }
 }
@@ -194,11 +187,23 @@ async fn request_roleplay_content(session: &mut Session, narrative: &mut World) 
         .await
         .unwrap();
     for author in [NativeStudio::Story, NativeStudio::Character] {
-        narrative_architect::turn(author, client, &[], &[], &draft, input, false, &mut stream)
+        narrative_architect::turn(author, client, &[], &[], &draft, input, true, &mut stream)
             .await
             .unwrap();
     }
     agents::build_world_seed(client, input).await.unwrap();
+    narrative_architect::build_seed(client, input)
+        .await
+        .unwrap();
+    let creatures = agents::bestiary_generator::generate(client, input, 1, &draft, "en")
+        .await
+        .unwrap()
+        .creatures;
+    assert!(
+        agents::bestiary_revision::revise(client, input, creatures, &draft, vec![], "en")
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]
@@ -215,23 +220,28 @@ async fn existing_clients_apply_live_style_to_authored_content_only() {
     ));
     let seed = StoryStore::new(dir.path().join("stories"))
         .unwrap()
-        .seed("turnvale-murder").expect("Turnvale D&D fixture");
+        .seed("turnvale-murder")
+        .expect("Turnvale D&D fixture");
     let mut narrative = World::new_campaign_for_locale(gml_types::ContentLocale::English);
     let mut session = Session::with_world(
         client.clone(),
         World::from_seed(&seed),
         default_client_factory(client.clone()),
     );
-    let instruction = gml_prompts::narration_style_instruction(CUSTOM).unwrap();
-    for selection in ["custom", "none"] {
+    let base = gml_prompts::narration_instructions("");
+    for (selection, style) in gml_prompts::NARRATION_STYLE_PRESETS
+        .into_iter()
+        .chain([("custom", CUSTOM), ("none", "")])
+    {
+        let expected = gml_prompts::narration_instructions(style);
         settings.0.update(
             json!({"narration_style":selection, "narration_style_prompt":CUSTOM}).as_object(),
         );
         request_roleplay_content(&mut session, &mut narrative).await;
-        recorder.assert_style(&instruction, selection == "custom");
+        recorder.assert_writing_instructions(&base, Some(&expected));
         agents::extract_scene_delta(client.as_ref(), &mut session.world, "The ferryman left.")
             .await
             .unwrap();
-        recorder.assert_style(&instruction, false);
+        recorder.assert_writing_instructions(&base, None);
     }
 }

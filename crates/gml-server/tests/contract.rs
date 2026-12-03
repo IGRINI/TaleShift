@@ -3507,13 +3507,15 @@ async fn world_architect_chat_restores_cache_identity_and_returns_model_history(
     let sent = spy.messages.last().unwrap().as_array().unwrap();
     assert_eq!(sent[0]["role"], "system");
     assert_eq!(sent[1]["role"], "system");
-    assert!(sent[1]["content"]
+    assert_eq!(sent[1]["content"], gml_prompts::narration_instructions(""));
+    assert_eq!(sent[2]["role"], "system");
+    assert!(sent[2]["content"]
         .as_str()
         .unwrap()
         .contains("Image prompt rating is Safe"));
     // History entry = the turn-1 user TEXT, verbatim, with no digest/draft.
-    assert_eq!(sent[2]["role"], "user");
-    assert_eq!(sent[2]["content"], "Собери основу мира.");
+    assert_eq!(sent[3]["role"], "user");
+    assert_eq!(sent[3]["content"], "Собери основу мира.");
     // CACHE INVARIANT: the tail is the RAW user text — byte-equal to what the
     // server stores in history, so the whole prefix stays cacheable. State
     // never rides in messages (the model reads it via read_world_bible).
@@ -3544,8 +3546,8 @@ async fn world_architect_chat_tools_follow_image_generation_flag() {
     let tools = {
         let spy = spy.lock().expect("identity spy lock");
         let messages = spy.messages.last().and_then(Value::as_array).unwrap();
-        assert_eq!(messages[1]["role"], "system");
-        assert!(messages[1]["content"]
+        assert_eq!(messages[2]["role"], "system");
+        assert!(messages[2]["content"]
             .as_str()
             .unwrap()
             .contains("Image prompt rating is Adult"));

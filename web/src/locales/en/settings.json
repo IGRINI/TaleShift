@@ -27,7 +27,7 @@
   },
   "narrationStyle": {
     "label": "Narration style",
-    "hint": "Applies to new narration, NPC dialogue and text written by the world, story and character architects.",
+    "hint": "Sets the voice for narration, NPC dialogue and architect replies. World, story and character cards use brief factual descriptions.",
     "customPrompt": "Your style instructions",
     "presetPrompt": "Preset instructions",
     "options": {

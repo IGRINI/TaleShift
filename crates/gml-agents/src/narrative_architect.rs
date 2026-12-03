@@ -23,7 +23,8 @@ fn fields(kind: NativeStudio) -> Value {
     let ability = json!({"type":"integer","minimum":1,"maximum":30});
     let fact = json!({"type":"object","required":["key","text"],"additionalProperties":false,"properties":{
         "subject":text,"key":text,"text":text,"readers":strings,"applies_to":strings,
-        "edge":{"type":"integer","minimum":-2,"maximum":2},"recovery":text,"portable":{"type":"boolean"}
+        "edge":{"type":"integer","minimum":-2,"maximum":2},
+        "recovery":{"type":"string","description":"How an established condition ends. Required for a magic_fatigue fact. Omit for a lasting gift or skill."},"portable":{"type":"boolean"}
     }});
     let facts = json!({"type":"array","items":fact});
     let technique = json!({"type":"object","properties":{"name":text,"school":text,"effect":text,"aliases":strings},"required":["name","school","effect"]});

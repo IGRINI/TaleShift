@@ -543,16 +543,16 @@ fn world_architect_tool_schema(options: WorldArchitectOptions) -> Value {
         "dogmas".to_string(),
         lore_list("Core beliefs/axioms this world treats as truth."),
     );
-    properties.insert("world_laws".to_string(), lore_list("Hard rules of reality — magic, technology, divinity, death, travel — with their limits and costs."));
+    properties.insert("world_laws".to_string(), lore_list("How magic, technology, divinity, death or travel work here. Include a special condition when the setting establishes one."));
     properties.insert(
         "inhabitants".to_string(),
         lore_list("Peoples, species, classes and notable populations that live here."),
     );
     properties.insert(
         "creatures".to_string(),
-        lore_list("Creatures, monsters and anomalies that may exist, and why they belong here."),
+        lore_list("Creatures, monsters and anomalies found in this world."),
     );
-    properties.insert("power_sources".to_string(), lore_list("Sources of power — magic systems, technologies, divine forces — and the price each demands."));
+    properties.insert("power_sources".to_string(), lore_list("Where power comes from and what it enables, including magic systems, technologies and divine forces."));
     properties.insert(
         "technologies".to_string(),
         lore_list("Material culture: tools, infrastructure, level and spread of technology."),
@@ -565,7 +565,10 @@ fn world_architect_tool_schema(options: WorldArchitectOptions) -> Value {
         "conflicts".to_string(),
         lore_list("Standing tensions and conflicts that can fuel many future stories."),
     );
-    properties.insert("inspirations".to_string(), lore_list("References this world draws on AND explicit anti-references (what it must NOT feel like)."));
+    properties.insert(
+        "inspirations".to_string(),
+        lore_list("References this world draws on. Include exclusions the author specified."),
+    );
     properties.insert(
         "regions".to_string(),
         lore_list("Macro regions, roads, borders, dangerous zones and climate pressures."),

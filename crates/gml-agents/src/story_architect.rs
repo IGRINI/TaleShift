@@ -166,7 +166,7 @@ pub(crate) fn opening_scene_schema() -> Value {
         "items": {"type": "object", "properties": {
             "id": {"type": "string", "description": "Stable ascii snake_case id (a-z, 0-9, _ only)."},
             "name": {"type": "string", "description": "Item name."},
-            "details": {"type": "string", "description": "Short prose detail the player can learn."},
+            "details": {"type": "string", "description": "A concrete detail the player can learn about this object."},
             "portable": {"type": "boolean", "description": "true = the player can pick it up (notes, keys, tools); false = scenery/furniture."},
             "visible": {"type": "boolean", "description": "Visible to the player at scene start (default true)."},
             "owner": {"type": "string", "description": "npc id who owns/holds it (empty = unowned)."},
@@ -196,8 +196,8 @@ pub(crate) fn opening_scene_schema() -> Value {
             "creatures": crate::bestiary_tools::instances_schema(),
             "exits": exit_arr,
             "items": item_arr,
-            "constraints": str_arr("Hard limits on the scene (what is impossible or forbidden here)."),
-            "tension": {"type": "string", "description": "The immediate pressure that makes this a scene, not a lobby."}
+            "constraints": str_arr("Established obstacles or rules that affect choices in this scene. Use an empty array when none apply."),
+            "tension": {"type": "string", "description": "What puts the people here under immediate pressure."}
         }
     })
 }
