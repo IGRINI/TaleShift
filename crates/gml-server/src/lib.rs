@@ -2125,6 +2125,9 @@ async fn post_create_story(State(state): State<AppState>, body: Bytes) -> Respon
     if let Err(error) = package_rules::validate_content(&plot, mode).and_then(|_| bestiary::check_scene(&state,&world_id,&plot)) {
         return package_rules::bad(error);
     }
+    if let Err(error) = architect::validate_story_sites(&state, Some(&world_id), None, &plot).await {
+        return package_rules::bad(error);
+    }
     package_rules::stamp(&mut plot, mode);
     let world_ref = StoryWorldRef {
         id: world_id.clone(),
@@ -2200,6 +2203,9 @@ async fn post_update_story(
     };
     if let Some(seed) = patch.get("seed") {
         if let Err(error) = package_rules::validate_content(seed, mode) {
+            return package_rules::bad(error);
+        }
+        if let Err(error) = architect::validate_story_sites(&state, None, Some(&id), seed).await {
             return package_rules::bad(error);
         }
         if seed.pointer("/scene/creatures").is_some() {
@@ -2321,6 +2327,9 @@ async fn post_create_character(State(state): State<AppState>, body: Bytes) -> Re
         Err(resp) => return resp,
     };
 
+    if let Err(error) = architect::validate_character_sites(&state, base.map_world_id.as_deref(), None, &payload["player_character"]).await {
+        return package_rules::bad(error);
+    }
     let result = {
         let mut store = state
             .character_store
@@ -3051,6 +3060,7 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
             &app,
             &persisted_world_id,
             &binding.model,
+            gml_agents::architect_map::MapScope::World,
             creating,
         ));
         let settings = app.settings.get();
@@ -3354,6 +3364,12 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
         let Ok(mut _architect_guard) = turn.lock(&app, story_id.as_deref(), &message, &tx).await else {
             return;
         };
+        if let Some(draft) = &client_draft {
+            if let Err(error) = architect::validate_story_sites(&app, Some(&resolved.world_id), story_id.as_deref(), draft).await {
+                let _ = tx.send(architect::save_error(package_rules::bad(error), "architect_story_save_failed", json!({})).await);
+                return;
+            }
+        }
         // Content first: create-on-first-turn (applying any client draft), or
         // apply the client draft as a plain plot update. With no client draft and
         // an existing story, the content is NOT rewritten.
@@ -3365,6 +3381,7 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
             &message,
             client_draft.as_ref(),
             content_locale,
+            None,
         )
         .await
         {
@@ -3470,6 +3487,9 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
             lore,
             &binding.model,
         );
+        sink.world_map = Some(atlas::architect::WorldMapTools::new(
+            &app, &resolved.world_id, &binding.model, gml_agents::architect_map::MapScope::Story, false,
+        ));
         let architect_options = gml_agents::StoryArchitectOptions {
             creative_mode: app.settings.creative_mode_enabled(None),
         };
@@ -3515,8 +3535,7 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
         };
         match result {
             Ok(output) => {
-                // Content: persist only when the model actually changed the plot.
-                if output.draft.is_some() {
+                if output.draft.is_some() || sink.world_map.as_ref().is_some_and(|map| map.has_site_edits()) {
                     match persist_story_payload(
                         &app,
                         Some(persisted_story_id.clone()),
@@ -3525,6 +3544,7 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
                         &message,
                         output.draft.as_ref(),
                         content_locale,
+                        sink.world_map.as_mut().map(|map| (map, &draft)),
                     )
                     .await
                     {
@@ -3771,6 +3791,7 @@ async fn persist_story_payload(
     message: &str,
     draft: Option<&Value>,
     content_locale: ContentLocale,
+    map_turn: Option<(&mut atlas::architect::WorldMapTools, &Value)>,
 ) -> Result<(String, Value, Vec<Value>), Response> {
     let store = state.story_store.clone();
     let mut plot_seed = draft.map(story_plot_seed);
@@ -3778,7 +3799,14 @@ async fn persist_story_payload(
         package_rules::validate_content(plot, mode).map_err(package_rules::bad)?;
         bestiary::check_scene(state,&resolved.world_id,plot).map_err(package_rules::bad)?;
         package_rules::stamp(plot, mode);
+        if map_turn.is_some() && mode == Ruleset::Narrative {
+            gml_world::narrative_setup::validate_story(plot).map_err(package_rules::bad)?;
+        }
     }
+    let map_versions = match map_turn {
+        Some((map, initial)) => map.commit_sites(initial, plot_seed.as_ref()).await?,
+        None => None,
+    };
     let mut empty = json!({});
     package_rules::stamp(&mut empty, mode);
     // A create needs a title now (fallback: message → localized default); an update
@@ -3807,7 +3835,7 @@ async fn persist_story_payload(
             Some(id) => (id, false),
             None => {
                 let created =
-                    store.create_bound_story(&create_title, "", "authored", world_ref, empty)?;
+                    store.create_bound_story(&create_title, "", "authored", world_ref.clone(), empty)?;
                 let id = created
                     .get("id")
                     .and_then(Value::as_str)
@@ -3820,13 +3848,16 @@ async fn persist_story_payload(
         // The title is applied only when the draft supplies a non-blank one: a
         // create's fallback yields to a model-authored title as the draft grows,
         // and an update never overwrites an existing title with a fallback.
-        if let Some(plot_seed) = plot_seed {
+        if plot_seed.is_some() || map_versions.is_some() {
             let mut patch = Map::new();
             if !draft_title.is_empty() {
                 patch.insert("title".to_string(), Value::String(draft_title.clone()));
             }
-            patch.insert("seed".to_string(), plot_seed);
-            if let Err(e) = store.update_story(&id, Value::Object(patch)) {
+            if let Some(seed) = plot_seed {
+                patch.insert("seed".to_string(), seed);
+            }
+            let map_edit = map_versions.map(|(before, after)| (world_ref.id.as_str(), before, after));
+            if let Err(e) = store.update_story_after_map_edit(&id, Value::Object(patch), map_edit) {
                 // Best-effort rollback: drop the just-created story so the fold
                 // failure leaves the library untouched (the rollback error never
                 // masks the original).
@@ -4253,6 +4284,12 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
         let Ok(mut _architect_guard) = turn.lock(&app, character_id.as_deref(), &message, &tx).await else {
             return;
         };
+        if let Some(draft) = &client_draft {
+            if let Err(error) = architect::validate_character_sites(&app, base.map_world_id.as_deref(), character_id.as_deref(), draft).await {
+                let _ = tx.send(architect::save_error(package_rules::bad(error), "architect_character_save_failed", json!({})).await);
+                return;
+            }
+        }
         // Content first: create-on-first-turn (applying any client draft), or
         // snapshot the client draft into an existing package. With no client
         // draft and an existing character the content is NOT rewritten.
@@ -4265,6 +4302,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
             None,
             base.world_ref.clone(),
             base.story_ref.clone(),
+            None,
         )
         .await
         {
@@ -4361,7 +4399,10 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
             }
         };
         client.set_session_identity(cache_session_id.as_deref(), cache_thread_id.as_deref());
-        let mut sink = ArchitectStreamSink { tx: tx.clone(), bestiary: None, world_map: None };
+        let world_map = base.map_world_id.as_deref().map(|world_id| atlas::architect::WorldMapTools::new(
+            &app, world_id, &binding.model, gml_agents::architect_map::MapScope::Character, false,
+        ));
+        let mut sink = ArchitectStreamSink { tx: tx.clone(), bestiary: None, world_map };
         let architect_options = gml_agents::CharacterArchitectOptions {
             creative_mode: app.settings.creative_mode_enabled(None),
         };
@@ -4423,17 +4464,17 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
         };
         match result {
             Ok((output, portrait)) => {
-                // Content: persist only when the model actually changed the sheet.
-                if let Some(changed) = &output.draft {
+                if output.draft.is_some() || sink.world_map.as_ref().is_some_and(|map| map.has_site_edits()) {
                     match persist_character_payload(
                         &app,
                         Some(persisted_id.clone()),
                         mode,
                         &message,
-                        Some(changed),
+                        output.draft.as_ref(),
                         public_sheet.as_ref(),
                         None,
                         None,
+                        sink.world_map.as_mut().map(|map| (map, &draft)),
                     )
                     .await
                     {
@@ -4668,6 +4709,7 @@ fn snapshot_and_retitle(
 #[derive(Default)]
 struct ResolvedCharacterBase {
     world_ref: Option<gml_persistence::CharacterBaseRef>,
+    map_world_id: Option<String>,
     story_ref: Option<gml_persistence::CharacterBaseRef>,
     context_blocks: Vec<String>,
     visual_setting: String,
@@ -4789,8 +4831,10 @@ fn resolve_character_architect_base(
     // or story-implied ref whose package is missing just skips its block.
     let mut context_blocks = Vec::new();
     let mut visual_setting = Vec::new();
+    let mut map_world_id = None;
     if let Some(world_ref) = &world_ref {
         if let Ok(mut world) = state.world_store.get_world(&world_ref.id) {
+            map_world_id = Some(world_ref.id.clone());
             if package_rules::row(&world).map_err(package_rules::bad)? != Ruleset::DndLegacy {
                 gml_world::canon::authoring::normalize_world_draft(&mut world).map_err(package_rules::bad)?;
             }
@@ -4844,6 +4888,7 @@ fn resolve_character_architect_base(
 
     Ok(ResolvedCharacterBase {
         world_ref,
+        map_world_id,
         story_ref,
         context_blocks,
         visual_setting: visual_setting.join("\n"),
@@ -4915,6 +4960,9 @@ async fn post_character_draft(
     if let Err(error) = package_rules::validate_sheet(&pc, mode) {
         return package_rules::bad(error);
     }
+    if let Err(error) = architect::validate_character_sites(&state, None, Some(&id), &pc).await {
+        return package_rules::bad(error);
+    }
     if let Err(error) = normalize_character_portrait_ref(&id, &mut pc) {
         return json_response(
             StatusCode::BAD_REQUEST,
@@ -4969,6 +5017,7 @@ async fn persist_character_payload(
     model_base: Option<&Value>,
     world_ref: Option<gml_persistence::CharacterBaseRef>,
     story_ref: Option<gml_persistence::CharacterBaseRef>,
+    map_turn: Option<(&mut atlas::architect::WorldMapTools, &Value)>,
 ) -> Result<(String, Value, Vec<Value>), Response> {
     let store = state.character_store.clone();
     let model_base = model_base.cloned();
@@ -4993,6 +5042,9 @@ async fn persist_character_payload(
         message,
         response_content_locale(state),
     );
+    if let Some((map, initial)) = map_turn {
+        map.commit_sites(initial, pc_draft.as_ref()).await?;
+    }
 
     let result = tokio::task::spawn_blocking(
         move || -> Result<(String, Value, Vec<Value>), gml_persistence::StoreError> {
@@ -5175,6 +5227,9 @@ async fn post_save_protagonist(
             &json!({"ok": false, "error": "story has no protagonist to save"}),
         );
     };
+    if let Err(error) = architect::validate_character_sites(&state, world_ref.as_ref().map(|world| world.id.as_str()), None, &seed_pc).await {
+        return package_rules::bad(error);
+    }
 
     // Coerce the loose authored PC through the canonical seam, then re-serialize
     // to the full package sheet (missing fields default; card_revision preserved).
@@ -6769,19 +6824,18 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
             return protagonist_required_response(true);
         }
         let client = bound_client.clone();
-        match package_rules::build_seed(client.as_ref(), &brief, mode).await {
-            // A brief-seeded world never carries an authored PC of its own.
-            Ok(seed) => {
-                let world = World::from_seed_for_locale(&seed, content_locale);
+        let hero = selected_character.as_ref().map(|pc|
+            (&pc.player_character, pc.world_ref.as_ref().map(|r| r.id.as_str()))
+        );
+        match atlas::brief::build(
+            &state, client.as_ref(), &brief, mode, content_locale, &world_id, hero,
+        ).await {
+            Ok((world, seed, atlas)) => {
                 campaign_seed = seed;
+                package_atlas = Some(atlas);
                 (world, client, false)
             }
-            Err(e) => {
-                return json_response(
-                    StatusCode::BAD_REQUEST,
-                    &json!({"ok": false, "error": e.to_string()}),
-                )
-            }
+            Err(error) => return package_rules::bad(error),
         }
     } else if is_procedural {
         // Living-world canon path (locked decision #4): generate the canon and
@@ -7010,8 +7064,19 @@ async fn post_create_chat(State(state): State<AppState>, body: Bytes) -> Respons
         return package_rules::bad(error);
     }
 
+    let hero_world_id = selected_character.as_ref()
+        .and_then(|hero| hero.world_ref.as_ref()).map(|r| r.id.as_str());
+    package_rules::scope_hero_origin(&mut world, hero_world_id);
     if let Some(atlas) = package_atlas {
-        world.install_atlas(atlas);
+        if let Err(error) = package_rules::install_story_atlas(&mut world, atlas, &campaign_seed) {
+            return package_rules::bad(error);
+        }
+    } else {
+        match gml_agents::architect_map::story_start_site(&campaign_seed) {
+            Ok(None) => {}
+            Ok(Some(_)) => return package_rules::bad("This story specifies a mapped starting place but has no bound world map."),
+            Err(error) => return package_rules::bad(error),
+        }
     }
     // Build the session ONCE, choosing the builder by launch shape.
     let session = if is_brief {
@@ -7503,20 +7568,20 @@ async fn post_cmd(State(state): State<AppState>, body: Bytes) -> Response {
                 )
             }
         };
-        let session = match package_rules::build_seed(client.as_ref(), &arg, mode).await {
-            Ok(seed) => {
-                let mut world = World::from_seed_for_locale(&seed, content_locale);
+        let world_id = body_str(&data, "world_id");
+        let session = match atlas::brief::build(
+            &state, client.as_ref(), &arg, mode, content_locale, &world_id, None,
+        ).await {
+            Ok((mut world, seed, atlas)) => {
                 if let Err(error) = package_rules::start_campaign(&state, mode, &mut world, &seed, None) {
+                    return package_rules::bad(error);
+                }
+                if let Err(error) = package_rules::install_story_atlas(&mut world, atlas, &seed) {
                     return package_rules::bad(error);
                 }
                 build_session(client, world, &client_factory, &cfg, binding.clone())
             }
-            Err(e) => {
-                return json_response(
-                    StatusCode::BAD_REQUEST,
-                    &json!({"ok": false, "error": e.to_string()}),
-                )
-            }
+            Err(error) => return package_rules::bad(error),
         };
         let arg2 = arg.clone();
         let res = tokio::task::spawn_blocking(move || {
@@ -7558,7 +7623,8 @@ async fn post_cmd(State(state): State<AppState>, body: Bytes) -> Response {
                 "reset" => {
                     let session = &mut rt.session;
                     let binding = session.model_binding().clone();
-                    let world = if session.world.ruleset() != Ruleset::DndLegacy || !session.world.creatures.is_empty() {
+                    let bound_story = session.world.story_ref.is_some() && session.world.world_ref.is_some();
+                    let world = if session.world.ruleset() != Ruleset::DndLegacy || !session.world.creatures.is_empty() || bound_story {
                         campaign_restart::restart(&app, &session.world)
                             .map_err(|error| (StatusCode::BAD_REQUEST, error))?
                     } else {
@@ -7584,7 +7650,8 @@ async fn post_cmd(State(state): State<AppState>, body: Bytes) -> Response {
                         drop(store);
                         let mut world = World::from_seed_for_locale(&seed, locale);
                         if let Some(atlas) = session.world.world_canon.atlas.clone() {
-                            world.install_atlas(atlas);
+                            package_rules::install_story_atlas(&mut world, atlas, &seed)
+                                .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
                         }
                         world
                     };
@@ -12189,6 +12256,7 @@ mod chat_concurrency_tests {
             "",
             None,
             ContentLocale::English,
+            None,
         )
         .await
         .unwrap_or_else(|response| panic!("story payload failed: {}", response.status()));

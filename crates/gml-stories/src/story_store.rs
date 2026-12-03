@@ -561,6 +561,15 @@ impl StoryStore {
         story_id: &str,
         patch: Value,
     ) -> Result<Map<String, Value>, StoryStoreError> {
+        self.update_story_after_map_edit(story_id, patch, None)
+    }
+
+    pub fn update_story_after_map_edit(
+        &mut self,
+        story_id: &str,
+        patch: Value,
+        world_edit: Option<(&str, u64, u64)>,
+    ) -> Result<Map<String, Value>, StoryStoreError> {
         let story_id = story_id.trim();
         let patch = match patch {
             Value::Object(m) => m,
@@ -609,6 +618,16 @@ impl StoryStore {
             created_at: self.stories[idx].created_at.clone(),
             updated_at: self.stories[idx].updated_at.clone(),
         };
+
+        if let Some((world_id, before, after)) = world_edit {
+            if let Some(bound) = env.world_ref.as_mut()
+                .filter(|r| r.id == world_id && r.version != 0 && r.version == before)
+            {
+                bound.version = after;
+            } else if patch.is_empty() {
+                return Ok(env.to_file_value().as_object().cloned().unwrap_or_default());
+            }
+        }
 
         // title: non-blank string, null-drop (a null/absent title keeps the old).
         if let Some(v) = patch.get("title") {

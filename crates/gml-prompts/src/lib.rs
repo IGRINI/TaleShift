@@ -45,6 +45,7 @@ pub enum PromptId {
     WorldArchitectSystem,
     WorldArchitectMap,
     StoryArchitectSystem,
+    StoryArchitectLaunchBrief,
     NarrativeArchitect,
     StoryArchitectWorldReference,
     CharacterArchitectSystem,
@@ -65,6 +66,7 @@ pub enum PromptId {
     GmPreludeSystem,
     GmPreludeUser,
     GmWorldSetup,
+    GmAtlas,
     GmWorldSnapshot,
     GmOptionsNotice,
     GmPlayerAction,
@@ -141,6 +143,7 @@ impl PromptId {
         Self::WorldArchitectSystem,
         Self::WorldArchitectMap,
         Self::StoryArchitectSystem,
+        Self::StoryArchitectLaunchBrief,
         Self::NarrativeArchitect,
         Self::StoryArchitectWorldReference,
         Self::CharacterArchitectSystem,
@@ -161,6 +164,7 @@ impl PromptId {
         Self::GmPreludeSystem,
         Self::GmPreludeUser,
         Self::GmWorldSetup,
+        Self::GmAtlas,
         Self::GmWorldSnapshot,
         Self::GmOptionsNotice,
         Self::GmPlayerAction,
@@ -237,6 +241,7 @@ impl PromptId {
             Self::WorldArchitectSystem => "architects/world/system.prompt.md",
             Self::WorldArchitectMap => "architects/world/map.prompt.md",
             Self::StoryArchitectSystem => "architects/story/system.prompt.md",
+            Self::StoryArchitectLaunchBrief => "architects/story/launch_brief.prompt.md",
             Self::NarrativeArchitect => "rulesets/narrative/architect.prompt.md",
             Self::StoryArchitectWorldReference => "architects/story/world_reference.prompt.md",
             Self::CharacterArchitectSystem => "architects/character/system.prompt.md",
@@ -263,6 +268,7 @@ impl PromptId {
             Self::GmPreludeSystem => "gm/prelude_system.prompt.md",
             Self::GmPreludeUser => "gm/prelude_user.prompt.md",
             Self::GmWorldSetup => "gm/world_setup.prompt.md",
+            Self::GmAtlas => "gm/atlas.prompt.md",
             Self::GmWorldSnapshot => "gm/world_snapshot.prompt.md",
             Self::GmOptionsNotice => "gm/options_notice.prompt.md",
             Self::GmPlayerAction => "gm/player_action.prompt.md",
@@ -1314,7 +1320,7 @@ mod tests {
 
         assert!(world.contains("World bible:") && world.contains("edit_world_bible"));
         assert!(!world.contains("Bound world:") && !world.contains("Hero sheet:"));
-        assert!(story.contains("Bound world:") && story.contains("Do not edit the world"));
+        assert!(story.contains("Bound world:") && story.contains("Follow the world map for geography."));
         assert!(!story.contains("World bible:") && !story.contains("Hero sheet:"));
         assert!(character.contains("Hero sheet:") && character.contains("keep every feature"));
         assert!(!character.contains("World bible:") && !character.contains("Bound world:"));

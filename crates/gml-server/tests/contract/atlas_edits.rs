@@ -1,5 +1,6 @@
 use super::{
-    create_saved_world, create_test_character, get, mock_state, post, post_bytes, STUB_PNG,
+    create_saved_world, create_test_character, create_world_for_ruleset, get, mock_state, post,
+    post_bytes, STUB_PNG,
 };
 use axum::http::StatusCode;
 use serde_json::{json, Value};
@@ -41,6 +42,174 @@ fn ocean(view: &Value) -> &Value {
         .iter()
         .find(|tile| tile["biome"] == "ocean")
         .unwrap()
+}
+
+#[tokio::test]
+async fn atlas_hero_origin_is_scoped_to_its_world() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let home_world = create_saved_world(&state, "Tidewater").await;
+    let away_world = create_saved_world(&state, "Cinder").await;
+    let url = format!("/worlds/{home_world}/atlas");
+    let map = success(get(&state, &url).await);
+    let origin = &site_by_kind(&map, "village")["place_id"];
+    let saved = success(post(&state, "/characters", json!({
+        "title":"Sedge","world_id":home_world,"payload":{"player_character":{"name":"Sedge","origin_site_id":origin}}
+    })).await);
+    let hero = saved["character"]["id"].as_str().unwrap();
+    let launch =
+        |world: &str| json!({"world_id":world,"story_id":"procedural","character_id":hero});
+    let away = success(post(&state, "/chats", launch(&away_world)).await);
+    assert!(away["state"]["player_character"]
+        .get("origin_site_id")
+        .is_none());
+    let home = success(post(&state, "/chats", launch(&home_world)).await);
+    assert_eq!(home["state"]["player_character"]["origin_site_id"], *origin);
+    success(
+        post(
+            &state,
+            &format!("{url}/edit"),
+            json!({"base_revision":revision(&map),"removed_sites":[origin]}),
+        )
+        .await,
+    );
+    let (status, error) = post(&state, "/chats", launch(&home_world)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(String::from_utf8_lossy(&error).contains(origin.as_str().unwrap()));
+}
+
+#[tokio::test]
+async fn atlas_brief_creates_its_missing_site_on_the_campaign_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    let world = create_saved_world(&state, "Tidewater").await;
+    let hero = create_test_character(&state).await;
+    let original = state.world_store.world_atlas(&world).unwrap().map;
+    let town = original
+        .sites
+        .iter()
+        .find(|s| s.kind.is_settlement())
+        .unwrap();
+    let change = json!({"kind":"dungeon","name":"Dry Dock","near_place_id":town.place_id,
+        "reason":"The missing ships have been hidden in an underground dock."});
+    let (_, dock) = original
+        .site_edits(true, serde_json::from_value(change.clone()).unwrap())
+        .unwrap();
+    let spy = super::install_identity_spy(&mut state);
+    for (name, args, call_id) in [
+        (
+            "world_map",
+            json!({"action":"search","kind":"dungeon","query":"Dry Dock"}),
+            "lookup",
+        ),
+        (
+            "world_map",
+            json!({"action":"create_site","change":change}),
+            "create",
+        ),
+        (
+            "edit_narrative_draft",
+            json!({"title":"Low tide","atlas_start_site_id":dock,
+            "public_intro":"The tide is out.","story_brief":"Find the missing ships.",
+            "scene":{"id":"stairs","location_id":"dock_steps","title":"The dock steps"}}),
+            "draft",
+        ),
+    ] {
+        spy.lock()
+            .unwrap()
+            .scripted_calls
+            .push_back(gml_types::ParsedCall::new(
+                name,
+                args.as_object().unwrap().clone(),
+                call_id,
+            ));
+    }
+    let game = success(
+        post(
+            &state,
+            "/chats",
+            json!({"world_id":world, "character_id":hero, "brief":"Open at the Dry Dock."}),
+        )
+        .await,
+    );
+    let view = success(
+        get(
+            &state,
+            &format!("/chats/{}/atlas", game["active_chat_id"].as_str().unwrap()),
+        )
+        .await,
+    );
+    let site = site_by_id(&view, &json!(dock)).unwrap();
+    assert_eq!(site["name"], "Dry Dock");
+    assert_eq!(view["current_hex"], json!({"x":site["x"], "y":site["y"]}));
+    assert_eq!(state.world_store.world_atlas(&world).unwrap().map, original);
+}
+
+#[tokio::test]
+async fn atlas_story_opening_and_hero_origin_survive_launch_and_reset_in_both_rulesets() {
+    for mode in ["narrative_v1", "dnd_legacy"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = mock_state(&tmp);
+        let world = create_world_for_ruleset(&state, "Tidewater", mode).await;
+        let url = format!("/worlds/{world}/atlas");
+        let before = success(get(&state, &url).await);
+        let mut start = site_by_kind(&before, "dungeon").clone();
+        let home = site_by_kind(&before, "village");
+        start["description"] = json!("Tide marks reach halfway up the stone doors.");
+        start["notes"] = json!(["The missing pilot sealed the lower gate."]);
+        let updated = success(
+            post(
+                &state,
+                &format!("{url}/edit"),
+                json!({
+                    "base_revision":revision(&before), "sites":[start]
+                }),
+            )
+            .await,
+        );
+        assert_eq!(site_by_id(&updated, &start["place_id"]), Some(&start));
+        let created = success(post(&state, "/stories", json!({
+            "ruleset_id":mode, "world_id":world, "title":"The tide gate", "kind":"authored",
+            "plot":{"atlas_start_site_id":start["place_id"], "story_brief":"Recover the lost ship's log.",
+                "public_intro":"The tide is falling.", "player_character":{"name":"Reed","origin_site_id":home["place_id"]},
+                "scene":{"id":"stairs","location_id":"outer_stairs","title":"The outer stairs","description":"The tide drains from the steps."}}
+        })).await);
+        let launch = json!({"story_id":created["story"]["id"]});
+        let game = success(post(&state, "/chats", launch.clone()).await);
+        let chat_url = format!("/chats/{}/atlas", game["active_chat_id"].as_str().unwrap());
+        let assert_opening = |map: Value| {
+            assert_eq!(map["current_hex"], json!({"x":start["x"], "y":start["y"]}));
+            let visible = site_by_id(&map, &start["place_id"]).unwrap();
+            assert_eq!(visible["description"], start["description"]);
+            assert!(visible.get("notes").is_none());
+        };
+        assert_opening(success(get(&state, &chat_url).await));
+        assert_eq!(
+            game["state"]["player_character"]["origin_site_id"],
+            home["place_id"]
+        );
+        let removed = success(
+            post(
+                &state,
+                &format!("{url}/edit"),
+                json!({
+                    "base_revision":revision(&updated), "removed_sites":[start["place_id"]]
+                }),
+            )
+            .await,
+        );
+        assert!(site_by_id(&removed, &start["place_id"]).is_none());
+        let (status, error) = post(&state, "/chats", launch).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(String::from_utf8_lossy(&error).contains(start["place_id"].as_str().unwrap()));
+        success(post(&state, "/cmd", json!({"cmd":"reset","ruleset_id":mode})).await);
+        assert_opening(success(get(&state, &chat_url).await));
+        let debug = success(get(&state, &format!("{chat_url}?fog=false&dungeon_fog=false")).await);
+        assert!(site_by_id(&debug, &start["place_id"])
+            .unwrap()
+            .get("notes")
+            .is_none());
+    }
 }
 
 #[tokio::test]

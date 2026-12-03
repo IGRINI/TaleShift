@@ -44,8 +44,35 @@ impl World {
         } else {
             None
         };
+        let exits: Vec<_> = self
+            .world_canon
+            .transitions
+            .values()
+            .filter(|t| t.to_place.is_empty() && t.destination_hint.starts_with("atlas_"))
+            .map(|t| {
+                let id = &t.destination_hint;
+                let site = atlas.site(id).ok_or_else(|| {
+                    format!(
+                        "Opening exit {} points to missing mapped place {id}.",
+                        t.label
+                    )
+                })?;
+                Ok::<_, String>((
+                    t.transition_id.clone(),
+                    site.place_id.clone(),
+                    site.name.clone(),
+                ))
+            })
+            .collect::<Result<_, _>>()?;
         let atlas = start::ensure_generated_settlement(&self.world_canon, atlas)?;
         self.attach_atlas(atlas, self.world_canon.atlas.is_none(), start);
+        for (transition_id, site_id, name) in exits {
+            self.world_canon.materialize_atlas_shell(&site_id);
+            if let Some(route) = self.world_canon.transitions.get_mut(&transition_id) {
+                route.to_place = site_id;
+                route.destination_hint = name;
+            }
+        }
         Ok(())
     }
 

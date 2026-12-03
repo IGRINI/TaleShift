@@ -1038,9 +1038,7 @@ fn call_targets_tool(call: &ParsedCall, target: &str) -> bool {
 
 fn private_catalog_call(session: &Session, call: &ParsedCall) -> bool {
     if call_targets_tool(call, "generate_location") {
-        let value = Value::Object(call.arguments.clone());
-        let args = if call.name == "invoke_loaded_tool" { &value["arguments"] } else { &value };
-        return atlas::private_generation(&session.world.world_canon, args);
+        return session.world.world_canon.atlas.is_some();
     }
     ["bestiary", "quest", "world_atlas"].iter().any(|name| call_targets_tool(call, name))
 }
@@ -1161,7 +1159,7 @@ async fn run_executable_tool(
     }
     match name {
         "bestiary" => bestiary::execute(session,args).await,
-        "world_atlas" => atlas::execute(&mut session.world.world_canon, args),
+        "world_atlas" => atlas::execute(&mut session.world, args),
         "quest" => quests::execute(&mut session.world, args),
         "narrative_action" => narrative::execute(session, &args, sink),
         "tool_search" => run_tool_search(session, args, sink),
@@ -1645,9 +1643,18 @@ fn run_get_npc_profile(session: &mut Session, args: &Value, sink: &Sink) -> Tool
         }
     };
     let compact = crate::model_text::compact_npc_profile_payload(&payload);
+    let mut model = model_npc_profile_text(&payload);
+    if payload["preset"] == "identity" {
+        if let Some(site) = payload["npc_id"]
+            .as_str()
+            .and_then(|id| session.world.npc_origin_site(id))
+        {
+            model.push_str(&format!("\nPlace of origin: {} ({})", site.name, site.place_id));
+        }
+    }
     tool_result(
         &json_compact(&compact),
-        Some(&model_npc_profile_text(&payload)),
+        Some(&model),
         Some(tool_reminder("get_npc_profile")),
         false,
     )
@@ -2002,7 +2009,6 @@ fn run_set_scene(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecut
         arg_str(args, "title").trim().to_string(),
         content_text(content_locale, "Новая сцена", "New Scene"),
     );
-    let description = nonempty_string(arg_str(args, "description").trim().to_string(), &title);
     let reason = nonempty_string(arg_str(args, "reason").trim().to_string(), "set_scene");
 
     if session.world.world_canon.is_empty() {
@@ -2077,6 +2083,10 @@ fn run_set_scene(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecut
         return tool_error("set_scene", msg, None, "location_requires_generator", &[]);
     }
 
+    let site = session.world.world_canon.atlas.as_ref().and_then(|map| map.site(&dest_id));
+    let kind = site.map_or("scene", |site| site.kind.as_str());
+    let title = site.map_or(title, |site| site.name.clone());
+    let description = nonempty_string(arg_str(args, "description").trim().to_string(), &title);
     let present_raw = args.get("present_npcs").unwrap_or(&Value::Null);
     let mut present = BTreeSet::new();
     let mut dropped_present_npcs = Vec::new();
@@ -2105,7 +2115,7 @@ fn run_set_scene(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecut
         Action::UpdatePlace {
             place_id: dest_id.clone(),
             name: title.clone(),
-            kind: "scene".to_string(),
+            kind: kind.to_string(),
             description: description.clone(),
             features: Vec::new(),
             visited: true,
@@ -2834,6 +2844,7 @@ async fn run_travel_to(session: &mut Session, args: &Value, sink: &Sink) -> Trav
                     );
                 }
             };
+            session.record_location_generator_exchange(&request_payload, &generated);
             let staged = match crate::travel_geography::stage_travel_geography(
                 &session.world.world_canon,
                 &generated,
@@ -3191,6 +3202,7 @@ async fn run_create_passage(
             );
         }
     };
+    session.record_location_generator_exchange(&request_payload, &generated);
     let Some(entry) = generated.get("entry_transition") else {
         return reject_dynamic_passage_tool(
             "create_passage",
@@ -3892,7 +3904,6 @@ async fn call_location_generator(
     .await?;
     session.location_generator_client = Some(client);
     session.remember_location_generator_client();
-    session.record_location_generator_exchange(request_payload, &Value::Object(generated.clone()));
     Ok(generated)
 }
 
@@ -3948,7 +3959,12 @@ async fn run_generate_location(
 
     let current_place_id = session.world.world_canon.player_place_id.clone();
     let target_place_id = arg_str(args, "target_place_id").trim().to_string();
-    let parent_place_id = arg_str(args, "parent_place_id").trim().to_string();
+    let parent_place_id = match atlas::point_parent(&session.world.world_canon, args) {
+        Ok(parent) => parent.to_owned(),
+        Err(reason) => {
+            return tool_error("generate_location", reason, Some("World map"), "atlas_site_required", &[]);
+        }
+    };
     let route_transition_id = arg_str(args, "route_transition_id").trim().to_string();
     let commit = args.get("commit").map(crate::truthy).unwrap_or(true);
     let player_observed = args
@@ -3975,7 +3991,9 @@ async fn run_generate_location(
         current_place_id.clone()
     };
     let remote_atlas_site = atlas::private_generation(&session.world.world_canon, args)
-        && parent_place_id.is_empty() && route_transition_id.is_empty();
+        && parent_place_id.is_empty()
+        && route_transition_id.is_empty()
+        && session.world.world_canon.atlas_site_for_place(&target_place_id).is_some();
     let requires_entry_transition = !remote_atlas_site && (commit || enter_after_commit)
         && !entry_from_place_id.is_empty()
         && (target_place_id.is_empty() || target_place_id != entry_from_place_id);
@@ -4099,15 +4117,22 @@ async fn run_generate_location(
     } else {
         session.world.world_canon.transition(&route_transition_id).map(|route| route.to_place.as_str())
     };
-    if let Some(site) = atlas_target.and_then(|id| session.world.world_canon.atlas.as_ref()?.site(id)) {
-        generated.insert("name".into(), json!(site.name));
-        generated.insert("kind".into(), json!(site.kind));
+    if let Err(reason) = atlas::ground_generated_place(
+        &session.world.world_canon,
+        atlas_target,
+        &parent_place_id,
+        &mut generated,
+    ) {
+        return tool_error("generate_location", &reason, Some("World map"), "atlas_site_required", &[]);
     }
     let generated_value = Value::Object(generated.clone());
+    session.record_location_generator_exchange(&request_payload, &generated_value);
     let before_time = session.world.time_export();
     let before_clock_minutes = session.world.world_canon.clock_minutes;
     let mut applied = if commit {
-        commit_generated_location(session, args, &generated_value, requires_entry_transition)
+        commit_generated_location(
+            session, args, &parent_place_id, &generated_value, requires_entry_transition,
+        )
     } else {
         json!({"ok": true, "status": "preview", "committed": false})
     };
@@ -4184,7 +4209,9 @@ async fn run_generate_location(
         .and_then(|v| v.get("player_observed"))
         .and_then(Value::as_bool)
         .unwrap_or(!commit);
-    let public_payload = public_generate_location_payload(&payload, player_observed);
+    let public_payload = public_generate_location_payload(
+        &payload, player_observed, session.world.world_canon.atlas.is_some(),
+    );
     if commit && !applied_ok {
         let code = payload
             .get("applied")
@@ -4233,13 +4260,18 @@ async fn run_generate_location(
     )
 }
 
-fn public_generate_location_payload(payload: &Value, player_observed: bool) -> Value {
+fn public_generate_location_payload(payload: &Value, player_observed: bool, mapped: bool) -> Value {
     let mut public = payload.clone();
     if let Value::Object(ref mut root) = public {
+        if mapped {
+            if let Some(request) = root.get_mut("request").and_then(Value::as_object_mut) {
+                request.retain(|key, _| matches!(key.as_str(), "purpose" | "player_observed" | "enter_after_commit"));
+            }
+        }
         if let Some(generated) = root.get("generated").cloned() {
             root.insert(
                 "generated".to_string(),
-                public_generated_location(generated, player_observed),
+                public_generated_location(generated, player_observed, mapped),
             );
         }
         if let Some(applied) = root.get("applied").cloned() {
@@ -4252,7 +4284,7 @@ fn public_generate_location_payload(payload: &Value, player_observed: bool) -> V
     public
 }
 
-fn public_generated_location(generated: Value, player_observed: bool) -> Value {
+fn public_generated_location(generated: Value, player_observed: bool, mapped: bool) -> Value {
     let Value::Object(map) = generated else {
         return generated;
     };
@@ -4277,6 +4309,13 @@ fn public_generated_location(generated: Value, player_observed: bool) -> Value {
     ] {
         if let Some(value) = map.get(key) {
             public.insert(key.to_string(), value.clone());
+        }
+    }
+    if mapped {
+        if let Some(routes) = public.get_mut("transitions").and_then(Value::as_array_mut) {
+            for route in routes.iter_mut().filter_map(Value::as_object_mut) {
+                route.remove("to_place");
+            }
         }
     }
     Value::Object(public)
@@ -4370,6 +4409,7 @@ fn nonempty_string(primary: String, fallback: &str) -> String {
 fn commit_generated_location(
     session: &mut Session,
     args: &Value,
+    parent: &str,
     generated: &Value,
     requires_entry_transition: bool,
 ) -> Value {
@@ -4382,7 +4422,6 @@ fn commit_generated_location(
     let request = arg_str(args, "request").trim().to_string();
     let current_place_id = session.world.world_canon.player_place_id.clone();
     let explicit_target = arg_str(args, "target_place_id").trim().to_string();
-    let explicit_parent = arg_str(args, "parent_place_id").trim().to_string();
     let route_transition_id = arg_str(args, "route_transition_id").trim().to_string();
     let routed_transition = if route_transition_id.is_empty() {
         None
@@ -4428,8 +4467,8 @@ fn commit_generated_location(
             .map(|place| place.parent.clone())
             .unwrap_or_default()
     };
-    let parent_place_id = if !explicit_parent.is_empty() {
-        explicit_parent
+    let parent_place_id = if !parent.is_empty() {
+        parent.to_owned()
     } else if !generated_parent.is_empty() {
         generated_parent
     } else {
@@ -4678,6 +4717,11 @@ fn commit_generated_location(
     if parent_place_id != place_id {
         staged.materialize_atlas_shell(&parent_place_id);
     }
+    if let Some(routes) = generated.get("transitions").and_then(Value::as_array) {
+        for id in routes.iter().filter_map(|route| route["to_place"].as_str()) {
+            staged.materialize_atlas_shell(id);
+        }
+    }
     let canon = &staged;
     let mut planned_transition_ids = BTreeSet::new();
     let mut entry_transition_id = None;
@@ -4876,7 +4920,7 @@ fn commit_generated_location(
                 Action::CreateTransition {
                     transition_id: edge_id,
                     from_place: place_id.clone(),
-                    to_place: String::new(),
+                    to_place: generated_str(route, "to_place"),
                     destination_hint,
                     label,
                     kind: generated_str(route, "kind"),
@@ -5072,6 +5116,23 @@ async fn run_generate_npc(session: &mut Session, args: &Value, sink: &Sink) -> T
         ));
         return tool_error("generate_npc", msg, None, "missing_generator_request", &[]);
     }
+    let origin = if let Some(value) = args.get("origin_site_id").filter(|v| !v.is_null()) {
+        let Some(site) = value
+            .as_str()
+            .and_then(|id| session.world.world_canon.atlas.as_ref()?.site(id))
+        else {
+            return tool_error(
+                "generate_npc",
+                "Select an existing origin_site_id with world_atlas before assigning a named origin.",
+                None,
+                "unknown_origin_site",
+                &[],
+            );
+        };
+        Some((site.place_id.clone(), site.name.clone()))
+    } else {
+        None
+    };
     // Per-turn budget: count NPCs already committed by the character generator on
     // THIS turn (provenance origin + created_turn), gated by gen_budget.
     let max_npcs = session.world.world_canon.gen_budget.max_npcs_per_turn;
@@ -5175,7 +5236,7 @@ async fn run_generate_npc(session: &mut Session, args: &Value, sink: &Sink) -> T
     };
 
     // 3. Server-side request payload (the object the agent actually sees).
-    let request_payload = json!({
+    let mut request_payload = json!({
         "request": request,
         "role": role,
         "name": name_arg,
@@ -5184,6 +5245,10 @@ async fn run_generate_npc(session: &mut Session, args: &Value, sink: &Sink) -> T
         "place_id": requested_place_id,
         "present": present,
     });
+    if let Some((id, name)) = origin {
+        request_payload["origin_site_id"] = json!(id);
+        request_payload["origin_site_name"] = json!(name);
+    }
 
     // 4. Dedicated generator client + rolling history/anti-repeat snapshot.
     let client = session.ensure_character_generator_client();
@@ -5528,6 +5593,10 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
     let card = gml_world::Npc {
         npc_id: npc_id.clone(),
         name: name.clone(),
+        origin_site_id: request
+            .get("origin_site_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         persona: persona.clone(),
         voice: generated_str(generated, "voice"),
         goals: goals_list.join("; "),

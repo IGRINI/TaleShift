@@ -183,6 +183,27 @@ mod tests {
     use crate::{World, WorldSpec};
 
     #[test]
+    fn authored_exits_to_mapped_sites_keep_their_destinations() {
+        let map = WorldAtlas::generate(42, Default::default()).unwrap();
+        let target = map
+            .sites
+            .iter()
+            .find(|site| site.kind == SiteKind::Dungeon)
+            .unwrap()
+            .clone();
+        let opening = serde_json::json!({"npcs":[],"scene":{"location_id":"pier","title":"Pier","items":[],
+            "exits":[{"id":"trail","name":"Trail","destination":target.place_id}]}});
+        let mut world = World::from_seed(&opening);
+        world.install_story_atlas(map, None).unwrap();
+        let canon = &world.world_canon;
+        let exit = canon.exits_from(&canon.player_place_id)[0];
+        assert_eq!(exit.to_place, target.place_id);
+        assert_eq!(exit.destination_hint, target.name);
+        assert!(canon.place(&target.place_id).is_some());
+        assert!(!canon.atlas_discovery.known_sites.contains(&target.place_id));
+    }
+
+    #[test]
     fn generated_settlement_and_dungeon_paths_use_sites_from_the_campaign_map() {
         let map = WorldAtlas::generate(42, Default::default()).unwrap();
         let mut world = World::from_worldgen(&WorldSpec::from_seed("123"));

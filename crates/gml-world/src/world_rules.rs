@@ -97,6 +97,7 @@ impl World {
             name: name.to_owned(),
             pronouns: sheet["pronouns"].as_str().unwrap_or("OTHER").to_owned(),
             background: text("background"),
+            origin_site_id: sheet["origin_site_id"].as_str().map(str::to_owned),
             age: text("age"),
             physical_type: text("physical_type"),
             distinctive_features: text("distinctive_features"),
@@ -131,13 +132,24 @@ impl World {
 
     pub fn character_identity(&self) -> Value {
         let pc = &self.player_character;
-        json!({
+        let mut identity = json!({
             "name": pc.name, "pronouns": pc.pronouns, "background": pc.background,
             "age": pc.age, "physical_type": pc.physical_type,
             "distinctive_features": pc.distinctive_features, "current_appearance": pc.current_appearance,
             "life_status": pc.life_status, "life_status_note": pc.life_status_note,
             "condition": pc.condition, "personality": pc.personality, "values": pc.values,
             "inventory": pc.inventory, "equipment": pc.equipment, "card_revision": pc.card_revision
-        })
+        });
+        if let Some(id) = &pc.origin_site_id {
+            identity["origin_site_id"] = json!(id);
+        }
+        identity
+    }
+
+    pub(crate) fn hero_origin_site(&self) -> Option<&crate::atlas::AtlasSite> {
+        self.world_canon
+            .atlas
+            .as_ref()?
+            .site(self.player_character.origin_site_id.as_deref()?)
     }
 }

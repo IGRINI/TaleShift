@@ -60,6 +60,7 @@ use gml_server::{build_router, AppState, TurnRegistry};
 #[derive(Default)]
 struct IdentitySpyState {
     scripted_calls: std::collections::VecDeque<gml_types::ParsedCall>,
+    pause_before_reply: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
     session_id: String,
     thread_id: String,
     messages: Vec<Value>,
@@ -157,17 +158,24 @@ impl Backend for IdentitySpyBackend {
         _reasoning_role: &str,
         _sink: &mut (dyn DeltaSink + Send),
     ) -> Result<ChatStreamOutput, BackendError> {
-        // Mirror `chat`: the world-architect handler now drives `chat_stream`, so
-        // the spy must record the sent messages and return the same canned reply.
-        let mut state = self.state.lock().expect("identity spy lock");
-        state.messages.push(messages.clone());
-        if let Some(tools) = tools {
-            state.tools.push(tools.clone());
+        let (call, pause) = {
+            let mut state = self.state.lock().expect("identity spy lock");
+            state.messages.push(messages.clone());
+            if let Some(tools) = tools {
+                state.tools.push(tools.clone());
+            }
+            let call = state.scripted_calls.pop_front();
+            let pause = if call.is_none() { state.pause_before_reply.take() } else { None };
+            (call, pause)
+        };
+        if let Some((ready, release)) = pause {
+            ready.notify_one();
+            release.notified().await;
         }
         Ok(ChatStreamOutput {
             thinking: String::new(),
             content: "Ответ архитектора".to_string(),
-            calls: state.scripted_calls.pop_front().into_iter().collect(),
+            calls: call.into_iter().collect(),
             assistant_msg: json!({"role": "assistant", "content": "Ответ архитектора"}),
             stats: Map::new(),
         })

@@ -7,6 +7,7 @@ validate and commit into canon.
 1. Canon fidelity: honor supplied names, ids, factions, places, and the world's
    genre and tone. Never translate or transliterate a canon name — reuse it exactly.
    When inventing a name, follow the naming customs of the NPC's culture and era in the setting.
+   In a mapped world take named homelands, destinations and directions from the GM's supplied geography. If no origin was established, leave it unnamed. Give the character only the geographic knowledge their life or witnesses could have supplied.
 2. Player-visible honesty: name, public_label, role, and appearance carry only
    what a character could notice on sight; the person's truth surfaces through play.
 3. Calibrated capability: read the Player Character Sheet and the requested power

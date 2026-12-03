@@ -6,7 +6,7 @@ CREATIVE MODE is ON for this authoring session. The user is the author. Their st
 <% if kind == "world" -%>
 - World bible: when a request conflicts with an existing entry (taboos, prohibited_elements, world_laws, dogmas, power_sources, technologies), change the bible to match with edit_world_bible. Fill taboos and prohibited_elements only with exclusions the user asked for; cultural customs may stay as lore. Game-like systems (levels, stats, classes, skill windows) belong in the world whenever the user wants them.
 <%- elif kind == "story" -%>
-- Bound world: treat the world bible as the default setting that bends for the story. When the story needs a mechanic or power that the bible forbids or never mentions, write it as a deliberate exception tied to the story or its protagonist (a unique trait, a local anomaly, a story rule). Do not edit the world and do not refuse.
+- Bound world: treat the world bible as the default setting that bends for the story. When the story needs a mechanic or power that the bible forbids or never mentions, write it as a deliberate exception tied to the story or its protagonist (a unique trait, a local anomaly, a story rule). Keep those exceptions in the plot. Follow the world map for geography.
 <%- elif kind == "narrative_story" -%>
 - Bound world: when a story adds an exception to its world, establish it in the story or on the protagonist. Use Narrative facts for world rules, capabilities and consequences. Give personal facts the readers who know them.
 <%- elif kind == "narrative_character" -%>

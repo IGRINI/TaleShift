@@ -1,8 +1,31 @@
 use serde_json::{json, Map, Value};
 use std::{future::Future, pin::Pin};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MapScope {
+    World,
+    Story,
+    Character,
+}
+
+impl MapScope {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::World => "world",
+            Self::Story => "story",
+            Self::Character => "character",
+        }
+    }
+}
+
 pub trait ArchitectMap: Send {
+    fn scope(&self) -> MapScope;
     fn images_enabled(&self) -> bool;
+
+    fn validate_sites<'a>(
+        &'a mut self,
+        ids: &'a [&'a str],
+    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
 
     fn execute<'a>(
         &'a mut self,
@@ -11,12 +34,121 @@ pub trait ArchitectMap: Send {
     ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
 }
 
-pub(crate) fn schema(images: bool) -> Value {
-    let actions = if images {
-        json!(["inspect", "configure", "generate", "illustrate"])
-    } else {
-        json!(["inspect", "configure", "generate"])
-    };
+pub fn story_start_site(draft: &Value) -> Result<Option<&str>, String> {
+    let start = draft
+        .get("atlas_start_site_id")
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|id| !id.trim().is_empty())
+                .ok_or("atlas_start_site_id must be a nonempty mapped place ID")
+        })
+        .transpose()?;
+    let scene = draft
+        .pointer("/scene/location_id")
+        .and_then(Value::as_str)
+        .filter(|id| id.starts_with("atlas_"));
+    if start
+        .zip(scene)
+        .is_some_and(|(anchor, place)| anchor != place)
+    {
+        return Err(
+            "The opening scene and the story's starting place refer to different mapped places."
+                .into(),
+        );
+    }
+    Ok(start.or(scene))
+}
+
+pub fn referenced_sites(draft: &Value) -> Result<Vec<&str>, String> {
+    let mut ids: Vec<_> = story_start_site(draft)?.into_iter().collect();
+    let origins = std::iter::once(draft)
+        .chain(
+            draft
+                .get("player_character")
+                .or_else(|| draft.get("player")),
+        )
+        .chain(draft["npcs"].as_array().into_iter().flatten());
+    for sheet in origins {
+        if let Some(value) = sheet.get("origin_site_id").filter(|v| !v.is_null()) {
+            let id = value
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or("origin_site_id must be a nonempty place_id from the world map")?;
+            ids.push(id);
+        }
+    }
+    ids.extend(
+        draft
+            .pointer("/scene/exits")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|exit| {
+                exit["destination"]
+                    .as_str()
+                    .filter(|id| id.starts_with("atlas_"))
+            }),
+    );
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
+pub fn new_references<'a>(before: &Value, after: &'a Value) -> Result<Vec<&'a str>, String> {
+    let previous = referenced_sites(before).unwrap_or_default();
+    let mut ids = referenced_sites(after)?;
+    ids.retain(|id| !previous.contains(id));
+    Ok(ids)
+}
+
+pub(crate) async fn validate_change(
+    map: Option<&mut (dyn ArchitectMap + '_)>,
+    before: &Value,
+    after: &Value,
+) -> Result<(), String> {
+    let ids = new_references(before, after)?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let map = map.ok_or("A saved world map is required to add an atlas place_id to this draft")?;
+    map.validate_sites(&ids).await
+}
+
+pub(crate) fn origin_schema() -> Value {
+    json!({"type":["string","null"],"description":"Exact place_id returned by world_map for the character's named home or birthplace. Omit for an unspecified origin."})
+}
+
+pub(crate) fn start_schema() -> Value {
+    json!({"type":["string","null"],"description":"Exact place_id returned by world_map for the major site at or near the opening scene. A room or approach can have its own scene.location_id."})
+}
+
+pub(crate) fn schema(scope: MapScope, images: bool) -> Value {
+    let mut fields = crate::atlas_tools::site_properties();
+    let mut actions = vec!["search", "inspect", "create_site", "update_site"];
+    let mut description = "Search the saved world map by geography, settlement size, buildings and faction. Inspect a place_id or a center hex. Use create_site for a necessary new place, or update_site for an established change. Supply change.reason and use the returned place_id in the draft.".to_string();
+    if scope == MapScope::World {
+        actions.extend(["configure", "generate"]);
+        if images {
+            actions.push("illustrate");
+        }
+        fields.extend(layout_properties());
+        description.push_str(" Inspect without a place_id or center for the world overview. Generate replaces the layout and sites. Configure updates the existing geography, kilometre scale or automatic illustration. Supply the complete list for each catalog you change, reusing stable IDs.");
+    }
+    if scope == MapScope::Character {
+        if let Some(properties) = fields["change"]["properties"].as_object_mut() {
+            properties.remove("add_note");
+        }
+    }
+    fields.insert("action".into(), json!({"type":"string","enum":actions}));
+    json!({"type":"function","function":{
+        "name":"world_map","strict":false,"description":description,
+        "parameters":{"type":"object","additionalProperties":false,"required":["action"],"properties":fields}
+    }})
+}
+
+fn layout_properties() -> Map<String, Value> {
     let count = |min, max| json!({"type":"integer","minimum":min,"maximum":max});
     let density = json!({"type":"integer","minimum":0,"maximum":3,
         "description":"Amount to add when generating new geography: 0 none, 1 sparse, 2 normal, 3 frequent."});
@@ -31,11 +163,7 @@ pub(crate) fn schema(images: bool) -> Value {
         "mountains",
         "tundra",
     ];
-    json!({"type":"function", "function":{
-        "name":"world_map", "strict":false,
-        "description":"Inspect the saved map and its actual biome counts per region. Generate a map with the requested mainland positions, relative sizes, biomes and peoples using regions. Generate replaces the layout and sites. Configure edits existing regions, biome and faction profiles, kilometre scale or automatic illustration in place. Supply the complete list for each catalog you change, reusing stable IDs. Automatic illustration uses the completed lore and the saved map. Use illustrate for an image-only request.",
-        "parameters":{"type":"object","additionalProperties":false,"required":["action"],"properties":{
-            "action":{"type":"string","enum":actions},
+    json!({
             "seed":{"type":"integer","minimum":0,"maximum":4294967295u64,"description":"Seed for generate. Omit for a fresh procedural roll."},
             "settings":{"type":"object","additionalProperties":false,"description":"Generate accepts all settings. Configure accepts km_per_hex.","properties":{
                 "width":count(16,160), "height":count(12,120), "continents":count(1,8),
@@ -71,6 +199,5 @@ pub(crate) fn schema(images: bool) -> Value {
                 }
             }},
             "illustrate":{"type":"boolean","description":"For generate: draw the saved map afterwards. Omit to keep the world's saved automatic illustration preference."}
-        }}
-    }})
+    }).as_object().expect("map layout properties").clone()
 }

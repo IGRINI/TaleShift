@@ -146,7 +146,7 @@ pub fn normalize_seed_for_locale(seed: &Value, locale: ContentLocale) -> Map<Str
                 .to_string()
             }
         };
-        npcs.push(json!({
+        let mut card = json!({
             "id": safe_npc_id,
             "name": name,
             "role": nonempty(
@@ -169,7 +169,11 @@ pub fn normalize_seed_for_locale(seed: &Value, locale: ContentLocale) -> Map<Str
                 get_str(&raw, "secret"),
                 localized(locale, "Личная тайна не задана.", "No personal secret is specified."),
             ),
-        }));
+        });
+        if let Some(origin) = raw.get("origin_site_id").and_then(Value::as_str) {
+            card["origin_site_id"] = json!(origin);
+        }
+        npcs.push(card);
         let presence_location = {
             let l = get_str(&raw, "location");
             if !l.is_empty() {

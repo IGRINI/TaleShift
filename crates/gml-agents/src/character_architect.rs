@@ -343,6 +343,7 @@ fn draft_player_character_schema() -> Value {
         "background".into(),
         json!({"type": "string", "description": "One-to-two-line background."}),
     );
+    properties.insert("origin_site_id".into(), crate::architect_map::origin_schema());
     properties.insert(
         "age".into(),
         json!({"type": "string", "description": "Apparent age or age range of the ordinary visible form."}),
@@ -856,12 +857,13 @@ fn pc_edit_facts(args: &Map<String, Value>, before: &Value) -> String {
 /// `current_appearance`, `life_status`, `life_status_note` and `condition`
 /// included — so a whole-sheet read never silently drops a populated, valid,
 /// readable-by-name section.
-const PC_SCALAR_FIELDS: [&str; 18] = [
+const PC_SCALAR_FIELDS: [&str; 19] = [
     "name",
     "pronouns",
     "class_role",
     "level",
     "background",
+    "origin_site_id",
     "age",
     "physical_type",
     "distinctive_features",
@@ -940,7 +942,7 @@ fn read_player_character_result(args: &Map<String, Value>, working_draft: &Value
     }
     if !unknown.is_empty() {
         blocks.push(format!(
-            "No such sections: {}. Available: name, pronouns, class_role, level, background, \
+            "No such sections: {}. Available: name, pronouns, class_role, level, background, origin_site_id, \
              age, physical_type, distinctive_features, current_appearance, personality, values, gm_notes, abilities, \
              skills, saving_throws, ac, hp, passive_perception, speed, senses, languages, \
              inventory, equipment, features, spells, spell_slots, spell_slots_max, concentration, \

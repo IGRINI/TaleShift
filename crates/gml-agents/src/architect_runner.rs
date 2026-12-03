@@ -240,8 +240,8 @@ pub async fn architect_turn(
     // agent.
     let mut tools = config.tools();
     let system = if let Some(map) = stream.world_map() {
-        tools.push(crate::architect_map::schema(map.images_enabled()));
-        let guidance = render_prompt(PromptId::WorldArchitectMap, json!({}))
+        tools.push(crate::architect_map::schema(map.scope(), map.images_enabled()));
+        let guidance = render_prompt(PromptId::WorldArchitectMap, json!({"scope": map.scope().as_str()}))
             .expect("embedded world map guidance");
         format!("{}\n\n{guidance}", config.system_prompt())
     } else {
@@ -266,6 +266,7 @@ pub async fn architect_turn(
     // draft so edit-tool patches apply to the real draft, not a blank one.
     let mut working_draft = config.normalize_draft(draft);
     let mut draft_changed = false;
+    let mut rejected_geography = None;
     let mut reply = String::new();
     let mut final_assistant_msg = None;
     let mut stats = Map::new();
@@ -334,12 +335,20 @@ pub async fn architect_turn(
             // The domain config folds the call into the working draft and returns
             // the args to show in the card/event plus the model-facing result.
             let applied = if name == "world_map" {
+                let mut visible_args = Value::Object(args.clone());
                 let result = match stream.world_map() {
-                    Some(map) => map.execute(args, &working_draft).await,
-                    None => Err("The world map is available in the world architect.".into()),
+                    Some(map) => {
+                        if map.scope() == crate::architect_map::MapScope::Character {
+                            if let Some(change) = visible_args.get_mut("change").and_then(Value::as_object_mut) {
+                                change.remove("add_note");
+                            }
+                        }
+                        map.execute(args, &working_draft).await
+                    }
+                    None => Err("This draft has no available world map.".into()),
                 };
                 ToolApplication {
-                    args: Value::Object(args.clone()),
+                    args: visible_args,
                     changed: false,
                     result: match result {
                         Ok(value) => value.to_string(),
@@ -361,7 +370,25 @@ pub async fn architect_turn(
                     },
                 }
             } else {
-                config.apply_tool(name, args, &mut working_draft)
+                let mut candidate = working_draft.clone();
+                let mut applied = config.apply_tool(name, args, &mut candidate);
+                if applied.changed {
+                    match crate::architect_map::validate_change(
+                        stream.world_map(), &working_draft, &candidate,
+                    ).await {
+                        Ok(()) => {
+                            working_draft = candidate;
+                            rejected_geography = None;
+                        }
+                        Err(error) => {
+                            applied.changed = false;
+                            applied.args = json!({});
+                            applied.result = format!("Draft change rejected: {error}. Resolve the geography and retry the draft tool.");
+                            rejected_geography = Some(error);
+                        }
+                    }
+                }
+                applied
             };
             if applied.changed {
                 draft_changed = true;
@@ -383,6 +410,10 @@ pub async fn architect_turn(
         if hop >= MAX_ARCHITECT_HOPS {
             break;
         }
+    }
+
+    if let Some(error) = rejected_geography {
+        return Err(BackendError(error));
     }
 
     // Persist the provider's original final message as an opaque value. Some

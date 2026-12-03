@@ -23,6 +23,8 @@ pub struct PlayerCharacter {
     pub class_role: String,
     pub level: Option<i64>,
     pub background: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_site_id: Option<String>,
     pub age: String,
     pub physical_type: String,
     #[serde(default)]
@@ -121,6 +123,7 @@ impl PlayerCharacter {
             class_role: class_role.to_string(),
             level: Some(1),
             background: background.to_string(),
+            origin_site_id: None,
             age: age.to_string(),
             physical_type: physical_type.to_string(),
             distinctive_features: String::new(),

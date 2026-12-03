@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, future::Future, pin::Pin};
 
-use gml_agents::architect_map::ArchitectMap;
+use gml_agents::architect_map::{ArchitectMap, MapScope};
 use gml_llm::ModelBinding;
 use gml_persistence::{world_store::atlas::SavedAtlas, StoreError};
 use gml_world::atlas::{AtlasGeneration, AtlasRegion, WorldAtlas};
@@ -9,14 +9,20 @@ use serde_json::{json, Map, Value};
 
 use crate::AppState;
 
+pub(crate) mod sites;
+mod staged;
+
 pub(crate) struct WorldMapTools {
     app: AppState,
     world_id: String,
     binding: ModelBinding,
+    scope: MapScope,
     initial_creation: bool,
     pub(crate) changed: bool,
     art_handled: bool,
     pending_art: Option<WorldAtlas>,
+    observed_revision: Option<String>,
+    staged_sites: Option<staged::StagedSites>,
 }
 
 #[derive(Deserialize)]
@@ -78,16 +84,20 @@ impl WorldMapTools {
         app: &AppState,
         world_id: &str,
         binding: &ModelBinding,
+        scope: MapScope,
         initial_creation: bool,
     ) -> Self {
         Self {
             app: app.clone(),
             world_id: world_id.into(),
             binding: binding.clone(),
+            scope,
             initial_creation,
             changed: false,
             art_handled: false,
             pending_art: None,
+            observed_revision: None,
+            staged_sites: None,
         }
     }
 
@@ -166,6 +176,23 @@ impl WorldMapTools {
     }
 
     async fn apply(&mut self, args: &Map<String, Value>, draft: &Value) -> Result<Value, String> {
+        match args.get("action").and_then(Value::as_str) {
+            Some("search" | "create_site" | "update_site") => return self.site_action(args).await,
+            Some("inspect")
+                if self.scope != MapScope::World
+                    || args.contains_key("place_id")
+                    || args.contains_key("center") =>
+            {
+                return self.site_action(args).await;
+            }
+            _ if self.scope != MapScope::World => {
+                return Err(
+                    "Use search, inspect, create_site or update_site with this world's places."
+                        .into(),
+                )
+            }
+            _ => {}
+        }
         let action: Action =
             serde_json::from_value(Value::Object(args.clone())).map_err(|why| why.to_string())?;
         let saved = match action {
@@ -183,6 +210,7 @@ impl WorldMapTools {
             Action::Generate(options) => self.change(options, true).await?,
             Action::Configure(options) => self.change(options, false).await?,
         };
+        self.observed_revision = Some(saved.revision());
         let illustration = if self
             .pending_art
             .as_ref()
@@ -208,8 +236,30 @@ impl WorldMapTools {
 }
 
 impl ArchitectMap for WorldMapTools {
+    fn scope(&self) -> MapScope {
+        self.scope
+    }
+
     fn images_enabled(&self) -> bool {
         crate::image_generation_enabled(&self.app)
+    }
+
+    fn validate_sites<'a>(
+        &'a mut self,
+        ids: &'a [&'a str],
+    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async move {
+            if self.scope != MapScope::World {
+                return self.staged_map().await?.validate(ids);
+            }
+            let saved = self.read().await.map_err(|why| why.to_string())?;
+            for id in ids {
+                if saved.map.site(id).is_none() {
+                    return Err(format!("Unknown atlas place_id {id}. Search the map or create the required site before using its returned place_id."));
+                }
+            }
+            Ok(())
+        })
     }
 
     fn execute<'a>(

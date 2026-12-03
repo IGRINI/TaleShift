@@ -296,6 +296,7 @@ fn note_memory_records_player_known_npc_name_without_legacy_state_record() {
         "masked_traveler".to_string(),
         Npc {
             npc_id: "masked_traveler".to_string(),
+            origin_site_id: None,
             name: "Илья".to_string(),
             public_label: "путник в сером плаще".to_string(),
             role: "путник".to_string(),

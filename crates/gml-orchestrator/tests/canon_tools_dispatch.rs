@@ -1885,6 +1885,9 @@ fn generate_npc_commits_card_actor_and_redacts_secret() {
     std::env::set_var("GM_NPC_DEDUP_ENABLED", "0");
 
     let mut session = seeded_session();
+    let atlas = gml_world::atlas::WorldAtlas::generate(42, Default::default()).unwrap();
+    let origin = atlas.sites[0].place_id.clone();
+    session.world.install_atlas(atlas);
     let here = session.world.world_canon.player_place_id.clone();
     let roster_before = session.world.npcs.len();
 
@@ -1894,6 +1897,7 @@ fn generate_npc_commits_card_actor_and_redacts_secret() {
         &json!({
             "request": "Игрок заговаривает с хозяином таверны, который явно что-то скрывает.",
             "role": "бармен",
+            "origin_site_id": origin,
             "present": true,
         }),
     ));
@@ -1912,6 +1916,7 @@ fn generate_npc_commits_card_actor_and_redacts_secret() {
     assert_eq!(session.world.npcs.len(), roster_before + 1);
     let card = session.world.npcs.get(&npc_id).expect("card inserted");
     assert_eq!(card.name, "Тихон Ржавый");
+    assert_eq!(card.origin_site_id.as_deref(), Some(origin.as_str()));
     assert_eq!(card.pronouns, "М");
     assert_eq!(card.secret, CANNED_SECRET, "secret lives on the card");
 

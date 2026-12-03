@@ -1233,7 +1233,7 @@ fn time_from_payload(v: Option<&Value>, content_locale: gml_types::ContentLocale
 }
 
 fn npc_to_payload(npc: &Npc) -> Value {
-    json!({
+    let mut payload = json!({
         "npc_id": npc.npc_id,
         "name": npc.name,
         "persona": npc.persona,
@@ -1268,7 +1268,11 @@ fn npc_to_payload(npc: &Npc) -> Value {
         "languages": npc.languages,
         "default_whereabouts": npc.default_whereabouts.clone().map(Value::Object).unwrap_or(Value::Null),
         "card_revision": npc.card_revision,
-    })
+    });
+    if let Some(id) = &npc.origin_site_id {
+        payload["origin_site_id"] = json!(id);
+    }
+    payload
 }
 
 fn npc_from_payload(npc_id: &str, v: &Value) -> Npc {
@@ -1287,6 +1291,10 @@ fn npc_from_payload(npc_id: &str, v: &Value) -> Npc {
             }
         },
         name: s(&m, "name"),
+        origin_site_id: m
+            .get("origin_site_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         persona: s(&m, "persona"),
         voice: s(&m, "voice"),
         goals: s(&m, "goals"),
@@ -1330,7 +1338,7 @@ fn npc_from_payload(npc_id: &str, v: &Value) -> Npc {
 }
 
 fn player_character_to_payload(pc: &PlayerCharacter) -> Value {
-    json!({
+    let mut payload = json!({
         "name": pc.name,
         "pronouns": pc.pronouns,
         "class_role": pc.class_role,
@@ -1366,7 +1374,11 @@ fn player_character_to_payload(pc: &PlayerCharacter) -> Value {
         "spell_slots_max": pc.spell_slots_max,
         "concentration": pc.concentration,
         "card_revision": pc.card_revision,
-    })
+    });
+    if let Some(id) = &pc.origin_site_id {
+        payload["origin_site_id"] = json!(id);
+    }
+    payload
 }
 
 fn player_character_from_payload(v: Option<&Value>) -> PlayerCharacter {
@@ -1390,6 +1402,7 @@ fn player_character_from_payload_for_locale(
         class_role: s(&m, "class_role"),
         level: int_or_none(m.get("level")),
         background: s(&m, "background"),
+        origin_site_id: m.get("origin_site_id").and_then(Value::as_str).map(str::to_owned),
         age: s(&m, "age"),
         physical_type: s(&m, "physical_type"),
         distinctive_features: s(&m, "distinctive_features"),

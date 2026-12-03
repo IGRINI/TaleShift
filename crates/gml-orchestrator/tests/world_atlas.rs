@@ -88,7 +88,9 @@ async fn atlas_learning_hidden_preparation_room_entry_and_restore() {
         .contains(&dungeon.place_id));
     let (events, debug) = run_tool_collect(&mut session, "world_debug", &json!({})).await;
     assert!(!debug.full.contains(&dungeon.place_id));
-    assert!(!events.iter().any(|event| event.data.to_string().contains(&dungeon.place_id)));
+    assert!(!events
+        .iter()
+        .any(|event| event.data.to_string().contains(&dungeon.place_id)));
     let (_, result) = run_tool_collect(&mut session, "generate_location",
         &json!({"purpose":"dungeon_point","request":"Prepare the exterior.","target_place_id":dungeon.place_id})).await;
     assert!(result.model.contains(&dungeon.name));
@@ -168,7 +170,8 @@ async fn locating_unmapped_camp_records_visited_terrain_without_revealing_dungeo
         &mut session,
         "world_atlas",
         &json!({"op":"inspect","place_id":"missing_place"}),
-    ).await;
+    )
+    .await;
     assert!(unknown.model.contains("invalid_atlas_action"));
     let (_, reply) = run_tool_collect(
         &mut session,
@@ -193,4 +196,218 @@ async fn locating_unmapped_camp_records_visited_terrain_without_revealing_dungeo
         .atlas_discovery
         .known_sites
         .contains(&dungeon.place_id));
+}
+
+#[tokio::test]
+async fn both_game_masters_can_bind_quests_to_authored_map_sites_and_resume_the_changed_map() {
+    let atlas = WorldAtlas::generate(42, Default::default()).unwrap();
+    let port = atlas
+        .sites
+        .iter()
+        .find(|site| atlas.is_seaport(site))
+        .unwrap();
+    for narrative in [false, true] {
+        let mut world = campaign();
+        world.install_atlas(atlas.clone());
+        if narrative {
+            world
+                .activate_narrative(&json!({"player_character":{"name":"Courier"}}))
+                .unwrap();
+        }
+        let factory: ClientFactory = Arc::new(client);
+        let mut session = Session::with_world(client(), world, factory.clone());
+        let gm_messages = gml_agents::gm_request_messages(&session.world, &[], "");
+        assert!(gm_messages.iter().any(|message| message["role"] == "system"
+            && message["content"]
+                .as_str()
+                .unwrap()
+                .contains("Never invent an off-map major location")));
+        let (_, found) = run_tool_collect(&mut session, "world_atlas", &json!({
+            "op":"search","kind":"city","query":"port","faction_id":port.faction_id,
+            "center":port.hex(),"min_buildings":port.buildings.len(),"max_buildings":port.buildings.len()
+        })).await;
+        let found: Value = serde_json::from_str(&found.model).unwrap();
+        assert_eq!(found["sites"][0]["place_id"], port.place_id);
+        assert_eq!(found["sites"][0]["building_count"], port.buildings.len());
+
+        let before = session.world.world_canon.atlas_discovery.clone();
+        let mut request = json!({"op":"create_site","change":{
+            "name":"Salt Vault","kind":"dungeon","near_place_id":port.place_id,
+            "description":"White salt rims its doors.","add_note":"The smugglers keep their seal here."
+        }});
+        let (_, rejected) = run_tool_collect(&mut session, "world_atlas", &request).await;
+        assert!(rejected.model.contains("invalid_atlas_action"));
+        assert_eq!(session.world.world_canon.atlas.as_ref().unwrap(), &atlas);
+        request["change"]["reason"] = json!("The missing shipment went underground near the port.");
+        let (events, created) = run_tool_collect(&mut session, "world_atlas", &request).await;
+        let created_site: Value = serde_json::from_str(&created.model).unwrap();
+        let id = created_site["site"]["place_id"].as_str().unwrap();
+        assert!(!created.full.contains("Salt Vault"));
+        assert!(!events
+            .iter()
+            .any(|event| event.data.to_string().contains("smugglers")));
+        let (_, offer) = run_tool_collect(&mut session, "quest", &json!({
+            "op":"offer","id":"salt","title":"Missing shipment","description":"Inspect the vault.",
+            "giver":"Dockmaster","reward":"8 silver coins","difficulty":"easy",
+            "destination":"Salt Vault","destination_id":id,"objectives":["Find the shipment"]
+        })).await;
+        assert_eq!(
+            serde_json::from_str::<Value>(&offer.model).unwrap()["status"],
+            "offered"
+        );
+        assert!(session.world.world_canon.place(id).is_none());
+        let (_, generated) = run_tool_collect(&mut session, "generate_location", &json!({
+            "purpose":"dungeon_point","request":"Prepare the vault entrance.","target_place_id":id
+        })).await;
+        assert!(generated.model.contains("Salt Vault"));
+        let (_, edited) = run_tool_collect(&mut session, "world_atlas", &json!({
+            "op":"update_site","change":{"place_id":id,"name":"Broken Salt Vault","floors":2,
+            "description":"A second stair descends from the broken salt doors.","add_note":"The watch has the seal.",
+            "reason":"The collapse opened a second level and the watch seized the shipment."}
+        })).await;
+        assert!(
+            edited.model.contains("Broken Salt Vault"),
+            "{}",
+            edited.model
+        );
+        let mut restored = Session::from_payload(&session.to_payload(), client(), factory).unwrap();
+        let canon = &restored.world.world_canon;
+        let site = canon.atlas.as_ref().unwrap().site(id).unwrap();
+        assert_eq!(site.floors, Some(2));
+        assert_eq!(site.notes.len(), 2);
+        assert_eq!(canon.place(id).unwrap().name, site.name);
+        assert_eq!(
+            canon.place(id).unwrap().default_description,
+            site.description
+        );
+        assert_eq!(canon.atlas_discovery, before);
+        assert!(restored
+            .location_generator_messages
+            .iter()
+            .any(|entry| entry.to_string().contains("Salt Vault")));
+        run_tool_collect(&mut restored, "quest", &json!({"op":"accept","id":"salt"})).await;
+        run_tool_collect(&mut restored, "generate_location", &json!({
+            "purpose":"room","request":"Prepare the seal room.","parent_place_id":id,"target_place_id":"seal_room"
+        })).await;
+        run_tool_collect(&mut restored, "relocate_player", &json!({
+            "destination_place_id":"seal_room","elapsed_minutes":1,"reason":"The tide portal opens inside the vault."
+        })).await;
+        assert!(restored.world.quests[0].arrived);
+    }
+}
+
+#[tokio::test]
+async fn atlas_edits_update_the_mapped_settlement_even_when_the_story_starts_elsewhere() {
+    let atlas = WorldAtlas::generate(42, Default::default()).unwrap();
+    let start = atlas
+        .sites
+        .iter()
+        .find(|site| site.kind == SiteKind::Dungeon)
+        .unwrap()
+        .place_id
+        .clone();
+    let mut world = campaign();
+    world.install_story_atlas(atlas, Some(&start)).unwrap();
+    let canon = &world.world_canon;
+    let town_id = canon.settlements.keys().next().unwrap().clone();
+    assert_ne!(canon.atlas_origin.as_ref().unwrap().scope_id, town_id);
+    let site = canon.atlas_site_for_place(&town_id).unwrap().clone();
+    let mut session = Session::with_world(client(), world, Arc::new(client));
+    let (_, edit) = run_tool_collect(&mut session, "world_atlas", &json!({
+        "op":"update_site","change":{"place_id":site.place_id,"name":"Free Port",
+        "kind":"village","faction_id":"","reason":"The occupying court withdrew after the evacuation."}
+    })).await;
+    assert!(edit.model.contains("Free Port"), "{}", edit.model);
+    let canon = &session.world.world_canon;
+    let town = canon.settlement(&town_id).unwrap();
+    assert_eq!(town.name, "Free Port");
+    assert_eq!(town.kind, "village");
+    assert!(town.power.is_empty());
+}
+
+#[tokio::test]
+async fn a_private_map_brief_is_not_published_by_offscreen_or_observed_location_generation() {
+    let atlas = WorldAtlas::generate(42, Default::default()).unwrap();
+    let mut world = campaign();
+    world.install_atlas(atlas);
+    let mut session = Session::with_world(client(), world, Arc::new(client));
+    let secret = "Private map note: the warden is a smuggler.";
+    let (_, unregistered) = run_tool_collect(&mut session, "generate_location", &json!({
+        "purpose":"dungeon_point","request":"Create a new, unrelated dungeon.","target_place_id":"unmapped_dungeon"
+    })).await;
+    assert!(unregistered.model.contains("atlas_site_required"));
+    assert!(session
+        .world
+        .world_canon
+        .place("unmapped_dungeon")
+        .is_none());
+    for observed in [false, true] {
+        let (events, generated) = run_tool_collect(
+            &mut session,
+            "generate_location",
+            &json!({
+                "purpose":"room","request":secret,"target_place_id":"unmapped_gatehouse",
+                "commit":false,"player_observed":observed
+            }),
+        )
+        .await;
+        assert!(generated.model.contains("Generator prepared"));
+        assert!(!generated.full.contains(secret));
+        assert!(!events.iter().any(|e| e.data.to_string().contains(secret)));
+        if observed {
+            let result: Value = serde_json::from_str(&generated.full).unwrap();
+            assert!(result["generated"]["name"].is_string());
+        } else {
+            assert_eq!(generated.full, "World map");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_village_cellar_is_local_and_dungeon_points_require_a_mapped_dungeon() {
+    let atlas = WorldAtlas::generate(42, Default::default()).unwrap();
+    let village = atlas
+        .sites
+        .iter()
+        .find(|site| site.kind == SiteKind::Village)
+        .unwrap()
+        .place_id
+        .clone();
+    let dungeon = atlas
+        .sites
+        .iter()
+        .find(|site| site.kind == SiteKind::Dungeon)
+        .unwrap()
+        .place_id
+        .clone();
+    let mut world = campaign();
+    world.install_atlas(atlas);
+    let mut session = Session::with_world(client(), world, Arc::new(client));
+    for (purpose, parent, target, accepted) in [
+        ("dungeon_point", &village[..], "false_dungeon", false),
+        ("room", &village, "cellar", true),
+        ("dungeon_point", "cellar", "false_vault", false),
+        ("dungeon_point", "", "cellar", false),
+        ("dungeon_point", &dungeon, "vault_room", true),
+    ] {
+        let (_, reply) = run_tool_collect(&mut session, "generate_location", &json!({
+            "purpose":purpose,"request":"Prepare the chamber.","parent_place_id":parent,"target_place_id":target
+        })).await;
+        assert_eq!(
+            reply.model.contains("Generator prepared"),
+            accepted,
+            "{}",
+            reply.model
+        );
+        assert_eq!(
+            reply.model.contains("atlas_site_required"),
+            !accepted,
+            "{}",
+            reply.model
+        );
+    }
+    let canon = &session.world.world_canon;
+    assert!(canon.place("false_dungeon").is_none() && canon.place("false_vault").is_none());
+    assert_eq!(canon.place("cellar").unwrap().parent, village);
+    assert_eq!(canon.place("vault_room").unwrap().parent, dungeon);
 }

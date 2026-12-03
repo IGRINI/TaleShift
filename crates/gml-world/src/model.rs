@@ -47,6 +47,8 @@ pub struct WorldEvent {
 pub struct Npc {
     pub npc_id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_site_id: Option<String>,
     pub persona: String,
     pub voice: String,
     pub goals: String,

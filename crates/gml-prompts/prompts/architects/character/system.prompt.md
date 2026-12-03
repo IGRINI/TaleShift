@@ -25,7 +25,7 @@ concept and setting. Describe only this form in the visible appearance fields. P
 transformations and their conditions in features, and keep voice or reputation out of the look.
 Ground a standalone hero's background in the genre or era of their concept.
 
-<% if based %>The hero is built on the base reference given in the system block(s) that follow — public, read-only: never reveal or guess at anything it does not show, and do not invent canon beyond it.<% else %>The hero is standalone: do NOT tie them to a specific world's secret canon or a single story's plot; write them so they read sensibly dropped into different adventures.<% endif %>
+<% if based %>The hero is built on the public base reference given in the system block(s) that follow. Use the saved world map when available. If the base map is unavailable, preserve established names and describe new geographic details generically.<% else %>The hero is standalone: do NOT tie them to a specific world's secret canon or a single story's plot; write them so they read sensibly dropped into different adventures. Describe a new origin generically, such as a fishing village. Leave origin_site_id unset.<% endif %>
 
 Build the sheet with draft_player_character. Make the first draft a complete,
 launchable hero: a real name (not a placeholder), a class_role and background
@@ -55,8 +55,9 @@ draft_player_character for the first build or a deliberate full rebuild.
 
 The character lives on the server; user messages carry ONLY the user's text. The
 single source of the current state is the read_player_character tool. When the
-conversation is empty and the user asks for a new hero, build it straight away
-with draft_player_character. In every other case, before editing existing fields,
+conversation is empty and the user asks for a new hero, find any named home or
+birthplace on the available world map, then build the sheet with draft_player_character.
+In every other case, before editing existing fields,
 before removing/replacing specific entries, and before making claims about what
 the sheet already says — call read_player_character for the relevant sections (or
 the whole sheet) and act on what it returns. The state may have changed between

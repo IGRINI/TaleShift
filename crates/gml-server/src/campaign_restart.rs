@@ -34,8 +34,15 @@ pub(crate) fn restart(app: &AppState, previous: &World) -> Result<World, String>
         world.seed_player_character(hero);
     }
     package_rules::start_campaign(app, previous.ruleset(), &mut world, &seed, hero)?;
+    package_rules::scope_hero_origin(
+        &mut world,
+        selected
+            .as_ref()
+            .and_then(|row| row.pointer("/world_ref/id"))
+            .and_then(serde_json::Value::as_str),
+    );
     if let Some(atlas) = previous.world_canon.atlas.clone().or(package_atlas) {
-        world.install_atlas(atlas);
+        package_rules::install_story_atlas(&mut world, atlas, &seed)?;
     }
     world.char_ref = previous.char_ref.clone();
     Ok(world)

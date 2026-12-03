@@ -761,6 +761,7 @@ impl World {
             let npc = Npc {
                 npc_id: actor.actor_id.clone(),
                 name: name.clone(),
+                origin_site_id: None,
                 role,
                 pronouns: String::new(),
                 color: String::new(),
@@ -1426,6 +1427,10 @@ impl World {
             let npc = Npc {
                 npc_id: npc_id.clone(),
                 name: name.clone(),
+                origin_site_id: raw
+                    .get("origin_site_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
                 role: nonempty_or(
                     get_str(raw, "role"),
                     localized_text(locale, "персонаж сцены", "scene character"),
@@ -1503,6 +1508,7 @@ impl World {
             "stranger".to_string(),
             Npc {
                 npc_id: "stranger".to_string(),
+                origin_site_id: None,
                 name: localized_text(locale, "Незнакомец", "Stranger").to_string(),
                 role: localized_text(
                     locale,
@@ -3538,6 +3544,11 @@ impl World {
         )
     }
 
+    pub fn npc_origin_site(&self, npc_id: &str) -> Option<&crate::atlas::AtlasSite> {
+        let origin = self.npcs.get(npc_id)?.origin_site_id.as_deref()?;
+        self.world_canon.atlas.as_ref()?.site(origin)
+    }
+
     pub fn npc_scene_slice(&mut self, npc_id: &str) -> String {
         let npc = match self.npcs.get(npc_id) {
             Some(n) => n.clone(),
@@ -3648,6 +3659,12 @@ impl World {
                 }
             ),
         ];
+        if let Some(origin) = self.npc_origin_site(npc_id) {
+            parts.push(format!(
+                "Your established place of origin is {}.",
+                origin.name
+            ));
+        }
         let nearby_creatures = self.creature_observations(npc_id);
         if !nearby_creatures.is_empty() {
             parts.push(format!("Creatures visible here: {}", json!(nearby_creatures)));
@@ -5936,6 +5953,9 @@ impl World {
         m.insert("class_role".to_string(), json!(pc.class_role));
         m.insert("level".to_string(), opt_int(pc.level));
         m.insert("background".to_string(), json!(pc.background));
+        if let Some(id) = &pc.origin_site_id {
+            m.insert("origin_site_id".into(), json!(id));
+        }
         m.insert("age".to_string(), json!(pc.age));
         m.insert("physical_type".to_string(), json!(pc.physical_type));
         m.insert(
@@ -6016,6 +6036,9 @@ impl World {
             format!("Name: {}", pc.name),
             format!("Pronouns: {}", pc.pronouns),
         ];
+        if let Some(site) = self.hero_origin_site() {
+            lines.push(format!("Place of origin: {} ({})", site.name, site.place_id));
+        }
         let labelled: Vec<(&str, Value)> = vec![
             ("Class/role", json!(pc.class_role)),
             ("Level", opt_int(pc.level)),
@@ -6953,6 +6976,7 @@ fn seed_player_character_for_locale(raw: Option<&Value>, locale: ContentLocale) 
         _ => return PlayerCharacter::for_locale(locale),
     };
     let mut pc = PlayerCharacter::for_locale(locale);
+    pc.origin_site_id = m.get("origin_site_id").and_then(Value::as_str).map(str::to_owned);
     World::apply_player_character_fields(&mut pc, &m);
     pc.card_revision = std::cmp::max(
         0,

@@ -91,7 +91,17 @@ passage requires `return_label`; a one-way passage must omit it. This mode
 profiles a persistent passage only and never moves the player.
 
 ## Regional Atlas
-Use the mapped site's name, building roster and dungeon floor count. Where a
+On a mapped world use the supplied site ID, name, kind, description, building
+roster and dungeon floor count. Use private notes to guide the scene and keep
+secrets out of visible fields. Only the GM can add a missing major destination
+to the map. Do not introduce an unregistered city, village, dungeon or regional
+landmark, including in an exit or backdrop. For a whole map site, return
+`geographic_scale: "site"` and its exact map kind. For an interior, street, room
+or local feature, return `geographic_scale: "local"`, its actual containing
+place ID and a specific local kind such as `gate`, `inn` or `dungeon_room`.
+For an exit to a mapped site, copy its exact place_id into the transition's
+`to_place`. Use a destination hint alone for an unresolved local exit.
+Where a
 settlement has a faction, use its supplied culture and architecture for local
 buildings, inhabitants and trade. A mapped bridge carries the road across the
 river at that hex. Roads can carry caravans, patrols, travelers and market traffic.

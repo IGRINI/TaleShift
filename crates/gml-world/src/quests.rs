@@ -280,7 +280,15 @@ impl World {
             return Err("Quest id already used for a different offer".into());
         }
         if let Some(id) = &quest.terms.destination_id {
-            if id != self.encounter_place_id() && !self.world_canon.places.contains_key(id) {
+            if id != self.encounter_place_id()
+                && self.world_canon.place(id).is_none()
+                && self
+                    .world_canon
+                    .atlas
+                    .as_ref()
+                    .and_then(|map| map.site(id))
+                    .is_none()
+            {
                 return Err(
                     "Unknown destination_id; omit it for a place yet to be generated".into(),
                 );
@@ -292,9 +300,15 @@ impl World {
     }
 
     pub(crate) fn record_quest_arrivals(&mut self, place_id: &str) {
+        let site_id = self
+            .world_canon
+            .atlas_site_for_place(place_id)
+            .map(|site| site.place_id.as_str());
         for quest in &mut self.quests {
             if quest.status == QuestStatus::Active
-                && quest.terms.destination_id.as_deref() == Some(place_id)
+                && quest.terms.destination_id.as_deref().is_some_and(|id| {
+                    id == place_id || Some(id) == site_id
+                })
             {
                 quest.arrived = true;
             }
@@ -324,7 +338,13 @@ impl World {
             .iter()
             .position(|q| q.terms.id == *id)
             .ok_or("Unknown quest id")?;
-        let current = self.encounter_place_id().to_owned();
+        let current = self.encounter_place_id();
+        let current = self
+            .world_canon
+            .atlas_site_for_place(current)
+            .filter(|site| Some(&site.place_id) == self.quests[index].terms.destination_id.as_ref())
+            .map_or(current, |site| site.place_id.as_str())
+            .to_owned();
         let quest = &mut self.quests[index];
         match update {
             Update::Accept { .. } => quest.accept(

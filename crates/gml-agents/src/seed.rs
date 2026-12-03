@@ -255,7 +255,7 @@ fn display_name_key(name: &str) -> String {
 /// Preserve brief-provided display names independently from output-language
 /// validation. Matching is case-insensitive within the same writing system and
 /// never guesses a transliteration.
-fn apply_brief_display_names(mut seed: Value, brief: &str) -> Value {
+pub fn apply_brief_display_names(mut seed: Value, brief: &str) -> Value {
     if !seed.is_object() {
         return seed;
     }

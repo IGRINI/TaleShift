@@ -1,4 +1,5 @@
 use super::{json_response, share, AppState, Response, StatusCode, PROCEDURAL_STORY_ID};
+use gml_agents::architect_map::story_start_site;
 use gml_types::Ruleset;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -218,14 +219,29 @@ pub(crate) fn start_campaign(
     Ok(())
 }
 
-pub(crate) async fn build_seed(
-    client: &dyn super::Backend,
-    brief: &str,
-    mode: Ruleset,
-) -> Result<Value, gml_llm::BackendError> {
-    match mode {
-        Ruleset::Narrative => gml_agents::narrative_architect::build_seed(client, brief).await,
-        Ruleset::DndLegacy => gml_agents::build_world_seed(client, brief).await,
+pub(crate) fn install_story_atlas(
+    world: &mut super::World,
+    atlas: gml_world::atlas::WorldAtlas,
+    seed: &Value,
+) -> Result<(), String> {
+    if let Some(id) = &world.player_character.origin_site_id {
+        if atlas.site(id).is_none() {
+            return Err(format!("The hero's place of origin {id} is missing from this world map. Choose a mapped origin in the character or story architect."));
+        }
+    }
+    for npc in world.npcs.values() {
+        if let Some(id) = &npc.origin_site_id {
+            if atlas.site(id).is_none() {
+                return Err(format!("The place of origin {id} for {} is missing from the world map. Update the cast in the story architect.", npc.name));
+            }
+        }
+    }
+    world.install_story_atlas(atlas, story_start_site(seed)?)
+}
+
+pub(crate) fn scope_hero_origin(world: &mut super::World, hero_world_id: Option<&str>) {
+    if hero_world_id.is_some() && hero_world_id != world.world_ref.as_ref().map(|r| r.id.as_str()) {
+        world.player_character.origin_site_id = None;
     }
 }
 

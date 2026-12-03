@@ -407,21 +407,34 @@ impl WorldStore {
         base_revision: &str,
         edits: AtlasEdits,
     ) -> Result<Option<SavedAtlas>, StoreError> {
+        Ok(self
+            .edit_atlas_with_versions(id, base_revision, edits)?
+            .map(|(saved, _, _)| saved))
+    }
+
+    pub fn edit_atlas_with_versions(
+        &self,
+        id: &str,
+        base_revision: &str,
+        edits: AtlasEdits,
+    ) -> Result<Option<(SavedAtlas, u64, u64)>, StoreError> {
         let _guard = self.write_lock.lock().expect("world write lock poisoned");
         let env = self.envelope_with_atlas(id)?;
+        let version = env.version;
         let mut saved = SavedAtlas::from_record(env.atlas.clone())?;
         if saved.revision() != base_revision {
             return Ok(None);
         }
         let map = saved.map.edited(edits).map_err(StoreError::Payload)?;
         if map == saved.map {
-            return Ok(Some(saved));
+            return Ok(Some((saved, version, version)));
         }
         if !saved.map.same_cartography(&map) {
             saved.art.clear();
         }
         saved.map = map;
-        self.write_changed_atlas(env, saved).map(Some)
+        let saved = self.write_changed_atlas(env, saved)?;
+        Ok(Some((saved, version, version.saturating_add(1))))
     }
 
     fn write_changed_atlas(

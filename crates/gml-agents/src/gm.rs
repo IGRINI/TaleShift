@@ -187,6 +187,9 @@ pub fn gm_request_messages(world: &World, gm_messages: &[Value], summary: &str) 
         json!({"role": "system", "content": render(PromptId::GmPlayerInputFormat, json!({}))}),
         json!({"role": "system", "content": gm_world_setup(world)}),
     ];
+    if world.world_canon.atlas.is_some() {
+        messages.push(json!({"role":"system","content":render(PromptId::GmAtlas, json!({}))}));
+    }
     if !summary.is_empty() {
         messages.push(json!({
             "role": "system",

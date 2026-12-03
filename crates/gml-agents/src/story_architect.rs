@@ -217,6 +217,7 @@ fn draft_story_plot_schema() -> Value {
             "pronouns": {"type": "string", "enum": ["M", "F", "N", "PL", "OTHER"], "description": "Grammatical gender code: M (he), F (she), N (it), PL (they), OTHER. Codes only — never free-form pronoun text."},
             "class_role": {"type": "string", "description": "Role/archetype (e.g. freelance investigator, harbor inspector)."},
             "background": {"type": "string", "description": "One-line background that ties the hero to this story."},
+            "origin_site_id": crate::architect_map::origin_schema(),
             "age": {"type":"string","description":"Apparent age or age range."},
             "physical_type": {"type":"string","description":"Sex, visible race or species, height and build of the ordinary form."},
             "current_appearance": {"type": "string", "description": "Complete current visual snapshot: body presentation, hairstyle, ordinary clothing, grooming, and visible condition. This is not an inventory; exclude discrete possessions and usable gear, and never duplicate inventory/equipment entries here."},
@@ -232,6 +233,7 @@ fn draft_story_plot_schema() -> Value {
             "id": {"type": "string", "description": "Stable ascii snake_case id (a-z, 0-9, _ only; referenced by scene.present_npcs)."},
             "name": {"type": "string", "description": "NPC name; preserve supplied proper nouns exactly."},
             "role": {"type": "string", "description": "Their function in the scene (e.g. village elder, guard)."},
+            "origin_site_id": crate::architect_map::origin_schema(),
             "age": {"type":"string","description":"Apparent age or age range."},
             "physical_type": {"type":"string","description":"Sex, visible race or species, height and build of the ordinary form."},
             "persona": {"type": "string", "description": "How they present — manner, mood, and surface."},
@@ -278,6 +280,7 @@ fn draft_story_plot_schema() -> Value {
     );
     properties.insert("hidden_truth".into(), json!({"type": "string", "description": "GM-only truth behind the story; the player must NOT learn it directly."}));
     properties.insert("player_character".into(), pc_schema);
+    properties.insert("atlas_start_site_id".into(), crate::architect_map::start_schema());
     properties.insert("scene".into(), scene_schema);
     properties.insert("npcs".into(), json!({"type": "array", "items": npc_schema, "description": "The opening cast (a couple to a handful of NPC cards)."}));
     properties.insert("public_facts".into(), json!({"type": "array", "items": fact_schema, "description": "Facts the world starts knowing (player-safe unless kind=truth)."}));
@@ -775,6 +778,7 @@ fn read_story_plot_result(args: &Map<String, Value>, working_draft: &Value) -> S
             "story_brief",
             "public_intro",
             "hidden_truth",
+            "atlas_start_site_id",
         ] {
             if let Some(text) = plot.get(key).and_then(Value::as_str) {
                 if !text.trim().is_empty() {
@@ -820,7 +824,7 @@ fn read_story_plot_result(args: &Map<String, Value>, working_draft: &Value) -> S
     if !unknown.is_empty() {
         blocks.push(format!(
             "Unknown sections: {}. Available: title, description, story_brief, public_intro, \
-             hidden_truth, player_character, scene, npcs, public_facts, state_records, \
+             hidden_truth, atlas_start_site_id, player_character, scene, npcs, public_facts, state_records, \
              proper_nouns, time, and scene.<present_npcs|exits|items|constraints>.",
             unknown.join(", ")
         ));

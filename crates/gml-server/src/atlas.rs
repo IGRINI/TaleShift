@@ -1,5 +1,6 @@
 pub(crate) mod architect;
 pub(crate) mod art;
+pub(crate) mod brief;
 mod illustration;
 pub(crate) mod jobs;
 mod reference;
@@ -166,7 +167,11 @@ fn studio_response(
     }
     if query.summary != Some(true) {
         let discovery = studio_discovery(map, query)?;
-        result["atlas"] = json!(map.view(&discovery, fog, dungeon_fog));
+        let mut view = map.view(&discovery, fog, dungeon_fog);
+        if !fog && !dungeon_fog {
+            view.sites.clone_from(&map.sites);
+        }
+        result["atlas"] = json!(view);
     }
     Ok(result)
 }

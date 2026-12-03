@@ -10,6 +10,64 @@ use std::{future::Future, sync::Arc};
 use tokio::sync::{mpsc, OwnedMutexGuard};
 use uuid::Uuid;
 
+pub(super) async fn validate_package_sites(
+    app: &AppState,
+    world_id: Option<&str>,
+    before: &Value,
+    candidate: &Value,
+) -> Result<(), String> {
+    let ids = gml_agents::architect_map::new_references(before, candidate)?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let world_id = world_id.ok_or("A saved world map is required to add an atlas place_id to this draft")?.to_owned();
+    let store = app.world_store.clone();
+    let atlas = tokio::task::spawn_blocking(move || store.world_atlas(&world_id))
+        .await.map_err(|why| why.to_string())?.map_err(|why| why.to_string())?;
+    if let Some(id) = ids.iter().find(|id| atlas.map.site(id).is_none()) {
+        return Err(format!("Unknown atlas place_id {id}. Choose a place on the bound world map or create it there first."));
+    }
+    Ok(())
+}
+
+pub(super) async fn validate_story_sites(
+    app: &AppState,
+    world_id: Option<&str>,
+    story_id: Option<&str>,
+    patch: &Value,
+) -> Result<(), String> {
+    let Some(fields) = patch.as_object() else { return Ok(()) };
+    if !["atlas_start_site_id", "scene", "player_character", "player", "npcs"].iter().any(|key| fields.contains_key(*key)) {
+        return Ok(());
+    }
+    let Some(id) = story_id else {
+        return validate_package_sites(app, world_id, &Value::Null, patch).await;
+    };
+    let row = app.story_store.lock().expect("story store lock poisoned")
+        .draft_row(id).map_err(|why| why.to_string())?;
+    let before = &row["seed"];
+    let mut next = before.as_object().cloned().unwrap_or_default();
+    next.extend(fields.clone());
+    next.retain(|_, value| !value.is_null());
+    let world_id = row["world_ref"]["id"].as_str();
+    validate_package_sites(app, world_id, before, &Value::Object(next)).await
+}
+
+pub(super) async fn validate_character_sites(
+    app: &AppState,
+    world_id: Option<&str>,
+    character_id: Option<&str>,
+    draft: &Value,
+) -> Result<(), String> {
+    if draft.get("origin_site_id").is_none_or(Value::is_null) {
+        return Ok(());
+    }
+    let stored = character_id.and_then(|id| crate::package_rules::character(app, id));
+    let before = stored.as_ref().and_then(|row| row.pointer("/payload/player_character")).unwrap_or(&Value::Null);
+    let world_id = stored.as_ref().and_then(|row| row.pointer("/world_ref/id")).and_then(Value::as_str).or(world_id);
+    validate_package_sites(app, world_id, before, draft).await
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct ArchitectBinding {
     #[serde(flatten)]

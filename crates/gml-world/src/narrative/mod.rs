@@ -214,7 +214,11 @@ impl NarrativeState {
             .iter()
             .filter_map(|id| self.sheet(world, id).ok().map(|s| (id, s)))
             .collect();
-        json!({"place":place(world),"player_character":self.sheet_view(&self.actors["player"],"player","gm"),"practice_turns":self.practice.iter().map(|(k,practice)|(k,practice.turns.len())).collect::<BTreeMap<_,_>>(),
+        let mut hero = self.sheet_view(&self.actors["player"], "player", "gm");
+        if let Some(site) = world.hero_origin_site() {
+            hero["origin"] = json!({"place_id":site.place_id, "name":site.name});
+        }
+        json!({"place":place(world),"player_character":hero,"practice_turns":self.practice.iter().map(|(k,practice)|(k,practice.turns.len())).collect::<BTreeMap<_,_>>(),
             "present_npcs":actors,"scene_facts":self.scene_facts(world,"gm"),"last_decision":self.history.last().and_then(|d|d.project("gm"))})
     }
 

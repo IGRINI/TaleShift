@@ -1,19 +1,56 @@
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+
+fn hex_schema() -> Value {
+    let coordinate = json!({"type":"integer","minimum":0});
+    json!({"type":"object","additionalProperties":false,"required":["x","y"],
+        "properties":{"x":coordinate,"y":coordinate}})
+}
+
+pub fn site_properties() -> Map<String, Value> {
+    let text = json!({"type":"string"});
+    let count = json!({"type":"integer","minimum":0});
+    let kind = json!({"type":"string","enum":["city","village","forest","cave","dungeon","temple","ruin","shrine","landmark"]});
+    let change = json!({"type":"object","additionalProperties":false,"required":["reason"],"properties":{
+        "reason":{"type":"string","minLength":1,"maxLength":1000,"description":"What in the established fiction or requested premise requires this addition or change?"},
+        "place_id":{"type":"string","description":"Exact existing atlas site ID for update_site."},
+        "name":text,"kind":kind,
+        "center":hex_schema(),
+        "near_place_id":{"type":"string","description":"For create_site, place the new site on available land near this existing atlas site."},
+        "faction_id":{"type":"string","description":"Ruling faction ID for a settlement. An empty string makes it independent."},
+        "buildings":{"type":"array","items":text,"description":"Complete resulting list of building types in this settlement."},
+        "floors":{"type":"integer","minimum":1,"description":"Total floors of a dungeon."},
+        "description":{"type":"string","maxLength":4000,"description":"Player-safe, lasting description of the site."},
+        "add_note":{"type":"string","minLength":1,"maxLength":1000,"description":"Append an author/GM-only narrative note about this site. Hidden history, preparations and secrets belong here."}
+    }});
+    let Value::Object(properties) = json!({
+        "query":{"type":"string","description":"Search text for the name, kind, faction, culture, port, or building. Use filters together to narrow settlement size, ruler and region."},
+        "kind":kind,"faction_id":{"type":"string","description":"Exact ruling faction ID. An empty string selects independent settlements."},"region_id":text,
+        "min_buildings":count,"max_buildings":count,
+        "center":hex_schema(),"offset":count,"place_id":text,
+        "change":change
+    }) else {
+        unreachable!();
+    };
+    properties
+}
 
 pub fn schema() -> Value {
-    let hex = json!({"type":"object","additionalProperties":false,"required":["x","y"],
-        "properties":{"x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0}}});
-    let text = json!({"type":"string"});
+    let mut properties = site_properties();
+    properties.insert("op".into(), json!({"type":"string","enum":["search","inspect","learn","locate","create_site","update_site"]}));
+    properties.insert(
+        "source".into(),
+        json!({"type":"string","enum":["map","directions","sighting"]}),
+    );
+    properties.insert(
+        "hexes".into(),
+        json!({"type":"array","maxItems":19200,"items":hex_schema()}),
+    );
+    properties.insert(
+        "site_ids".into(),
+        json!({"type":"array","maxItems":256,"items":{"type":"string"}}),
+    );
     json!({"type":"function","function":{"name":"world_atlas","strict":false,
-        "description":"Consult the procedural world map before inventing a major destination. Search nearby places, optionally by kind or name and a center hex. Inspect a place_id for its fixed name, buildings or dungeon floor count. For a mapped destination use its exact place_id as generate_location.target_place_id. Create buildings, floors and rooms as ordinary local places under parent_place_id. The catalog is GM-only. To record what the player actually learned, use learn with the hexes shown or described, and only the site_ids whose exact positions were explicitly marked or established. An unmarked dungeon, a rumor without directions, or private GM knowledge does not reveal a site. Movement records visits automatically.",
-        "parameters":{"type":"object","additionalProperties":false,"required":["op"],"properties":{
-            "op":{"type":"string","enum":["search","inspect","learn","locate"],
-                "description":"Inspect by place_id or by center hex. Use locate with an existing unmapped place_id and its established center hex, e.g. a wilderness camp. Interiors inherit their parent's geography. Locating terrain does not reveal other sites there."},
-            "query":{"type":"string","description":"Search by place or named region, kind, faction, culture, port, or building. A region's label_hex is its map anchor. Sites return road distance when connected to the center. Inspect a hex or place for shores, river, road connections, bridges and settlement architecture. Established roads support trade and usually make travel easier and safer than crossing the same terrain off-road."},
-            "center":hex,"offset":{"type":"integer","minimum":0},
-            "place_id":text,"source":{"type":"string","enum":["map","directions","sighting"]},
-            "hexes":{"type":"array","maxItems":19200,"items":hex},
-            "site_ids":{"type":"array","maxItems":256,"items":text}
-        }}
+        "description":"The campaign's canonical map. Search by kind, settlement size (city/village and building counts), faction and region, optionally nearest a center hex. Inspect a place_id or center for its geography, roads, narrative notes, building roster or dungeon floors. Use a mapped destination's exact place_id as generate_location.target_place_id. Create a site's buildings, floors and rooms locally under parent_place_id. When the fiction genuinely needs a missing major site, create_site with change.name, kind, reason and a location; use the returned ID. Use update_site with change.place_id, reason and the fields that changed. Map work is GM-private. Learn records only the hexes and exact sites explicitly shown or described to the player. A rumor without directions does not reveal a site. Movement records visits automatically. Locate anchors an existing unmapped local place at its established center hex; its interiors inherit that geography.",
+        "parameters":{"type":"object","additionalProperties":false,"required":["op"],"properties":properties}
     }})
 }

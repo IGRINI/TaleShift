@@ -28,7 +28,7 @@ fn fields(kind: NativeStudio) -> Value {
     }});
     let facts = json!({"type":"array","items":fact});
     let technique = json!({"type":"object","properties":{"name":text,"school":text,"effect":text,"aliases":strings},"required":["name","school","effect"]});
-    let sheet = json!({"name":text,"pronouns":text,"background":text,"age":text,"physical_type":text,
+    let sheet = json!({"name":text,"pronouns":text,"background":text,"origin_site_id":crate::architect_map::origin_schema(),"age":text,"physical_type":text,
         "current_appearance":text,"distinctive_features":text,"personality":text,"values":text,"equipment":strings,"inventory":strings,
         "abilities":{"type":"object","properties":{"str":ability,"dex":ability,"con":ability,"int":ability,"wis":ability,"cha":ability},"additionalProperties":false},
         "skills":{"type":"object","additionalProperties":{"type":"integer","minimum":0,"maximum":10}},
@@ -51,7 +51,7 @@ fn fields(kind: NativeStudio) -> Value {
         npc[key] = text.clone();
     }
     json!({"title":text,"description":text,"story_brief":text,"public_intro":text,"hidden_truth":text,
-        "public_facts":strings,"scene":scene,"npcs":{"type":"array","items":{"type":"object","properties":npc}},
+        "atlas_start_site_id":crate::architect_map::start_schema(),"public_facts":strings,"scene":scene,"npcs":{"type":"array","items":{"type":"object","properties":npc}},
         "player_character":{"anyOf":[{"type":"object","properties":sheet},{"type":"null"}]},
         "narrative":{"type":"object","properties":{"facts":facts}}
     })

@@ -1170,6 +1170,7 @@ pub fn build_canon_gm_tools() -> Vec<Value> {
                            "description": "Qualitative power versus the player; the generator calibrates numbers to it."},
             "place_id": {"type": "string",
                          "description": "Canon place where the NPC lives or appears. Defaults to the player's current place."},
+            "origin_site_id": {"type":"string","description":"Optional exact mapped place_id for an established birthplace or homeland. Omit for an unspecified origin."},
             "present": {"type": "boolean",
                         "description": "When true, place the NPC into the current scene now. Default true."},
             "retry": {"type": "boolean",
