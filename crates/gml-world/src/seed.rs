@@ -351,24 +351,24 @@ pub fn normalize_seed_for_locale(seed: &Value, locale: ContentLocale) -> Map<Str
         .map(|n| json!(get_str(n.as_object().unwrap(), "id")))
         .collect();
 
-    let constraints = {
-        let c = as_list(seed_map.get("constraints").unwrap_or(&Value::Null));
-        if !c.is_empty() {
-            c
-        } else {
-            vec![
-                json!(localized(
-                    locale,
-                    "Здесь существуют только перечисленные видимые предметы, видимые выходы и присутствующие именованные персонажи.",
-                    "Only the listed visible items, visible exits, and named characters present exist here.",
-                )),
-                json!(localized(
-                    locale,
-                    "Игрок может спрашивать о чём угодно, но неописанные факты остаются неизвестными, пока не будут установлены.",
-                    "The player may ask about anything, but undescribed facts remain unknown until established.",
-                )),
-            ]
-        }
+    let raw_constraints = raw_scene
+        .get("constraints")
+        .filter(|value| value.is_array())
+        .or_else(|| seed_map.get("constraints"));
+    let constraints = match raw_constraints {
+        Some(value) if !value.is_null() => as_list(value),
+        _ => vec![
+            json!(localized(
+                locale,
+                "Здесь существуют только перечисленные видимые предметы, видимые выходы и присутствующие именованные персонажи.",
+                "Only the listed visible items, visible exits, and named characters present exist here.",
+            )),
+            json!(localized(
+                locale,
+                "Игрок может спрашивать о чём угодно, но неописанные факты остаются неизвестными, пока не будут установлены.",
+                "The player may ask about anything, but undescribed facts remain unknown until established.",
+            )),
+        ],
     };
 
     let public_intro = {

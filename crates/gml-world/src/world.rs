@@ -1605,12 +1605,13 @@ impl World {
         };
         let location_id = safe_id(&get_str(&raw, "location_id"), "start_location");
         let description = nonempty_or(get_str(&raw, "description"), &self.public);
-        let mut constraints: Vec<String> = as_list(raw.get("constraints").unwrap_or(&Value::Null))
+        let raw_constraints = raw.get("constraints").unwrap_or(&Value::Null);
+        let mut constraints: Vec<String> = as_list(raw_constraints)
             .iter()
             .map(as_str)
             .filter(|s| !s.is_empty())
             .collect();
-        if constraints.is_empty() {
+        if constraints.is_empty() && !raw_constraints.as_array().is_some_and(Vec::is_empty) {
             constraints = vec![localized_text(
                 locale,
                 "Здесь существуют только описанные выходы, видимые предметы и присутствующие люди.",
@@ -8063,6 +8064,32 @@ mod compose_authored_tests {
 mod from_seed_normalize_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn seed_scene_preserves_explicit_constraints() {
+        let strict = json!({"npcs": [], "scene": {"title": "Harbor", "items": [], "exits": []}});
+        let loose = json!({"scene": {"title": "Harbor"}});
+        for (mut seed, default_count) in [(strict, 1), (loose.clone(), 2)] {
+            assert_eq!(
+                World::from_seed(&seed).scene.constraints.len(),
+                default_count
+            );
+            seed["constraints"] = json!(["Old rule"]);
+            for expected in [
+                vec![],
+                vec!["The tide covers the pier.", "The gate is locked."],
+            ] {
+                seed["scene"]["constraints"] = json!(expected);
+                assert_eq!(World::from_seed(&seed).scene.constraints, expected);
+            }
+        }
+        let mut legacy = loose;
+        legacy["scene"]["constraints"] = Value::Null;
+        legacy["constraints"] = json!("Old rule");
+        assert_eq!(World::from_seed(&legacy).scene.constraints, ["Old rule"]);
+        legacy["constraints"] = json!([]);
+        assert!(World::from_seed(&legacy).scene.constraints.is_empty());
+    }
 
     /// A NON-strict-shape seed (missing the `scene`-object + `npcs`-list +
     /// items/exits/title strict shape) must keep its custom `player_character`
