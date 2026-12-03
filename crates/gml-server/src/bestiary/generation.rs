@@ -1,7 +1,8 @@
 use super::{activity, blocking, AppState, Error};
+use crate::architect::ArchitectBinding;
 use axum::http::StatusCode;
 use gml_agents::bestiary_generator::{review, roster_context, Assignment, ProposalError};
-use gml_llm::{Backend, ModelBinding};
+use gml_llm::Backend;
 use gml_world::bestiary::{BestiarySpeciesSummary, CreatureTemplate};
 use serde_json::{json, Value};
 
@@ -43,17 +44,20 @@ pub(super) async fn populate(
     job: Assignment<'_>,
     collection: Option<&str>,
     world: Option<&str>,
-    binding: &ModelBinding,
+    binding: &ArchitectBinding,
     run: &mut activity::Generation,
     published: &mut Vec<CreatureTemplate>,
 ) -> Result<(), Error> {
     let count = job.count;
     let limit = if collection.is_some() { 3 } else { 2 };
-    let effort = app.settings.role_settings("gm", None).effort;
+    let effort = binding
+        .reasoning_effort
+        .clone()
+        .unwrap_or_else(|| app.settings.role_settings("gm", None).effort);
     tracing::info!(
         collection,
         world,
-        model = binding.model_id(),
+        model = binding.model.model_id(),
         count,
         "starting bestiary generation"
     );
@@ -68,7 +72,7 @@ pub(super) async fn populate(
                     activity::report(|| {
                         json!({
                             "stage":"draft", "first":current, "last":current, "received":received, "total":count,
-                            "attempt":attempt, "limit":limit, "model":binding.model_id(), "effort":effort,
+                            "attempt":attempt, "limit":limit, "model":binding.model.model_id(), "effort":effort,
                         })
                     })
                 };
@@ -100,7 +104,7 @@ pub(super) async fn populate(
                 Ok(card) => {
                     activity::report(|| json!({"stage":"save","name":card.name}));
                     let store = app.store.clone();
-                    let art = crate::image_generation_enabled(app).then(|| binding.clone());
+                    let art = crate::image_generation_enabled(app).then(|| binding.model.clone());
                     let book = collection.map(str::to_owned);
                     let world = world.map(str::to_owned);
                     let cancelled = run.cancelled.clone();

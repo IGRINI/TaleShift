@@ -73,6 +73,7 @@ export default function WorldArchitectPanel({
   connectorModelsLoadingIds = [],
   onEnsureConnectorModels,
   initialModelBinding = null,
+  reasoningEfforts,
   connectorAuthBusyIds = [],
   connectorAuthCancellingIds = [],
   connectorAuthPrompts = {},
@@ -156,6 +157,7 @@ export default function WorldArchitectPanel({
   const {
     modelBinding,
     setModelBinding,
+    effortOptions,
     connectorLocked,
     bindingLoading,
     setBindingLoading,
@@ -163,7 +165,7 @@ export default function WorldArchitectPanel({
     setBindingLoadFailed,
     lockConnector,
     resetModelBinding,
-  } = useConnectorModelBinding(initialModelBinding, connectors, models);
+  } = useConnectorModelBinding(initialModelBinding, connectors, models, reasoningEfforts);
   const bindingContextPending = (world?.id ?? null) !== loadedWorldIdRef.current;
   const worldPayload = useMemo(() => cleanWorldDraft(worldDraft), [worldDraft]);
   const atlasSetup = useWorldAtlasSetup(world, imageEnabled);
@@ -485,8 +487,7 @@ export default function WorldArchitectPanel({
                 message: text,
                 draft: worldPayload,
                 ...(atlasSetup.recipe && { atlas_generation: atlasSetup.recipe, base_revision: atlasSetup.revision }),
-                connector_id: modelBinding.connector_id,
-                model_id: modelBinding.model_id,
+                ...modelBinding,
               },
               handler
             );
@@ -603,6 +604,7 @@ export default function WorldArchitectPanel({
         const data = await api.worldArchitect(id);
         if (data?.ok && loadedWorldIdRef.current === id) {
           setMessages(architectMessagesFromChat(data.architect, architectIntro));
+          resetModelBinding(data.architect?.model_binding);
         }
       } catch {
         // keep the restored view; the user can reload the panel
@@ -672,6 +674,7 @@ export default function WorldArchitectPanel({
           connectorModelsLoadingIds={connectorModelsLoadingIds}
           onEnsureConnectorModels={onEnsureConnectorModels}
           modelBinding={modelBinding}
+          effortOptions={effortOptions}
           onModelBindingChange={setModelBinding}
           connectorLocked={connectorLocked}
           modelPickerDisabled={

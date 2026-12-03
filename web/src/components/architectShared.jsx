@@ -211,6 +211,7 @@ export function ArchitectChatPane({
   connectorModelsLoadingIds,
   onEnsureConnectorModels,
   modelBinding,
+  effortOptions,
   onModelBindingChange,
   connectorLocked,
   modelPickerDisabled,
@@ -310,7 +311,20 @@ export function ArchitectChatPane({
         onAuthStart={onConnectorAuthStart}
         onAuthCancel={onConnectorAuthCancel}
         ariaLabel={t("architect.connectorModel", { title: headTitle })}
-      />
+      >
+        <label className="connector-model-field">
+          <span>{t("architect.reasoningEffort")}</span>
+          <select
+            value={modelBinding.reasoning_effort}
+            disabled={modelPickerDisabled || busy || effortOptions.length === 1}
+            onChange={event => onModelBindingChange({ ...modelBinding, reasoning_effort: event.target.value })}
+          >
+            {effortOptions.map(level => (
+              <option key={level} value={level}>{t("settings:values." + level, { defaultValue: level })}</option>
+            ))}
+          </select>
+        </label>
+      </ConnectorModelPicker>
       <div ref={logRef} className="world-architect-log" aria-live="polite">
         {messages.map((message, index) => (
           <ArchitectSegment key={`msg-${index}`} message={message} thinkLabel={thinkLabel} />

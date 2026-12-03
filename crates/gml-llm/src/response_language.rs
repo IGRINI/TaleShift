@@ -120,6 +120,10 @@ impl Backend for ResponseLanguageBackend {
         self.inner.set_model(model);
     }
 
+    fn set_reasoning_effort(&self, effort: &str) {
+        self.inner.set_reasoning_effort(effort);
+    }
+
     fn set_session_identity(&self, session_id: Option<&str>, thread_id: Option<&str>) {
         self.inner.set_session_identity(session_id, thread_id);
     }

@@ -600,8 +600,11 @@ async fn generate_cards(
     let binding = binding.map_err(invalid)?;
     let (client, _, _) = app
         .store
-        .clients_for_binding(&binding)
+        .clients_for_binding(&binding.model)
         .map_err(|e| Error(StatusCode::BAD_GATEWAY, e.to_string()))?;
+    if let Some(level) = &binding.reasoning_effort {
+        client.set_reasoning_effort(level);
+    }
     let language = data
         .get("response_language")
         .and_then(Value::as_str)

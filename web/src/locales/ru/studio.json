@@ -13,6 +13,7 @@
     "cancel": "Отменить генерацию",
     "cancelling": "Отмена…",
     "saving": "Сохранение…",
+    "reasoningEffort": "Уровень размышлений",
     "connectorModel": "Коннектор и модель: {{title}}",
     "errors": {
       "noResponse": "Архитектор не ответил",

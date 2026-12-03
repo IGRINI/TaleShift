@@ -34,6 +34,7 @@ pub struct OpenAICompatClient {
     models_url: String,
     http: reqwest::Client,
     model: Mutex<String>,
+    reasoning_effort: Mutex<Option<String>>,
     identity: SessionIdentity,
     /// `self.call_log` — appended on every call via `_remember`.
     call_log: Mutex<Vec<Map<String, Value>>>,
@@ -126,6 +127,7 @@ impl OpenAICompatClient {
             chat_url,
             models_url,
             http,
+            reasoning_effort: Mutex::default(),
             model: Mutex::new(model),
             identity: SessionIdentity::new(),
             call_log: Mutex::new(Vec::new()),
@@ -152,7 +154,8 @@ impl OpenAICompatClient {
         reasoning_role: &str,
     ) -> Value {
         let model = self.model_for_role(reasoning_role);
-        let mut payload = build_payload(
+        let effort = self.reasoning_effort.lock().expect("reasoning effort lock");
+        let mut payload = build_payload_with_effort(
             &self.cfg,
             &self.settings,
             &model,
@@ -162,6 +165,7 @@ impl OpenAICompatClient {
             json_mode,
             stream,
             reasoning_role,
+            effort.as_deref(),
         );
         if !self.cfg.prompt_cache_key.trim().is_empty() {
             payload
@@ -384,6 +388,33 @@ pub fn build_payload(
     stream: bool,
     reasoning_role: &str,
 ) -> Value {
+    build_payload_with_effort(
+        cfg,
+        settings,
+        model,
+        messages,
+        tools,
+        think_flag,
+        json_mode,
+        stream,
+        reasoning_role,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_payload_with_effort(
+    cfg: &Config,
+    settings: &RuntimeSettings,
+    model: &str,
+    messages: &Value,
+    tools: Option<&Value>,
+    think_flag: Option<bool>,
+    json_mode: bool,
+    stream: bool,
+    reasoning_role: &str,
+    effort: Option<&str>,
+) -> Value {
     let mut p = Map::new();
     // p = {"model": ..., "messages": ..., "stream": ...}
     p.insert("model".to_string(), Value::String(model.to_string()));
@@ -439,7 +470,11 @@ pub fn build_payload(
     // if think is not None: ...
     if let Some(think_val) = think_flag {
         // effective_think = runtime_settings.reasoning_enabled(think, reasoning_role)
-        let effective_think = settings.reasoning_enabled(Some(think_val), reasoning_role);
+        let effective_think = think_val
+            && match effort {
+                Some(level) => !matches!(level, "none" | "default"),
+                None => settings.role_reasoning_enabled(reasoning_role),
+            };
         let sampling: SamplingPreset = if effective_think {
             gml_config::SAMPLING_THINK
         } else {
@@ -449,7 +484,9 @@ pub fn build_payload(
             // p["chat_template_kwargs"] = {"enable_thinking": bool(effective_think)}
             let mut ctk = Map::new();
             ctk.insert("enable_thinking".to_string(), Value::Bool(effective_think));
-            p.insert("chat_template_kwargs".to_string(), Value::Object(ctk));
+            if effort != Some("default") || !think_val {
+                p.insert("chat_template_kwargs".to_string(), Value::Object(ctk));
+            }
             // p.update(sampling) — insert sampling fields in dict order:
             // temperature, top_p, top_k, min_p, presence_penalty (with exact types)
             insert_sampling(&mut p, &sampling);
@@ -461,7 +498,11 @@ pub fn build_payload(
                 );
             }
         } else {
-            if reasoning_role == gml_config::Role::ImagePrompt.as_str() {
+            if let Some(level) = effort {
+                if level != "default" && think_val {
+                    p.insert("reasoning_effort".into(), Value::from(level));
+                }
+            } else if reasoning_role == gml_config::Role::ImagePrompt.as_str() {
                 if let Some(reasoning) = settings.reasoning_for_request(think_flag, reasoning_role)
                 {
                     p.insert("reasoning_effort".into(), reasoning["effort"].clone());
@@ -550,6 +591,10 @@ impl Backend for OpenAICompatClient {
 
     fn model(&self) -> String {
         self.model.lock().expect("model lock").clone()
+    }
+
+    fn set_reasoning_effort(&self, effort: &str) {
+        *self.reasoning_effort.lock().expect("reasoning effort lock") = Some(effort.to_owned());
     }
 
     fn set_model(&self, model: &str) {
@@ -643,7 +688,15 @@ impl Backend for OpenAICompatClient {
                         "supported": true
                     });
                     let efforts = gml_config::supported_reasoning_efforts(Some(obj));
-                    if !efforts.is_empty() {
+                    if !efforts.is_empty()
+                        || [
+                            "supported_reasoning_levels",
+                            "supported_reasoning_efforts",
+                            "reasoning_efforts",
+                        ]
+                        .iter()
+                        .any(|key| obj.get(*key).is_some_and(Value::is_array))
+                    {
                         row["supported_reasoning_efforts"] = serde_json::json!(efforts);
                     }
                     models.push(row);

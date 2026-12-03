@@ -32,6 +32,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
+use architect::ArchitectBinding;
 use axum::body::Body;
 use axum::extract::{Path as AxPath, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
@@ -1334,9 +1335,12 @@ async fn checked_requested_binding(
     Ok(binding)
 }
 
-async fn validate_binding_for_use(state: &AppState, binding: &ModelBinding) -> Result<(), String> {
+async fn validate_binding_for_use(
+    state: &AppState,
+    binding: &ModelBinding,
+) -> Result<Option<gml_llm::ModelDescriptor>, String> {
     let Some(registry) = state.store.connector_registry() else {
-        return Ok(());
+        return Ok(None);
     };
     match registry
         .auth_status(binding.connector_id())
@@ -1368,8 +1372,8 @@ async fn validate_binding_for_use(state: &AppState, binding: &ModelBinding) -> R
     registry
         .validate_binding(binding)
         .await
-        .map_err(|error| error.to_string())?;
-    Ok(())
+        .map(Some)
+        .map_err(|error| error.to_string())
 }
 
 fn normalize_cache_id(value: &str) -> Option<String> {
@@ -2988,7 +2992,7 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
                 return;
             }
         };
-        let (cache_session_id, cache_thread_id) = architect_cache_ids(&stored, &binding);
+        let (cache_session_id, cache_thread_id) = architect_cache_ids(&stored, &binding.model);
         let history = stored.model_history.clone();
         let visible_with_user = visible_with_user_message(stored.messages.clone(), &message);
         // Draft-first for the CHAT: persist the user message now so a failed
@@ -3019,7 +3023,7 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
         // carries the payload fields flattened — exactly the architect draft shape).
         let draft = world.clone();
 
-        let (client, child, _) = match app.store.clients_for_binding(&binding) {
+        let (client, child) = match binding.clients(&app) {
             Ok(bundle) => bundle,
             Err(error) => {
                 let _ = tx.send(json!({
@@ -3034,8 +3038,20 @@ async fn post_world_architect_chat(State(state): State<AppState>, body: Bytes) -
             }
         };
         client.set_session_identity(cache_session_id.as_deref(), cache_thread_id.as_deref());
-        let mut sink = ArchitectStreamSink::for_world(&tx, &app, &persisted_world_id, child, Value::Null, &binding);
-        sink.world_map = Some(atlas::architect::WorldMapTools::new(&app, &persisted_world_id, &binding, creating));
+        let mut sink = ArchitectStreamSink::for_world(
+            &tx,
+            &app,
+            &persisted_world_id,
+            child,
+            Value::Null,
+            &binding.model,
+        );
+        sink.world_map = Some(atlas::architect::WorldMapTools::new(
+            &app,
+            &persisted_world_id,
+            &binding.model,
+            creating,
+        ));
         let settings = app.settings.get();
         let architect_options = gml_agents::WorldArchitectOptions {
             image_prompts: app.config.image_enabled && app.settings.image_enabled(Some(&settings)),
@@ -3396,7 +3412,7 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
                 return;
             }
         };
-        let (cache_session_id, cache_thread_id) = architect_cache_ids(&stored, &binding);
+        let (cache_session_id, cache_thread_id) = architect_cache_ids(&stored, &binding.model);
         let history = stored.model_history.clone();
         let visible_with_user = visible_with_user_message(stored.messages.clone(), &message);
         // Draft-first for the CHAT: a failed write aborts BEFORE the model call.
@@ -3427,7 +3443,7 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
             .cloned()
             .unwrap_or(Value::Object(Map::new()));
 
-        let (client, child, _) = match app.store.clients_for_binding(&binding) {
+        let (client, child) = match binding.clients(&app) {
             Ok(bundle) => bundle,
             Err(error) => {
                 let _ = tx.send(json!({
@@ -3443,8 +3459,16 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
         };
         client.set_session_identity(cache_session_id.as_deref(), cache_thread_id.as_deref());
         let lore = package_rules::world(&app, &resolved.world_id)
-            .and_then(|row| row.get("world_lore").cloned()).unwrap_or(Value::Null);
-        let mut sink = ArchitectStreamSink::for_world(&tx, &app, &resolved.world_id, child, lore, &binding);
+            .and_then(|row| row.get("world_lore").cloned())
+            .unwrap_or(Value::Null);
+        let mut sink = ArchitectStreamSink::for_world(
+            &tx,
+            &app,
+            &resolved.world_id,
+            child,
+            lore,
+            &binding.model,
+        );
         let architect_options = gml_agents::StoryArchitectOptions {
             creative_mode: app.settings.creative_mode_enabled(None),
         };
@@ -3857,7 +3881,7 @@ struct ArchitectStateParts {
     model_history: Vec<Value>,
     cache_session_id: Option<String>,
     cache_thread_id: Option<String>,
-    model_binding: Option<ModelBinding>,
+    model_binding: Option<ArchitectBinding>,
 }
 
 fn architect_state_parts(state: Option<Value>) -> Result<ArchitectStateParts, String> {
@@ -3905,11 +3929,11 @@ fn architect_state_parts(state: Option<Value>) -> Result<ArchitectStateParts, St
 fn architect_public_state(
     state: Option<Value>,
     default_binding: &ModelBinding,
-) -> Result<(Value, Option<ModelBinding>), String> {
+) -> Result<(Value, Option<ArchitectBinding>), String> {
     let parts = architect_state_parts(state)?;
     let binding = parts
         .model_binding
-        .or_else(|| parts.state_exists.then(|| default_binding.clone()));
+        .or_else(|| parts.state_exists.then(|| default_binding.clone().into()));
     Ok((Value::Array(parts.messages), binding))
 }
 
@@ -3917,10 +3941,11 @@ async fn resolve_architect_binding(
     state: &AppState,
     request: &Map<String, Value>,
     stored: &ArchitectStateParts,
-) -> Result<ModelBinding, String> {
+) -> Result<ArchitectBinding, String> {
     let stored_binding = stored
         .model_binding
         .as_ref()
+        .map(|binding| &binding.model)
         .or_else(|| stored.state_exists.then(|| state.store.default_binding()));
     let fallback = stored_binding.unwrap_or_else(|| state.store.default_binding());
     let requested = requested_binding(state, request, fallback)?;
@@ -3932,8 +3957,20 @@ async fn resolve_architect_binding(
             );
         }
     }
-    validate_binding_for_use(state, &requested).await?;
-    Ok(requested)
+    let descriptor = validate_binding_for_use(state, &requested).await?;
+    let previous = stored
+        .model_binding
+        .as_ref()
+        .filter(|binding| binding.model == requested);
+    let supported = descriptor
+        .as_ref()
+        .and_then(|model| model.supported_reasoning_efforts.as_deref());
+    let reasoning_effort =
+        architect::resolve_effort(request.get("reasoning_effort"), previous, supported)?;
+    Ok(ArchitectBinding {
+        model: requested,
+        reasoning_effort,
+    })
 }
 
 fn architect_cache_ids(
@@ -3943,7 +3980,7 @@ fn architect_cache_ids(
     let model_changed = stored
         .model_binding
         .as_ref()
-        .is_some_and(|previous| previous.model_id() != binding.model_id());
+        .is_some_and(|previous| previous.model.model_id() != binding.model_id());
     if model_changed {
         (None, None)
     } else {
@@ -3960,7 +3997,7 @@ fn architect_state_value(
     model_history: Vec<Value>,
     cache_session_id: Option<&str>,
     cache_thread_id: Option<&str>,
-    model_binding: &ModelBinding,
+    model_binding: &ArchitectBinding,
 ) -> Value {
     let mut state = Map::new();
     state.insert(
@@ -4054,7 +4091,7 @@ async fn save_world_architect_state(
     model_history: Vec<Value>,
     cache_session_id: Option<&str>,
     cache_thread_id: Option<&str>,
-    model_binding: &ModelBinding,
+    model_binding: &ArchitectBinding,
 ) -> Result<(), String> {
     let db = state.store.clone();
     let store = state.world_store.clone();
@@ -4108,7 +4145,7 @@ async fn save_story_architect_state(
     model_history: Vec<Value>,
     cache_session_id: Option<&str>,
     cache_thread_id: Option<&str>,
-    model_binding: &ModelBinding,
+    model_binding: &ArchitectBinding,
 ) -> Result<(), String> {
     let db = state.store.clone();
     let store = state.story_store.clone();
@@ -4274,7 +4311,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
                 return;
             }
         };
-        let (cache_session_id, cache_thread_id) = architect_cache_ids(&stored, &binding);
+        let (cache_session_id, cache_thread_id) = architect_cache_ids(&stored, &binding.model);
         let history = stored.model_history.clone();
         let visible_with_user = visible_with_user_message(stored.messages.clone(), &message);
         // Draft-first for the CHAT: a failed write aborts BEFORE the model call.
@@ -4306,7 +4343,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
             .cloned()
             .unwrap_or(Value::Object(Map::new()));
 
-        let (client, _, _) = match app.store.clients_for_binding(&binding) {
+        let (client, _) = match binding.clients(&app) {
             Ok(bundle) => bundle,
             Err(error) => {
                 let _ = tx.send(json!({
@@ -4359,7 +4396,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
                 &persisted_id,
                 &character,
                 output.draft.as_ref(),
-                &binding,
+                &binding.model,
                 &base.visual_setting,
             )
             .await;
@@ -5039,7 +5076,7 @@ async fn save_character_architect_state(
     model_history: Vec<Value>,
     cache_session_id: Option<&str>,
     cache_thread_id: Option<&str>,
-    model_binding: &ModelBinding,
+    model_binding: &ArchitectBinding,
 ) -> Result<(), String> {
     let db = state.store.clone();
     let id = character_id.to_string();
@@ -10082,6 +10119,7 @@ async fn regenerate_character_portrait(state: &AppState, id: &str) -> Response {
     let binding = stored
         .model_binding
         .as_ref()
+        .map(|binding| &binding.model)
         .unwrap_or_else(|| state.store.default_binding());
     let base = match resolve_character_architect_base(
         state,
@@ -11902,7 +11940,7 @@ mod connector_history_tests {
             architect_public_state(Some(json!({"messages": []})), &default)
                 .unwrap()
                 .1,
-            Some(default)
+            Some(default.into())
         );
     }
 
@@ -11920,7 +11958,7 @@ mod connector_history_tests {
             state_exists: true,
             cache_session_id: Some("session-old".to_string()),
             cache_thread_id: Some("thread-old".to_string()),
-            model_binding: Some(binding("xai", "grok-old")),
+            model_binding: Some(binding("xai", "grok-old").into()),
             ..ArchitectStateParts::default()
         };
 
@@ -11954,7 +11992,7 @@ mod connector_history_tests {
             ],
             None,
             None,
-            &binding("xai", "grok"),
+            &binding("xai", "grok").into(),
         );
 
         assert_eq!(

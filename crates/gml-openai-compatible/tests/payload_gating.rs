@@ -122,6 +122,30 @@ async fn openai_client_uses_compact_model_only_for_compact_role() {
 }
 
 #[test]
+fn architect_effort_reaches_the_provider_and_llama_template() {
+    for llama in [false, true] {
+        let mut cfg = base_cfg();
+        cfg.use_llama_template_kwargs = llama;
+        let (cfg, rs) = fixture(cfg);
+        let client = OpenAICompatClient::with_model(Arc::new(cfg), Arc::new(rs), "architect");
+        for effort in ["low", "none", "default"] {
+            client.set_reasoning_effort(effort);
+            let payload = client.payload(&messages(), None, Some(true), false, true, "gm");
+            assert_eq!(
+                payload.get("reasoning_effort").and_then(Value::as_str),
+                (!llama && effort != "default").then_some(effort)
+            );
+            assert_eq!(
+                payload
+                    .pointer("/chat_template_kwargs/enable_thinking")
+                    .and_then(Value::as_bool),
+                (llama && effort != "default").then_some(effort == "low")
+            );
+        }
+    }
+}
+
+#[test]
 fn payload_cache_keys_present_when_set() {
     let mut cfg = base_cfg();
     cfg.prompt_cache_key = "thread-xyz".to_string();

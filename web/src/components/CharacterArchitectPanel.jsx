@@ -225,6 +225,7 @@ export default function CharacterArchitectPanel({
   connectorModelsLoadingIds = [],
   onEnsureConnectorModels,
   initialModelBinding = null,
+  reasoningEfforts,
   connectorAuthBusyIds = [],
   connectorAuthCancellingIds = [],
   connectorAuthPrompts = {},
@@ -283,6 +284,7 @@ export default function CharacterArchitectPanel({
   const {
     modelBinding,
     setModelBinding,
+    effortOptions,
     connectorLocked,
     bindingLoading,
     setBindingLoading,
@@ -290,7 +292,7 @@ export default function CharacterArchitectPanel({
     setBindingLoadFailed,
     lockConnector,
     resetModelBinding,
-  } = useConnectorModelBinding(initialModelBinding, connectors, models);
+  } = useConnectorModelBinding(initialModelBinding, connectors, models, reasoningEfforts);
   const bindingContextPending =
     (textValue(character?.id) || null) !== loadedCharacterIdRef.current;
 
@@ -562,8 +564,7 @@ export default function CharacterArchitectPanel({
               {
                 message: text,
                 draft: draftPayload,
-                connector_id: modelBinding.connector_id,
-                model_id: modelBinding.model_id,
+                ...modelBinding,
                 // A create sends no id; an edit carries the resolved character_id.
                 // The base world/story ids ride ONLY with the create (the server pins
                 // them into the new package; for an existing character it reads the
@@ -706,6 +707,7 @@ export default function CharacterArchitectPanel({
         const data = await api.characterArchitect(id);
         if (data?.ok && loadedCharacterIdRef.current === id) {
           setMessages(characterMessagesFromChat(data.architect, greeting));
+          resetModelBinding(data.architect?.model_binding);
         }
       } catch {
         // keep the restored view; the user can reload the panel
@@ -859,6 +861,7 @@ export default function CharacterArchitectPanel({
           connectorModelsLoadingIds={connectorModelsLoadingIds}
           onEnsureConnectorModels={onEnsureConnectorModels}
           modelBinding={modelBinding}
+          effortOptions={effortOptions}
           onModelBindingChange={setModelBinding}
           connectorLocked={connectorLocked}
           modelPickerDisabled={

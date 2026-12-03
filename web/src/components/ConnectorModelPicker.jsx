@@ -34,6 +34,7 @@ export function ConnectorAuthPrompt({ prompt, connectorId }) {
 }
 
 export default function ConnectorModelPicker({
+  children,
   connectors = [],
   models = [],
   connectorModelsLoadingIds = [],
@@ -131,6 +132,8 @@ export default function ConnectorModelPicker({
           })}
         </select>
       </label>
+
+      {children}
 
       {connectorLocked && (
         <span className="connector-model-lock" title={t("picker.lockedTitle")}>

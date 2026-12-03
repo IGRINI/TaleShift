@@ -263,6 +263,7 @@ export default function StoryArchitectPanel({
   connectorModelsLoadingIds = [],
   onEnsureConnectorModels,
   initialModelBinding = null,
+  reasoningEfforts,
   connectorAuthBusyIds = [],
   connectorAuthCancellingIds = [],
   connectorAuthPrompts = {},
@@ -314,6 +315,7 @@ export default function StoryArchitectPanel({
   const {
     modelBinding,
     setModelBinding,
+    effortOptions,
     connectorLocked,
     bindingLoading,
     setBindingLoading,
@@ -321,7 +323,7 @@ export default function StoryArchitectPanel({
     setBindingLoadFailed,
     lockConnector,
     resetModelBinding,
-  } = useConnectorModelBinding(initialModelBinding, connectors, models);
+  } = useConnectorModelBinding(initialModelBinding, connectors, models, reasoningEfforts);
   const bindingContextPending = (textValue(story?.id) || null) !== loadedStoryIdRef.current;
 
   const serialize = (draft) => native ? { ...cleanStoryDraft(draft), player_character: draft.player_character || null, public_facts: draft.public_facts, ...(draft.narrative && {narrative: draft.narrative}) } : cleanStoryDraft(draft);
@@ -518,8 +520,7 @@ export default function StoryArchitectPanel({
               {
                 message: text,
                 draft: draftPayload,
-                connector_id: modelBinding.connector_id,
-                model_id: modelBinding.model_id,
+                ...modelBinding,
                 // A create relies on world_id; an edit carries the resolved story_id.
                 ...(currentStoryId ? { story_id: currentStoryId } : {}),
                 ...(worldId ? { world_id: worldId } : {}),
@@ -651,6 +652,7 @@ export default function StoryArchitectPanel({
         if (data?.ok && data.story && loadedStoryIdRef.current === id) {
           adoptStory(data.story);
           setMessages(architectMessagesFromChat(data.architect, architectIntro));
+          resetModelBinding(data.architect?.model_binding);
         }
       } catch {
         // keep the restored view; the user can reload the panel
@@ -722,6 +724,7 @@ export default function StoryArchitectPanel({
           connectorModelsLoadingIds={connectorModelsLoadingIds}
           onEnsureConnectorModels={onEnsureConnectorModels}
           modelBinding={modelBinding}
+          effortOptions={effortOptions}
           onModelBindingChange={setModelBinding}
           connectorLocked={connectorLocked}
           modelPickerDisabled={

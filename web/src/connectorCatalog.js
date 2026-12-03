@@ -159,6 +159,12 @@ export function resolveModelBinding(binding, connectors, models) {
   };
 }
 
+export function architectEffortOptions(binding, models, fallback = []) {
+  const model = modelsForConnector(models, binding.connector_id)
+    .find(row => modelIdOf(row) === binding.model_id);
+  return ["default", ...(model ? model.supported_reasoning_efforts ?? fallback : [])];
+}
+
 export function bindingReady(binding, connectors, models) {
   const normalized = normalizeModelBinding(binding);
   const connector = connectorById(connectors, normalized.connector_id);

@@ -2,10 +2,81 @@ use crate::{
     architect_feed_response, architect_state_value, json_response, ok_json, AppState,
     ArchitectFeed, ArchitectStateParts, AxPath, ModelBinding, Response, State, StatusCode,
 };
+use gml_llm::Backend;
+use gml_orchestrator::ClientFactory;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{future::Future, sync::Arc};
 use tokio::sync::{mpsc, OwnedMutexGuard};
 use uuid::Uuid;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct ArchitectBinding {
+    #[serde(flatten)]
+    pub model: ModelBinding,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+}
+
+impl From<ModelBinding> for ArchitectBinding {
+    fn from(model: ModelBinding) -> Self {
+        Self {
+            model,
+            reasoning_effort: None,
+        }
+    }
+}
+
+impl ArchitectBinding {
+    pub fn clients(
+        &self,
+        app: &AppState,
+    ) -> Result<(Arc<dyn Backend>, ClientFactory), gml_persistence::StoreError> {
+        let (client, child, _) = app.store.clients_for_binding(&self.model)?;
+        let effort = self
+            .reasoning_effort
+            .as_deref()
+            .unwrap_or("default")
+            .to_owned();
+        client.set_reasoning_effort(&effort);
+        Ok((
+            client,
+            Arc::new(move || {
+                let client = child();
+                client.set_reasoning_effort(&effort);
+                client
+            }),
+        ))
+    }
+}
+
+pub(super) fn resolve_effort(
+    requested: Option<&Value>,
+    previous: Option<&ArchitectBinding>,
+    supported: Option<&[String]>,
+) -> Result<Option<String>, String> {
+    let accepts = |level: &str| {
+        level == "default"
+            || match supported {
+                Some(levels) => levels.iter().any(|item| item == level),
+                None => gml_config::REASONING_EFFORTS.contains(&level),
+            }
+    };
+    if let Some(requested) = requested {
+        let level = requested
+            .as_str()
+            .ok_or("reasoning_effort must be a string")?;
+        if !accepts(level) {
+            return Err(format!(
+                "unsupported reasoning effort for this model: {level}"
+            ));
+        }
+        return Ok(Some(level.to_owned()));
+    }
+    Ok(previous
+        .and_then(|b| b.reasoning_effort.clone())
+        .filter(|level| accepts(level)))
+}
 
 #[derive(Eq, Hash, PartialEq)]
 pub(super) enum Target {
@@ -94,7 +165,7 @@ impl Turn {
         state: &AppState,
         id: &str,
         stored: ArchitectStateParts,
-        binding: &ModelBinding,
+        binding: &ArchitectBinding,
         message: &str,
         mut event: Value,
     ) -> Value {

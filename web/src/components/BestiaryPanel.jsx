@@ -94,7 +94,7 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
         e.preventDefault();
         runBestiaryAction(async report => {
           const result = await generateSpecies({ brief: brief.trim(), count: Number(count), world_id: worldId || undefined,
-            connector_id: binding?.connector_id || undefined, model_id: binding?.model_id || undefined }, report);
+            ...binding }, report);
           if (!result.cancelled) setBrief("");
         }, { activity: { subject: fixedWorld?.title || worlds.find(w => w.id === worldId)?.title || t("entireCatalog") } });
       }}><label>{t("brief")}<textarea value={brief} disabled={busy} maxLength={8000} onChange={e => setBrief(e.target.value)} required /></label>

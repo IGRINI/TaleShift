@@ -13,6 +13,7 @@
     "cancel": "Cancel generation",
     "cancelling": "Cancelling…",
     "saving": "Saving…",
+    "reasoningEffort": "Reasoning effort",
     "connectorModel": "Connector and model: {{title}}",
     "errors": {
       "noResponse": "The architect did not respond",

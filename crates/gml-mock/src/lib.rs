@@ -34,7 +34,9 @@ impl ModelConnector for MockConnector {
     }
 
     async fn list_models(&self) -> Result<Vec<ModelDescriptor>, ConnectorError> {
-        Ok(vec![ModelDescriptor::new("mock", "Mock")?])
+        let mut model = ModelDescriptor::new("mock", "Mock")?;
+        model.supported_reasoning_efforts = Some(Vec::new());
+        Ok(vec![model])
     }
 
     fn create_backend(&self, model_id: &str) -> Arc<dyn Backend> {

@@ -37,6 +37,7 @@ pub struct CodexClient {
     models_url: String,
     http: reqwest::Client,
     model: Mutex<String>,
+    reasoning_effort: Mutex<Option<String>>,
     identity: SessionIdentity,
     /// `self._turn_state` — updated from the `x-codex-turn-state` response header.
     turn_state: Mutex<String>,
@@ -84,6 +85,7 @@ impl CodexClient {
             responses_url,
             models_url,
             http,
+            reasoning_effort: Mutex::default(),
             model: Mutex::new(model),
             identity,
             turn_state: Mutex::new(String::new()),
@@ -206,10 +208,22 @@ impl CodexClient {
 
         // reasoning = runtime_settings.reasoning_for_request(think, reasoning_role)
         // Responses Lite requires all_turns even when effort/summary are disabled.
-        let mut reasoning = self
-            .settings
-            .reasoning_for_request(think_flag, reasoning_role)
-            .unwrap_or_default();
+        let effort = self.reasoning_effort.lock().expect("reasoning effort lock");
+        let mut reasoning = match effort.as_deref() {
+            None => self
+                .settings
+                .reasoning_for_request(think_flag, reasoning_role)
+                .unwrap_or_default(),
+            Some("default") => Map::new(),
+            Some(level) if think_flag == Some(true) => {
+                let mut reasoning = Map::from_iter([("effort".into(), json!(level))]);
+                if level != "none" {
+                    reasoning.insert("summary".into(), json!("auto"));
+                }
+                reasoning
+            }
+            Some(_) => Map::new(),
+        };
         if use_responses_lite {
             reasoning.insert("context".into(), Value::String("all_turns".into()));
         }
@@ -463,6 +477,10 @@ impl Backend for CodexClient {
 
     fn supports_native_tool_search(&self) -> bool {
         model_supports_native_tool_search(&self.model())
+    }
+
+    fn set_reasoning_effort(&self, effort: &str) {
+        *self.reasoning_effort.lock().expect("reasoning effort lock") = Some(effort.to_owned());
     }
 
     fn set_model(&self, model: &str) {
@@ -1216,6 +1234,28 @@ mod tests {
             assert_eq!(
                 payload["reasoning"]["effort"].as_str(),
                 (effort != "default").then_some(effort)
+            );
+        }
+    }
+
+    #[test]
+    fn architect_effort_is_local_to_its_client() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = Arc::new(Config::from_env());
+        let settings = Arc::new(RuntimeSettings::new(&cfg, dir.path().join("settings.json")));
+        settings.update(json!({"gm_reasoning_effort": "low"}).as_object());
+        let architect = CodexClient::new(cfg.clone(), settings.clone());
+        let gm = CodexClient::new(cfg, settings);
+        for effort in ["high", "default", "none"] {
+            architect.set_reasoning_effort(effort);
+            let request = architect.payload(&json!([]), None, Some(true), false, "gm");
+            assert_eq!(
+                request["reasoning"]["effort"].as_str(),
+                (effort != "default").then_some(effort)
+            );
+            assert_eq!(
+                gm.payload(&json!([]), None, Some(true), false, "gm")["reasoning"]["effort"],
+                "low"
             );
         }
     }

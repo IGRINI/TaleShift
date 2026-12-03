@@ -150,8 +150,11 @@ async fn prepare_edits(
         .map_err(invalid)?;
     let (client, _, _) = app
         .store
-        .clients_for_binding(&binding)
+        .clients_for_binding(&binding.model)
         .map_err(|why| Error(StatusCode::BAD_GATEWAY, why.to_string()))?;
+    if let Some(level) = &binding.reasoning_effort {
+        client.set_reasoning_effort(level);
+    }
     let setting = json!({"world":world_context,"collection":book.map(|b| json!({"name":b.name,"description":b.description}))});
     let language = request
         .response_language

@@ -19,6 +19,8 @@ mod atlas_waters;
 mod architect_atlas;
 #[path = "contract/architect_cancel.rs"]
 mod architect_cancel;
+#[path = "contract/architect_reasoning.rs"]
+mod architect_reasoning;
 #[path = "contract/atlas_edits.rs"]
 mod atlas_edits;
 #[path = "contract/deferred_visuals.rs"]

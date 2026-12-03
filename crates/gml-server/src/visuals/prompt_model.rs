@@ -22,7 +22,9 @@ pub(crate) async fn validate_setting(
     {
         return Err(format!("unknown connector: {}", binding.connector_id()));
     }
-    crate::validate_binding_for_use(state, &binding).await
+    crate::validate_binding_for_use(state, &binding)
+        .await
+        .map(|_| ())
 }
 
 pub(crate) struct PromptModel<'a> {

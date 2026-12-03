@@ -32,6 +32,7 @@ pub struct SuperGrokClient {
     http: Client,
     oauth: SuperGrokOAuth,
     model: Mutex<String>,
+    reasoning_effort: Mutex<Option<String>>,
     identity: SessionIdentity,
     call_log: Mutex<Vec<Map<String, Value>>>,
 }
@@ -73,6 +74,7 @@ impl SuperGrokClient {
             model
         };
         Self {
+            reasoning_effort: Mutex::default(),
             model: Mutex::new(model.to_string()),
             config,
             settings,
@@ -125,32 +127,39 @@ impl SuperGrokClient {
             &self.prompt_cache_key(),
             &reasoning_scope,
         );
-        if reasoning_role == gml_config::Role::ImagePrompt.as_str() {
-            let supported = crate::config::prompt_reasoning_efforts(&model);
-            if let Some(minimum) = supported.first() {
-                let requested = self
-                    .settings
+        let client_effort = self
+            .reasoning_effort
+            .lock()
+            .expect("reasoning effort lock")
+            .clone();
+        let image_prompt = reasoning_role == gml_config::Role::ImagePrompt.as_str();
+        let requested = client_effort.or_else(|| {
+            if image_prompt {
+                self.settings
                     .as_ref()
-                    .filter(|_| think != Some(false))
-                    .map(|settings| settings.role_settings(reasoning_role, None).effort);
-                if let Some(requested) = requested.as_deref().filter(|v| *v != "default") {
-                    let effort = if supported.contains(&requested) {
-                        requested
-                    } else {
-                        minimum
-                    };
-                    payload["reasoning"] = json!({"effort": effort});
-                } else if is_grok_47_model(&model) {
-                    payload["reasoning"] = json!({"effort": "low"});
-                }
+                    .map(|settings| settings.role_settings(reasoning_role, None).effort)
+            } else {
+                None
             }
+        });
+        let supported = crate::config::prompt_reasoning_efforts(&model);
+        let explicit = requested
+            .as_deref()
+            .filter(|level| *level != "default" && think != Some(false));
+        if let (Some(level), Some(minimum)) = (explicit, supported.first()) {
+            let level = if supported.contains(&level) {
+                level
+            } else {
+                minimum
+            };
+            payload["reasoning"] = json!({"effort": level});
         } else if is_grok_47_model(&model) {
-            let effort = if think == Some(false) {
+            let level = if think == Some(false) || image_prompt {
                 "low"
             } else {
                 "medium"
             };
-            payload["reasoning"] = json!({"effort": effort});
+            payload["reasoning"] = json!({"effort": level});
         }
         (payload, reasoning_scope)
     }
@@ -446,6 +455,10 @@ impl Backend for SuperGrokClient {
 
     fn model(&self) -> String {
         self.model.lock().expect("model lock").clone()
+    }
+
+    fn set_reasoning_effort(&self, effort: &str) {
+        *self.reasoning_effort.lock().expect("reasoning effort lock") = Some(effort.to_owned());
     }
 
     fn set_model(&self, model: &str) {
@@ -1021,6 +1034,17 @@ mod tests {
         assert_eq!(gm["reasoning"]["effort"], "medium");
         assert_eq!(prelude["reasoning"]["effort"], "low");
         assert!(compact.get("reasoning").is_none());
+
+        client.set_reasoning_effort("xhigh");
+        assert_eq!(
+            client.payload(&messages, None, false, "gm")["reasoning"]["effort"],
+            "xhigh"
+        );
+        client.set_reasoning_effort("default");
+        assert_eq!(
+            client.payload(&messages, None, false, "gm")["reasoning"]["effort"],
+            "medium"
+        );
     }
 
     #[test]
