@@ -7,8 +7,8 @@
 //!     `WebviewWindow` opens pointing at that loopback origin so the UNCHANGED
 //!     React app (`web/src`) runs with real HTTP / SSE / binary semantics.
 //!   * **`--server` / `GM_HEADLESS=1`**: skip Tauri and run the axum server on
-//!     a loopback-only `GM_HOST:GM_PORT` (default `127.0.0.1:8000`). The server
-//!     has no built-in authentication, so external bind addresses are rejected.
+//!     `GM_HOST:GM_PORT` (default `127.0.0.1:8000`). `--lan` enables private
+//!     IPv4 access explicitly.
 //!
 //! App-data lives in per-OS dirs via the `directories` crate (`ProjectDirs
 //! "gm-lab"`, retained for existing installations): settings.json,
@@ -72,7 +72,7 @@ fn main() {
         }
         Mode::Server => {
             gml_prompts::validate_prompt_catalog();
-            run_with_runtime(run_server());
+            run_with_runtime(run_server(args.lan));
         }
         Mode::Desktop => {
             gml_prompts::validate_prompt_catalog();
@@ -89,7 +89,7 @@ fn main() {
                     "gml-app was built without the `gui` feature; falling back to --server mode. \
                      Rebuild with default features for the desktop window."
                 );
-                run_with_runtime(run_server());
+                run_with_runtime(run_server(false));
             }
         }
     }
@@ -109,28 +109,38 @@ enum Mode {
 
 struct Args {
     mode: Mode,
+    lan: bool,
 }
 
 impl Args {
     fn parse<I: IntoIterator<Item = String>>(argv: I) -> Self {
-        let mut mode = if env_flag("GM_HEADLESS") {
-            Mode::Server
-        } else {
-            Mode::Desktop
+        let mut args = Self {
+            mode: if env_flag("GM_HEADLESS") {
+                Mode::Server
+            } else {
+                Mode::Desktop
+            },
+            lan: false,
         };
         for arg in argv {
             match arg.as_str() {
-                "--server" | "--headless" | "serve" => mode = Mode::Server,
-                "-h" | "--help" => return Args { mode: Mode::Help },
+                "--server" | "--headless" | "serve" => args.mode = Mode::Server,
+                "--lan" => {
+                    args.mode = Mode::Server;
+                    args.lan = true;
+                }
+                "-h" | "--help" => {
+                    args.mode = Mode::Help;
+                    break;
+                }
                 "-V" | "--version" => {
-                    return Args {
-                        mode: Mode::Version,
-                    }
+                    args.mode = Mode::Version;
+                    break;
                 }
                 _ => { /* ignore unknown args (Tauri/OS may pass extras) */ }
             }
         }
-        Args { mode }
+        args
     }
 }
 
@@ -144,14 +154,15 @@ USAGE:\n\
 OPTIONS:\n\
     (no flag)       Launch the Tauri desktop window (default).\n\
     --server        Run the headless HTTP/SSE server; play in a browser.\n\
+    --lan           Run the headless server with private IPv4 access.\n\
     -h, --help      Print this help.\n\
     -V, --version   Print the version.\n\
 \n\
 ENVIRONMENT (headless --server):\n\
     GM_HEADLESS=1       Force --server mode.\n\
-    GM_HOST             Loopback bind host only (default 127.0.0.1).\n\
+    GM_HOST             Loopback bind host (default 127.0.0.1), ignored with --lan.\n\
     GM_PORT             HTTP port (default 8000).\n\
-    GM_HTTPS            1=also enable the loopback HTTPS listener (default off).\n\
+    GM_HTTPS            1=also enable the HTTPS listener (default off).\n\
     GM_HTTPS_PORT       HTTPS port (default 8443).\n\
     GM_OPEN_BROWSER=1   Open the URL in the default browser.\n\
 \n\
@@ -203,7 +214,6 @@ impl AppDirs {
         let _ = std::fs::create_dir_all(&self.cache_dir);
     }
 
-    /// The `.tls` cert dir for the optional loopback HTTPS listener.
     fn tls_dir(&self) -> PathBuf {
         self.data_dir.join(".tls")
     }
@@ -642,9 +652,9 @@ fn resolve_index_html(dirs: &AppDirs) -> Option<PathBuf> {
 // headless --server mode
 // =========================================================================
 
-async fn run_server() {
+async fn run_server(lan: bool) {
     let host = env_str("GM_HOST", DEFAULT_HOST);
-    let bind_host = match parse_loopback_host(&host) {
+    let bind_host = match server_control::bind_host(&host, lan) {
         Ok(host) => host,
         Err(error) => {
             eprintln!("gml-app: {error}");
@@ -653,6 +663,7 @@ async fn run_server() {
     };
     let port = env_u16("GM_PORT", DEFAULT_PORT);
     let shown_host = match bind_host {
+        std::net::IpAddr::V4(address) if address.is_unspecified() => DEFAULT_HOST.to_string(),
         std::net::IpAddr::V4(address) => address.to_string(),
         std::net::IpAddr::V6(address) => format!("[{address}]"),
     };
@@ -712,16 +723,22 @@ async fn run_server() {
         default_binding.connector_id(),
         default_binding.model_id()
     );
+    if lan {
+        server_control::print_lan_urls(port);
+    }
     println!("SQLite dialogs: {}", app.state.store.db_path());
     println!("Shared chat scope: {}", gml_server::chat_scope_id());
 
+    let mut router = build_router(app.state.clone());
+    if lan {
+        router = router.layer(axum::middleware::from_fn(server_control::require_lan_peer));
+    }
     let want_https = env_flag("GM_HTTPS");
 
-    // Optional loopback HTTPS listener (own port) — never touches the HTTP port.
     if want_https {
         let https_port = env_u16("GM_HTTPS_PORT", DEFAULT_HTTPS_PORT);
         let addr = std::net::SocketAddr::new(bind_host, https_port);
-        let router = build_router(app.state.clone());
+        let router = router.clone();
         let dirs = AppDirs::resolve();
         let cert_dir = dirs.tls_dir();
         println!("HTTPS: https://{shown_host}:{https_port}");
@@ -739,7 +756,6 @@ async fn run_server() {
     println!("Ctrl+C to stop.");
 
     let sidecar = app.sidecar.clone();
-    let router = build_router(app.state.clone());
     let http = axum::serve(
         listener,
         router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
@@ -908,23 +924,6 @@ fn run_with_runtime<F: std::future::Future>(fut: F) -> F::Output {
     rt.block_on(fut)
 }
 
-fn parse_loopback_host(host: &str) -> Result<std::net::IpAddr, String> {
-    let host = host.trim();
-    if host.eq_ignore_ascii_case("localhost") {
-        return Ok(std::net::IpAddr::from([127, 0, 0, 1]));
-    }
-    let address = host
-        .parse::<std::net::IpAddr>()
-        .map_err(|_| format!("invalid GM_HOST '{host}'. Use 127.0.0.1, localhost, or ::1."))?;
-    if !address.is_loopback() {
-        return Err(format!(
-            "refusing external GM_HOST '{host}': server mode has no built-in authentication. \
-             Bind to 127.0.0.1 and place an authenticated reverse proxy in front of TaleShift."
-        ));
-    }
-    Ok(address)
-}
-
 fn env_str(key: &str, default: &str) -> String {
     match std::env::var(key) {
         Ok(v) if !v.trim().is_empty() => v.trim().to_string(),
@@ -972,6 +971,20 @@ mod tests {
     fn args_server_flag() {
         let a = Args::parse(vec!["--server".to_string()]);
         assert_eq!(a.mode, Mode::Server);
+        assert!(!a.lan);
+    }
+
+    #[test]
+    fn args_lan_selects_server_mode() {
+        for flags in [
+            &["--lan"][..],
+            &["--server", "--lan"],
+            &["--lan", "--server"],
+        ] {
+            let args = Args::parse(flags.iter().map(|arg| arg.to_string()));
+            assert_eq!(args.mode, Mode::Server);
+            assert!(args.lan);
+        }
     }
 
     #[test]
@@ -1029,23 +1042,6 @@ mod tests {
         assert_eq!(env_u16("GML_APP_TEST_PORT", 8000), 8000);
         std::env::remove_var("GML_APP_TEST_PORT");
         assert_eq!(env_u16("GML_APP_TEST_PORT", 8000), 8000);
-    }
-
-    #[test]
-    fn server_bind_accepts_only_loopback_addresses() {
-        assert_eq!(
-            parse_loopback_host("localhost").unwrap(),
-            std::net::IpAddr::from([127, 0, 0, 1])
-        );
-        assert!(parse_loopback_host("127.0.0.2").unwrap().is_loopback());
-        assert!(parse_loopback_host("::1").unwrap().is_loopback());
-
-        for host in ["0.0.0.0", "192.168.1.10", "::", "example.com", ""] {
-            assert!(
-                parse_loopback_host(host).is_err(),
-                "{host:?} must not create an unauthenticated external listener"
-            );
-        }
     }
 
     #[test]

@@ -175,9 +175,11 @@ The Hugging Face token is needed only by the installer. Playing requires separat
 .\server.cmd start
 ```
 
-The command prints the UI address. Use `.\server.cmd status`, `.\server.cmd restart`, and `.\server.cmd stop` to manage it. Run ``.\run.cmd -Server` to keep the server in the current terminal.
+The command prints the localhost URL. Use `.\server.cmd status`, `.\server.cmd restart`, and `.\server.cmd stop` to manage the server. Run `.\run.cmd -Server` to keep it in the current terminal.
 
-The built-in server mode is intended only for localhost and rejects an external `GM_HOST`. It does not provide its own inbound authentication. For remote access, keep TaleShift bound to loopback and use a separately configured reverse proxy with TLS, authentication, and access restrictions.
+To open the web UI on a phone or another computer on your local network, run `.\server.cmd start -Lan` and open the printed `LAN` address. This restarts a server running in localhost mode. If Windows Firewall prompts for access, allow it for private networks.
+
+LAN mode accepts connections from private and link-local IPv4 addresses without a login. Use it on a trusted network. For access over the internet, use a reverse proxy with TLS and authentication.
 
 ## Important limitations
 

@@ -2,11 +2,15 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet("Start", "Stop", "Restart", "Status")]
-    [string]$Action = "Start"
+    [string]$Action = "Start",
+    [switch]$Lan
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+if ($Lan -and $Action -notin @("Start", "Restart")) {
+    throw "Use -Lan with start or restart."
+}
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $RepoRoot "scripts\install_state.ps1")
 $Executable = Get-GmlReleaseExecutablePath $RepoRoot
@@ -45,14 +49,18 @@ function Get-TaleShiftServer {
     }
 }
 
-function Get-TaleShiftServerUrl([string]$LogPath) {
-    if (Test-Path -LiteralPath $LogPath -PathType Leaf) {
-        foreach ($line in Get-Content -LiteralPath $LogPath -TotalCount 25) {
+function Get-TaleShiftServerEndpoints {
+    $endpoints = [PSCustomObject]@{ Local = $null; Lan = $null }
+    if (Test-Path -LiteralPath $OutputLog -PathType Leaf) {
+        foreach ($line in Get-Content -LiteralPath $OutputLog -TotalCount 25) {
             if ($line -match '^TaleShift web UI: (http://[^\s]+)') {
-                return $Matches[1]
+                $endpoints.Local = $Matches[1]
+            } elseif ($line -match '^TaleShift LAN: (.+)') {
+                $endpoints.Lan = $Matches[1]
             }
         }
     }
+    return $endpoints
 }
 
 function Test-ServerReady([string]$Url) {
@@ -67,8 +75,15 @@ function Test-ServerReady([string]$Url) {
 function Start-TaleShiftServer {
     $existing = @(Get-TaleShiftServer)
     if ($existing.Count -gt 0) {
-        Write-Host "TaleShift server is already running (PID $($existing.Id -join ', '))."
-        return
+        $endpoints = Get-TaleShiftServerEndpoints
+        if ($Lan -and -not $endpoints.Lan) {
+            Write-Host "Restarting TaleShift to enable LAN access."
+            Stop-TaleShiftServer
+        } else {
+            Write-Host "TaleShift server is already running (PID $($existing.Id -join ', '))."
+            if ($endpoints.Lan) { Write-Host "LAN: $($endpoints.Lan)" }
+            return
+        }
     }
 
     New-Item -ItemType Directory -Path $ControlDir -Force | Out-Null
@@ -78,7 +93,8 @@ function Start-TaleShiftServer {
     $previousStopFile = $env:GM_SERVER_STOP_FILE
     try {
         $env:GM_SERVER_STOP_FILE = $StopFile
-        $process = Start-Process -FilePath $Executable -ArgumentList "--server" -WorkingDirectory $RepoRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput $OutputLog -RedirectStandardError $ErrorLog
+        $serverArgs = if ($Lan) { @("--server", "--lan") } else { "--server" }
+        $process = Start-Process -FilePath $Executable -ArgumentList $serverArgs -WorkingDirectory $RepoRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput $OutputLog -RedirectStandardError $ErrorLog
         if ($process.HasExited) { throw "TaleShift exited during startup. See $ErrorLog." }
         $record = @{ pid = $process.Id; started = $process.StartTime.ToFileTimeUtc() } | ConvertTo-Json -Compress
         Write-Utf8FileAtomically $ProcessFile $record
@@ -91,9 +107,14 @@ function Start-TaleShiftServer {
         if ($process.HasExited) {
             throw "TaleShift exited during startup. See $ErrorLog."
         }
-        $url = Get-TaleShiftServerUrl $OutputLog
-        if ($url -and (Test-ServerReady $url) -and -not $process.HasExited) {
-            Write-Host "TaleShift server is running at $url (PID $($process.Id))."
+        $endpoints = Get-TaleShiftServerEndpoints
+        if ($endpoints.Local -and (Test-ServerReady $endpoints.Local) -and -not $process.HasExited) {
+            if ($Lan -and -not $endpoints.Lan) {
+                Stop-TaleShiftServer
+                throw "TaleShift did not report a LAN endpoint. See $OutputLog."
+            }
+            Write-Host "TaleShift server is running at $($endpoints.Local) (PID $($process.Id))."
+            if ($endpoints.Lan) { Write-Host "LAN: $($endpoints.Lan)" }
             return
         }
         Start-Sleep -Milliseconds 250
@@ -147,6 +168,12 @@ try {
     if ($Action -in @("Start", "Restart")) {
         Assert-GmlLaunchable $RepoRoot
     }
+    if ($Lan) {
+        $helpText = & $Executable --help
+        if ($LASTEXITCODE -ne 0 -or -not ($helpText -match '^\s*--lan\s')) {
+            throw "This TaleShift build does not support LAN access. Run .\setup.cmd -BuildOnly."
+        }
+    }
     switch ($Action) {
         "Start" { Start-TaleShiftServer }
         "Stop" { Stop-TaleShiftServer }
@@ -160,9 +187,10 @@ try {
                 Write-Host "TaleShift server is stopped."
             } else {
                 Write-Host "TaleShift server is running (PID $($servers.Id -join ', '))."
-                $url = Get-TaleShiftServerUrl $OutputLog
-                if ($url -and (Test-ServerReady $url)) {
-                    Write-Host $url
+                $endpoints = Get-TaleShiftServerEndpoints
+                if ($endpoints.Local -and (Test-ServerReady $endpoints.Local)) {
+                    Write-Host $endpoints.Local
+                    if ($endpoints.Lan) { Write-Host "LAN: $($endpoints.Lan)" }
                 }
             }
         }
