@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { api } from "../src/api.js";
-import { mapPatch, newSite, paintCells, putSite, reviseMap, siteIssue, startMapDraft, undoMapEdit, withKind } from "../src/worldMapEdits.js";
+import { changesMapArt, mapPatch, newSite, paintCells, putSite, reviseMap, siteIssue, startMapDraft, undoMapEdit, withKind } from "../src/worldMapEdits.js";
 
 function openEditor() {
   const city = { place_id: "atlas_city", name: "Port", kind: "city", x: 0, y: 0, buildings: ["forge"], floors: null };
@@ -65,6 +65,21 @@ test("ownership-only edits are saved and non-settlements lose their previous own
   assert.equal(withKind(owned, "village").faction_id, "elves");
   assert.equal(withKind(owned, "temple").faction_id, undefined);
   assert.deepEqual(mapPatch(reviseMap(editor, putSite(editor.atlas, { ...owned, faction_id: null }))).sites, []);
+});
+
+test("editing only a description or private notes produces a site patch and supports clearing both", () => {
+  const draft = openEditor(), city = draft.atlas.sites[0];
+  const written = { ...city, description: "A ferry crosses below the walls.", notes: ["The ferryman keeps a ledger.\nOnly the reeve has a key."] };
+  const changed = reviseMap(draft, putSite(draft.atlas, { ...written, notes: [...written.notes, " "] }));
+  assert.deepEqual(mapPatch(changed).sites, [written]);
+  assert.equal(changesMapArt(draft.base, mapPatch(changed)), false);
+  assert.equal(changesMapArt(draft.base, { ...mapPatch(changed), sites: [{ ...written, name: "New Port" }] }), true);
+  const reopened = startMapDraft({ revision: "after-write", atlas: putSite(draft.atlas, written) });
+  const emptied = { ...written, description: "", notes: [] };
+  assert.deepEqual(mapPatch(reviseMap(reopened, putSite(reopened.atlas, emptied))).sites, [emptied]);
+  assert.deepEqual(mapPatch(reviseMap(draft, putSite(draft.atlas, emptied))).sites, []);
+  assert.equal(siteIssue({ ...written, notes: ["🌊".repeat(1000)] }), "");
+  assert.equal(siteIssue({ ...written, notes: ["🌊".repeat(1001)] }), "notesError");
 });
 
 test("world edits use an explicit base revision and preserve conflicts for editor recovery", async t => {

@@ -4,7 +4,7 @@ import { narrativePlayerSheet, playerCanReadFact } from "../src/narrativeVisibil
 
 test("the player-facing sheet preserves usable traits and omits GM notes, hidden facts and other readers", () => {
   const raw = {
-    name: "Wren", background: "Ferryman", gm_notes: "The keeper is an impostor",
+    name: "Wren", background: "Ferryman", origin_site_id: "atlas_ferry", gm_notes: "The keeper is an impostor",
     abilities: { wis: 18 }, skills: { boating: 5 }, specialties: { boating: "Pilot" },
     facts: [
       { key: "wings", text: "Has wings" },
@@ -17,7 +17,7 @@ test("the player-facing sheet preserves usable traits and omits GM notes, hidden
     techniques: [{ name: "Pole vault", school: "Ferry", effect: "Clear an obstacle", private_detail: "secret" }],
   };
   const expected = {
-    name: "Wren", background: "Ferryman", abilities: { wis: 18 }, skills: { boating: 5 }, specialties: { boating: "Pilot" },
+    name: "Wren", background: "Ferryman", origin_site_id: "atlas_ferry", abilities: { wis: 18 }, skills: { boating: 5 }, specialties: { boating: "Pilot" },
     facts: [
       { key: "wings", text: "Has wings" },
       { key: "river", text: "Can read currents", readers: ["player"] },

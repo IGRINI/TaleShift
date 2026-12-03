@@ -180,6 +180,10 @@
 .atlas-site-fields label { display: grid; gap: 4px; font-size: 12px; color: var(--text-2); }
 .atlas-site-fields .control { width: 100%; }
 .atlas-site-fields textarea { resize: vertical; }
+.atlas-site-prose { white-space: pre-wrap; overflow-wrap: anywhere; }
+.atlas-site-notes { display: grid; justify-items: start; gap: 6px; min-width: 0; padding: 0; border: 0; }
+.atlas-site-notes legend { padding: 0 0 4px; font-size: 12px; color: var(--text-2); }
+.atlas-site-notes > div { display: flex; align-items: start; gap: 4px; width: 100%; }
 .atlas-editor-move p, .atlas-edit-error p { font-size: 13px; color: var(--text-2); }
 @media (max-width: 760px) {
   .atlas-layout { display: flex; flex-direction: column; overflow: auto; }

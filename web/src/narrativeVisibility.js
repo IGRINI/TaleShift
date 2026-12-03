@@ -1,5 +1,5 @@
 const profileFields = [
-  "name", "background", "pronouns", "age", "physical_type", "distinctive_features",
+  "name", "background", "origin_site_id", "pronouns", "age", "physical_type", "distinctive_features",
   "current_appearance", "life_status", "life_status_note", "condition", "personality",
   "values", "portrait_url", "portrait_reference_url",
 ];

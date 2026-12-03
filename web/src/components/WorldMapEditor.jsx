@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { atlasBiomes, biomeId, biomeLabel } from "../atlasGeneration.js";
-import { isSettlement, isWater, mapPatch, newSite, paintCells, putSite, reviseMap, siteAt, siteIssue, siteKinds, undoMapEdit, withKind } from "../worldMapEdits.js";
+import { changesMapArt, isSettlement, isWater, mapPatch, newSite, paintCells, putSite, reviseMap, siteAt, siteIssue, siteKinds, undoMapEdit, withKind } from "../worldMapEdits.js";
 import { atlasGeography, featuresAt, mapSiteKind } from "../worldMapGeography.js";
 import { draftLabels } from "../worldMapLabels.js";
 import Icon from "./Icon.jsx";
@@ -18,6 +18,20 @@ function SiteFields({ site, factions, onChange, onMove, onRemove }) {
       onChange={event => onChange(withKind(site, event.target.value))}>
       {siteKinds.map(kind => <option value={kind} key={kind}>{t("kinds." + kind)}</option>)}
     </select></label>
+    <label>{t("siteDescription")}<textarea className="control" rows={3} value={site.description || ""}
+      onChange={event => onChange({ ...site, description: event.target.value })} /></label>
+    <fieldset className="atlas-site-notes">
+      <legend>{t("siteNotes")}</legend>
+      {(site.notes || []).map((note, i) => <div key={i}>
+        <textarea className="control" rows={2} aria-label={t("manual.noteNumber", { number: i + 1 })} value={note}
+          onChange={event => onChange({ ...site, notes: site.notes.map((row, j) => j === i ? event.target.value : row) })} />
+        <button className="btn small" aria-label={t("manual.removeNote", { number: i + 1 })}
+          onClick={() => onChange({ ...site, notes: site.notes.filter((_, j) => j !== i) })}><Icon name="trash" size={14} /></button>
+      </div>)}
+      <button className="btn small" onClick={() => onChange({ ...site, notes: [...(site.notes || []), ""] })}>
+        <Icon name="plus" size={14} />{t("manual.addNote")}
+      </button>
+    </fieldset>
     {isSettlement(site.kind) && factions?.length > 0 && <label>{t("faction")}
       <select className="control" value={site.faction_id || ""} onChange={event => onChange({ ...site, faction_id: event.target.value || null })}>
         <option value="">{t("manual.unassigned")}</option>
@@ -139,7 +153,7 @@ export default function WorldMapEditor({ draft, setDraft, onSave, onClose, onRel
         </div>
         <p className="atlas-note" role="status">{t("manual.changeCount", { value: changes })}</p>
         <p className="atlas-note">{t("generatorScope")}</p>
-        {draft.hasIllustration && changes > 0 && <p className="atlas-note">{t("manual.redraw")}</p>}
+        {draft.hasIllustration && changes > 0 && changesMapArt(draft.base, patch) && <p className="atlas-note">{t("manual.redraw")}</p>}
         {topologyChanged && <p className="atlas-note">{t("geography.afterPaint")}</p>}
         {draft.conflict && <div className="atlas-edit-error" role="alert">
           <p>{t("manual.conflict")}</p>

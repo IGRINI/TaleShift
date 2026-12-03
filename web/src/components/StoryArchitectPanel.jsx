@@ -41,6 +41,7 @@ const DEFAULT_STORY_DRAFT = {
   story_brief: "",
   public_intro: "",
   hidden_truth: "",
+  atlas_start_site_id: "",
   player_character: null,
   scene: null,
   npcs: [],
@@ -94,6 +95,7 @@ function storyDraftFromSaved(story) {
     story_brief: textValue(seed.story_brief),
     public_intro: textValue(seed.public_intro),
     hidden_truth: textValue(seed.hidden_truth),
+    atlas_start_site_id: textValue(seed.atlas_start_site_id),
     player_character: asObject(seed.player_character),
     scene: asObject(seed.scene),
     npcs: asArray(seed.npcs),
@@ -134,7 +136,7 @@ function cleanScalarStrings(obj) {
 
 function cleanStoryDraft(draft) {
   const plot = {};
-  for (const key of ["title", "description", "story_brief", "public_intro", "hidden_truth"]) {
+  for (const key of ["title", "description", "story_brief", "public_intro", "hidden_truth", "atlas_start_site_id"]) {
     const v = textValue(draft[key]);
     if (v) plot[key] = v;
   }
@@ -167,6 +169,8 @@ function mergeStoryDraft(current, args) {
       next[key] = asArray(value).map(textValue).filter(Boolean);
     } else if (["npcs", "public_facts", "state_records"].includes(key)) {
       next[key] = asArray(value);
+    } else if (key === "atlas_start_site_id") {
+      next[key] = textValue(value);
     } else if (key === "time") {
       next[key] = typeof value === "number" ? value : next.time;
     } else if (typeof value === "string") {

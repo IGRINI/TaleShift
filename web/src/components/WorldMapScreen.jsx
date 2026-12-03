@@ -59,6 +59,9 @@ function Inspector({ atlas, geography, selected, onFocus, onPreview }) {
         const faction = factions.get(site.faction_id);
         return <article className="atlas-site" key={site.place_id}>
           <span>{t("kinds." + mapSiteKind(site, geography))}</span><h4>{site.name}</h4>
+          {site.description && <p className="atlas-site-prose">{site.description}</p>}
+          {site.notes?.length > 0 && <><h5>{t("siteNotes")}</h5>
+            <ul>{site.notes.map((note, i) => <li className="atlas-site-prose" key={i}>{note}</li>)}</ul></>}
           {faction && <dl className="atlas-site-faction">
             <dt>{t("faction")}</dt><dd>{faction.name}</dd>
             {faction.culture && <><dt>{t("culture")}</dt><dd>{faction.culture}</dd></>}

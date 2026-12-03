@@ -67,13 +67,31 @@ export function newSite(cell, name) {
 }
 
 function normalized(site) {
-  return { ...site, name: site.name.trim(), buildings: site.buildings.map(s => s.trim()).filter(Boolean) };
+  const updated = { ...site, name: site.name.trim(), buildings: site.buildings.map(s => s.trim()).filter(Boolean) };
+  if (site.description !== undefined) updated.description = site.description.trim();
+  if (site.notes) updated.notes = site.notes.map(note => note.trim()).filter(Boolean);
+  return updated;
 }
 
-function sameSite(a, b) {
+function sameMapMark(a, b) {
   return a.name === b.name && a.kind === b.kind && a.x === b.x && a.y === b.y && a.floors === b.floors &&
     (a.faction_id ?? null) === (b.faction_id ?? null) &&
     a.buildings.length === b.buildings.length && a.buildings.every((value, i) => value === b.buildings[i]);
+}
+
+function sameSite(a, b) {
+  const notes = a.notes || [], otherNotes = b.notes || [];
+  return sameMapMark(a, b) && (a.description || "") === (b.description || "") &&
+    notes.length === otherNotes.length && notes.every((note, i) => note === otherNotes[i]);
+}
+
+export function changesMapArt(base, patch) {
+  if (patch.tiles.length || patch.removed_sites.length) return true;
+  const originals = new Map(base.sites.map(site => [site.place_id, site]));
+  return patch.sites.some(site => {
+    const original = originals.get(site.place_id);
+    return !original || !sameMapMark(site, original);
+  });
 }
 
 export function mapPatch(draft) {
@@ -97,6 +115,8 @@ export function mapPatch(draft) {
 export function siteIssue(site) {
   const bytes = value => new TextEncoder().encode(value).length;
   if (!site.name || bytes(site.name) > 200) return "nameError";
+  if ([...(site.description || "")].length > 4000) return "descriptionError";
+  if (site.notes && (site.notes.length > 32 || site.notes.some(note => [...note].length > 1000))) return "notesError";
   if (isSettlement(site.kind) && (!site.buildings.length || site.buildings.length > 64 ||
     site.buildings.some(value => bytes(value) > 200))) return "buildingError";
   if (site.kind === "dungeon" && (!Number.isInteger(site.floors) || site.floors < 1 || site.floors > 255)) return "floorError";
