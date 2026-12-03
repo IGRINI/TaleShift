@@ -32,6 +32,7 @@ use gml_types::Role;
 /// real model normally ends in 2-3 hops, but a degenerate model that keeps
 /// calling the tool must still terminate.
 pub const MAX_ARCHITECT_HOPS: usize = 6;
+const MAX_ATLAS_ARCHITECT_HOPS: usize = 12;
 
 /// Streaming sink for the architect agent loop. The server implements this to
 /// forward segments to the SSE client; tests can use a no-op. Each segment is
@@ -270,6 +271,7 @@ pub async fn architect_turn(
     let mut reply = String::new();
     let mut final_assistant_msg = None;
     let mut stats = Map::new();
+    let mut hop_limit = MAX_ARCHITECT_HOPS;
 
     let mut hop = 0usize;
     loop {
@@ -338,6 +340,7 @@ pub async fn architect_turn(
                 let mut visible_args = Value::Object(args.clone());
                 let result = match stream.world_map() {
                     Some(map) => {
+                        hop_limit = MAX_ATLAS_ARCHITECT_HOPS;
                         if map.scope() == crate::architect_map::MapScope::Character {
                             if let Some(change) = visible_args.get_mut("change").and_then(Value::as_object_mut) {
                                 change.remove("add_note");
@@ -407,13 +410,18 @@ pub async fn architect_turn(
             }));
         }
 
-        if hop >= MAX_ARCHITECT_HOPS {
+        if hop >= hop_limit {
             break;
         }
     }
 
     if let Some(error) = rejected_geography {
         return Err(BackendError(error));
+    }
+    if final_assistant_msg.is_none() && hop_limit == MAX_ATLAS_ARCHITECT_HOPS {
+        return Err(BackendError(
+            "The architect reached the tool-call limit before finishing its reply.".into(),
+        ));
     }
 
     // Persist the provider's original final message as an opaque value. Some

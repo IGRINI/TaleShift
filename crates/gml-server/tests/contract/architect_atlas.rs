@@ -1,4 +1,6 @@
-use super::{architect_result, get, install_identity_spy, mock_state, post};
+use super::{
+    architect_result, create_world_for_ruleset, get, install_identity_spy, mock_state, post,
+};
 use axum::http::StatusCode;
 use gml_types::ParsedCall;
 use serde_json::{json, Value};
@@ -22,7 +24,7 @@ async fn story_and_character_architects_share_saved_sites_in_both_rulesets() {
         state
             .settings
             .update(json!({"image_enabled":false}).as_object());
-        let world_id = super::create_world_for_ruleset(&state, "The Marches", mode).await;
+        let world_id = create_world_for_ruleset(&state, "The Marches", mode).await;
         let map = state.world_store.world_atlas(&world_id).unwrap().map;
         let town = map.sites.iter().find(|s| s.kind.is_settlement()).unwrap();
         let change = json!({"kind":"dungeon","name":"Keeper's Vault","near_place_id":town.place_id,
@@ -49,15 +51,33 @@ async fn story_and_character_architects_share_saved_sites_in_both_rulesets() {
             json!({"action":"search","kind":town.kind, "center":town.hex(),
             "faction_id":town.faction_id.clone().unwrap_or_default(),"min_buildings":town.buildings.len()}),
         );
+        call("world_map", "overview", json!({"action":"inspect"}));
         call(
-            edit_story,
-            "premature",
-            json!({"title":"Unverified opening","atlas_start_site_id":vault}),
+            "world_map",
+            "hex",
+            json!({"action":"inspect","center":town.hex()}),
+        );
+        call(
+            "world_map",
+            "anchor",
+            json!({"action":"inspect","place_id":town.place_id}),
         );
         call(
             "world_map",
             "create",
             json!({"action":"create_site","change":change}),
+        );
+        call(
+            "world_map",
+            "update",
+            json!({"action":"update_site","change":{"place_id":vault,
+                "description":"A toll hall stands above the vault and opens at dawn.",
+                "reason":"The story starts as the keeper opens the toll hall."}}),
+        );
+        call(
+            edit_story,
+            "invalid-place",
+            json!({"title":"Unverified opening","atlas_start_site_id":"atlas_missing_vault"}),
         );
         call(
             edit_story,
@@ -73,10 +93,12 @@ async fn story_and_character_architects_share_saved_sites_in_both_rulesets() {
         )
         .await;
         let story = architect_result(&story_stream);
+        assert_eq!(story["story"]["title"], "Four trials", "{mode}: {story}");
+        assert_eq!(story["reply"], "Ответ архитектора");
         let visible_calls = story["calls"].as_array().unwrap();
         let rejected = visible_calls
             .iter()
-            .find(|call| call["id"] == "premature")
+            .find(|call| call["id"] == "invalid-place")
             .unwrap();
         assert_eq!(rejected["arguments"], json!({}));
         assert_eq!(
@@ -89,12 +111,17 @@ async fn story_and_character_architects_share_saved_sites_in_both_rulesets() {
         );
         let saved = state.world_store.world_atlas(&world_id).unwrap().map;
         assert_eq!(saved.site(&vault).unwrap().floors, Some(4));
+        assert!(saved
+            .site(&vault)
+            .unwrap()
+            .description
+            .contains("opens at dawn"));
         {
             let spy = spy.lock().unwrap();
             let last = spy.messages.last().unwrap();
             let found: Value = serde_json::from_str(tool_reply(last, "search")).unwrap();
             assert_eq!(found["sites"][0]["place_id"], town.place_id);
-            assert!(tool_reply(last, "premature").contains("Unknown atlas place_id"));
+            assert!(tool_reply(last, "invalid-place").contains("Unknown atlas place_id"));
             let created: Value = serde_json::from_str(tool_reply(last, "create")).unwrap();
             assert_eq!(created["place_id"], vault);
             assert_eq!(created["site"]["notes"][0], change["add_note"]);
@@ -143,7 +170,10 @@ async fn story_and_character_architects_share_saved_sites_in_both_rulesets() {
         let spy = spy.lock().unwrap();
         let last = spy.messages.last().unwrap();
         let inspected: Value = serde_json::from_str(tool_reply(last, "inspect")).unwrap();
-        assert_eq!(inspected["site"]["description"], change["description"]);
+        assert_eq!(
+            inspected["site"]["description"],
+            saved.site(&vault).unwrap().description
+        );
         assert!(inspected["site"].get("notes").is_none());
         assert!(tool_reply(last, "layout").starts_with("World map error:"));
         assert!(!last
@@ -157,6 +187,61 @@ async fn story_and_character_architects_share_saved_sites_in_both_rulesets() {
             saved.site(&vault).unwrap().notes
         );
     }
+}
+
+#[tokio::test]
+async fn atlas_tool_limit_reports_an_error_and_discards_staged_story_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    state
+        .settings
+        .update(json!({"image_enabled":false}).as_object());
+    let world_id = create_world_for_ruleset(&state, "The Marches", "narrative_v1").await;
+    let before = state.world_store.world_atlas(&world_id).unwrap().map;
+    let site = &before.sites[0];
+    let spy = install_identity_spy(&mut state);
+    {
+        let mut spy = spy.lock().unwrap();
+        let edit = json!({"action":"update_site","change":{"place_id":site.place_id,
+            "description":"The river has flooded the road.","reason":"The story opens with a flood."}});
+        spy.scripted_calls.push_back(ParsedCall::new(
+            "world_map",
+            edit.as_object().unwrap().clone(),
+            "edit",
+        ));
+        for i in 1..16 {
+            let inspect = json!({"action":"inspect","place_id":site.place_id});
+            spy.scripted_calls.push_back(ParsedCall::new(
+                "world_map",
+                inspect.as_object().unwrap().clone(),
+                format!("inspect-{i}"),
+            ));
+        }
+    }
+
+    let (_, stream) = post(
+        &state,
+        "/story-architect/chat",
+        json!({"world_id":world_id,"message":"Write an opening about the flood."}),
+    )
+    .await;
+    let result = architect_result(&stream);
+    assert_eq!(result["kind"], "architect_error", "{result}");
+    assert!(result["data"].as_str().unwrap().contains("tool-call limit"));
+    {
+        let spy = spy.lock().unwrap();
+        assert_eq!(spy.messages.len(), 12);
+        let edited: Value =
+            serde_json::from_str(tool_reply(spy.messages.last().unwrap(), "edit")).unwrap();
+        assert_eq!(
+            edited["site"]["description"],
+            "The river has flooded the road."
+        );
+    }
+    assert_eq!(
+        state.world_store.world_atlas(&world_id).unwrap().map,
+        before
+    );
 }
 
 #[tokio::test]
