@@ -4,8 +4,7 @@
 //! and the STORY architect ([`crate::story_architect`]): the two are thin CONFIGS
 //! over this one loop, not forks. Everything here is domain-agnostic — the hop
 //! sink, call normalization, tool-call plumbing, stat accumulation, history
-//! filtering, and the think → tool → reply agent loop that mirrors the GM turn's
-//! `max_tool_hops`.
+//! filtering, and the think → tool → reply agent loop.
 //!
 //! What VARIES between the two architects is captured by [`ArchitectConfig`]:
 //! - the system prompt,
@@ -18,21 +17,13 @@
 //!
 //! REGRESSION GATE: the world path MUST stay byte-identical — the extraction is
 //! behavior-preserving. The world config produces the same messages, tools, tool
-//! results and draft-folding as before; the loop below is a verbatim lift of the
-//! former `world_architect_turn_with_options` body.
+//! results and draft-folding as before.
 
 use serde_json::{json, Map, Value};
 
 use gml_llm::{Backend, BackendError, DeltaSink};
 use gml_prompts::{render_prompt, PromptId};
 use gml_types::Role;
-
-/// Safety cap on the architect agent loop (think → draft → reply, possibly
-/// refined across several tool calls). Mirrors the GM turn's `max_tool_hops`: a
-/// real model normally ends in 2-3 hops, but a degenerate model that keeps
-/// calling the tool must still terminate.
-pub const MAX_ARCHITECT_HOPS: usize = 6;
-const MAX_ATLAS_ARCHITECT_HOPS: usize = 12;
 
 /// Streaming sink for the architect agent loop. The server implements this to
 /// forward segments to the SSE client; tests can use a no-op. Each segment is
@@ -225,8 +216,8 @@ pub(crate) fn creative_mode_block(kind: ArchitectKind) -> String {
     .to_string()
 }
 
-/// Run one architect turn against `client` using the domain `config`. This body
-/// is the behavior-preserving lift of the former `world_architect_turn_with_options`.
+/// Run one architect turn against `client` using the domain `config`.
+/// Tool results go back to the model until it responds without tool calls.
 pub async fn architect_turn(
     config: &dyn ArchitectConfig,
     client: &dyn Backend,
@@ -268,13 +259,10 @@ pub async fn architect_turn(
     let mut working_draft = config.normalize_draft(draft);
     let mut draft_changed = false;
     let mut rejected_geography = None;
-    let mut reply = String::new();
-    let mut final_assistant_msg = None;
     let mut stats = Map::new();
-    let mut hop_limit = MAX_ARCHITECT_HOPS;
 
     let mut hop = 0usize;
-    loop {
+    let (reply, assistant_history_msg) = loop {
         hop += 1;
         let sid = format!("arch-{hop}");
 
@@ -317,11 +305,8 @@ pub async fn architect_turn(
             if !content.is_empty() {
                 visible_segments
                     .push(json!({"role": "assistant", "content": content.clone(), "sid": sid}));
-                reply = content;
             }
-            final_assistant_msg = Some(output.assistant_msg.clone());
-            messages.push(output.assistant_msg);
-            break;
+            break (content, output.assistant_msg);
         }
 
         // Intermediate text alongside a tool call (a "response between tools").
@@ -340,7 +325,6 @@ pub async fn architect_turn(
                 let mut visible_args = Value::Object(args.clone());
                 let result = match stream.world_map() {
                     Some(map) => {
-                        hop_limit = MAX_ATLAS_ARCHITECT_HOPS;
                         if map.scope() == crate::architect_map::MapScope::Character {
                             if let Some(change) = visible_args.get_mut("change").and_then(Value::as_object_mut) {
                                 change.remove("add_note");
@@ -409,26 +393,11 @@ pub async fn architect_turn(
                 "content": applied.result,
             }));
         }
-
-        if hop >= hop_limit {
-            break;
-        }
-    }
+    };
 
     if let Some(error) = rejected_geography {
         return Err(BackendError(error));
     }
-    if final_assistant_msg.is_none() && hop_limit == MAX_ATLAS_ARCHITECT_HOPS {
-        return Err(BackendError(
-            "The architect reached the tool-call limit before finishing its reply.".into(),
-        ));
-    }
-
-    // Persist the provider's original final message as an opaque value. Some
-    // connectors keep encrypted reasoning/cache state in unknown fields; the
-    // core must round-trip those fields rather than reconstructing the message.
-    let assistant_history_msg =
-        final_assistant_msg.unwrap_or_else(|| json!({"role": "assistant", "content": reply}));
     let assistant_msg = json!({"role": "assistant", "content": reply});
     Ok(ArchitectOutput {
         reply,
@@ -439,7 +408,7 @@ pub async fn architect_turn(
             None
         },
         user_msg,
-        assistant_history_msg: assistant_history_msg.clone(),
+        assistant_history_msg,
         assistant_msg,
         calls: all_calls,
         visible_segments,

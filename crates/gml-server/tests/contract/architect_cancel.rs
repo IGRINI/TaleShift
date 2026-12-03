@@ -109,6 +109,14 @@ async fn cancelled_and_conflicting_architect_turns_discard_all_staged_site_edits
                 args.as_object().unwrap().clone(),
                 "edit",
             ));
+            for (i, tile) in before.tiles.iter().take(16).enumerate() {
+                let inspect = json!({"action":"inspect","center":tile.hex()});
+                spy.scripted_calls.push_back(gml_types::ParsedCall::new(
+                    "world_map",
+                    inspect.as_object().unwrap().clone(),
+                    format!("hex-{i}"),
+                ));
+            }
             spy.pause_before_reply = Some((ready.clone(), release.clone()));
         }
         let request =

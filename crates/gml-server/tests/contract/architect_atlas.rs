@@ -1,6 +1,4 @@
-use super::{
-    architect_result, create_world_for_ruleset, get, install_identity_spy, mock_state, post,
-};
+use super::{architect_result, get, install_identity_spy, mock_state, post};
 use axum::http::StatusCode;
 use gml_types::ParsedCall;
 use serde_json::{json, Value};
@@ -24,7 +22,7 @@ async fn story_and_character_architects_share_saved_sites_in_both_rulesets() {
         state
             .settings
             .update(json!({"image_enabled":false}).as_object());
-        let world_id = create_world_for_ruleset(&state, "The Marches", mode).await;
+        let world_id = super::create_world_for_ruleset(&state, "The Marches", mode).await;
         let map = state.world_store.world_atlas(&world_id).unwrap().map;
         let town = map.sites.iter().find(|s| s.kind.is_settlement()).unwrap();
         let change = json!({"kind":"dungeon","name":"Keeper's Vault","near_place_id":town.place_id,
@@ -52,11 +50,13 @@ async fn story_and_character_architects_share_saved_sites_in_both_rulesets() {
             "faction_id":town.faction_id.clone().unwrap_or_default(),"min_buildings":town.buildings.len()}),
         );
         call("world_map", "overview", json!({"action":"inspect"}));
-        call(
-            "world_map",
-            "hex",
-            json!({"action":"inspect","center":town.hex()}),
-        );
+        for (i, tile) in map.tiles.iter().take(16).enumerate() {
+            call(
+                "world_map",
+                &format!("hex-{i}"),
+                json!({"action":"inspect","center":tile.hex()}),
+            );
+        }
         call(
             "world_map",
             "anchor",
@@ -187,61 +187,6 @@ async fn story_and_character_architects_share_saved_sites_in_both_rulesets() {
             saved.site(&vault).unwrap().notes
         );
     }
-}
-
-#[tokio::test]
-async fn atlas_tool_limit_reports_an_error_and_discards_staged_story_edits() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mut state = mock_state(&tmp);
-    state
-        .settings
-        .update(json!({"image_enabled":false}).as_object());
-    let world_id = create_world_for_ruleset(&state, "The Marches", "narrative_v1").await;
-    let before = state.world_store.world_atlas(&world_id).unwrap().map;
-    let site = &before.sites[0];
-    let spy = install_identity_spy(&mut state);
-    {
-        let mut spy = spy.lock().unwrap();
-        let edit = json!({"action":"update_site","change":{"place_id":site.place_id,
-            "description":"The river has flooded the road.","reason":"The story opens with a flood."}});
-        spy.scripted_calls.push_back(ParsedCall::new(
-            "world_map",
-            edit.as_object().unwrap().clone(),
-            "edit",
-        ));
-        for i in 1..16 {
-            let inspect = json!({"action":"inspect","place_id":site.place_id});
-            spy.scripted_calls.push_back(ParsedCall::new(
-                "world_map",
-                inspect.as_object().unwrap().clone(),
-                format!("inspect-{i}"),
-            ));
-        }
-    }
-
-    let (_, stream) = post(
-        &state,
-        "/story-architect/chat",
-        json!({"world_id":world_id,"message":"Write an opening about the flood."}),
-    )
-    .await;
-    let result = architect_result(&stream);
-    assert_eq!(result["kind"], "architect_error", "{result}");
-    assert!(result["data"].as_str().unwrap().contains("tool-call limit"));
-    {
-        let spy = spy.lock().unwrap();
-        assert_eq!(spy.messages.len(), 12);
-        let edited: Value =
-            serde_json::from_str(tool_reply(spy.messages.last().unwrap(), "edit")).unwrap();
-        assert_eq!(
-            edited["site"]["description"],
-            "The river has flooded the road."
-        );
-    }
-    assert_eq!(
-        state.world_store.world_atlas(&world_id).unwrap().map,
-        before
-    );
 }
 
 #[tokio::test]
