@@ -738,6 +738,7 @@ pub fn build_router(state: AppState) -> Router {
             get(get_characters).post(post_create_character),
         )
         .route("/characters/{id}/architect", get(get_character_architect))
+        .route("/characters/{id}/architect/turns/{request_id}", get(architect::character_result))
         .route("/worlds", get(get_worlds).post(post_create_world))
         .route("/worlds/{id}/architect", get(get_world_architect))
         .route("/world-architect/chat", post(post_world_architect_chat))
@@ -4281,6 +4282,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
             );
         }
         turn.bind(&app, &persisted_id);
+        let _ = tx.send(json!({"kind":"architect_character","character_id":persisted_id,"request_id":turn.id.to_string()}));
 
         // Conversation state is server-side. A load error aborts LOUDLY —
         // running on a silently-empty history would erase the conversation.
@@ -4323,6 +4325,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
             cache_session_id.as_deref(),
             cache_thread_id.as_deref(),
             &binding,
+            None,
         )
         .await
         {
@@ -4483,6 +4486,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
                     Some(client.session_id().as_str()),
                     Some(client.thread_id().as_str()),
                     &binding,
+                    Some(turn.id),
                 )
                 .await
                 {
@@ -5077,16 +5081,20 @@ async fn save_character_architect_state(
     cache_session_id: Option<&str>,
     cache_thread_id: Option<&str>,
     model_binding: &ArchitectBinding,
+    completed_request: Option<uuid::Uuid>,
 ) -> Result<(), String> {
     let db = state.store.clone();
     let id = character_id.to_string();
-    let value = architect_state_value(
+    let mut value = architect_state_value(
         messages,
         model_history,
         cache_session_id,
         cache_thread_id,
         model_binding,
     );
+    if let Some(id) = completed_request {
+        value["completed_request_id"] = json!(id.to_string());
+    }
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         db.set_architect_chat("character", &id, &value)
             .map_err(|e| format!("save architect chat: {e}"))

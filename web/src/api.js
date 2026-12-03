@@ -489,12 +489,35 @@ async function streamArchitectAt(endpoint, body, onEvent) {
 
 // Shared SSE reader for architect turn streams (live POST and re-attach GET).
 async function readArchitectStream(resp, onEvent) {
-  let terminal = false;
-  await readSseEvents(resp, event => {
-    if (["architect_done", "architect_error", "architect_cancelled"].includes(event.kind)) terminal = true;
+  let receipt;
+  for await (const event of sseEvents(resp, true)) {
+    if (event.kind === "architect_character") receipt = event;
     if (event.kind !== "done") onEvent(event);
-  });
-  if (!terminal) throw createServerMessageError({ code: "architect_stream_interrupted" });
+    if (["architect_done", "architect_error", "architect_cancelled"].includes(event.kind)) return;
+  }
+  if (receipt && await recoverCharacterTurn(receipt, onEvent)) return;
+  throw createServerMessageError({ code: "architect_stream_interrupted" });
+}
+
+async function recoverCharacterTurn(receipt, onEvent) {
+  const { character_id, request_id } = receipt;
+  let result;
+  try {
+    const url = `/characters/${encodeURIComponent(character_id)}/architect/turns/${encodeURIComponent(request_id)}`;
+    const response = await uiFetch(url, { cache: "no-store" });
+    if (response.status === 409) return false;
+    if (!response.ok) throw createServerMessageError({ code: "architect_stream_interrupted" });
+    result = await response.json();
+    if (!result.ok || result.request_id !== request_id || result.character?.id !== character_id) {
+      throw createServerMessageError({ code: "architect_stream_interrupted" });
+    }
+  } catch {
+    const error = createServerMessageError({ code: "architect_stream_interrupted" });
+    error.characterReceipt = receipt;
+    throw error;
+  }
+  onEvent({ kind: "architect_done", data: result });
+  return true;
 }
 
 async function bestiaryRequest(path, body, onProgress) {
@@ -544,23 +567,34 @@ function bestiaryFailure(data, status) {
 }
 
 async function readSseEvents(resp, onEvent) {
+  for await (const event of sseEvents(resp)) onEvent(event);
+}
+
+async function* sseEvents(resp, allowInterrupted = false) {
   const reader = resp.body.getReader();
   const dec = new TextDecoder();
   let buf = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
+  try {
     for (;;) {
-      const part = takeSseFrame(buf);
-      if (!part) break;
-      buf = part.rest;
-      const event = parseSseData(part.frame);
-      if (event) onEvent(event);
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      for (;;) {
+        const part = takeSseFrame(buf);
+        if (!part) break;
+        buf = part.rest;
+        const event = parseSseData(part.frame);
+        if (event) yield event;
+      }
     }
+    const last = parseSseData(buf + dec.decode());
+    if (last) yield last;
+  } catch (error) {
+    if (!allowInterrupted) throw error;
+  } finally {
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  const last = parseSseData(buf + dec.decode());
-  if (last) onEvent(last);
 }
 
 // Re-attach to an architect turn the server is still running for this package.
@@ -604,7 +638,11 @@ export function streamStoryArchitect(body, onEvent) {
 // {message, character_id?, draft?, world_id?, story_id?} — create-on-first-turn
 // when character_id is absent; the optional base ids ride ONLY with that create
 // (they pin world_ref/story_ref and give the architect the base's public canon).
-export function streamCharacterArchitect(body, onEvent) {
+export async function streamCharacterArchitect(body, onEvent, receipt) {
+  if (receipt) {
+    if (await recoverCharacterTurn(receipt, onEvent)) return;
+    body = { ...body, character_id: receipt.character_id };
+  }
   return streamArchitectAt("/character-architect/chat", body, onEvent);
 }
 

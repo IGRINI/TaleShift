@@ -92,6 +92,7 @@ pub(super) enum Phase {
 }
 
 pub(super) struct Turn {
+    pub id: Uuid,
     kind: &'static str,
     feed: Arc<ArchitectFeed>,
 }
@@ -109,7 +110,7 @@ impl Turn {
         feed.publish(json!({"kind":"architect_started","request_id":id.to_string()}));
         let (tx, rx) = mpsc::unbounded_channel();
         let response = architect_feed_response(feed.clone(), kind, rx);
-        (Self { kind, feed }, tx, response)
+        (Self { id, kind, feed }, tx, response)
     }
 
     pub fn bind(&self, state: &AppState, id: &str) {
@@ -222,6 +223,40 @@ pub(super) async fn cancel(State(state): State<AppState>, AxPath(id): AxPath<Str
         "saving"
     };
     ok_json(&json!({"ok":true,"status":status}))
+}
+
+pub(super) async fn character_result(
+    State(state): State<AppState>,
+    AxPath((id, request_id)): AxPath<(String, String)>,
+) -> Response {
+    let guard = state.architect_lock("character", &id).lock_owned().await;
+    let result = tokio::task::spawn_blocking(move || -> Result<Option<Value>, String> {
+        let _guard = guard;
+        let chat = state.store.get_architect_chat("character", &id)
+            .map_err(|e| e.to_string())?;
+        if chat.as_ref().and_then(|v| v["completed_request_id"].as_str()) != Some(&request_id) {
+            return Ok(None);
+        }
+        let (messages, binding) = crate::architect_public_state(chat, state.store.default_binding())?;
+        let mut character = state.character_store.lock().expect("character store lock poisoned")
+            .get_character(&id).map_err(|e| e.to_string())?;
+        crate::rewrite_character_asset_url(&mut character);
+        Ok(Some(json!({
+            "ok": true, "character_id": id, "request_id": request_id,
+            "character": character, "messages": messages, "model_binding": binding,
+        })))
+    }).await.map_err(|error| error.to_string()).and_then(|result| result);
+    match result {
+        Ok(Some(data)) => ok_json(&data),
+        Ok(None) => json_response(
+            StatusCode::CONFLICT,
+            &json!({"ok":false,"code":"architect_stream_interrupted"}),
+        ),
+        Err(error) => json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &json!({"ok":false,"error":error}),
+        ),
+    }
 }
 
 pub(super) async fn save_error(response: Response, code: &str, mut event: Value) -> Value {

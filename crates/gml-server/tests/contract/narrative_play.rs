@@ -19,7 +19,20 @@ async fn character_architect_saves_a_latent_gift_without_publishing_it() {
     assert_eq!(done["ok"], true, "{done}");
     let id = done["character_id"].as_str().unwrap();
     let (_, chat) = get(&state, &format!("/characters/{id}/architect")).await;
-    for public in [&bytes, &chat] {
+    let frames = sse_payloads(std::str::from_utf8(&bytes).unwrap());
+    let bound = frames.iter().position(|e| e["kind"] == "architect_character").unwrap();
+    assert!(bound < frames.iter().position(|e| e["kind"] == "architect_tool").unwrap());
+    assert_eq!(frames[bound]["character_id"], id);
+    let request_id = frames[0]["request_id"].as_str().unwrap();
+    assert_eq!(frames[bound]["request_id"], request_id);
+    let (status, recovered) = get(&state, &format!("/characters/{id}/architect/turns/{request_id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    let saved: Value = serde_json::from_slice(&recovered).unwrap();
+    assert_eq!(saved["character"], done["character"]);
+    assert_eq!(saved["messages"], serde_json::from_slice::<Value>(&chat).unwrap()["architect"]["messages"]);
+    let other = uuid::Uuid::new_v4();
+    assert_eq!(get(&state, &format!("/characters/{id}/architect/turns/{other}")).await.0, StatusCode::CONFLICT);
+    for public in [&bytes, &chat, &recovered] {
         let public = String::from_utf8_lossy(public);
         assert!(public.contains("С Земли."));
         assert!(!public.contains("sealed gift"));

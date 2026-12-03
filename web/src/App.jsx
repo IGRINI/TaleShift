@@ -1714,6 +1714,9 @@ export default function App() {
         if (data.story_id) setSelectedStoryArchitectId(data.story_id);
       } else if (data && kind === "character") {
         if (Array.isArray(data.characters)) setCharacters(data.characters);
+        else if (event.kind === "architect_done" && data.character?.id) {
+          setCharacters(rows => [data.character, ...rows.filter(row => row.id !== data.character.id)]);
+        }
         if (data.character_id) setSelectedCharacterArchitectId(data.character_id);
       }
       onEvent(event);
@@ -1743,8 +1746,8 @@ export default function App() {
   // Character-architect turn (§Студия персонажа): fold the persisted characters
   // list into state and pin the id so a follow-up turn edits the same package.
   const onCharacterArchitectStream = useCallback(
-    async (body, onEvent) => {
-      await streamCharacterArchitect({ ...body, ruleset_id: catalogRulesetRef.current }, studioEvents("character", onEvent));
+    async (body, onEvent, receipt) => {
+      await streamCharacterArchitect({ ...body, ruleset_id: catalogRulesetRef.current }, studioEvents("character", onEvent), receipt);
     },
     [studioEvents]
   );

@@ -265,6 +265,7 @@ export default function CharacterArchitectPanel({
   const cancellation = useArchitectCancellation(t, setArchitectError);
   // The last message whose turn FAILED — powers the «Повторить» button.
   const [retryText, setRetryText] = useState("");
+  const retryReceipt = useRef(null);
   const [architectUsage, setArchitectUsage] = useState(EMPTY_ARCHITECT_USAGE);
   const [architectDebug, setArchitectDebug] = useState(null);
   const [debugOpen, setDebugOpen] = useState(false);
@@ -534,7 +535,7 @@ export default function CharacterArchitectPanel({
   // One architect turn. `appendUser=false` is the RETRY path: the visible chat
   // already carries the user message (and the failure note) from the failed
   // attempt, so only the request is repeated.
-  const runArchitectTurn = async (text, appendUser, { attach = false, baseMessages = null } = {}) => {
+  const runArchitectTurn = async (text, appendUser, { attach = false, baseMessages = null, receipt } = {}) => {
     if (architectBusyRef.current) return;
     cancellation.begin();
     const source = baseMessages || messages;
@@ -576,12 +577,15 @@ export default function CharacterArchitectPanel({
                       ...(storyId ? { story_id: storyId } : {}),
                     }),
               },
-              handler
+              handler,
+              receipt
             );
       attachResult = await transport(
         (ev) => {
           cancellation.observe(ev);
-          if (ev.kind === "architect_delta") {
+          if (ev.kind === "architect_character") {
+            setCurrentCharacterId(ev.character_id);
+          } else if (ev.kind === "architect_delta") {
             const d = ev.data || {};
             const sid = textValue(d.sid) || "arch";
             const role = d.channel === "thinking" ? "think" : "assistant";
@@ -629,7 +633,7 @@ export default function CharacterArchitectPanel({
             if (data.model_binding) resetModelBinding(data.model_binding);
             const usage = asObject(data.usage);
             if (usage) setArchitectUsage((current) => accumulateUsage(current, usage));
-            setArchitectDebug(debugFromDone(data, usage));
+            setArchitectDebug(data.messages ? null : debugFromDone(data, usage));
             // Adopt the persisted sheet as the source of truth: the server folded
             // the model's draft (draft_player_character merge OR edit ops) into the
             // package, so restore from it rather than replay ops.
@@ -643,7 +647,9 @@ export default function CharacterArchitectPanel({
             }
             // The conversation: fold this turn's live segments into the visible
             // chat — the same shape the server just persisted.
-            setMessages([...visibleMessages, ...liveSegmentsRef.current]);
+            setMessages(Array.isArray(data.messages)
+              ? characterMessagesFromChat(data, greeting)
+              : [...visibleMessages, ...liveSegmentsRef.current]);
             // The character we just created/updated is ours — pin its id so a
             // parent characters-list refresh (which may re-key the `character`
             // prop) does not wipe this live conversation, and route the next turn
@@ -660,6 +666,7 @@ export default function CharacterArchitectPanel({
       if (failure !== null) throw createServerMessageError(failure);
       setRetryText("");
     } catch (error) {
+      retryReceipt.current = error.characterReceipt;
       const message = localizeServerMessage(error, t, { fallbackCode: "architect_turn_failed" });
       setArchitectError(message);
       // A re-attached turn never saw the original send; seed the retry with
@@ -724,7 +731,7 @@ export default function CharacterArchitectPanel({
 
   const retryArchitectTurn = async () => {
     if (!retryText || architectLocked) return;
-    await runArchitectTurn(retryText, false);
+    await runArchitectTurn(retryText, false, { receipt: retryReceipt.current });
   };
 
   // Direct manual save — no architect turn. An existing package is snapshotted

@@ -1,7 +1,50 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { api, createTurnRequestId, streamTurn } from "../src/api.js";
+import { api, createTurnRequestId, streamCharacterArchitect, streamTurn } from "../src/api.js";
+
+const boundCharacter = { kind: "architect_character", character_id: "hero", request_id: "turn" };
+const savedCharacter = { ok: true, character_id: "hero", request_id: "turn", character: { id: "hero" }, messages: [] };
+
+function interruptedArchitectStream(frames) {
+  const chunk = frames.map(frame => "data: " + JSON.stringify(frame) + "\n\n").join("");
+  return new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode(chunk)); },
+    pull(controller) { controller.error(new TypeError("Connection lost")); },
+  }));
+}
+
+test("a mobile disconnect after an architect terminal event preserves the outcome", async (t) => {
+  for (const kind of ["architect_done", "architect_error", "architect_cancelled"]) {
+    const fetch = t.mock.method(globalThis, "fetch", () => interruptedArchitectStream([boundCharacter, { kind }]));
+    const events = [];
+    await streamCharacterArchitect({}, event => events.push(event));
+    assert.equal(events.at(-1).kind, kind);
+    assert.equal(fetch.mock.callCount(), 1);
+    fetch.mock.restore();
+  }
+});
+
+test("a dropped character stream recovers the saved turn even if the first lookup was offline", async (t) => {
+  const requests = [];
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    requests.push([init.method || "GET", url]);
+    if (init.method === "POST") return interruptedArchitectStream([boundCharacter]);
+    if (requests.length === 2) throw new TypeError("Offline");
+    return Response.json(savedCharacter);
+  });
+  const events = [];
+  const handler = event => events.push(event);
+  const error = await streamCharacterArchitect({}, handler).catch(error => error);
+  assert.equal(error.code, "architect_stream_interrupted");
+  await streamCharacterArchitect({ character_id: "hero" }, handler, error.characterReceipt);
+  assert.deepEqual(requests, [
+    ["POST", "/character-architect/chat"],
+    ["GET", "/characters/hero/architect/turns/turn"],
+    ["GET", "/characters/hero/architect/turns/turn"],
+  ]);
+  assert.deepEqual(events, [boundCharacter, { kind: "architect_done", data: savedCharacter }]);
+});
 
 test("previewing ComfyUI models reads the draft workflow and forwards cancellation", async (t) => {
   const { signal } = new AbortController();

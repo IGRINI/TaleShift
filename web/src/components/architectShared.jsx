@@ -103,27 +103,21 @@ export function useLiveSegments() {
 
   const appendLiveDelta = useCallback((sid, role, text) => {
     if (!text) return;
-    setLiveSegments((segs) => {
-      const next = segs.slice();
-      for (let i = next.length - 1; i >= 0; i--) {
-        if (next[i].sid === sid && next[i].role === role) {
-          next[i] = { ...next[i], content: (next[i].content || "") + text };
-          liveSegmentsRef.current = next;
-          return next;
-        }
-      }
+    const next = liveSegmentsRef.current.slice();
+    const index = next.findIndex(segment => segment.sid === sid && segment.role === role);
+    if (index >= 0) {
+      next[index] = { ...next[index], content: next[index].content + text };
+    } else {
       next.push({ role, sid, content: text });
-      liveSegmentsRef.current = next;
-      return next;
-    });
+    }
+    liveSegmentsRef.current = next;
+    setLiveSegments(next);
   }, []);
 
   const pushLiveTool = useCallback((sid, name, args) => {
-    setLiveSegments((segs) => {
-      const next = [...segs, { role: "tool", sid, name, args }];
-      liveSegmentsRef.current = next;
-      return next;
-    });
+    const next = [...liveSegmentsRef.current, { role: "tool", sid, name, args }];
+    liveSegmentsRef.current = next;
+    setLiveSegments(next);
   }, []);
 
   const clearLive = useCallback(() => {
