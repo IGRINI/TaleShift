@@ -24,9 +24,9 @@ export default function useConnectorModelBinding(initialBinding, connectors, mod
 
   const setModelBinding = useCallback((next) => {
     const levels = architectEffortOptions(next, models, fallbackEfforts);
-    const requested = next.reasoning_effort ?? modelBinding.reasoning_effort;
+    const requested = next.reasoning_effort ?? "default";
     setSelection({ ...next, reasoning_effort: levels.includes(requested) ? requested : "default" });
-  }, [models, fallbackEfforts, modelBinding]);
+  }, [models, fallbackEfforts]);
 
   const resetModelBinding = useCallback((persisted) => {
     const bound = Boolean(normalizeModelBinding(persisted).connector_id);

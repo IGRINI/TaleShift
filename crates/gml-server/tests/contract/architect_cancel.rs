@@ -256,8 +256,18 @@ async fn architect_cancel_stops_each_provider_and_reuses_the_first_package_on_re
         assert_eq!(saved["model_history"], json!([]));
         brief[&field] = json!(package);
         brief["message"] = json!("Corrected brief");
+        brief["model_id"] = json!("mock-replacement");
+        brief["reasoning_effort"] = json!("low");
         let (_, retry) = post(&state, &route, brief).await;
         assert_eq!(architect_result(&retry)[&field], package);
+        {
+            let requests = gate.request_settings.lock().unwrap();
+            let (model, effort) = requests.last().unwrap();
+            assert_eq!(
+                (model.as_str(), effort.as_str()),
+                ("mock-replacement", "low")
+            );
+        }
         let (status, _) = post(&state, &cancel_path, json!({})).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         let saved = state
@@ -268,4 +278,99 @@ async fn architect_cancel_stops_each_provider_and_reuses_the_first_package_on_re
         assert_eq!(saved["model_history"][0]["content"], "Corrected brief");
         assert!(!saved["messages"].to_string().contains("Original brief"));
     }
+}
+
+#[tokio::test]
+async fn cancelling_a_story_turn_keeps_its_new_model_and_effort() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, gate) = gated_turn_state(&tmp);
+    gate.gate.store(false, Ordering::SeqCst);
+    let world = create_world_for_ruleset(&state, "World", "dnd_legacy").await;
+    let route = "/story-architect/chat";
+    let (_, first) = post(
+        &state,
+        route,
+        json!({"world_id":world,"message":"Write an opening.","model_id":"mock-first","reasoning_effort":"high"}),
+    )
+    .await;
+    let first = architect_result(&first);
+    let story = first["story_id"].as_str().unwrap();
+    let mut previous = state
+        .store
+        .get_architect_chat("story", story)
+        .unwrap()
+        .unwrap();
+    previous["cache_session_id"] = json!("first-model-session");
+    previous["cache_thread_id"] = json!("first-model-thread");
+    state
+        .store
+        .set_architect_chat("story", story, &previous)
+        .unwrap();
+
+    gate.gate.store(true, Ordering::SeqCst);
+    let request = json!({"story_id":story,"message":"Revise the opening.",
+        "model_id":"mock-replacement","reasoning_effort":"low"});
+    let response = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(route)
+                .header("content-type", "application/json")
+                .body(Body::from(request.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut stream = response.into_body();
+    let frame = stream.frame().await.unwrap().unwrap().into_data().unwrap();
+    let events = sse_payloads(std::str::from_utf8(&frame).unwrap());
+    let request_id = events[0]["request_id"].as_str().unwrap();
+    tokio::time::timeout(Duration::from_secs(3), gate.started.notified())
+        .await
+        .unwrap();
+    let (status, _) = post(
+        &state,
+        &format!("/architect/turns/{request_id}/cancel"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let frames = tokio::time::timeout(Duration::from_secs(3), stream.collect())
+        .await
+        .unwrap()
+        .unwrap()
+        .to_bytes();
+    let cancelled = sse_payloads(std::str::from_utf8(&frames).unwrap())
+        .into_iter()
+        .find(|event| event["kind"] == "architect_cancelled")
+        .unwrap();
+    let saved = state
+        .store
+        .get_architect_chat("story", story)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cancelled["model_binding"]["model_id"], "mock-replacement");
+    assert_eq!(cancelled["model_binding"]["reasoning_effort"], "low");
+    assert_eq!(saved["model_binding"], cancelled["model_binding"]);
+    assert_eq!(saved["messages"], previous["messages"]);
+    assert_eq!(saved["model_history"], previous["model_history"]);
+    assert!(saved.get("cache_session_id").is_none());
+    assert!(saved.get("cache_thread_id").is_none());
+
+    let (_, next) = post(
+        &state,
+        route,
+        json!({"story_id":story,"message":"Continue."}),
+    )
+    .await;
+    assert_eq!(
+        architect_result(&next)["model_binding"],
+        saved["model_binding"]
+    );
+    let requests = gate.request_settings.lock().unwrap();
+    let (model, effort) = requests.last().unwrap();
+    assert_eq!(
+        (model.as_str(), effort.as_str()),
+        ("mock-replacement", "low")
+    );
 }

@@ -420,6 +420,8 @@ fn pending_turn_state(
 /// model call was aborted rather than allowed to finish.
 struct GatedTurnBackend {
     inner: MockClient,
+    reasoning_effort: std::sync::Mutex<String>,
+    request_settings: Arc<std::sync::Mutex<Vec<(String, String)>>>,
     started: Arc<tokio::sync::Notify>,
     release: Arc<tokio::sync::Notify>,
     dropped: Arc<std::sync::atomic::AtomicBool>,
@@ -442,6 +444,10 @@ impl Backend for GatedTurnBackend {
 
     fn set_model(&self, model: &str) {
         self.inner.set_model(model);
+    }
+
+    fn set_reasoning_effort(&self, effort: &str) {
+        *self.reasoning_effort.lock().unwrap() = effort.to_owned();
     }
 
     async fn list_models(&self) -> Vec<Value> {
@@ -481,6 +487,10 @@ impl Backend for GatedTurnBackend {
         reasoning_role: &str,
         sink: &mut (dyn DeltaSink + Send),
     ) -> Result<ChatStreamOutput, BackendError> {
+        self.request_settings.lock().unwrap().push((
+            self.model(),
+            self.reasoning_effort.lock().unwrap().clone(),
+        ));
         if self.gate.swap(false, Ordering::SeqCst) {
             let guard = DropFlagGuard(self.dropped.clone());
             self.started.notify_one();
@@ -508,6 +518,7 @@ impl Backend for GatedTurnBackend {
 }
 
 struct GatedTurnHandles {
+    request_settings: Arc<std::sync::Mutex<Vec<(String, String)>>>,
     started: Arc<tokio::sync::Notify>,
     release: Arc<tokio::sync::Notify>,
     dropped: Arc<std::sync::atomic::AtomicBool>,
@@ -518,6 +529,7 @@ struct GatedTurnHandles {
 
 fn gated_turn_state(tmp: &tempfile::TempDir) -> (AppState, GatedTurnHandles) {
     let mut state = mock_state(tmp);
+    let request_settings = Arc::new(std::sync::Mutex::new(Vec::new()));
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -526,9 +538,12 @@ fn gated_turn_state(tmp: &tempfile::TempDir) -> (AppState, GatedTurnHandles) {
     let factory_release = release.clone();
     let factory_dropped = dropped.clone();
     let factory_gate = gate.clone();
+    let factory_settings = request_settings.clone();
     let factory: gml_orchestrator::ClientFactory = Arc::new(move || {
         Arc::new(GatedTurnBackend {
             inner: MockClient::new(),
+            reasoning_effort: std::sync::Mutex::new(String::new()),
+            request_settings: factory_settings.clone(),
             started: factory_started.clone(),
             release: factory_release.clone(),
             dropped: factory_dropped.clone(),
@@ -546,6 +561,7 @@ fn gated_turn_state(tmp: &tempfile::TempDir) -> (AppState, GatedTurnHandles) {
     (
         state,
         GatedTurnHandles {
+            request_settings,
             started,
             release,
             dropped,

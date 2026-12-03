@@ -228,15 +228,15 @@ impl Turn {
         message: &str,
         mut event: Value,
     ) -> Value {
-        let binding = stored.model_binding.as_ref().unwrap_or(binding);
+        let (cache_session_id, cache_thread_id) = crate::architect_cache_ids(&stored, &binding.model);
         event["model_binding"] = json!(binding);
         event["messages"] = json!(stored.messages);
         event["message"] = json!(message);
         let previous = architect_state_value(
             stored.messages,
             stored.model_history,
-            stored.cache_session_id.as_deref(),
-            stored.cache_thread_id.as_deref(),
+            cache_session_id.as_deref(),
+            cache_thread_id.as_deref(),
             binding,
         );
         let db = state.store.clone();

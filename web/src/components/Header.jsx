@@ -1015,6 +1015,7 @@ export default function Header({
   const isBestiary = mainView === "bestiary";
   const isAtlas = mainView === "atlas";
   const isLibrary = !isGame && !isImage && !isBestiary && !isAtlas;
+  const isStudio = mainView.endsWith("-studio");
 
   return (
     <header>
@@ -1130,33 +1131,35 @@ export default function Header({
           <span className="chip-sidecar-label">{sidecar.label}</span>
         </Tooltip>
       )}
-      <Tooltip
-        className="tooltip-wrap"
-        tipClassName="ui-tip-wrap"
-        focusable={false}
-        content={
-          <TipContent
-            title={t("common:model.label")}
-            subtitle={t("common:model.tooltip")}
-            note={t("common:model.changeNote")}
-          />
-        }
-      >
-        <select
-          className="model-select"
-          value={binding.model_id}
-          onChange={(e) => onModelChange(e.target.value)}
-          aria-label={t("common:model.label")}
-          disabled={!binding.connector_id || options.length === 0}
+      {!isStudio && (
+        <Tooltip
+          className="tooltip-wrap"
+          tipClassName="ui-tip-wrap"
+          focusable={false}
+          content={
+            <TipContent
+              title={t("common:model.label")}
+              subtitle={t("common:model.tooltip")}
+              note={t("common:model.changeNote")}
+            />
+          }
         >
-          {options.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </Tooltip>
-      {binding.connector_id && connectorModels.length === 0 && (
+          <select
+            className="model-select"
+            value={binding.model_id}
+            onChange={(e) => onModelChange(e.target.value)}
+            aria-label={t("common:model.label")}
+            disabled={!binding.connector_id || options.length === 0}
+          >
+            {options.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </Tooltip>
+      )}
+      {!isStudio && binding.connector_id && connectorModels.length === 0 && (
         <Tooltip
           className="tooltip-wrap"
           tipClassName="ui-tip-wrap"
