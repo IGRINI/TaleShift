@@ -180,12 +180,12 @@ pub async fn generate_location(
     recent_anti_repeat: &[String],
     history: &[Value],
 ) -> Result<Map<String, Value>, BackendError> {
-    let messages = client.narrative_messages(Value::Array(location_generator_messages(
+    let messages = Value::Array(location_generator_messages(
         world,
         request,
         recent_anti_repeat,
         history,
-    )));
+    ));
     client
         .chat_json(&messages, Some(true), Role::Location.as_str())
         .await

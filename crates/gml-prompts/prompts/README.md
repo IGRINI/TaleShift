@@ -21,7 +21,7 @@ both missing files and orphan files that no caller can address safely.
 Directory names follow the model role that consumes the prompt:
 
 - `gm/` and `npc/` contain live-game prompts;
-- `narration/` contains shared writing rules for roleplay and reference fields. The optional style sets the voice of scenes, dialogue and architect replies.
+- `narration/` holds the optional writing presets shown in Settings. The selected text applies only to player-visible GM narration and NPC reactions. An empty selection adds no message. Studio authoring, content generation and internal requests use their role and data contracts.
 - `architects/`, `generators/`, and `seed/` contain authoring flows;
 - `orchestrator/` contains model-facing tool and memory policy;
 - `rag/` contains embedding instructions;

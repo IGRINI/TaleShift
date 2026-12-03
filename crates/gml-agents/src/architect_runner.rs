@@ -245,7 +245,7 @@ pub async fn architect_turn(
         history,
         user_msg.clone(),
     );
-    let mut request_messages = Value::Null;
+    let request_messages = public_request_messages(&messages);
     if stream.bestiary().is_some() {
         tools.push(crate::bestiary_tools::schema(None));
     }
@@ -273,12 +273,7 @@ pub async fn architect_turn(
                 sid: sid.clone(),
                 inner: &mut *stream,
             };
-            let request = client.narrative_messages(Value::Array(messages.clone()));
-            if hop == 1 {
-                request_messages = public_request_messages(
-                    request.as_array().map(Vec::as_slice).unwrap_or_default(),
-                );
-            }
+            let request = Value::Array(messages.clone());
             client
                 .chat_stream(
                     &request,

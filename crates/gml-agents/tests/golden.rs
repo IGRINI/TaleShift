@@ -898,8 +898,6 @@ fn world_architect_has_static_prompt_and_draft_tool() {
     // the prompt asserts on its stable behavioral markers, not the field names.
     assert!(system.contains("draft_world_bible"));
     assert!(system.contains("hidden_premise"));
-    assert!(system.contains("world_size"));
-    assert!(system.contains("population"));
     assert!(!system.contains("story_brief"));
     assert!(!system.contains("public_intro"));
     assert!(!system.contains("\"scale\""));

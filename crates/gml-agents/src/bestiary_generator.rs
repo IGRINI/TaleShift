@@ -95,10 +95,10 @@ impl Assignment<'_> {
         if !feedback.is_empty() {
             request["rejected_attempts"] = json!(feedback);
         }
-        let messages = client.narrative_messages(json!([
+        let messages = json!([
             {"role":"system","content":system},
             {"role":"user","content":request.to_string()}
-        ]));
+        ]);
         let response = match progress {
             Some(report) => draft_stream(client, &messages, self.language, report).await,
             None => {

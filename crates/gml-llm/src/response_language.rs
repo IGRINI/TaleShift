@@ -6,7 +6,8 @@ use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 
 use gml_prompts::{
-    narration_instructions, response_language_instruction, RESPONSE_LANGUAGE_INSTRUCTION_PREFIX,
+    narration_style_instruction, response_language_instruction,
+    RESPONSE_LANGUAGE_INSTRUCTION_PREFIX,
 };
 
 use crate::{Backend, BackendError, ChatOutput, ChatStreamOutput, DeltaSink, JsonStreamOutput};
@@ -58,12 +59,15 @@ fn append_system_instruction(messages: &mut Vec<Value>, content: String) {
     messages.insert(position, json!({"role": "system", "content": content}));
 }
 
-pub(crate) fn messages_with_narration(mut messages: Value, style_prompt: &str) -> Value {
-    if let Some(items) = messages.as_array_mut() {
+fn messages_with_narration(mut messages: Value, style_prompt: &str) -> Value {
+    if let (Some(items), Some(instruction)) = (
+        messages.as_array_mut(),
+        narration_style_instruction(style_prompt),
+    ) {
         let after_role_prompt = usize::from(items.first().is_some_and(|m| m["role"] == "system"));
         items.insert(
             after_role_prompt,
-            json!({"role": "system", "content": narration_instructions(style_prompt)}),
+            json!({"role": "system", "content": instruction}),
         );
     }
     messages
@@ -297,6 +301,26 @@ mod tests {
         ) -> Result<JsonStreamOutput, BackendError> {
             unreachable!("not used by this test")
         }
+    }
+
+    #[test]
+    fn unset_style_preserves_the_request_and_selected_style_adds_only_one_message() {
+        let messages = json!([
+            {"role": "system", "content": "Game rules"},
+            {"role": "system", "content": "Public facts"},
+            {"role": "user", "content": "Continue"}
+        ]);
+        for empty in ["", " \n\t"] {
+            assert_eq!(messages_with_narration(messages.clone(), empty), messages);
+        }
+        let prompt = "Расскажи от первого лица.";
+        let styled = messages_with_narration(messages.clone(), prompt);
+        let mut actual = styled.as_array().unwrap().clone();
+        assert_eq!(
+            actual.remove(1),
+            json!({"role":"system","content":narration_style_instruction(prompt).unwrap()})
+        );
+        assert_eq!(Value::Array(actual), messages);
     }
 
     #[test]

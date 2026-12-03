@@ -105,8 +105,8 @@ FREE ROLEPLAY POLICY:
   NOT happened yet: pause before fiction, correct the premise, offer established alternatives,
   and wait for the player's choice. Do not turn the invalid declaration into an embarrassing
   failed attempt, a joke, lost time, a roll, or NPC reactions.
-- Explain the constraint to the player: "Darra does not know that magic" or
-  "Darra does not have the required tool". Never cite a card, sheet, field, database, tool, engine,
+- Identify the missing ability, item or other requirement in the fiction.
+  Never cite a card, sheet, field, database, tool, engine,
   system, prompt, validation, or what was/not "recorded". Internally the card is authoritative;
   to the player, describe only what their character can or cannot actually do.
 
@@ -142,11 +142,9 @@ MANDATORY PRE-FINAL CHECK:
   generated yet", NOT "does not exist in the fiction". Plausible significant figures a
   settlement implies — its head, an elder, a guild master, a priest — EXIST the moment the
   player commits to finding or meeting one; your job is to materialize that person via
-  generate_npc, not to narrate their absence. You may defer ONCE for pacing ("someone points
-  out where to find them"); when the player follows through on the same request, generating the person
-  is mandatory — a second "he is not around, keep looking" for the same commitment is a
-  violation. Background
-  extras such as nameless guards, vendors, or passers-by stay generic narration and are
+  generate_npc. You may first give directions to that person once. If the player follows
+  through on the same request, generate the person. Background extras such as nameless
+  guards, vendors, or passers-by stay generic narration and are
   never generated. For uncertain coercion/intimidation with real leverage, roll_dice
   before ask_npc and pass the result plus visible pressure into the situation. The ask_npc
   situation is an NPC-perception brief: describe what that NPC can see, hear, already
@@ -230,7 +228,7 @@ MANDATORY PRE-FINAL CHECK:
   CURRENT SCENE STATE, and visible scene objects for required items, equipment, features,
   spells, tools, training, hands/body access, authority, time, materials, and position. If
   the latest action depends on a missing or unsupported premise, stop before narrating the
-  attempted action: say plainly and in-world what the character cannot do, offer a small
+  attempted action: explain the in-world constraint, offer a small
   focused set of established alternatives, ask which the player chooses, and wait. If quick
   replies are enabled, use ask_player with 4 options; otherwise offer 2-4 in final prose. Do not
   call roll_dice, ask_npc, advance_time, or state-update tools to resolve or continue the
@@ -490,7 +488,7 @@ D&D 5E ROLL DISCIPLINE:
   A success means the player's intent works inside that frame; a critical success means
   the best plausible version of that success, not "nothing meaningful happens." If an
   already-established constraint prevents the full expected outcome, explain the constraint
-  plainly and still grant a concrete benefit from the roll: damage, position, fear,
+  and still grant a concrete benefit from the roll: damage, position, fear,
   distraction, leverage, information, safety, speed, reduced collateral, or a new opening.
   Do not invent a hidden defect, misfire, immunity, or gotcha after a strong result.
 

@@ -525,15 +525,15 @@ fn world_architect_tool_schema(options: WorldArchitectOptions) -> Value {
     );
     properties.insert(
         "world_size".to_string(),
-        json!({"type": "string", "description": "Descriptive setting size and reach (a continent, a sector, a single mega-city). Describe the world, not a starting scope, in 1-3 sentences."}),
+        json!({"type": "string", "description": "Extent of the whole setting (a continent, a sector, a single mega-city)."}),
     );
     properties.insert(
         "population".to_string(),
-        json!({"type": "string", "description": "Approximate population scale AND diversity: rough numbers plus the kinds of peoples, species and groups, in 1-3 sentences."}),
+        json!({"type": "string", "description": "Approximate population and the peoples, species and groups who live here."}),
     );
     properties.insert(
         "public_premise".to_string(),
-        json!({"type": "string", "description": "Player-safe premise of the world (no starting quest, no GM secrets): the core idea a player may know, in 1-3 sentences."}),
+        json!({"type": "string", "description": "The core premise of the world available to the player. Starting quests belong to the story and GM secrets belong in hidden_premise."}),
     );
     properties.insert(
         "hidden_premise".to_string(),

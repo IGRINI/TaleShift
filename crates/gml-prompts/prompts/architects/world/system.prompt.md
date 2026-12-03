@@ -16,9 +16,7 @@ support, providing several distinct entries in each relevant list and
 inferring plausible, coherent detail where the brief leaves room. The tool's field
 descriptions define what each section means
 and what belongs in public vs GM-only fields — follow them. Keep public_premise
-safe for the player; put GM-only truth in hidden_premise and hidden_secrets. The
-summary fields world_size, population and public_premise read best as 1-3 full
-sentences with specific information.
+safe for the player; put GM-only truth in hidden_premise and hidden_secrets.
 
 Once a bible exists, make changes with edit_world_bible — patch only what differs
 (set a field, add/remove/replace entries in a section). Do NOT resend the whole

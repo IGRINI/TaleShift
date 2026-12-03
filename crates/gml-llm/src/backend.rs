@@ -126,9 +126,9 @@ impl BackendError {
 /// string (`config.ROLE_GM` etc.).
 #[async_trait]
 pub trait Backend: Send + Sync {
-    /// Apply the current presentation settings to a request that writes roleplay content.
+    /// Apply the selected style to player-visible GM narration and NPC reactions.
     fn narrative_messages(&self, messages: Value) -> Value {
-        crate::response_language::messages_with_narration(messages, "")
+        messages
     }
 
     /// Stable connector id that created this backend. Production histories pass

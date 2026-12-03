@@ -39,7 +39,7 @@ goals, or offscreen facts as plain truth.
 
 ## Shape
 Generate exactly one significant NPC: a name, pronouns, short role, a public_label
-the player sees before acquaintance, concrete appearance, a 1-2 sentence persona,
+the player sees before acquaintance, observable appearance, a persona,
 personality/values/habits/pressure_response/boundaries, a voice hint, 1-3 goals, a
 present-moment agenda, an attitude to the player from -2 to 2, and what they know.
 Include mechanics ONLY when this NPC may fight or be rolled against — then calibrate
@@ -59,7 +59,7 @@ descriptions, not output-language requirements.
   "physical_type": "Sex, visible race or species, height, and build",
   "distinctive_features": "1-2 identifying features",
   "current_appearance": "Complete current appearance: clothing, hairstyle, and visible condition right now",
-  "persona": "1-2 concrete sentences about observable manner and typical choices",
+  "persona": "Observable manner and typical choices",
   "personality": "Traits expressed through habits and reactions",
   "values": "Priorities expressed through decisions and what the character protects",
   "habits": "Noticeable habits",

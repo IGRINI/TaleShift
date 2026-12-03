@@ -21,9 +21,8 @@ use gml_types::Ruleset;
 
 use crate::tool_guidance;
 
-/// `_SITUATION_DESC` — verbatim.
 const SITUATION_DESC: &str =
-    "Neutral third-person NPC-perception brief of what is happening RIGHT NOW: \
+    "What is happening now from this NPC's viewpoint: \
 only what this NPC can see, hear, already know, or plausibly infer from visible \
 pressure. Include the player's action and exact addressed words; quote player phrases \
 unchanged when precision matters. Preserve declared delivery exactly: whisper, quiet \
@@ -43,7 +42,7 @@ conclusions about whether the player is bluffing/lying, lacks proof, lacks a spe
 item/weapon, or whether a threatened effect is truly impossible unless this NPC can \
 directly observe that fact or already knows it. For unsupported declared effects after \
 a player-facing correction, describe only the visible gesture/threat and how convincing \
-or dangerous it appears. Do not write 'you'. Do not describe the NPC's \
+or dangerous it appears. Do not describe the NPC's \
 feelings, motives, choices, or hidden thoughts. Keep proper nouns exactly as they are \
 written in the current world.";
 

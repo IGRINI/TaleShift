@@ -750,7 +750,7 @@ mod tests {
 
     // Hashes and lengths intentionally pin the cacheable English prompt prefix.
     // The selected response language is injected separately at request time.
-    const GM_SYSTEM_SHA: &str = "48ab390d29aedd257a97af4705c72e98283d07f63c09d4ecfd5740d42613f69e";
+    const GM_SYSTEM_SHA: &str = "520813a012181cbf9f645ec75a44992a5056e2be349627df272fd2f0f335fab9";
     const NPC_SYSTEM_STATIC_SHA: &str =
         "2217ff4483380a1102ee6b9a4d584cb2fc915dba60c1bb744c166fa6f1221ca6";
     const NPC_CARD_TEMPLATE_SHA: &str =
@@ -773,8 +773,8 @@ mod tests {
     fn gm_system_byte_identical() {
         assert_bytes_eq!(gm_system(), "GM_SYSTEM.txt");
         assert_eq!(sha256_hex(GM_SYSTEM), GM_SYSTEM_SHA);
-        assert_eq!(GM_SYSTEM.chars().count(), 56221);
-        assert_eq!(GM_SYSTEM.len(), 56281);
+        assert_eq!(GM_SYSTEM.chars().count(), 55992);
+        assert_eq!(GM_SYSTEM.len(), 56050);
     }
 
     #[test]
@@ -1306,7 +1306,7 @@ mod tests {
 
         for block in [&world, &story, &character] {
             assert!(block.starts_with("CREATIVE MODE is ON for this authoring session."));
-            assert!(block.contains("Say yes and build it as asked."));
+            assert!(block.contains("with the strength the author specified"));
             assert!(block.contains("Logic still applies."));
             assert!(block.contains("a hundred thousand levels"));
             assert!(

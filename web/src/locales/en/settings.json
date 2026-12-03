@@ -27,11 +27,11 @@
   },
   "narrationStyle": {
     "label": "Narration style",
-    "hint": "Sets the voice for narration, NPC dialogue and architect replies. World, story and character cards use brief factual descriptions.",
+    "hint": "Applies to new GM narration and player-visible NPC speech and actions. Each NPC keeps the voice on their card.",
     "customPrompt": "Your style instructions",
     "presetPrompt": "Preset instructions",
     "options": {
-      "none": "No extra instructions",
+      "none": "No style instructions",
       "conversational": "Conversational",
       "atmospheric": "Atmospheric",
       "custom": "Custom"

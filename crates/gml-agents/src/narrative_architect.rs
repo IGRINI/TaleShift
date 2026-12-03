@@ -330,9 +330,7 @@ pub async fn turn(
 }
 
 pub async fn build_seed(client: &dyn Backend, brief: &str) -> Result<Value, BackendError> {
-    let messages = client.narrative_messages(
-        json!([{"role":"system","content":prompt("seed")},{"role":"user","content":brief}]),
-    );
+    let messages = json!([{"role":"system","content":prompt("seed")},{"role":"user","content":brief}]);
     let seed = Value::Object(
         client
             .chat_json(&messages, Some(false), gml_types::Role::Gm.as_str())

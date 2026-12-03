@@ -12,15 +12,15 @@ pub const NARRATION_STYLE_PRESETS: [(&str, &str); 2] = [
 ];
 
 pub fn narration_instructions(style_prompt: &str) -> String {
-    render_prompt(
-        PromptId::NarrationStyle,
-        minijinja::context! { prompt => style_prompt.trim() },
-    )
-    .expect("embedded narration instructions must render")
+    narration_style_instruction(style_prompt).unwrap_or_default()
 }
 
 pub fn narration_style_instruction(prompt: &str) -> Option<String> {
-    (!prompt.trim().is_empty()).then(|| narration_instructions(prompt))
+    let prompt = prompt.trim();
+    (!prompt.is_empty()).then(|| {
+        render_prompt(PromptId::NarrationStyle, minijinja::context! { prompt })
+            .expect("embedded narration instructions must render")
+    })
 }
 
 #[cfg(test)]
@@ -28,18 +28,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn card_rules_apply_even_when_scene_style_is_unset() {
-        let base = narration_instructions("");
-        for rule in ["card fields", "X, not Y", "invented drawbacks"] {
-            assert!(base.contains(rule), "missing {rule}");
-        }
-        assert_eq!(narration_instructions(" \n "), base);
+    fn only_a_selected_style_produces_an_instruction() {
         assert_eq!(narration_style_instruction(""), None);
-        for (_, preset) in NARRATION_STYLE_PRESETS {
-            let instructions = narration_style_instruction(preset).unwrap();
-            let overlay = instructions.strip_prefix(&base).unwrap();
-            assert!(overlay.contains("style for scenes"));
-            assert!(overlay.ends_with(preset.trim()));
+        assert_eq!(narration_instructions(" \n "), "");
+        for (_, prompt) in NARRATION_STYLE_PRESETS
+            .into_iter()
+            .chain([("custom", "От первого лица.\n\n<<пример>>")])
+        {
+            let instruction = narration_style_instruction(prompt).unwrap();
+            let (_, text) = instruction.split_once("\n\n").unwrap();
+            assert_eq!(text, prompt.trim());
         }
     }
 }

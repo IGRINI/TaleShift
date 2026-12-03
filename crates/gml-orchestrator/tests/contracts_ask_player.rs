@@ -640,11 +640,10 @@ fn run_turn_adds_the_creative_mode_policy_only_when_enabled() {
                 .collect();
             assert_eq!(policy_blocks.len(), usize::from(creative_mode));
             if creative_mode {
-                assert_eq!(request[1]["content"], gml_prompts::narration_instructions(""));
-                assert!(request[2]["content"]
+                assert!(request[1]["content"]
                     .as_str()
                     .is_some_and(|content| content.starts_with("GM content rating is Safe.")));
-                assert_eq!(request[3]["content"], policy_blocks[0]);
+                assert_eq!(request[2]["content"], policy_blocks[0]);
             }
         }
     }

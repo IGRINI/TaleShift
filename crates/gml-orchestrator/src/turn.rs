@@ -5725,7 +5725,7 @@ async fn run_ask_npc_tool(
     let situation = arg_str(args, "situation").trim().to_string();
     if situation.is_empty() {
         let msg = "ask_npc requires a non-empty `situation`; call ask_npc again with \
-`npc_id` and a neutral third-person situation.";
+`npc_id` and what this NPC can perceive.";
         sink.emit(ev(
             event_kind::ERROR,
             Some("GM"),

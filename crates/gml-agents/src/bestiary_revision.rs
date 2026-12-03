@@ -71,10 +71,10 @@ pub async fn revise(
         let mut request = json!({"prompt":prompt, "creatures":batch, "setting":setting,
             "schema":creature_schema(), "creature_types":types});
         let revised = loop {
-            let messages = client.narrative_messages(json!([
+            let messages = json!([
                 {"role":"system","content":system},
                 {"role":"user","content":request.to_string()}
-            ]));
+            ]);
             let response = client
                 .chat_json_in_language(&messages, None, "gm", language)
                 .await

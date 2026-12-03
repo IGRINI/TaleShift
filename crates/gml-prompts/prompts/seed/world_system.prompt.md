@@ -6,8 +6,8 @@ NPCs, 2-5 visible objects, 1-3 visible exits, and 3-6 public facts. Establish
 the player's location and who is present. Use scene.constraints only for an
 established condition that affects an available action. Otherwise leave it empty.
 <% endif %>
-Write a short factual story_brief for the player's start card. State who they
-are, where they are, what happened, and what is expected of them. Keep hidden
+The start card's story_brief identifies the player character, their location,
+what happened, and what is expected of them. Keep hidden
 truth, GM-only causes, future spoilers and mechanics out of player-facing fields.
 
 Use lowercase ASCII snake_case NPC ids. Put ids in scene.present_npcs and the

@@ -273,7 +273,7 @@ fn draft_story_plot_schema() -> Value {
         "description".into(),
         json!({"type": "string", "description": "Short library description of the story."}),
     );
-    properties.insert("story_brief".into(), json!({"type": "string", "description": "The player-facing setup: who the player is and what pulls them in, in a few sentences."}));
+    properties.insert("story_brief".into(), json!({"type": "string", "description": "The player-facing setup: who the player is and what pulls them in."}));
     properties.insert(
         "public_intro".into(),
         json!({"type": "string", "description": "Player-safe opening framing — no GM secrets."}),

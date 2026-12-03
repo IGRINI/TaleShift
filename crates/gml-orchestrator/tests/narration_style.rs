@@ -40,7 +40,15 @@ impl Recorder {
         &self.mock
     }
 
-    fn assert_writing_instructions(&self, base: &str, expected: Option<&str>) {
+    fn assert_style(&self, selected: &str, visible: bool) {
+        let selected = selected.trim();
+        let expected = if visible {
+            gml_prompts::narration_style_instruction(selected)
+        } else {
+            None
+        };
+        let sample = gml_prompts::narration_instructions(CUSTOM);
+        let header = sample.strip_suffix(CUSTOM).unwrap();
         let requests = std::mem::take(&mut *self.requests.lock().unwrap());
         assert!(!requests.is_empty(), "expected a request to the model");
         for request in requests {
@@ -53,11 +61,23 @@ impl Recorder {
                 .unwrap();
             let instructions: Vec<_> = messages
                 .iter()
-                .take_while(|message| message["role"] == "system")
                 .filter_map(|message| message["content"].as_str())
-                .filter(|text| text.starts_with(base))
+                .filter(|text| {
+                    text.starts_with(header) || (!selected.is_empty() && text.contains(selected))
+                })
                 .collect();
-            assert_eq!(instructions.as_slice(), expected.as_slice(), "{author}");
+            assert_eq!(
+                instructions.as_slice(),
+                expected.as_deref().as_slice(),
+                "{author}"
+            );
+            if let Some(text) = &expected {
+                assert_eq!(
+                    messages[1]["content"].as_str(),
+                    Some(text.as_str()),
+                    "{author}"
+                );
+            }
         }
     }
 }
@@ -125,13 +145,12 @@ impl Backend for Recorder {
     }
 }
 
-async fn request_roleplay_content(session: &mut Session, narrative: &mut World) {
+async fn request_live_narration(session: &mut Session, narrative: &World) {
     let client = session.client.clone();
     let client = client.as_ref();
     let input = "Describe the river crossing.";
     let history = [agents::gm_user_message(input)];
-    let draft = json!({});
-    for world in [&mut session.world, narrative] {
+    for world in [&session.world, narrative] {
         agents::gm_turn(client, world, &history, "", None, false)
             .await
             .unwrap();
@@ -147,12 +166,6 @@ async fn request_roleplay_content(session: &mut Session, narrative: &mut World) 
         )
         .await
         .unwrap();
-        agents::generate_character(client, world, &draft, &[], &[])
-            .await
-            .unwrap();
-        agents::generate_location(client, world, &draft, &[], &[])
-            .await
-            .unwrap();
     }
     agents::gm_prelude_stream(
         client,
@@ -161,6 +174,25 @@ async fn request_roleplay_content(session: &mut Session, narrative: &mut World) 
         &[],
         4000,
         Default::default(),
+        &mut NullSink,
+    )
+    .await
+    .unwrap();
+    let npc = session.world.npcs.get("borin").unwrap();
+    agents::npc_turn(client, npc, input, "", "", None, &[], "", &[], "")
+        .await
+        .unwrap();
+    agents::npc_turn_stream(
+        client,
+        npc,
+        input,
+        "",
+        "",
+        None,
+        &[],
+        "",
+        &[],
+        "",
         &mut NullSink,
     )
     .await
@@ -175,7 +207,22 @@ async fn request_roleplay_content(session: &mut Session, narrative: &mut World) 
         .unwrap()
         .get("gm_instruction")
         .is_some());
+}
 
+async fn request_authoring_and_state(client: &dyn Backend, dnd: &mut World, narrative: &mut World) {
+    let draft = json!({});
+    let input = "Describe the river crossing.";
+    for world in [dnd, narrative] {
+        agents::generate_character(client, world, &draft, &[], &[])
+            .await
+            .unwrap();
+        agents::generate_location(client, world, &draft, &[], &[])
+            .await
+            .unwrap();
+        agents::extract_scene_delta(client, world, "The ferryman left.")
+            .await
+            .unwrap();
+    }
     let mut stream = NullArchitectStream;
     agents::world_architect_turn(client, &[], &draft, input, &mut stream)
         .await
@@ -207,7 +254,7 @@ async fn request_roleplay_content(session: &mut Session, narrative: &mut World) 
 }
 
 #[tokio::test]
-async fn existing_clients_apply_live_style_to_authored_content_only() {
+async fn existing_clients_apply_live_style_only_to_player_visible_narration() {
     let dir = tempfile::tempdir().unwrap();
     let settings = Arc::new(Settings(RuntimeSettings::new(
         &Config::from_env(),
@@ -228,20 +275,17 @@ async fn existing_clients_apply_live_style_to_authored_content_only() {
         World::from_seed(&seed),
         default_client_factory(client.clone()),
     );
-    let base = gml_prompts::narration_instructions("");
-    for (selection, style) in gml_prompts::NARRATION_STYLE_PRESETS
-        .into_iter()
-        .chain([("custom", CUSTOM), ("none", "")])
-    {
-        let expected = gml_prompts::narration_instructions(style);
+    for (selection, style) in gml_prompts::NARRATION_STYLE_PRESETS.into_iter().chain([
+        ("custom", CUSTOM),
+        ("none", ""),
+        ("custom", "  \n "),
+    ]) {
         settings.0.update(
-            json!({"narration_style":selection, "narration_style_prompt":CUSTOM}).as_object(),
+            json!({"narration_style":selection, "narration_style_prompt":style}).as_object(),
         );
-        request_roleplay_content(&mut session, &mut narrative).await;
-        recorder.assert_writing_instructions(&base, Some(&expected));
-        agents::extract_scene_delta(client.as_ref(), &mut session.world, "The ferryman left.")
-            .await
-            .unwrap();
-        recorder.assert_writing_instructions(&base, None);
+        request_live_narration(&mut session, &narrative).await;
+        recorder.assert_style(style, true);
+        request_authoring_and_state(client.as_ref(), &mut session.world, &mut narrative).await;
+        recorder.assert_style(style, false);
     }
 }
