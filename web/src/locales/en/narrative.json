@@ -17,6 +17,8 @@
   "current_appearance": "Appearance",
   "skills": "Skills",
   "skillName": "New skill",
+  "techniques": "Techniques",
+  "techniquesArchitectOnly": "Only the Architect can edit techniques. Ask for changes in the chat.",
   "add": "Add",
   "journal": "Why it happened",
   "worldSaveNote": "Give the world a name and a premise or at least one piece of lore. Genre, tone, size and population are optional.",

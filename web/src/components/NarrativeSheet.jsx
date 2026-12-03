@@ -57,7 +57,11 @@ export function NarrativeEditor({ sheet = {}, update, disabled }) {
           onClick={() => {setSkillRank(skill.trim().toLowerCase(),1);setSkill("");}}>{t("add")}</button></div>
     </fieldset>
     <NarrativeFacts rows={sheet.facts} update={rows => update("facts",rows)} />
-    {(sheet.techniques || []).map(x => <p key={x.name}>{x.name} · {x.school} — {x.effect}</p>)}
+    {sheet.techniques?.length > 0 && <fieldset>
+      <legend>{t("techniques")}</legend>
+      <p className="world-bible-hint">{t("techniquesArchitectOnly")}</p>
+      {sheet.techniques.map(x => <div key={x.name}>{x.name} · {x.school} — {x.effect}</div>)}
+    </fieldset>}
   </fieldset>;
 }
 
