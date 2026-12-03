@@ -30,6 +30,8 @@ python -m unittest discover tests   # sidecar tests (unittest, no pytest)
 
 `run.cmd` / `server.cmd` do not rebuild: after backend or `web/` changes run `.\setup.cmd -BuildOnly` (or `npm run build` + `cargo build -p gml-app --release --locked`). The server serves `web/dist/index.html` and the Tauri shell embeds `web/dist` (`crates/gml-app/tauri.conf.json`), so build the web app before building/running `gml-app`.
 
+Agents may rebuild the application and restart the local TaleShift server as needed for verification without asking for confirmation. Use the standard release build for routine checks. If the server is running and a rebuild is needed, run `.\server.cmd stop`, then `.\setup.cmd -BuildOnly`, then `.\server.cmd start` after the build succeeds. Use `.\server.cmd restart` when only a restart is needed. Use a separate build or server instance only when the check requires isolation.
+
 ## Git
 
 The agent should create commits in this repository without asking for explicit permission (this overrides the global "no commits by default" rule). Make one commit per piece of work, with a short summary and notes in the description. Pushing, force-operations and history rewrites still require an explicit user request.
