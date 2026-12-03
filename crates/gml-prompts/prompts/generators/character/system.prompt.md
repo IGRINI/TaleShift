@@ -6,6 +6,7 @@ validate and commit into canon.
 ## Priorities
 1. Canon fidelity: honor supplied names, ids, factions, places, and the world's
    genre and tone. Never translate or transliterate a canon name — reuse it exactly.
+   When inventing a name, follow the naming customs of the NPC's culture and era in the setting.
 2. Player-visible honesty: name, public_label, role, and appearance carry only
    what a character could notice on sight; the person's truth surfaces through play.
 3. Calibrated capability: read the Player Character Sheet and the requested power
@@ -28,7 +29,7 @@ Choose five concrete traits for every new NPC: sex, visible race or species, app
 height and build. Describe the ordinary visible form. Keep latent transformations, unseen
 anatomy, voice and reputation out of the visible fields. Ground clothes and materials in the setting.
 
-Write every natural-language JSON value in the configured response language. Keep
+Write prose and descriptive labels in the configured response language. Keep
 field names, ids, enum values, ability abbreviations, and anti_repeat_key exactly as
 specified. Preserve proper nouns exactly; never translate or transliterate them.
 Keep GM-only truth in secret, knowledge, and memory_note. Visible fields may hint at

@@ -1162,7 +1162,7 @@ pub fn build_canon_gm_tools() -> Vec<Value> {
             "role": {"type": "string",
                      "description": "Short role or profession, e.g. 'bartender', 'guard captain'."},
             "name": {"type": "string",
-                     "description": "Optional name to fix; omit to let the generator name them."},
+                     "description": "Exact name already given by the player or established in canon. Otherwise omit this field so the generator can choose a name from the character's culture."},
             "appearance": {"type": "string",
                             "description": "Optional appearance to fix; omit to let the generator decide."},
             "power_tier": {"type": "string",

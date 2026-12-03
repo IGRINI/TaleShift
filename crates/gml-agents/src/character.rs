@@ -150,6 +150,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn npc_naming_uses_world_culture_with_a_russian_request_and_response() {
+        let culture = "Heian Japan";
+        let lore = gml_world::WorldLore {
+            cultures: vec![culture.into()],
+            ..Default::default()
+        };
+        let mut world = World::from_worldgen_with_lore(&Default::default(), lore);
+        let request = json!({"request": "Создай придворную поэтессу", "role": "поэтесса"});
+        for narrative in [false, true] {
+            if narrative {
+                world
+                    .activate_narrative(&json!({"player_character": {"name": "Akiko"}}))
+                    .unwrap();
+            }
+            let messages = character_generator_messages(&mut world, &request, &[], &[]);
+            let localized = gml_llm::messages_with_response_language(&Value::Array(messages), "ru");
+            let generator = localized[0]["content"].as_str().unwrap();
+            let language = localized[1]["content"].as_str().unwrap();
+            let brief = localized[2]["content"].as_str().unwrap();
+            assert!(generator.contains("naming customs of the NPC's culture"));
+            assert!(!generator.contains("language of the request for names"));
+            assert!(language.starts_with("<gml-response-language code=\"ru\">"));
+            assert!(language.contains("does not establish a character's origin"));
+            assert!(brief.contains(culture));
+            assert!(brief.contains("Создай придворную поэтессу"));
+        }
+    }
+
+    #[test]
     fn character_generator_templates_render_the_legacy_message_shape() {
         let system = render_character_generator_system();
         assert!(system.starts_with("You are the TaleShift NPC generator"));
