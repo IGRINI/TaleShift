@@ -40,6 +40,8 @@ fn marsh() -> WorldAtlas {
             buildings: vec!["Glassworks".into()],
             floors: None,
             faction_id: None,
+            description: String::new(),
+            notes: Vec::new(),
         }],
         geography: AtlasGeography {
             lakes: vec![lake],

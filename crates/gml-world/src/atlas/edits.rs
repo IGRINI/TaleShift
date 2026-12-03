@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    AtlasBiome, AtlasFaction, AtlasGeography, AtlasRegion, AtlasSite, AtlasTile, WorldAtlas,
+    AtlasBiome, AtlasFaction, AtlasGeography, AtlasRegion, AtlasSite, AtlasTile, SiteKind,
+    WorldAtlas,
 };
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -22,10 +23,38 @@ struct Cartography<'a> {
     tiles: &'a [AtlasTile],
     biomes: &'a [AtlasBiome],
     geography: &'a AtlasGeography,
-    sites: &'a [AtlasSite],
+    sites: Vec<CartographicSite<'a>>,
     factions: &'a [AtlasFaction],
     #[serde(skip_serializing_if = "Vec::is_empty")]
     regions: Vec<&'a AtlasRegion>,
+}
+
+#[derive(PartialEq, Serialize)]
+struct CartographicSite<'a> {
+    place_id: &'a str,
+    name: &'a str,
+    kind: SiteKind,
+    x: u16,
+    y: u16,
+    buildings: &'a [String],
+    floors: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    faction_id: Option<&'a str>,
+}
+
+impl<'a> From<&'a AtlasSite> for CartographicSite<'a> {
+    fn from(site: &'a AtlasSite) -> Self {
+        Self {
+            place_id: &site.place_id,
+            name: &site.name,
+            kind: site.kind,
+            x: site.x,
+            y: site.y,
+            buildings: &site.buildings,
+            floors: site.floors,
+            faction_id: site.faction_id.as_deref(),
+        }
+    }
 }
 
 fn fingerprint(value: &impl Serialize) -> String {
@@ -47,7 +76,7 @@ impl WorldAtlas {
             tiles: &self.tiles,
             biomes: &self.biomes,
             geography: &self.geography,
-            sites: &self.sites,
+            sites: self.sites.iter().map(CartographicSite::from).collect(),
             factions: &self.factions,
             regions,
         }

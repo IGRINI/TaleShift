@@ -280,6 +280,8 @@ fn manual_edits_validate_the_final_terrain_and_site_positions_as_one_change() {
         buildings: Vec::new(),
         floors: None,
         faction_id: None,
+        description: String::new(),
+        notes: Vec::new(),
     };
     let edits = AtlasEdits {
         tiles: vec![flooded.clone()],

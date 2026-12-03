@@ -139,7 +139,7 @@ fn landmark_name(rng: &mut DetRng, used: &mut BTreeSet<String>) -> String {
     }
 }
 
-fn buildings(kind: SiteKind, local: &LocalGeography, rng: &mut DetRng) -> Vec<String> {
+pub(super) fn buildings(kind: SiteKind, local: &LocalGeography, rng: &mut DetRng) -> Vec<String> {
     let (mut roster, extra_count) = match kind {
         SiteKind::City => (vec!["market", "forge", "hall", "inn"], rng.range(2, 4)),
         SiteKind::Village => (vec!["granary"], rng.range(1, 3)),
@@ -309,6 +309,8 @@ pub(super) fn populate(
             buildings: buildings(kind, &water[index], &mut rng),
             floors: (kind == SiteKind::Dungeon).then(|| rng.range(2, 9) as u8),
             faction_id: None,
+            description: String::new(),
+            notes: Vec::new(),
         });
     }
     sites

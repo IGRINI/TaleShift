@@ -2,8 +2,10 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::atlas::{AtlasDiscovery, AtlasHex, AtlasSite, SiteKind, WorldAtlas};
+use crate::atlas::{AtlasDiscovery, AtlasHex, AtlasSite, WorldAtlas};
 use crate::{World, WorldCanon};
+
+mod start;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AtlasOrigin {
@@ -20,14 +22,43 @@ pub(super) fn undiscovered(discovery: &AtlasDiscovery) -> bool {
 
 impl World {
     pub fn install_atlas(&mut self, atlas: WorldAtlas) {
-        self.attach_atlas(atlas, self.world_canon.atlas.is_none());
+        self.attach_atlas(atlas, self.world_canon.atlas.is_none(), None);
+    }
+
+    pub fn install_story_atlas(
+        &mut self,
+        atlas: WorldAtlas,
+        site_id: Option<&str>,
+    ) -> Result<(), String> {
+        let start = if let Some(id) = site_id {
+            let site = atlas.site(id).ok_or_else(|| {
+                format!("The story's starting place {id} is missing from the world map. Choose a starting place in the story architect.")
+            })?;
+            if atlas
+                .site(&self.world_canon.player_place_id)
+                .is_some_and(|scene| scene.place_id != id)
+            {
+                return Err("The opening scene and the story's starting place refer to different mapped places.".into());
+            }
+            Some((site.place_id.clone(), site.hex()))
+        } else {
+            None
+        };
+        let atlas = start::ensure_generated_settlement(&self.world_canon, atlas)?;
+        self.attach_atlas(atlas, self.world_canon.atlas.is_none(), start);
+        Ok(())
     }
 
     pub fn restore_legacy_atlas(&mut self, atlas: WorldAtlas) {
-        self.attach_atlas(atlas, false);
+        self.attach_atlas(atlas, false, None);
     }
 
-    fn attach_atlas(&mut self, atlas: WorldAtlas, new_campaign: bool) {
+    fn attach_atlas(
+        &mut self,
+        atlas: WorldAtlas,
+        new_campaign: bool,
+        story_start: Option<(String, AtlasHex)>,
+    ) {
         if self.world_canon.atlas.as_ref() == Some(&atlas) {
             return;
         }
@@ -38,36 +69,32 @@ impl World {
             self.world_canon.clock_minutes = self.time.absolute_minutes;
         }
         let canon = &mut self.world_canon;
-        let start = atlas.start_hex();
-        let starter_town = canon
+        if new_campaign {
+            if let Some(site) = atlas.site(&canon.player_place_id) {
+                if let Some(place) = canon.places.get_mut(&site.place_id) {
+                    place.name.clone_from(&site.name);
+                    place.kind = site.kind.as_str().into();
+                }
+                self.scene.title.clone_from(&site.name);
+            }
+        }
+        let (site_id, start) = match story_start {
+            Some((id, hex)) => (Some(id), hex),
+            None => (None, atlas.start_hex()),
+        };
+        let current_town = canon
             .settlement_for_place(&canon.player_place_id)
-            .filter(|town| new_campaign && town.provenance.origin == "worldgen")
             .map(|town| town.settlement_id.clone());
         let mut origin = AtlasOrigin {
             scope_id: canon.player_place_id.clone(),
             hex: start,
-            site_id: None,
+            site_id,
         };
-        if let Some((town, site)) = starter_town.and_then(|id| {
-            let site = atlas
-                .sites
-                .iter()
-                .filter(|site| {
-                    site.kind == SiteKind::City
-                        && ["forge", "market"]
-                            .iter()
-                            .all(|kind| site.buildings.iter().any(|b| b == kind))
-                })
-                .min_by_key(|site| site.hex().distance(start))?;
-            Some((canon.settlements.get_mut(&id)?, site))
-        }) {
-            town.name.clone_from(&site.name);
-            origin.scope_id.clone_from(&town.settlement_id);
-            origin.hex = site.hex();
-            origin.site_id = Some(site.place_id.clone());
+        canon.atlas_place_hexes.clear();
+        if new_campaign {
+            start::bind_generated_geography(canon, &atlas, &mut origin, current_town.as_deref());
         }
         canon.atlas_origin = Some(origin);
-        canon.atlas_place_hexes.clear();
         canon.atlas_discovery = AtlasDiscovery::default();
         canon.atlas = Some(atlas);
         canon.record_atlas_visit();
@@ -103,6 +130,10 @@ impl WorldCanon {
         }
         if let Some(site) = site {
             line.push_str(&format!(" Mapped {}: {}.", site.kind.as_str(), site.name));
+            if !site.description.is_empty() {
+                line.push(' ');
+                line.push_str(&site.description);
+            }
             if let Some(faction) = atlas.faction_for(site) {
                 line.push_str(&format!(" Ruling faction: {}.", faction.name));
                 if !faction.culture.is_empty() {
@@ -127,6 +158,7 @@ impl WorldCanon {
             place_id: site.place_id.clone(),
             name: site.name.clone(),
             kind: site.kind.as_str().into(),
+            default_description: site.description.clone(),
             state_flags: BTreeSet::from(["shell".into()]),
             provenance: super::Provenance::by("atlas", "procedural map site", 0),
             ..Default::default()
@@ -142,7 +174,10 @@ impl WorldCanon {
                 return Some((site.hex(), Some(site)));
             }
             if let Some(hex) = self.atlas_place_hexes.get(current) {
-                return Some((*hex, None));
+                let site = self
+                    .settlement(current)
+                    .and_then(|_| atlas.sites.iter().find(|s| s.hex() == *hex));
+                return Some((*hex, site));
             }
             if let Some(origin) = self.atlas_origin.as_ref().filter(|o| o.scope_id == current) {
                 return Some((

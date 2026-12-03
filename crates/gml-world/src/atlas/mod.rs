@@ -1,5 +1,6 @@
 mod bends;
 mod biomes;
+mod catalog;
 #[cfg(test)]
 mod cartography_tests;
 mod edits;
@@ -18,6 +19,7 @@ mod survey;
 
 pub use bends::{AtlasBend, AtlasPathBends};
 pub use biomes::{default_biomes, validate_biomes, AtlasBiome, AtlasGeneration};
+pub use catalog::{AtlasSiteChange, AtlasSiteQuery};
 pub use edits::AtlasEdits;
 pub use factions::{factions_for_lore, AtlasFaction};
 pub use geography::{AtlasGeography, RiverSegment};
@@ -168,6 +170,12 @@ atlas_labels!(SiteKind {
     Landmark => "landmark",
 });
 
+impl SiteKind {
+    pub fn is_settlement(self) -> bool {
+        matches!(self, Self::City | Self::Village)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AtlasTile {
     pub x: u16,
@@ -203,6 +211,10 @@ pub struct AtlasSite {
     pub floors: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub faction_id: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 impl AtlasSite {
@@ -414,10 +426,6 @@ impl WorldAtlas {
                     && id.len() <= 64
                     && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
             });
-            let settlement = matches!(site.kind, SiteKind::City | SiteKind::Village);
-            if site.faction_id.is_some() && (!settlement || self.faction_for(site).is_none()) {
-                return Err(format!("invalid settlement faction for {}", site.place_id));
-            }
             if !valid_id || !ids.insert(&site.place_id) {
                 return Err("invalid or duplicate atlas site id".into());
             }
@@ -427,28 +435,7 @@ impl WorldAtlas {
                     site.x, site.y
                 ));
             }
-            if !self
-                .tile(site.hex())
-                .is_some_and(|tile| tile.biome.is_land())
-            {
-                return Err(format!("place {} must occupy a land hex", site.place_id));
-            }
-            if site.name.trim().is_empty()
-                || site.name.len() > 200
-                || (site.kind == SiteKind::Dungeon) != site.floors.is_some()
-                || site.floors == Some(0)
-                || settlement == site.buildings.is_empty()
-                || site.buildings.len() > 64
-                || site
-                    .buildings
-                    .iter()
-                    .any(|b| b.trim().is_empty() || b.len() > 200)
-            {
-                return Err(format!(
-                    "invalid name, buildings or floor count for place {}",
-                    site.place_id
-                ));
-            }
+            self.validate_site(site)?;
         }
         self.geography.validate(self)
     }
@@ -471,9 +458,11 @@ impl WorldAtlas {
                     return None;
                 }
                 let mut visible = site.clone();
+                visible.notes.clear();
                 if fog && !discovery.visited_tiles.contains(&site.hex()) {
                     visible.buildings.clear();
                     visible.floors = None;
+                    visible.description.clear();
                 }
                 Some(visible)
             })
