@@ -188,18 +188,18 @@ textarea.sheet-named-desc {
 .scene-group { display: flex; flex-direction: column; gap: 6px; }
 .scene-group + .scene-group { padding-top: 11px; border-top: 1px solid var(--border-0); }
 .scene-group-kicker { color: var(--text-3); font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
-.scene-location-art, .scene-hero-portrait {
+.scene-location-art, .scene-creature-portrait, .scene-hero-portrait {
   display: block; width: 100%; padding: 0; overflow: hidden; cursor: pointer;
   border: 1px solid var(--border-1); border-radius: var(--r-md); background: var(--surface-0);
 }
 .scene-location-art { aspect-ratio: 16 / 9; }
-.scene-hero-portrait { aspect-ratio: 2 / 3; max-height: 230px; }
-.scene-location-art img, .scene-hero-portrait img {
+.scene-creature-portrait { aspect-ratio: 2 / 3; max-height: 230px; }
+.scene-location-art img, .scene-creature-portrait img {
   display: block; width: 100%; height: 100%; object-fit: cover;
 }
-.scene-hero-portrait img { object-position: center top; }
-.scene-location-art:hover, .scene-location-art:focus-visible,
-.scene-hero-portrait:hover, .scene-hero-portrait:focus-visible {
+.scene-creature-portrait img { object-position: center top; }
+.scene-hero-portrait img { height: auto; }
+:is(.scene-location-art, .scene-creature-portrait, .scene-hero-portrait):is(:hover, :focus-visible) {
   border-color: var(--brand-line); outline: none;
 }
 .scene-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
@@ -253,7 +253,8 @@ textarea.sheet-named-desc {
   .scene-panel.is-open { padding-bottom: 12px; }
   .scene-group { flex: 0 1 auto; min-width: 150px; max-width: 340px; }
   .scene-location-art { width: min(260px, 100%); }
-  .scene-hero-portrait { width: 120px; }
+  .scene-creature-portrait { width: 120px; }
+  .scene-hero-portrait, .scene-hero-host { width: min(120px, 100%); }
   .scene-group + .scene-group { padding-top: 0; border-top: 0; }
   .scene-row { justify-content: flex-start; gap: 8px; }
   .scene-row b, .scene-link { text-align: left; }

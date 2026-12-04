@@ -149,13 +149,14 @@
   background: var(--surface-0);
 }
 .wd-location-art img { object-fit: cover; }
+.wd-character-portrait, .wd-character-portrait-host {
+  flex: none; width: min(280px, 100%); margin: 0 auto;
+}
 .wd-character-portrait {
-  display: block; flex: none; width: min(280px, 100%); aspect-ratio: 2 / 3; margin: 0 auto;
+  display: block;
   border-radius: var(--r-lg); border: 1px solid var(--border-1); background: var(--surface-0);
 }
-.wd-character-portrait img {
-  object-fit: cover; object-position: center top;
-}
+.wd-character-portrait.zoomable-image img { height: auto; }
 .wd-desc { margin: 0; color: var(--text-2); font-size: 13.5px; line-height: 1.6; }
 .wd-inline-k { color: var(--tone, var(--brand-text)); font-weight: 600; }
 .wd-section { display: flex; flex-direction: column; gap: 9px; }

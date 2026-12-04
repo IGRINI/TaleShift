@@ -435,6 +435,7 @@ function CharacterDetail({ pc, narrativeSheet, onRegenerate, basePortraitActions
       {txt(pc?.portrait_url) && (
         <ZoomableImage
           className="wd-character-portrait"
+          hostClassName="wd-character-portrait-host"
           src={pc.portrait_url}
           alt={txt(pc?.name) || t("worldDetail.character.about")}
           title={txt(pc?.name)}

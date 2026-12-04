@@ -50,7 +50,6 @@
 /* Narrow layout: the pictures shrink, so the corner control follows their edge. */
 @media (max-width: 1220px) {
   .scene-art-host { width: min(260px, 100%); }
-  .scene-hero-host { width: 120px; }
 }
 
 /* Picture style field in the settings: a text input with example styles under it. */

@@ -229,7 +229,7 @@ export default function ScenePanel({
         {scene?.creatures?.length > 0 && <section className="scene-group">
           <div className="scene-group-kicker">{t("narrative:creatures")}</div>
           {scene.creatures.map(c => <details key={c.id}><summary>{c.name}</summary>
-            {c.image && <ZoomableImage className="scene-hero-portrait" src={c.image} alt={c.name} title={c.name} />}
+            {c.image && <ZoomableImage className="scene-creature-portrait" src={c.image} alt={c.name} title={c.name} />}
             {c.image_pending && <small>{t("bestiary:portraitPending")}</small>}
             {c.size && <p>{t("bestiary:size")} · {t("bestiary:sizes." + c.size)}</p>}
             <p>{c.description}</p>{c.condition && <p>{c.condition}</p>}
