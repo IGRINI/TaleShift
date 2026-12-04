@@ -1,5 +1,6 @@
 import { api, uiFetch } from "./api.js";
 import { runtimeText } from "./i18n/runtime.js";
+import { readImageDataUrl } from "./imageReferences.js";
 
 export function requireOk(result) {
   if (result?.ok === false || !result) {
@@ -71,12 +72,7 @@ export async function imageData(blob) {
       return canvas.toDataURL("image/webp", 0.85);
     } finally { bitmap.close(); }
   }
-  return new Promise((resolve,reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
+  return readImageDataUrl(blob);
 }
 
 export function defaultCreaturePrompt(card) {

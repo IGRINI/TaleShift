@@ -9,7 +9,6 @@ use super::super::references::reference_image;
 use super::input::MomentInput;
 use crate::{AppState, ImageServiceError, IMAGE_PROVIDER_LOCAL};
 
-const LOCAL_LIMIT: usize = 6;
 const GROK_LIMIT: usize = 3;
 const SHEET_SIDE: u32 = 1024;
 
@@ -18,14 +17,12 @@ pub(super) async fn provider_limit(state: &AppState) -> Result<usize, ImageServi
         return Ok(GROK_LIMIT);
     }
     let sidecar = crate::ready_image_sidecar(state).await?;
-    let settings = state.settings.get();
-    let health = sidecar
-        .health_payload_for_workflow(gml_config::RuntimeSettings::image_workflow(&settings))
-        .await
-        .ok();
+    let target = gml_config::comfy::ComfyTarget::from(&state.settings.get());
+    let limit = target.family.max_references();
+    let health = sidecar.health_payload(Some(target)).await.ok();
     Ok(health
         .and_then(|health| health.pointer("/image/max_references")?.as_u64())
-        .map_or(LOCAL_LIMIT, |limit| limit.min(LOCAL_LIMIT as u64) as usize))
+        .map_or(limit, |reported| reported.min(limit as u64) as usize))
 }
 
 pub(super) struct References<'a> {

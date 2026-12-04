@@ -2,6 +2,7 @@
 //! the pictures a character is shown in on request.
 
 pub(crate) mod catalog;
+pub(crate) mod comfy;
 pub(crate) mod critic;
 pub(crate) mod dialog;
 pub(crate) mod director;

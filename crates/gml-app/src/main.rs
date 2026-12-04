@@ -551,6 +551,7 @@ async fn build_app() -> Result<App, String> {
         sidecar_cfg.ready_timeout = std::cmp::max(sidecar_cfg.ready_timeout, image_ready_timeout);
     }
     let sidecar = Arc::new(Sidecar::new(sidecar_cfg));
+    sidecar.set_comfy_target((&state.settings.get()).into());
     state.sidecar = Some(sidecar.clone());
     state.resume_bestiary_illustrations();
 

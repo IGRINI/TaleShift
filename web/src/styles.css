@@ -770,6 +770,9 @@
 .settings-section .field:first-of-type { border-top: 0; }
 .field span { color: var(--text-2); font-size: 13px; }
 .field select, .field input[type="number"] { width: 100%; }
+.image-lora-strength { display: flex; align-items: center; gap: 10px; }
+.image-lora-strength input { flex: 1; min-width: 0; accent-color: var(--brand); }
+.image-lora-strength span { min-width: 4ch; text-align: end; font-variant-numeric: tabular-nums; }
 .narration-style-field { align-items: start; }
 .narration-style-caption, .narration-style-controls, .narration-style-editor { display: grid; min-width: 0; gap: 6px; }
 .narration-style-caption, .narration-style-editor { color: var(--text-2); font-size: 13px; }

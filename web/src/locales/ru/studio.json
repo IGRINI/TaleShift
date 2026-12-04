@@ -552,7 +552,8 @@
       "loading": "Image загружается"
     },
     "errors": {
-      "pictureLimit": "Выберите до {{count}} изображений общим размером до 24 МиБ.",
+      "pictureLimit": "Выберите до {{count}} референсов.",
+      "unreadablePicture": "Не удалось прочитать изображение «{{name}}».",
       "notGenerated": "картинка не сгенерирована",
       "missingUrl": "sidecar не вернул URL картинки",
       "failed": "не удалось сгенерировать картинку"

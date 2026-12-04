@@ -7,7 +7,7 @@ Endpoints (drop-in for the Rust gml-rag client + gml-audio TTS proxy):
   POST /transcribe      raw browser audio (WebM/WAV/...) -> {text}
   POST /speak           {text, voice:"gm|male|female"} -> audio/wav
   POST /speak_stream    {text, voice} -> raw PCM16 mono stream + X-Sample-Rate header
-  POST /images/generate {prompt,[steps],[seed],[width],[height],[batch],[cfg],[model],[text_encoder],[auto_prompt],[edit_picture],[references]} -> generated image metadata
+  POST /images/generate {prompt,[family],[comfy_port],[model],[text_encoder],[vae],[references],...} -> generated image metadata
   GET  /image-files/{run_id}/{filename} -> generated PNG
   GET  /health          -> {status, per-model up flags, voices, embed dim}
 
@@ -56,7 +56,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 # --- Managed inference paths. These must be set before importing torch / HF
 #     libraries. The Rust launcher and setup.ps1 use the same directory layout.
@@ -123,7 +123,7 @@ except Exception:
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response, StreamingResponse, JSONResponse, FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 if __package__:
@@ -443,7 +443,7 @@ async def lifespan(app: FastAPI):
     up = [k for k in ("embedder", "reranker", "stt", "tts") if STATE.get(k) is not None]
     if image.IMAGE_ENABLED:
         try:
-            image.start()
+            image.start(DEFAULT_IMAGE_FAMILY, DEFAULT_COMFY_PORT)
             up.append("image")
         except Exception as e:
             print(f"[sidecar] image startup check failed: {e}", flush=True)
@@ -481,14 +481,23 @@ class SpeakReq(BaseModel):
     voice: str | None = "gm"
 
 
-ImageWorkflow = Literal["turbo", "standard"]
+ImageFamily = Literal["h3", "qwen21"]
+ComfyPort = Annotated[int, Field(ge=1, le=65535)]
+DEFAULT_IMAGE_FAMILY = os.environ.get("GMLAB_IMAGE_FAMILY") or "h3"
+DEFAULT_COMFY_PORT = _int_or_none(os.environ.get("GMLAB_COMFY_PORT"))
 
 
 class ImageGenerateReq(BaseModel):
     prompt: str
-    workflow: ImageWorkflow = "turbo"
+    family: ImageFamily = DEFAULT_IMAGE_FAMILY
+    comfy_port: ComfyPort | None = DEFAULT_COMFY_PORT
     text_encoder: str | None = None
-    auto_prompt: bool = False
+    vae: str | None = None
+    megapixels: int = 16
+    lora: str | None = None
+    lora_strength: float = 1.0
+    lora_trigger: str = ""
+    downscale_to_requested: bool = False
     edit_picture: bool | None = None
     require_references: bool = False
     use_requested_size: bool = False
@@ -505,7 +514,7 @@ class ImageGenerateReq(BaseModel):
 
 # ── Health ──────────────────────────────────────────────────────────────────
 @app.get("/health")
-def health(image_workflow: ImageWorkflow = "turbo"):
+def health(image_family: ImageFamily = DEFAULT_IMAGE_FAMILY, comfy_port: ComfyPort | None = DEFAULT_COMFY_PORT):
     dim = None
     if STATE["embedder"] is not None:
         try:
@@ -524,7 +533,7 @@ def health(image_workflow: ImageWorkflow = "turbo"):
                 "sample_rate": STT_SAMPLE_RATE, "max_seconds": STT_MAX_SECONDS},
         "tts": {"up": STATE["tts"] is not None, "model": TTS_MODEL_ID,
                 "voices": list(VOICES) if STATE["tts"] is not None else []},
-        "image": image.status(image_workflow),
+        "image": image.status(image_family, comfy_port),
         "flash": USE_FLASH,
         "rerank_top_n_default": RERANK_TOP_N,
     }
@@ -779,9 +788,9 @@ async def images_generate(req: ImageGenerateReq, request: Request):
 
 
 @app.post("/images/start")
-async def images_start(image_workflow: ImageWorkflow = "turbo"):
+async def images_start(image_family: ImageFamily = DEFAULT_IMAGE_FAMILY, comfy_port: ComfyPort | None = DEFAULT_COMFY_PORT):
     try:
-        return await run_in_threadpool(image.start, image_workflow)
+        return await run_in_threadpool(image.start, image_family, comfy_port)
     except image.ImageRequestError as e:
         return JSONResponse({"ok": False, "error": e.message}, status_code=e.status_code)
     except Exception as e:

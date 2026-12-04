@@ -479,7 +479,6 @@ function SettingsModal({
     ? availableLanguages
     : [...availableLanguages, { code: rawResponseLanguage, name: rawResponseLanguage }];
   const image = sidecarStatus?.components?.image;
-  const maxSteps = Math.min(100, image?.max_steps || 100);
 
   // Leaving developer mode hides the debug-view tab; bounce off it if it's open.
   useEffect(() => {
@@ -677,16 +676,6 @@ function SettingsModal({
 
         {draft.image_provider === "local" && draft.image_enabled !== false && (
           <>
-            <label className="field" title={t("settings:general.imageStepsHint")}>
-              <span>{t("settings:general.imageSteps")}</span>
-              <input
-                type="number"
-                min="0"
-                max={maxSteps}
-                value={draft.image_steps ?? 0}
-                onChange={(e) => set({ image_steps: Math.max(0, Math.min(maxSteps, Number.parseInt(e.target.value, 10) || 0)) })}
-              />
-            </label>
             <label className="field" title={t("settings:general.imageSelfChecksHint")}>
               <span>{t("settings:general.imageSelfChecks")}</span>
               <input
@@ -740,7 +729,7 @@ function SettingsModal({
         </label>
 
         {draft.image_provider === "local" && draft.image_enabled !== false && (
-          <ImageModelFields draft={draft} set={set} image={image} workflows={settingsOptions.image_workflows || ["turbo", "standard"]} />
+          <ImageModelFields draft={draft} set={set} maxSteps={image?.max_steps} />
         )}
 
         <label className="field">

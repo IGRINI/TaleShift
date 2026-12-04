@@ -745,7 +745,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/export", get(get_export))
         .route("/codex/status", get(get_codex_status))
         .route("/sidecar/status", get(get_sidecar_status))
-        .route("/images/catalog/{workflow}", get(visuals::catalog::get))
+        .route("/images/catalog/{family}", get(visuals::catalog::get))
         .route(
             "/images/generate",
             post(post_generate_image).layer(axum::extract::DefaultBodyLimit::max(
@@ -5657,10 +5657,7 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
     let snapshot = sidecar.snapshot();
     let health = if sidecar_enabled {
         let settings = state.settings.get();
-        sidecar
-            .health_payload_for_workflow(RuntimeSettings::image_workflow(&settings))
-            .await
-            .ok()
+        sidecar.health_payload(Some((&settings).into())).await.ok()
     } else {
         None
     };
@@ -5804,7 +5801,7 @@ fn restart_sidecar_in_background(
     let should_start = state.config.rag_enabled || stt_enabled || tts_enabled || image_enabled;
     let http = state.http.clone();
     let base_url = state.config.infer_base_url.clone();
-    let image_workflow = RuntimeSettings::image_workflow(&state.settings.get()).to_owned();
+    let target = gml_config::comfy::ComfyTarget::from(&state.settings.get());
     let timeout =
         std::time::Duration::from_secs_f64((state.config.image_timeout_seconds + 10.0).max(1.0));
     tokio::spawn(async move {
@@ -5821,7 +5818,7 @@ fn restart_sidecar_in_background(
         }
         match http
             .post(format!("{base_url}/images/start"))
-            .query(&[("image_workflow", image_workflow)])
+            .query(&target)
             .timeout(timeout)
             .send()
             .await
@@ -5920,11 +5917,18 @@ fn sidecar_components(
             "comfy_url": component_field(health, "image", "comfy_url").cloned().unwrap_or(Value::Null),
             "comfy_up": component_field(health, "image", "comfy_up").cloned().unwrap_or(Value::Bool(false)),
             "models": component_field(health, "image", "models").cloned().unwrap_or(Value::Array(vec![])),
-            "workflow": component_field(health, "image", "workflow"),
+            "family": component_field(health, "image", "family"),
+            "comfy_port": component_field(health, "image", "comfy_port"),
+            "external": component_field(health, "image", "external"),
             "default_model": component_field(health, "image", "default_model"),
             "diffusion_models": component_field(health, "image", "diffusion_models").cloned().unwrap_or_else(|| json!([])),
             "text_encoders": component_field(health, "image", "text_encoders").cloned().unwrap_or_else(|| json!([])),
             "default_text_encoder": component_field(health, "image", "default_text_encoder"),
+            "vaes": component_field(health, "image", "vaes").cloned().unwrap_or_else(|| json!([])),
+            "loras": component_field(health, "image", "loras").cloned().unwrap_or_else(|| json!([])),
+            "default_vae": component_field(health, "image", "default_vae"),
+            "model_defaults": component_field(health, "image", "model_defaults"),
+            "default_steps": component_field(health, "image", "default_steps"),
             "max_references": component_field(health, "image", "max_references"),
             "max_steps": component_field(health, "image", "max_steps"),
             "error": error,
@@ -7514,7 +7518,18 @@ async fn post_settings(State(state): State<AppState>, body: Bytes) -> Response {
     let tts_was_enabled = state.settings.tts_enabled(None) && local_tts_available(&state);
     let local_image_was_enabled = local_image_generation_enabled(&state, None);
     let images_were_enabled = image_generation_enabled(&state);
-    let settings_map = state.settings.update(update.as_ref());
+    let settings_map = match state.settings.try_update(update.as_ref()) {
+        Ok(saved) => saved,
+        Err(error) => {
+            return json_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &json!({"ok": false, "error": format!("Could not save settings: {error}")}),
+            )
+        }
+    };
+    if let Some(sidecar) = &state.sidecar {
+        sidecar.set_comfy_target((&settings_map).into());
+    }
     let tts_now_enabled =
         state.settings.tts_enabled(Some(&settings_map)) && local_tts_available(&state);
     let local_image_now_enabled = local_image_generation_enabled(&state, Some(&settings_map));
@@ -9229,7 +9244,13 @@ async fn post_generate_image(
     let app = state.clone();
     bestiary::activity::respond(stream, async move {
         image_debug::track(&app, source, &subject, async {
-            let references = visuals::references::read_uploads(data.remove("references"))?;
+            let settings = app.settings.get();
+            let limit = if app.settings.image_provider(Some(&settings)) == IMAGE_PROVIDER_LOCAL {
+                gml_config::comfy::ComfyTarget::from(&settings).family.max_references()
+            } else {
+                6
+            };
+            let references = visuals::references::read_uploads(data.remove("references"), limit)?;
             visuals::references::from_request(&app, data, &references).await
         })
         .await
@@ -9306,32 +9327,21 @@ async fn generate_image_once(
     );
     let mut data = image_content::prepare_request(&styled, rating)?;
     if provider == IMAGE_PROVIDER_LOCAL {
-        for (input, setting) in [
-            ("model", "image_model"),
-            ("text_encoder", "image_text_encoder"),
-        ] {
-            if !data
-                .get(input)
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.trim().is_empty())
-            {
-                if let Some(name) = settings
-                    .get(setting)
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                {
-                    data.insert(input.into(), Value::from(name));
-                }
-            }
-        }
-        data.entry("auto_prompt")
-            .or_insert_with(|| Value::from(state.settings.image_auto_prompt(Some(&settings))));
-        apply_local_image_settings(
+        visuals::comfy::apply_settings(
             &mut data,
-            RuntimeSettings::image_workflow(&settings),
+            &settings,
             state.settings.image_steps(Some(&settings)),
             state.settings.image_resolution(Some(&settings)),
         );
+        if data
+            .get("lora")
+            .and_then(Value::as_str)
+            .is_some_and(|lora| !lora.is_empty() && !lora.eq_ignore_ascii_case("none"))
+        {
+            if let Some(trigger) = data.get("lora_trigger").and_then(Value::as_str) {
+                image_content::check_rating(trigger, rating)?;
+            }
+        }
     }
     image_debug::sent(&provider, &data, references.len());
     let mut generated = if provider == IMAGE_PROVIDER_LOCAL {
@@ -9352,38 +9362,6 @@ async fn generate_image_once(
     }
     image_debug::rendered(&generated);
     Ok(generated)
-}
-
-/// Local generation takes its sampler steps and long side from the settings
-/// unless the request names them. The sides keep their ratio and stay multiples
-/// of 16.
-fn apply_local_image_settings(
-    data: &mut Map<String, Value>,
-    workflow: &str,
-    steps: i64,
-    resolution: i64,
-) {
-    data.insert("workflow".into(), Value::from(workflow));
-    if steps > 0 && !data.contains_key("steps") {
-        data.insert("steps".into(), Value::from(steps));
-    }
-    if resolution <= 0 || data.get("use_requested_size") == Some(&Value::Bool(true)) {
-        return;
-    }
-    let side = |key: &str| data.get(key).and_then(Value::as_i64).filter(|v| *v > 0);
-    let (width, height) = (side("width"), side("height"));
-    let (new_width, new_height) = match (width, height) {
-        (Some(w), Some(h)) => {
-            let longest = w.max(h) as f64;
-            let scale = |v: i64| {
-                ((v as f64 * resolution as f64 / longest / 16.0).round() as i64 * 16).max(64)
-            };
-            (scale(w), scale(h))
-        }
-        _ => (resolution, resolution),
-    };
-    data.insert("width".into(), Value::from(new_width));
-    data.insert("height".into(), Value::from(new_height));
 }
 
 async fn ready_image_sidecar(state: &AppState) -> Result<&Sidecar, ImageServiceError> {
@@ -12417,54 +12395,14 @@ mod dialog_visual_tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::{
-        apply_local_image_settings, decorate_player_state_visuals,
-        decorate_scene_event_with_visual, dialog_visual_asset, is_transient_turn_event,
-        normalize_character_portrait_ref, rewrite_character_asset_url, safe_dialog_visual_url,
-        scene_visual_key, PLAYER_VISUAL_ID,
+        decorate_player_state_visuals, decorate_scene_event_with_visual, dialog_visual_asset,
+        is_transient_turn_event, normalize_character_portrait_ref, rewrite_character_asset_url,
+        safe_dialog_visual_url, scene_visual_key, PLAYER_VISUAL_ID,
     };
     use gml_persistence::{DialogVisualAsset, DialogVisualAssets};
     use gml_types::{event_kind, Event};
     use gml_world::SceneState;
     use serde_json::{json, Value};
-
-    #[test]
-    fn local_images_take_steps_and_long_side_from_the_settings() {
-        let mut data = json!({"prompt": "p", "width": 768, "height": 1152})
-            .as_object()
-            .cloned()
-            .unwrap();
-        apply_local_image_settings(&mut data, "turbo", 20, 1024);
-        assert_eq!(data["workflow"], "turbo");
-        assert_eq!(data["steps"], 20);
-        assert_eq!(
-            (data["width"].as_i64(), data["height"].as_i64()),
-            (Some(688), Some(1024))
-        );
-
-        let mut asked = json!({"workflow": "turbo", "steps": 8, "width": 1024, "height": 576})
-            .as_object()
-            .cloned()
-            .unwrap();
-        apply_local_image_settings(&mut asked, "standard", 20, 0);
-        assert_eq!(asked["workflow"], "standard");
-        assert_eq!(
-            asked["steps"], 8,
-            "a request that names its steps keeps them"
-        );
-        assert_eq!(asked["width"], 1024, "auto keeps the size");
-    }
-
-    #[test]
-    fn atlas_keeps_its_requested_size_with_a_lower_image_setting() {
-        let mut data = json!({"width": 2048, "height": 1184, "use_requested_size": true})
-            .as_object()
-            .cloned()
-            .unwrap();
-        apply_local_image_settings(&mut data, "standard", 20, 512);
-        assert_eq!(data["width"], 2048);
-        assert_eq!(data["height"], 1184);
-        assert_eq!(data["steps"], 20);
-    }
 
     #[test]
     fn saved_generation_response_becomes_dialog_asset() {

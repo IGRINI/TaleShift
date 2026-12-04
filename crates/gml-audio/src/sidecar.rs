@@ -158,12 +158,8 @@ impl SidecarConfig {
         let installed = installed_inference_features(&inference_home);
         let stt_available = capability_override(LOCAL_STT_AVAILABLE_ENV).unwrap_or(installed.stt);
         let tts_available = capability_override(LOCAL_TTS_AVAILABLE_ENV).unwrap_or(installed.tts);
-        let external_image = ["IMAGE_COMFY_URL", "IMAGE_COMFY_WORKFLOW"]
-            .iter()
-            .any(|key| std::env::var(key).is_ok_and(|value| !value.trim().is_empty()));
-        let image_available = capability_override(LOCAL_IMAGE_AVAILABLE_ENV).unwrap_or(
-            installed.images || (external_image && managed_python(&inference_home).is_some()),
-        );
+        let image_available = capability_override(LOCAL_IMAGE_AVAILABLE_ENV)
+            .unwrap_or_else(|| installed.images || managed_python(&inference_home).is_some());
         let spawn_dir = {
             let d = std::env::var(SPAWN_DIR_ENV).unwrap_or_default();
             if d.trim().is_empty() {
@@ -841,6 +837,11 @@ impl Sidecar {
         self.cfg.image_available
     }
 
+    pub fn set_comfy_target(&self, target: gml_config::comfy::ComfyTarget) {
+        self.set_env("GMLAB_IMAGE_FAMILY", target.family.as_str());
+        self.set_env("GMLAB_COMFY_PORT", target.port.to_string());
+    }
+
     /// Override one spawn environment variable for future starts.
     pub fn set_env(&self, key: impl Into<String>, value: impl Into<String>) {
         let key = key.into();
@@ -1030,7 +1031,7 @@ impl Sidecar {
     /// reports `up:true`. A connection failure (sidecar not yet listening) is
     /// simply "not healthy yet".
     async fn probe_health(&self) -> bool {
-        self.health_payload()
+        self.health_payload(None)
             .await
             .map(|body| self.health_payload_ready(&body))
             .unwrap_or(false)
@@ -1060,17 +1061,17 @@ impl Sidecar {
     }
 
     /// Fetch the raw sidecar `/health` payload for status UIs.
-    pub async fn health_payload(&self) -> Result<Value, String> {
-        self.health_payload_for_workflow("turbo").await
-    }
-
-    pub async fn health_payload_for_workflow(&self, workflow: &str) -> Result<Value, String> {
+    pub async fn health_payload(
+        &self,
+        target: Option<gml_config::comfy::ComfyTarget>,
+    ) -> Result<Value, String> {
         let url = format!("{}/health", self.cfg.base_url);
-        let resp = self
-            .http
-            .get(&url)
-            .query(&[("image_workflow", workflow)])
-            .timeout(Duration::from_secs(2))
+        let mut request = self.http.get(&url);
+        if let Some(target) = target {
+            request = request.query(&target);
+        }
+        let resp = request
+            .timeout(Duration::from_secs(5))
             .send()
             .await
             .map_err(|e| e.to_string())?;

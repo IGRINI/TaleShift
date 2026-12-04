@@ -476,7 +476,7 @@ pub(super) async fn draw(
             if state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL =>
         {
             sidecar
-                .health_payload()
+                .health_payload(Some((&state.settings.get()).into()))
                 .await
                 .ok()
                 .and_then(|health| health.pointer("/image/max_references")?.as_u64())

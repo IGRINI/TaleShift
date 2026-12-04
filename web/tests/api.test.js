@@ -46,16 +46,16 @@ test("a dropped character stream recovers the saved turn even if the first looku
   assert.deepEqual(events, [boundCharacter, { kind: "architect_done", data: savedCharacter }]);
 });
 
-test("previewing ComfyUI models reads the draft workflow and forwards cancellation", async (t) => {
+test("previewing ComfyUI models reads the draft family and port and forwards cancellation", async (t) => {
   const { signal } = new AbortController();
   const catalog = { diffusion_models: ["diffusion"], text_encoders: ["encoder"] };
   t.mock.method(globalThis, "fetch", async (url, init) => {
-    assert.equal(url, "/images/catalog/standard");
+    assert.equal(url, "/images/catalog/qwen21?port=8189");
     assert.equal(init.method ?? "GET", "GET");
     assert.equal(init.signal, signal);
     return Response.json({ ok: true, catalog });
   });
-  assert.deepEqual((await api.imageCatalog("standard", signal)).catalog, catalog);
+  assert.deepEqual((await api.imageCatalog("qwen21", 8189, signal)).catalog, catalog);
 });
 
 test("replacing a base portrait sends the original file to the selected character and chat", async (t) => {

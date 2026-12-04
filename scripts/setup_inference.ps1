@@ -142,15 +142,13 @@ function Select-ManagedComfy([string]$Address) {
 
 function Resolve-ComfySetup([string]$InferenceRoot, [bool]$WantsImages) {
     $address = Get-SetupSetting "IMAGE_COMFY_URL" -UserOnly:($InstallComfyUI -or ($Profile -and -not $WantsImages))
-    $workflow = Get-SetupSetting "IMAGE_COMFY_WORKFLOW"
     $managedAddress = "http://127.0.0.1:$(Get-ManagedComfyPort)"
     if ($InstallComfyUI) {
-        if ($address -or $workflow) { throw "ComfyUI is already configured. Use its URL or remove that configuration before requesting a managed installation." }
+        if ($address) { throw "ComfyUI is already configured. Use its URL or remove that configuration before requesting a managed installation." }
         return Select-ManagedComfy $managedAddress
     }
     if ($ComfyUrl) { $address = $ComfyUrl }
-    if ($address -or $workflow) {
-        if (-not $address) { $address = $managedAddress }
+    if ($address) {
         $address = ConvertTo-ComfyUrl $address
         return @{ Mode = "external"; Url = $address }
     }
@@ -159,7 +157,7 @@ function Resolve-ComfySetup([string]$InferenceRoot, [bool]$WantsImages) {
         (Test-Path -LiteralPath (Join-Path $imageRoot "\.venv\Scripts\python.exe") -PathType Leaf)
     if (-not $WantsImages -and ($Profile -or -not $PreviousManagedImages)) { return @{ Mode = "off"; Url = "" } }
     if (-not $VerifyOnly -or $PreviousSchema -ne 3) {
-        foreach ($candidate in (@($managedAddress, "http://127.0.0.1:8188", "http://127.0.0.1:8000") | Select-Object -Unique)) {
+        foreach ($candidate in (@("http://127.0.0.1:8189", $managedAddress, "http://127.0.0.1:8188", "http://127.0.0.1:8000") | Select-Object -Unique)) {
             if ($PreviousManagedImages -and $managedReady -and $candidate -eq $managedAddress) { continue }
             if (Test-ComfyEndpoint $candidate) {
                 Write-Host "Found ComfyUI at $candidate"

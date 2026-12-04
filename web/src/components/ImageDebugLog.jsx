@@ -83,7 +83,7 @@ function LogEntry({ entry, gallery, t, language, receivedAt }) {
         {entry.references ? ` · ${t("imageDebug.references", { count: entry.references })}` : ""}
       </Heading>
       <div className="image-debug-meta">
-        {[entry.provider, entry.model, entry.workflow, entry.steps && t("imageDebug.steps", { count: entry.steps }), entry.text_encoder, entry.auto_prompt && t("general.autoPrompt"),
+        {[entry.provider, entry.model, entry.workflow, entry.steps && t("imageDebug.steps", { count: entry.steps }), entry.text_encoder, entry.vae, entry.lora,
           entry.width && entry.height ? `${entry.width}×${entry.height}` : ""]
           .filter(Boolean)
           .join(" · ")}

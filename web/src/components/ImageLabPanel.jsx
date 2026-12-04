@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import ImageThumbnail from "./ImagePreview.jsx";
 import ImageDebugLog from "./ImageDebugLog.jsx";
 import { localizeServerMessage } from "../serverMessages.js";
+import { ImageReferenceError, prepareImageReferences } from "../imageReferences.js";
 
 function textValue(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -23,16 +24,7 @@ function isImageReady(sidecarStatus) {
   return image.enabled !== false && image.up === true;
 }
 
-function fileBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result.split(",")[1]);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-
-export default function ImageLabPanel({ locked, sidecarStatus, model, historyEnabled, onGenerateImage }) {
+export default function ImageLabPanel({ locked, sidecarStatus, historyEnabled, onGenerateImage }) {
   const { t } = useTranslation("studio");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -42,21 +34,21 @@ export default function ImageLabPanel({ locked, sidecarStatus, model, historyEna
   const [pictures, setPictures] = useState([]);
 
   const imageStatus = sidecarStatus?.components?.image;
-  const supportsEdit = imageStatus?.provider === "local"
-    && imageStatus.diffusion_models?.includes(model || (imageStatus.workflow ? imageStatus.default_model : imageStatus.models?.[0]));
+  const maxPictures = imageStatus?.max_references || 0;
+  const supportsEdit = imageStatus?.provider === "local" && maxPictures > 0;
   const withPictures = supportsEdit && pictures.length > 0;
-  const maxPictures = imageStatus?.max_references ?? 6;
   const imageReady = isImageReady(sidecarStatus);
-  const imageError = error || (!imageReady && sidecarStatus?.components?.image?.error);
+  const imageError = error || (withPictures && pictures.length > maxPictures && t("imageLab.errors.pictureLimit", { count: maxPictures }))
+    || (!imageReady && sidecarStatus?.components?.image?.error);
   const promptText = textValue(prompt);
   const canGenerate = !!promptText && !busy && !locked
-    && imageReady && typeof onGenerateImage === "function";
+    && (!withPictures || pictures.length <= maxPictures) && imageReady && typeof onGenerateImage === "function";
   const label = useMemo(() => statusLabel(sidecarStatus, t), [sidecarStatus, t]);
 
   const addPictures = (event) => {
     const next = [...pictures, ...event.target.files];
     event.target.value = "";
-    if (next.length > maxPictures || next.reduce((bytes, file) => bytes + file.size, 0) > 24 * 1024 * 1024) {
+    if (next.length > maxPictures) {
       setError(t("imageLab.errors.pictureLimit", { count: maxPictures }));
       return;
     }
@@ -75,7 +67,7 @@ export default function ImageLabPanel({ locked, sidecarStatus, model, historyEna
         width: 1024,
         height: 1024,
         apply_style: false,
-        ...(withPictures && { edit_picture: editPicture, references: await Promise.all(pictures.map(fileBase64)) }),
+        ...(withPictures && { edit_picture: editPicture, references: await prepareImageReferences(pictures) }),
       });
       if (!data?.ok) {
         setError(localizeServerMessage(data, t, {
@@ -96,7 +88,7 @@ export default function ImageLabPanel({ locked, sidecarStatus, model, historyEna
         bytes: Number(image?.bytes) || 0,
       });
     } catch (err) {
-      setError(localizeServerMessage(err, t, {
+      setError(err instanceof ImageReferenceError ? t("imageLab.errors.unreadablePicture", { name: err.message }) : localizeServerMessage(err, t, {
         fallbackText: t("imageLab.errors.failed"),
       }));
     } finally {

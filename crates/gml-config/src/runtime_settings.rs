@@ -55,8 +55,6 @@ const IMAGE_CONTENT_RATING: &str = "image_content_rating";
 const CREATIVE_MODE: &str = "creative_mode";
 const IMAGE_STYLE: &str = "image_style";
 const IMAGE_DEBUG: &str = "image_debug";
-const IMAGE_AUTO_PROMPT: &str = "image_auto_prompt";
-pub const IMAGE_WORKFLOWS: [&str; 2] = ["turbo", "standard"];
 const IMAGE_STEPS: &str = "image_steps";
 const IMAGE_SELF_CHECKS: &str = "image_self_checks";
 /// How many times a local picture may be redrawn after the checker found it
@@ -221,8 +219,8 @@ impl RuntimeSettings {
             Value::from(ContentRating::ALL.map(ContentRating::as_str).to_vec()),
         );
         m.insert(
-            "image_workflows".into(),
-            Value::from(IMAGE_WORKFLOWS.to_vec()),
+            "image_families".into(),
+            Value::from(crate::comfy::FAMILIES.to_vec()),
         );
         m.insert("max_tool_hops_max".into(), Value::from(MAX_TOOL_HOPS_CAP));
         narration_style::add_options(&mut m);
@@ -245,6 +243,13 @@ impl RuntimeSettings {
     /// `update(values)` — merge cleaned `values` over current, normalize,
     /// atomically save, refresh cache, return a copy. `None`/empty == `{}`.
     pub fn update(&self, values: Option<&Map<String, Value>>) -> SettingsMap {
+        self.try_update(values).unwrap_or_else(|error| {
+            eprintln!("Could not save runtime settings: {error}");
+            self.get()
+        })
+    }
+
+    pub fn try_update(&self, values: Option<&Map<String, Value>>) -> std::io::Result<SettingsMap> {
         let mut guard = self.cache.lock().expect("settings cache lock");
         // current = get() (but we already hold the lock; replicate lazy load)
         let mut current = match guard.as_ref() {
@@ -258,9 +263,9 @@ impl RuntimeSettings {
             current.insert(k, v);
         }
         let normalized = self.normalize_map(&current);
-        self.save(&normalized);
+        self.save(&normalized)?;
         *guard = Some(normalized.clone());
-        normalized
+        Ok(normalized)
     }
 
     // --- model reconciliation ----------------------------------------------
@@ -475,17 +480,6 @@ impl RuntimeSettings {
         self.bool_setting(settings, IMAGE_DEBUG, false)
     }
 
-    pub fn image_auto_prompt(&self, settings: Option<&SettingsMap>) -> bool {
-        self.bool_setting(settings, IMAGE_AUTO_PROMPT, false)
-    }
-
-    pub fn image_workflow(settings: &SettingsMap) -> &str {
-        settings
-            .get("image_workflow")
-            .and_then(Value::as_str)
-            .unwrap_or("turbo")
-    }
-
     pub fn image_prompt_binding(&self) -> Option<gml_llm::ModelBinding> {
         serde_json::from_value(self.get().remove("image_prompt_binding")?).ok()
     }
@@ -658,14 +652,15 @@ impl RuntimeSettings {
         }
     }
 
-    fn save(&self, data: &SettingsMap) {
-        if let Some(parent) = self.path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let body = serialize_sorted_pretty(data);
-        // tempfile in the SAME dir, atomic rename (mirrors mkstemp + os.replace)
-        let dir = self.path.parent().unwrap_or_else(|| Path::new("."));
-        match tempfile::Builder::new()
+    fn save(&self, data: &SettingsMap) -> std::io::Result<()> {
+        use std::io::Write;
+        let dir = self
+            .path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let mut tmp = tempfile::Builder::new()
             .prefix(&format!(
                 "{}.",
                 self.path
@@ -674,21 +669,23 @@ impl RuntimeSettings {
                     .unwrap_or_default()
             ))
             .suffix(".tmp")
-            .tempfile_in(dir)
-        {
-            Ok(mut tmp) => {
-                use std::io::Write;
-                // Python writes body then an extra "\n".
-                let _ = tmp.write_all(body.as_bytes());
-                let _ = tmp.write_all(b"\n");
-                let _ = tmp.flush();
-                let _ = tmp.persist(&self.path);
-            }
-            Err(_) => {
-                // best-effort fallback: direct write (non-atomic)
-                let mut full = body;
-                full.push('\n');
-                let _ = std::fs::write(&self.path, full);
+            .tempfile_in(dir)?;
+        writeln!(tmp, "{}", serialize_sorted_pretty(data))?;
+        tmp.flush()?;
+        let mut delays = [5, 15, 45, 100].into_iter();
+        loop {
+            match tmp.persist(&self.path) {
+                Ok(_) => return Ok(()),
+                Err(error)
+                    if cfg!(windows) && matches!(error.error.raw_os_error(), Some(5 | 32 | 33)) =>
+                {
+                    let Some(delay) = delays.next() else {
+                        return Err(error.error);
+                    };
+                    tmp = error.file;
+                    std::thread::sleep(std::time::Duration::from_millis(delay));
+                }
+                Err(error) => return Err(error.error),
             }
         }
     }
@@ -704,6 +701,7 @@ impl RuntimeSettings {
     // raw cleaned; finally force summary=none where effort==none.
     fn normalize_value_map(&self, data: &Map<String, Value>) -> SettingsMap {
         let mut normalized: SettingsMap = self.defaults.clone();
+        crate::comfy::migrate(data, &mut normalized);
 
         let migrated = migrate_legacy_reasoning(data);
         for (k, v) in self.clean(&migrated, &normalized) {
@@ -725,6 +723,7 @@ impl RuntimeSettings {
     // _clean(data, base): validate/normalize the known keys present in `data`.
     fn clean(&self, data: &Map<String, Value>, base: &SettingsMap) -> SettingsMap {
         let mut out: SettingsMap = BTreeMap::new();
+        crate::comfy::clean(data, base, &mut out);
         narration_style::clean(data, &mut out);
         if let Some(value) = data.get("image_prompt_binding") {
             if let Ok(binding) =
@@ -780,20 +779,6 @@ impl RuntimeSettings {
                 out.insert("image_provider".into(), Value::from(provider));
             }
         }
-        if let Some(workflow) = data.get("image_workflow").and_then(Value::as_str) {
-            let workflow = workflow.trim().to_ascii_lowercase();
-            if IMAGE_WORKFLOWS.contains(&workflow.as_str()) {
-                out.insert("image_workflow".into(), Value::from(workflow));
-            }
-        }
-        for key in ["image_model", "image_text_encoder"] {
-            if let Some(name) = data.get(key).and_then(Value::as_str).map(str::trim) {
-                if name.len() <= 1024 && !name.chars().any(char::is_control) {
-                    out.insert(key.into(), Value::from(name));
-                }
-            }
-        }
-
         if data.contains_key(IMAGE_SELF_CHECKS) {
             if let Some(checks) = clean_int(data.get(IMAGE_SELF_CHECKS)) {
                 out.insert(
@@ -844,7 +829,6 @@ impl RuntimeSettings {
             "tts_autoplay",
             "image_enabled",
             IMAGE_DEBUG,
-            IMAGE_AUTO_PROMPT,
             CREATIVE_MODE,
         ] {
             if data.contains_key(key) {
@@ -1190,10 +1174,8 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     defaults.insert(IMAGE_STYLE.into(), Value::from(DEFAULT_IMAGE_STYLE));
     narration_style::add_defaults(&mut defaults);
     defaults.insert(IMAGE_DEBUG.into(), Value::from(false));
-    defaults.insert(IMAGE_AUTO_PROMPT.into(), Value::from(false));
-    defaults.insert("image_workflow".into(), Value::from("turbo"));
+    crate::comfy::add_defaults(&mut defaults);
     defaults.insert("image_prompt_binding".into(), Value::Null);
-    defaults.insert("image_text_encoder".into(), Value::from(""));
     defaults.insert(IMAGE_STEPS.into(), Value::from(DEFAULT_IMAGE_STEPS));
     defaults.insert(
         IMAGE_SELF_CHECKS.into(),
@@ -1456,31 +1438,79 @@ mod tests {
     }
 
     #[test]
-    fn image_workflow_choices_persist_independently() {
+    fn comfy_settings_persist_and_switch_between_installed_models() {
         let (settings, _dir) = temp_settings();
-        assert!(!settings.image_auto_prompt(None));
-        assert_eq!(settings.get()["image_workflow"], "turbo");
+        assert_eq!(settings.get()["image_family"], "h3");
+        assert_eq!(settings.get()["image_megapixels"], 16);
+        assert_eq!(settings.get()["image_downscale_to_requested"], false);
         let update = serde_json::json!({
-            "image_model": "diffusion.safetensors", "image_text_encoder": "encoder.safetensors",
-            "image_auto_prompt": true, "image_steps": 12, "image_workflow": "standard",
+            "image_model": "NoctQA.safetensors", "image_text_encoder": "encoder.safetensors",
+            "image_family": "qwen21", "image_vae": "vae.safetensors", "image_steps": 12,
+            "image_comfy_port": 8189, "image_lora": "detail.safetensors",
+            "image_lora_strength": 0.35, "image_lora_trigger": " fine grain ",
+            "image_downscale_to_requested": true, "image_megapixels": 20,
         });
         settings.update(update.as_object());
         let saved = settings.load();
-        assert!(settings.image_auto_prompt(Some(&saved)));
-        assert_eq!(saved["image_workflow"], "standard");
-        assert_eq!(saved["image_model"], "diffusion.safetensors");
+        assert_eq!(saved["image_family"], "qwen21");
+        assert_eq!(saved["image_comfy_port"], 8189);
+        assert_eq!(saved["image_model"], "NoctQA.safetensors");
         assert_eq!(saved["image_text_encoder"], "encoder.safetensors");
+        assert_eq!(saved["image_vae"], "vae.safetensors");
+        assert_eq!(saved["image_lora"], "detail.safetensors");
+        assert_eq!(saved["image_lora_strength"], 0.35);
+        assert_eq!(saved["image_lora_trigger"], "fine grain");
+        assert_eq!(saved["image_megapixels"], 16);
+        assert_eq!(saved["image_downscale_to_requested"], true);
         assert_eq!(settings.image_steps(Some(&saved)), 12);
-        settings.update(
-            serde_json::json!({"image_text_encoder": "", "image_auto_prompt": false, "image_workflow": "unknown"}).as_object(),
+        let invalid = settings.update(
+            serde_json::json!({"image_family":"unknown","image_comfy_port":65536}).as_object(),
         );
-        let saved = settings.load();
-        assert_eq!(saved["image_model"], "diffusion.safetensors");
-        assert_eq!(saved["image_text_encoder"], "");
-        assert!(!settings.image_auto_prompt(Some(&saved)));
-        assert_eq!(saved["image_workflow"], "standard");
-        settings.update(serde_json::json!({"image_workflow": "turbo"}).as_object());
-        assert_eq!(settings.load()["image_workflow"], "turbo");
+        assert_eq!(invalid["image_model"], saved["image_model"]);
+        let h3 = settings.update(
+            serde_json::json!({"image_family":"h3", "image_model":"p.safetensors"}).as_object(),
+        );
+        assert_eq!(h3["image_text_encoder"], "");
+        assert_eq!(h3["image_lora"], "");
+        assert_eq!(
+            h3["image_family_presets"]["qwen21"]["image_model"],
+            saved["image_model"]
+        );
+        let qwen = settings.update(serde_json::json!({"image_family":"qwen21"}).as_object());
+        assert_eq!(qwen["image_lora_strength"], 0.35);
+        assert_eq!(qwen["image_lora_trigger"], "fine grain");
+        assert_eq!(qwen["image_model"], saved["image_model"]);
+        assert_eq!(
+            settings.load()["image_family_presets"]["h3"]["image_model"],
+            "p.safetensors"
+        );
+        let changed = settings.update(serde_json::json!({"image_comfy_port":8190}).as_object());
+        assert_eq!(changed["image_model"], "");
+        assert_eq!(changed["image_lora"], "");
+        assert_eq!(changed["image_family_presets"], serde_json::json!({}));
+        assert_eq!(changed["image_comfy_port"], 8190);
+    }
+
+    #[test]
+    fn an_unsaved_settings_change_does_not_replace_the_cached_selection() {
+        let (settings, _dir) = temp_settings();
+        let previous = settings.get();
+        std::fs::create_dir(settings.settings_path()).unwrap();
+        let change = serde_json::json!({"image_family": "qwen21"});
+        assert!(settings.try_update(change.as_object()).is_err());
+        assert_eq!(settings.get(), previous);
+    }
+
+    #[test]
+    fn older_image_settings_keep_their_qwen_weights_and_explicit_steps() {
+        let (settings, _dir) = temp_settings();
+        std::fs::write(settings.settings_path(), r#"{"image_workflow":"standard","image_auto_prompt":true,"image_model":"Qwenvy2.1.safetensors","image_steps":35}"#).unwrap();
+        let saved = settings.get();
+        assert_eq!(saved["image_family"], "qwen21");
+        assert_eq!(saved["image_model"], "Qwenvy2.1.safetensors");
+        assert_eq!(saved["image_steps"], 35);
+        assert!(!saved.contains_key("image_auto_prompt"));
+        assert!(!saved.contains_key("image_workflow"));
     }
 
     #[test]

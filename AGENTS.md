@@ -53,6 +53,8 @@ Frontend (`web/src`): React 19 + Vite 8, i18next with `locales/{en,ru}` (both mu
 
 Sidecar (`sidecar/`): `serve.py` is a single FastAPI process; `models.json` pins model sources/revisions/checksums; `install_models.py` provisions them; `requirements-*.lock` are pinned environments (runtime, image, comfy). Image generation targets local ComfyUI (`image_generation.py`) or a Grok provider.
 
+The dedicated development ComfyUI instance for TaleShift lives at `H:\TaleShift-Image\TaleShift-Image\ComfyUI` and listens on port `8189`. Under `user/default/workflows`, the `MiniMax-H3-Image` and `Qwen-Image-2.1` folders contain the source graphs `01 - Text to image` and `03 - Edit with multiple references`. P-Image-OSS shares the H3 family and has its own conditioning and sampling nodes. The project keeps editable templates and their portable API graphs in `sidecar/workflows/`. Read the selected instance's `/object_info` for current loader filenames, including additional model search paths. For live checks, keep test output outside the player's library.
+
 Setup/runtime scripts: `setup.ps1` (+ `scripts/install_state.ps1`, `setup_inference.ps1`, `server_control.ps1`) are PowerShell-first; inference envs/models live in `%LOCALAPPDATA%\gm-lab\inference`, user data under `%APPDATA%\gm-lab`.
 
 Tests/fixtures: `tests/reference/` holds golden fixtures (agents, persistence, prompts, RAG, dice) consumed by Rust golden tests (e.g. `crates/gml-agents/tests/golden.rs`); `tools/capture_*.py` captured them from the original Python implementation (not present in this repo), which the Rust crates are a byte-faithful port of. Treat fixture diffs as behavior changes.

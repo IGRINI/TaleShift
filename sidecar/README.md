@@ -96,9 +96,8 @@ Main environment variables:
 | `USE_FLASH` | `auto`, `1` or `0` |
 | `GMLAB_SIDECAR_PORT` | API port, default `8077` |
 | `GMLAB_ALLOW_RUNTIME_DOWNLOADS` | Opt in to ad-hoc embedder/reranker downloads; disabled by default. STT always loads locally only |
-| `IMAGE_COMFY_PORT` | ComfyUI port, default `8188` |
+| `IMAGE_COMFY_PORT` | Initial ComfyUI port (managed default `8188`, external default `8189`) |
 | `IMAGE_COMFY_URL` | Base URL of an existing ComfyUI server |
-| `IMAGE_COMFY_WORKFLOW` | Optional API graph used for the Turbo workflow |
 
 For integrity checks without downloading:
 
@@ -108,17 +107,13 @@ For integrity checks without downloading:
 
 ## Reference images
 
-`POST /images/generate` accepts a single `prompt`, a Qwen `workflow` (`turbo` by default, or `standard`), optional `model` and `text_encoder` filenames, and
-`auto_prompt` (default `false`). QW2.1 AusBoss uses the requested canvas for a new picture.
-Supply `references` as an ordered list of up to six base64 images to activate Edit picture.
-Image 1 sets the edit canvas and supplies the subject. Images 2–6 provide additional references.
-The edit branch enables the consistency LoRA. With Auto prompt on, the writer also sees image 1.
-Set `edit_picture` to `false` to use the pictures as references for a new composition on the requested canvas.
-The response includes the selected weights, actual output dimensions and `references_used`.
+`POST /images/generate` accepts a `prompt`, a `family` (`h3` or `qwen21`), a `comfy_port` and optional installed filenames for `model`, `text_encoder` and `vae`. An empty selection uses the defaults for the chosen diffusion model. The ordered base64 images in `references` select the edit graph. A new composition with references can set `edit_picture` to `false` to use the requested aspect ratio.
 
-Turbo uses eight Euler steps at CFG 1. An explicit step count resamples its sigma schedule.
-Standard uses the base Qwen-Image 2.1 weights and the simple Euler schedule at CFG 1, with 25 steps by default.
-Standard edits use the consistency LoRA at strength 0.5 and return to the source dimensions, capped at 2 megapixels.
-The managed FLUX.2 Klein workflow accepts references through `ReferenceLatent`.
-SDXL checkpoints generate from text. The editable ComfyUI graph and its TaleShift API version
-are in [workflows](workflows/).
+| Family | References | Generation control |
+| --- | --- | --- |
+| MiniMax-H3-Image and P-Image-OSS | 0–8 | `megapixels` from 1 to 16, default 16 |
+| Qwen-Image 2.1, including NoctQA | 0–6 | `steps`, default 25 |
+
+Set `lora` to an installed filename, `lora_strength` to a number from 0 to 1 and `lora_trigger` to the text to append when the adapter is active. The response includes the selected weights, actual saved dimensions and `references_used`. Set `downscale_to_requested` to `true` to reduce oversized output with Lanczos after generation. The default keeps the original image, and smaller images are never enlarged.
+
+The catalog recognizes model families from loader filenames and subfolders. Place a renamed weight under `MiniMax-H3-Image`, `P-Image-OSS` or `Qwen-Image-2.1` in the corresponding ComfyUI model directory. The editable templates and their runtime API graphs are in [workflows](workflows/).

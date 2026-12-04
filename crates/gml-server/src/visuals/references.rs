@@ -25,6 +25,7 @@ fn media_type(bytes: &[u8]) -> Option<&'static str> {
 
 pub(crate) fn read_uploads(
     value: Option<Value>,
+    limit: usize,
 ) -> Result<Vec<gml_llm::ImageReference>, ImageServiceError> {
     let Some(value) = value.filter(|value| !value.is_null()) else {
         return Ok(Vec::new());
@@ -33,8 +34,11 @@ pub(crate) fn read_uploads(
     let items = value
         .as_array()
         .ok_or_else(|| invalid("references must be an array"))?;
-    if items.len() > 6 {
-        return Err(invalid("at most six reference images are supported"));
+    if items.len() > limit {
+        return Err(ImageServiceError::new(
+            StatusCode::BAD_REQUEST,
+            format!("this image model supports at most {limit} reference images"),
+        ));
     }
     items
         .iter()
@@ -416,11 +420,16 @@ mod tests {
     fn uploaded_pictures_keep_their_order_and_report_invalid_input() {
         let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\n");
         let jpeg = base64::engine::general_purpose::STANDARD.encode([0xff, 0xd8, 0xff]);
-        let pictures = read_uploads(Some(json!([jpeg, png]))).unwrap();
+        let pictures = read_uploads(Some(json!([jpeg, png])), 8).unwrap();
         assert_eq!(pictures[0].media_type, "image/jpeg");
         assert_eq!(pictures[1].media_type, "image/png");
-        assert!(read_uploads(Some(json!(vec![png; 7]))).is_err());
-        assert!(read_uploads(Some(json!(["broken"]))).is_err());
-        assert!(read_uploads(None).unwrap().is_empty());
+        assert_eq!(
+            read_uploads(Some(json!(vec![&png; 8])), 8).unwrap().len(),
+            8
+        );
+        assert!(read_uploads(Some(json!(vec![&png; 9])), 8).is_err());
+        assert!(read_uploads(Some(json!(vec![&png; 7])), 6).is_err());
+        assert!(read_uploads(Some(json!(["broken"])), 6).is_err());
+        assert!(read_uploads(None, 6).unwrap().is_empty());
     }
 }

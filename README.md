@@ -36,7 +36,7 @@ Requested illustrations are queued. Play can continue while an image is being dr
 - retrieve relevant world facts through local RAG;
 - read responses aloud with a local TTS model;
 - transcribe speech locally with a multilingual Whisper model or through a supported cloud connector;
-- create illustrations locally with ComfyUI and FLUX.2 in a style you choose, show a character's picture when you ask to see them and draw any picture again with one click;
+- create illustrations locally with ComfyUI in a style you choose, show a character's picture when you ask to see them and draw any picture again with one click;
 - switch between English and Russian interfaces;
 - run as a desktop application or a headless server;
 - connect to Codex, SuperGrok, and OpenAI-compatible services.
@@ -93,13 +93,15 @@ Setup honors explicit `.env` and process settings. For example, `GM_RAG_RERANK_E
 
 ### Connect existing ComfyUI and RAG models
 
-Start your ComfyUI instance and run `.\setup.cmd -Profile Images`. Setup reads `IMAGE_COMFY_URL` and checks local ports `8188` and `8000`. If it finds no instance, enter its URL, press Enter to skip images, or enter `install` for the managed ComfyUI and FLUX.2 stack. You can also supply the URL directly.
+Start your ComfyUI instance and run `.\setup.cmd -Profile Images`. Setup reads `IMAGE_COMFY_URL` and checks local ports including `8189`, `8188` and `8000`. If it finds no instance, enter its URL, press Enter to skip images, or enter `install` for the managed ComfyUI and FLUX.2 stack. You can also supply the URL directly.
 
 ```powershell
-.\setup.cmd -Profile Images -ComfyUrl http://127.0.0.1:8188
+.\setup.cmd -Profile Images -ComfyUrl http://127.0.0.1:8189
 ```
 
-Open **Settings → Images** and choose **Local ComfyUI**. **Workflow** selects the Qwen-Image 2.1 graph for all new pictures and edits. **Turbo** is the default and uses 8 steps. **Standard** uses 25 steps. You can also choose the diffusion model and text encoder independently. **Auto prompt** lets Qwen rewrite a creation or edit request and starts off. To connect only ComfyUI, use `-Profile Minimal -ComfyUrl <URL>`.
+Open **Settings → Images**, choose **Local ComfyUI** and enter its port. Select a model family, diffusion model, text encoder and VAE from that instance. MiniMax-H3-Image and P-Image-OSS accept up to eight reference images and generate at 1–16 MP (16 by default). Qwen-Image 2.1 accepts up to six references and defaults to 25 steps. Supplying references automatically selects the edit graph.
+
+Optionally select an installed LoRA, set its strength from 0 to 1 and enter the trigger text to append to the prompt. Pictures retain their native dimensions by default. Enable **Downscale to requested** to save oversized pictures at the requested dimensions. To connect only ComfyUI, use `-Profile Minimal -ComfyUrl <URL>`.
 
 For existing RAG models, set `GM_RAG_EMBEDDINGS_MODEL` and `GM_RAG_RERANK_MODEL` to their absolute directory paths in `.env`. Setup also looks for complete snapshots in the local Hugging Face cache. If it needs a model, it asks for a folder, offers to skip it, or downloads the pinned version.
 
