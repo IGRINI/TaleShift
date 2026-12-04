@@ -1,0 +1,8 @@
+{
+  "shift": {"class_type": "MiniMaxH3SigmaShift", "inputs": {"model": ["model", 0], "shift_video": 1, "shift_audio": 1}},
+  "guide": {"class_type": "BasicGuider", "inputs": {"model": ["shift", 0], "conditioning": ["encode", 0]}},
+  "sigmas": {"class_type": "ManualSigmas", "inputs": {"sigmas": "1.0, 0.984753, 0.967905, 0.951688, 0.925372, 0.881923, 0.810083, 0.528718, 0.0"}},
+  "sampler": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+  "noise": {"class_type": "RandomNoise", "inputs": {"noise_seed": 0}},
+  "sample": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["noise", 0], "guider": ["guide", 0], "sampler": ["sampler", 0], "sigmas": ["sigmas", 0], "latent_image": ["encode", 1]}}
+}

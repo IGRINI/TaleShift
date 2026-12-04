@@ -1,0 +1,10 @@
+{
+  "model": {"class_type": "UNETLoader", "inputs": {"unet_name": "Qwenvy2.1-v1.0.safetensors", "weight_dtype": "default"}},
+  "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen3-vl-8b-heretic-1.3.0-int8convrot.safetensors", "type": "qwen_image", "device": "default"}},
+  "vae": {"class_type": "VAELoader", "inputs": {"vae_name": "qwen_image_2.1_vae_bf16.safetensors"}},
+  "encode": {"class_type": "TextEncodeQwenImage21", "inputs": {"clip": ["clip", 0], "prompt": "", "negative_prompt": "", "resolution": 1024}},
+  "size": {"class_type": "EmptyLatentImage", "inputs": {"width": 1024, "height": 1536, "batch_size": 1}},
+  "sample": {"class_type": "KSampler", "inputs": {"seed": 1337, "steps": 25, "cfg": 3, "sampler_name": "euler", "scheduler": "simple", "denoise": 1, "model": ["model", 0], "positive": ["encode", 0], "negative": ["encode", 1], "latent_image": ["size", 0]}},
+  "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["sample", 0], "vae": ["vae", 0]}},
+  "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "TaleShift"}}
+}

@@ -1,0 +1,10 @@
+{
+  "model": {"class_type": "UNETLoader", "inputs": {"unet_name": "minimax_h3_image_pruned_w4a8.safetensors", "weight_dtype": "default"}},
+  "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", "type": "minimax", "device": "default"}},
+  "vae": {"class_type": "VAELoader", "inputs": {"vae_name": "minimax_h3_image_vae_fp16.safetensors"}},
+  "encode": {"class_type": "MiniMaxH3ImageConditioning", "inputs": {"clip": ["clip", 0], "prompt": "", "vae": ["vae", 0], "width": 4096, "height": 4096}},
+  "negative": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["encode", 0]}},
+  "sample": {"class_type": "KSampler", "inputs": {"seed": 259239055085501, "steps": 6, "cfg": 1, "sampler_name": "lcm", "scheduler": "simple", "denoise": 1, "model": ["model", 0], "positive": ["encode", 0], "negative": ["negative", 0], "latent_image": ["encode", 1]}},
+  "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["sample", 0], "vae": ["vae", 0]}},
+  "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "TaleShift"}}
+}
