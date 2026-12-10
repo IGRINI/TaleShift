@@ -66,6 +66,7 @@ async fn configured_api_root_serves_discovery_and_existing_clients_across_key_ch
     let registry = ConnectorRegistry::new();
     registry.register(connector.clone()).unwrap();
     let id = connector.descriptor().id;
+    assert!(registry.list_models(&id).await.unwrap()[0].configured_fallback);
     let client = connector.create_backend("gated");
     let first = format!(
         "{}/custom/api",
@@ -76,6 +77,7 @@ async fn configured_api_root_serves_discovery_and_existing_clients_across_key_ch
         .await
         .unwrap();
     assert_eq!(saved.models[0].id, "gated");
+    assert!(!saved.models[0].configured_fallback);
     assert_eq!(registry.default_binding(&id).unwrap().model_id(), "gated");
     assert_eq!(
         serde_json::to_value(connector.endpoint().unwrap()).unwrap(),

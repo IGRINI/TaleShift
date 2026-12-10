@@ -9,7 +9,8 @@
 //! HTTP: uses `reqwest` (plain TLS, header-spoofing only — the Codex Responses
 //! backend does NOT use JA3 impersonation today; see PORT_PLAN §1.3 / §3.2).
 
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -31,8 +32,34 @@ use crate::stream::{channel as sse_channel, StreamAccumulator, StreamResult};
 
 const RESPONSES_LITE_HEADER: &str = "x-openai-internal-codex-responses-lite";
 
+#[derive(Clone, Default)]
+pub(crate) struct ModelProtocols(Arc<RwLock<HashMap<String, bool>>>);
+
+impl ModelProtocols {
+    pub fn update(&self, rows: &[Value]) {
+        let mut protocols = self.0.write().expect("model protocols lock");
+        for row in rows {
+            if let (Some(id), Some(lite)) =
+                (row["id"].as_str(), row["use_responses_lite"].as_bool())
+            {
+                protocols.insert(id.to_owned(), lite);
+            }
+        }
+    }
+
+    fn uses_lite(&self, model: &str) -> bool {
+        self.0
+            .read()
+            .expect("model protocols lock")
+            .get(model)
+            .copied()
+            .unwrap_or_else(|| model_uses_responses_lite(model))
+    }
+}
+
 /// The Codex Responses API client.
 pub struct CodexClient {
+    protocols: ModelProtocols,
     responses_url: String,
     models_url: String,
     http: reqwest::Client,
@@ -54,6 +81,14 @@ impl CodexClient {
     /// "prefer a persisted per-install uuid") rather than a fresh per-process
     /// one. See [`crate::install_id::installation_id`].
     pub fn new(cfg: Arc<Config>, settings: Arc<RuntimeSettings>) -> Self {
+        Self::with_protocols(cfg, settings, ModelProtocols::default())
+    }
+
+    pub(crate) fn with_protocols(
+        cfg: Arc<Config>,
+        settings: Arc<RuntimeSettings>,
+        protocols: ModelProtocols,
+    ) -> Self {
         let base = cfg.codex_base_url.trim_end_matches('/').to_string();
         let responses_url = format!("{base}/responses");
         let models_url = format!("{base}/models");
@@ -82,6 +117,7 @@ impl CodexClient {
         let identity = SessionIdentity::new();
 
         CodexClient {
+            protocols,
             responses_url,
             models_url,
             http,
@@ -129,7 +165,7 @@ impl CodexClient {
     ) -> Value {
         let settings = self.settings.get();
         let model = self.model_for_role(reasoning_role);
-        let use_responses_lite = model_uses_responses_lite(&model);
+        let use_responses_lite = self.protocols.uses_lite(&model);
         let (instructions, mut input_items) = split_messages_for_responses(messages);
 
         // json_object text.format requires the word "json" somewhere in the INPUT
@@ -357,10 +393,8 @@ impl CodexClient {
         use futures_util::StreamExt;
 
         let t0 = Instant::now();
-        let use_responses_lite = payload
-            .get("model")
-            .and_then(Value::as_str)
-            .is_some_and(model_uses_responses_lite);
+        let use_responses_lite =
+            payload.pointer("/input/0/type").and_then(Value::as_str) == Some("additional_tools");
         let headers = self.auth_headers(true, use_responses_lite).await?;
         let resp = self
             .http
@@ -662,7 +696,7 @@ fn sort_models_for_picker(models: &mut [Value]) {
 
 impl CodexClient {
     /// `list_models()` — the live model listing (fallible, like Python).
-    async fn list_models_inner(&self) -> Result<Vec<Value>, BackendError> {
+    pub(crate) async fn list_models_inner(&self) -> Result<Vec<Value>, BackendError> {
         let headers = self.auth_headers(false, false).await?;
         let resp = self
             .http
@@ -773,12 +807,9 @@ impl CodexClient {
                     "support_verbosity".into(),
                     obj.get("support_verbosity").cloned().unwrap_or(Value::Null),
                 );
-                entry.insert(
-                    "use_responses_lite".into(),
-                    obj.get("use_responses_lite")
-                        .cloned()
-                        .unwrap_or(Value::Bool(false)),
-                );
+                if let Some(lite) = obj.get("use_responses_lite").and_then(Value::as_bool) {
+                    entry.insert("use_responses_lite".into(), Value::Bool(lite));
+                }
                 entry.insert(
                     "tool_mode".into(),
                     obj.get("tool_mode").cloned().unwrap_or(Value::Null),
@@ -1105,6 +1136,25 @@ mod tests {
         assert!(model_uses_responses_lite("gpt-5.6-terra"));
         assert!(!model_uses_responses_lite("gpt-5.5"));
         assert!(!model_uses_responses_lite("gpt-6"));
+    }
+
+    #[test]
+    fn advertised_protocol_reaches_clients_created_before_discovery() {
+        let cfg = Arc::new(Config::from_env());
+        let tmp = tempfile::tempdir().unwrap();
+        let settings = Arc::new(RuntimeSettings::new(&cfg, tmp.path().join("settings.json")));
+        let protocols = ModelProtocols::default();
+        let client = CodexClient::with_protocols(cfg, settings, protocols.clone());
+        client.set_model("gpt-6.2-sol");
+        let messages = json!([{"role":"user","content":"Hello"}]);
+        for lite in [true, false] {
+            protocols.update(&[json!({"id":"gpt-6.2-sol","use_responses_lite": lite})]);
+            let payload = client.payload(&messages, None, None, false, "gm");
+            assert_eq!(
+                payload.pointer("/input/0/type") == Some(&json!("additional_tools")),
+                lite
+            );
+        }
     }
 
     #[test]

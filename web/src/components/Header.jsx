@@ -17,6 +17,7 @@ import TokenCounter from "./TokenCounter.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import { ConnectorAuthPrompt } from "./ConnectorModelPicker.jsx";
 import ConnectorEndpointFields from "./ConnectorEndpointFields.jsx";
+import HeaderModelPicker from "./HeaderModelPicker.jsx";
 import {
   authMethods,
   connectorAuthenticated,
@@ -24,7 +25,6 @@ import {
   connectorIdOf,
   connectorName,
   modelIdOf,
-  modelLabel,
   modelsForConnector,
   normalizeModelBinding,
 } from "../connectorCatalog.js";
@@ -944,6 +944,8 @@ function SettingsModal({
 }
 
 export default function Header({
+  modelChangeBusy,
+  onRefreshHeaderModels,
   onSaveEndpoint,
   onToggleChats,
   chatsOpen = false,
@@ -985,17 +987,6 @@ export default function Header({
   });
   const activeConnector = connectorById(connectors, binding.connector_id);
   const connectorModels = modelsForConnector(models, binding.connector_id);
-  const connectorModelsLoading = connectorModelsLoadingIds.includes(binding.connector_id);
-
-  // Ensure the current model is always selectable, even if not in the catalog.
-  const options = useMemo(() => {
-    const list = connectorModels.map((model) => ({ id: modelIdOf(model), label: modelLabel(model) }));
-    if (binding.model_id && !list.some((option) => option.id === binding.model_id)) {
-      list.unshift({ id: binding.model_id, label: binding.model_id });
-    }
-    return list;
-  }, [connectorModels, binding.model_id]);
-
   const currentModel = useMemo(
     () => connectorModels.find((model) => modelIdOf(model) === binding.model_id) || null,
     [connectorModels, binding.model_id]
@@ -1128,55 +1119,9 @@ export default function Header({
         </Tooltip>
       )}
       {!isStudio && (
-        <Tooltip
-          className="tooltip-wrap"
-          tipClassName="ui-tip-wrap"
-          focusable={false}
-          content={
-            <TipContent
-              title={t("common:model.label")}
-              subtitle={t("common:model.tooltip")}
-              note={t("common:model.changeNote")}
-            />
-          }
-        >
-          <select
-            className="model-select"
-            value={binding.model_id}
-            onChange={(e) => onModelChange(e.target.value)}
-            aria-label={t("common:model.label")}
-            disabled={!binding.connector_id || options.length === 0}
-          >
-            {options.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </Tooltip>
-      )}
-      {!isStudio && binding.connector_id && connectorModels.length === 0 && (
-        <Tooltip
-          className="tooltip-wrap"
-          tipClassName="ui-tip-wrap"
-          focusable={false}
-          content={
-            <TipContent
-              title={t("common:model.refresh")}
-              note={t("common:model.refreshNote")}
-            />
-          }
-        >
-          <button
-            type="button"
-            className="icon-btn"
-            disabled={connectorModelsLoading || typeof onEnsureConnectorModels !== "function"}
-            onClick={() => onEnsureConnectorModels?.(binding.connector_id, { force: true })}
-            aria-label={t("common:model.refresh")}
-          >
-            <Icon name="refresh" size={15} />
-          </button>
-        </Tooltip>
+        <HeaderModelPicker binding={binding} connectors={connectors} models={models}
+          loadingIds={connectorModelsLoadingIds} busy={modelChangeBusy}
+          onChange={onModelChange} onRefresh={onRefreshHeaderModels} />
       )}
       <div className="header-actions">
         <Tooltip

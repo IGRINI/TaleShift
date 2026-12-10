@@ -45,6 +45,7 @@
     "turnNotRunning": "Ход уже не выполняется на сервере"
   },
   "notices": {
+    "modelCopy": "Игра продолжается в копии чата с моделью {{model}}.",
     "turnAlreadyCommitted": "Ход уже успел сохраниться — показан его итог.",
     "sheetSaved": "Лист «{{title}}» сохранён (v{{version}})",
     "characterSaved": "Персонаж «{{title}}» сохранён (v{{version}})",

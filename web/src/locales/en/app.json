@@ -45,6 +45,7 @@
     "turnNotRunning": "The turn is no longer running on the server"
   },
   "notices": {
+    "modelCopy": "Continuing in a copy of the chat with {{model}}.",
     "turnAlreadyCommitted": "The turn had already been saved; its result is now shown.",
     "sheetSaved": "Sheet “{{title}}” saved (v{{version}})",
     "characterSaved": "Character “{{title}}” saved (v{{version}})",

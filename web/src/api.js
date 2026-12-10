@@ -244,6 +244,8 @@ export const api = {
 
   activateChat: (chatId) => _post(`/chats/${encodeURIComponent(chatId)}/activate`),
 
+  forkChat: (chatId, binding) => _post(`/chats/${encodeURIComponent(chatId)}/fork`, binding),
+
   cancelTurn: (chatId, requestId, { signal } = {}) =>
     _post(
       `/turn/${encodeURIComponent(requestId)}/cancel`,
@@ -331,12 +333,8 @@ export const api = {
     return data;
   },
 
-  setModel: (model) =>
-    getJSON("/model", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model }),
-    }),
+  setModel: (model, chatId) =>
+    _post("/model", { ...(typeof model === "string" ? { model } : model), chat_id: chatId }),
 
   updateSettings: (settings) =>
     getJSON("/settings", {

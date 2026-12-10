@@ -83,6 +83,24 @@ impl OpenAICompatClient {
         self.call_log.lock().expect("call_log lock").clone()
     }
 
+    pub(crate) async fn advertised_models(&self) -> Vec<Value> {
+        let response = self
+            .transport
+            .request(reqwest::Method::GET, "models")
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status);
+        match response {
+            Ok(response) => response
+                .json::<Value>()
+                .await
+                .map(|catalog| model_rows(&catalog))
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        }
+    }
+
     /// `_payload(...)` — build the request body. Public for testing the exact
     /// key set / order / gating. See [`build_payload`].
     pub fn payload(
@@ -560,29 +578,10 @@ impl Backend for OpenAICompatClient {
     }
 
     async fn list_models(&self) -> Vec<Value> {
-        let fallback = || {
+        let models = self.advertised_models().await;
+        if models.is_empty() {
             let m = self.model.lock().expect("model lock").clone();
             vec![serde_json::json!({"id": m, "name": m, "supported": true})]
-        };
-        let data: Value = match self
-            .transport
-            .request(reqwest::Method::GET, "models")
-            .timeout(Duration::from_secs(10))
-            .send()
-            .await
-        {
-            Ok(r) => match r.error_for_status() {
-                Ok(r) => match r.json().await {
-                    Ok(v) => v,
-                    Err(_) => return fallback(),
-                },
-                Err(_) => return fallback(),
-            },
-            Err(_) => return fallback(),
-        };
-        let models = model_rows(&data);
-        if models.is_empty() {
-            fallback()
         } else {
             models
         }

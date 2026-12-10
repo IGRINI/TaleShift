@@ -58,6 +58,15 @@ impl OpenAICompatConnector {
     pub(crate) fn id() -> ConnectorId {
         ConnectorId::new("openai-compatible").expect("openai-compatible connector id is valid")
     }
+
+    fn client(&self, model: &str) -> OpenAICompatClient {
+        OpenAICompatClient::with_transport(
+            self.config.clone(),
+            self.settings.clone(),
+            self.transport.clone(),
+            model.to_owned(),
+        )
+    }
 }
 
 #[async_trait]
@@ -102,24 +111,21 @@ impl ModelConnector for OpenAICompatConnector {
 
     async fn list_models(&self) -> Result<Vec<ModelDescriptor>, ConnectorError> {
         let default_model = self.default_model_id();
-        let client = self.create_backend(&default_model);
+        let client = self.client(&default_model);
         let mut models = descriptors(
-            &client.list_models().await,
+            &client.advertised_models().await,
             self.config.use_llama_template_kwargs,
         );
         if models.is_empty() {
-            models.push(ModelDescriptor::new(&default_model, &default_model)?);
+            let mut configured = ModelDescriptor::new(&default_model, &default_model)?;
+            configured.configured_fallback = true;
+            models.push(configured);
         }
         Ok(models)
     }
 
     fn create_backend(&self, model_id: &str) -> Arc<dyn Backend> {
-        Arc::new(OpenAICompatClient::with_transport(
-            self.config.clone(),
-            self.settings.clone(),
-            self.transport.clone(),
-            model_id.to_owned(),
-        ))
+        Arc::new(self.client(model_id))
     }
 }
 

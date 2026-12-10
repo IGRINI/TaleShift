@@ -55,7 +55,9 @@ import {
 } from "./locationTransition.js";
 import { acceptStateSyncEvent, applyStateSyncEvent } from "./liveTurnState.js";
 import { createServerMessageError, localizeServerMessage } from "./serverMessages.js";
+import { headerProviders } from "./headerModels.js";
 import {
+  connectorAuthenticated,
   connectorAuthState,
   connectorAuthUrl,
   connectorById,
@@ -711,9 +713,10 @@ export default function App() {
       current.includes(connectorId) ? current : [...current, connectorId]
     ));
 
-    const request = (async () => {
+    const request = Promise.resolve().then(async () => {
       try {
         const data = await api.connectorModels(connectorId);
+        if (connectorModelsRequestsRef.current.get(connectorId) !== request) return [];
         if (!data.ok) throw createServerMessageError(data);
         if (data.connector_id && data.connector_id !== connectorId) {
           throw new Error(appText("errors.connectorModelsMismatch"));
@@ -726,13 +729,17 @@ export default function App() {
         connectorModelsLoadedRef.current.add(connectorId);
         return nextModels;
       } catch (error) {
-        notify(userErrorText(error, appText("errors.connectorModelsLoad")));
+        if (connectorModelsRequestsRef.current.get(connectorId) === request) {
+          notify(userErrorText(error, appText("errors.connectorModelsLoad")));
+        }
         return [];
       } finally {
-        connectorModelsRequestsRef.current.delete(connectorId);
-        setConnectorModelsLoadingIds((current) => current.filter((id) => id !== connectorId));
+        if (connectorModelsRequestsRef.current.get(connectorId) === request) {
+          connectorModelsRequestsRef.current.delete(connectorId);
+          setConnectorModelsLoadingIds((current) => current.filter((id) => id !== connectorId));
+        }
       }
-    })();
+    });
 
     connectorModelsRequestsRef.current.set(connectorId, request);
     return request;
@@ -769,7 +776,7 @@ export default function App() {
         ]);
       }
       if (binding.connector_id || binding.model_id) {
-        setSrv((current) => ({
+        setSrv((current) => current.modelBinding.connector_id ? current : ({
           ...current,
           backend: binding.connector_id || current.backend,
           model: binding.model_id || current.model,
@@ -779,18 +786,21 @@ export default function App() {
           },
         }));
       }
-    } catch {
-      connectorModelsLoadedRef.current.clear();
-      setConnectors([]);
-      setModels([]);
+    } catch (error) {
+      notify(userErrorText(error, appText("errors.connectorsLoad")));
     }
-  }, []);
+  }, [notify]);
+
+  const refreshHeaderModels = useCallback(() => {
+    connectorModelsLoadedRef.current.clear();
+    return loadConnectors();
+  }, [loadConnectors]);
 
   useEffect(() => {
-    const connectorId = srv.modelBinding.connector_id;
-    if (connectorId && connectorById(connectors, connectorId)) {
-      loadConnectorModels(connectorId);
-    }
+    const active = connectorById(connectors, srv.modelBinding.connector_id);
+    const ids = new Set(headerProviders(connectors).map(connectorIdOf));
+    if (active && connectorAuthenticated(active)) ids.add(connectorIdOf(active));
+    for (const id of ids) void loadConnectorModels(id);
   }, [connectors, loadConnectorModels, srv.modelBinding.connector_id]);
 
   // initial load
@@ -2213,17 +2223,26 @@ export default function App() {
   }, [regenerateFromTurn, retryableTurn, sendTurn]);
 
   const onModelChange = useCallback(
-    async (model) => {
-      if (!model) return;
+    async (binding) => {
+      if (!activeChatId || busy || chatActionBusy || !binding.model_id) return;
+      const copy = binding.connector_id !== srv.modelBinding.connector_id;
+      setChatActionBusy(true);
       try {
-        const data = await api.setModel(model);
-        if (!data.ok) throw new Error(data.error || appText("errors.modelSwitch"));
-        setStateFromServer(data.state);
+        const data = copy ? await api.forkChat(activeChatId, binding) : await api.setModel(binding, activeChatId);
+        if (!data.ok) throw createServerMessageError(data);
+        if (copy) {
+          restoreChatSession(data);
+          pushToast({ kind: "success", message: appText("notices.modelCopy", { model: binding.model_id }) });
+        } else {
+          setStateFromServer(data.state);
+        }
       } catch (e) {
-      notify(userErrorText(e, appText("errors.modelSwitch")));
+        notify(userErrorText(e, appText("errors.modelSwitch")));
+      } finally {
+        setChatActionBusy(false);
       }
     },
-    [setStateFromServer, notify]
+    [activeChatId, busy, chatActionBusy, srv.modelBinding.connector_id, restoreChatSession, pushToast, setStateFromServer, notify]
   );
 
   const onSettingsChange = useCallback(
@@ -2245,6 +2264,12 @@ export default function App() {
 
   const updateConnectorAuth = useCallback((connectorId, auth) => {
     if (!connectorId || !auth) return;
+    if (["signed_out", "expired"].includes(connectorAuthState(auth))) {
+      connectorModelsRequestsRef.current.delete(connectorId);
+      connectorModelsLoadedRef.current.delete(connectorId);
+      setModels((current) => current.filter((model) => modelConnectorId(model) !== connectorId));
+      setConnectorModelsLoadingIds((current) => current.filter((id) => id !== connectorId));
+    }
     setConnectors((current) => current.map((connector) => (
       connectorIdOf(connector) === connectorId ? { ...connector, auth } : connector
     )));
@@ -2404,7 +2429,6 @@ export default function App() {
         throw new Error(data.error || appText("errors.connectorCancel", { name }));
       }
       updateConnectorAuth(connectorId, { state: "signed_out" });
-      void loadConnectorModels(connectorId, { force: true });
     } catch (error) {
       if (operation.disposed) return;
       const message = isAbortError(error)
@@ -2441,7 +2465,6 @@ export default function App() {
         throw new Error(data.error || appText("errors.connectorDisconnect", { name }));
       }
       updateConnectorAuth(connectorId, { state: "signed_out" });
-      void loadConnectorModels(connectorId, { force: true });
     } catch (e) {
       if (operation.disposed) return;
       const message = isAbortError(e)
@@ -2574,6 +2597,8 @@ export default function App() {
         </div>
       )}
       <Header
+        onRefreshHeaderModels={refreshHeaderModels}
+        modelChangeBusy={interactionBusy || !activeChatId}
         onSaveEndpoint={saveConnectorEndpoint}
         onToggleChats={toggleChats}
         chatsOpen={chatsOpen}

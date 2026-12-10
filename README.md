@@ -171,6 +171,8 @@ Then:
 3. For Codex or SuperGrok, complete the sign-in. For **OpenAI-compatible**, enter your model server URL (for example, `http://127.0.0.1:47831/api`). Leave the API key blank if the server accepts anonymous requests, then click **Test and save**.
 4. Choose the connector and one of its advertised models when starting a new game or architect session.
 
+The model menu at the top right shows Grok 4.5, 4.6 and 4.7, GPT-6.1 Terra, GPT-6.2 Sol and GPT-6.2 Astra when available, and every model advertised by the connected OpenAI-compatible endpoint. Choosing another provider continues the game in a separate chat with the same progress and transcript.
+
 The installer uses its own Hugging Face token for model downloads.
 
 ### Server mode

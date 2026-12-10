@@ -11,12 +11,17 @@ use gml_llm::{
     ConnectorDescriptor, ConnectorError, ConnectorId, ModelConnector, ModelDescriptor,
 };
 
-use crate::{auth_status, revoke_credential, run_oauth, CodexClient};
+use crate::client::ModelProtocols;
+use crate::{
+    ensure_fresh_credential, is_near_expiry, load_credential, revoke_credential, run_oauth,
+    CodexClient,
+};
 
 pub struct CodexConnector {
     config: Arc<Config>,
     settings: Arc<RuntimeSettings>,
     http: reqwest::Client,
+    protocols: ModelProtocols,
 }
 
 impl CodexConnector {
@@ -25,6 +30,7 @@ impl CodexConnector {
             config,
             settings,
             http: reqwest::Client::new(),
+            protocols: Default::default(),
         }
     }
 
@@ -66,20 +72,23 @@ impl ModelConnector for CodexConnector {
     }
 
     async fn auth_status(&self) -> Result<ConnectorAuthStatus, ConnectorError> {
-        let status = auth_status();
-        if status
-            .get("authenticated")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
-            let account_label = status
-                .get("account_id")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            Ok(ConnectorAuthStatus::SignedIn { account_label })
-        } else {
-            Ok(ConnectorAuthStatus::SignedOut)
+        let Some(mut credential) =
+            load_credential().map_err(|error| ConnectorError::operation(Self::id(), error))?
+        else {
+            return Ok(ConnectorAuthStatus::SignedOut);
+        };
+        if is_near_expiry(&credential) {
+            credential = match ensure_fresh_credential(&self.http, &self.config).await {
+                Ok(fresh) => fresh,
+                Err(error) if error.requires_sign_in() => {
+                    return Ok(ConnectorAuthStatus::Expired { message: None })
+                }
+                Err(error) => return Err(ConnectorError::operation(Self::id(), error)),
+            };
         }
+        Ok(ConnectorAuthStatus::SignedIn {
+            account_label: credential.account_id,
+        })
     }
 
     async fn start_auth(
@@ -108,7 +117,12 @@ impl ModelConnector for CodexConnector {
     async fn list_models(&self) -> Result<Vec<ModelDescriptor>, ConnectorError> {
         let client = CodexClient::new(self.config.clone(), self.settings.clone());
         let mut models = Vec::new();
-        for value in Backend::list_models(&client).await {
+        let rows = client
+            .list_models_inner()
+            .await
+            .map_err(|error| ConnectorError::operation(Self::id(), error))?;
+        self.protocols.update(&rows);
+        for value in rows {
             let Some(id) = value.get("id").and_then(Value::as_str) else {
                 continue;
             };
@@ -129,13 +143,19 @@ impl ModelConnector for CodexConnector {
         }
         if models.is_empty() {
             let fallback = self.fallback_model();
-            models.push(ModelDescriptor::new(&fallback, fallback.clone())?);
+            let mut configured = ModelDescriptor::new(&fallback, fallback.clone())?;
+            configured.configured_fallback = true;
+            models.push(configured);
         }
         Ok(models)
     }
 
     fn create_backend(&self, model_id: &str) -> Arc<dyn Backend> {
-        let client = Arc::new(CodexClient::new(self.config.clone(), self.settings.clone()));
+        let client = Arc::new(CodexClient::with_protocols(
+            self.config.clone(),
+            self.settings.clone(),
+            self.protocols.clone(),
+        ));
         client.set_model(model_id);
         client
     }

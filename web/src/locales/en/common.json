@@ -22,9 +22,9 @@
   "model": {
     "label": "Model",
     "tooltip": "The model that will handle the next turn.",
-    "changeNote": "The change applies to new requests and does not switch a response already in progress.",
+    "changeNote": "Choosing another provider continues the game in a copy of this chat.",
     "refresh": "Refresh models",
-    "refreshNote": "Request the model list from the current connector again."
+    "refreshNote": "Reload models from connected providers."
   },
   "sidebar": {
     "hide": "Hide chats and worlds",

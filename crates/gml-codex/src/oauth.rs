@@ -13,6 +13,8 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
+use futures_util::lock::Mutex;
+use once_cell::sync::Lazy;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -35,6 +37,8 @@ pub const OAUTH_TIMEOUT_SECS: f64 = 300.0;
 pub const REFRESH_MARGIN_MS: i64 = 5 * 60 * 1000;
 
 const STATUS_NOT_CONNECTED: &str = "Codex OAuth is not connected";
+const REFRESH_REJECTED: &str = "Codex authorization expired. Reconnect Codex.";
+static CREDENTIAL_WRITE: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 const STATUS_CONNECTED: &str = "Codex OAuth is connected";
 const CONNECT_REQUIRED: &str = "Codex OAuth is not connected. Connect Codex in the app.";
 
@@ -49,6 +53,10 @@ pub fn revoke_endpoint() -> String {
 pub struct OAuthError(pub String);
 
 impl OAuthError {
+    pub(crate) fn requires_sign_in(&self) -> bool {
+        self.0 == REFRESH_REJECTED
+    }
+
     /// Construct from anything displayable.
     pub fn new(msg: impl std::fmt::Display) -> Self {
         OAuthError(msg.to_string())
@@ -278,12 +286,11 @@ pub async fn ensure_fresh_credential(
     http: &reqwest::Client,
     cfg: &Config,
 ) -> Result<CodexCredential, OAuthError> {
+    let _guard = CREDENTIAL_WRITE.lock().await;
     let credential = load_credential()?.ok_or_else(|| OAuthError::new(CONNECT_REQUIRED))?;
     if is_near_expiry(&credential) {
         if credential.refresh_token.trim().is_empty() {
-            return Err(OAuthError::new(
-                "Codex OAuth token expired; reconnect Codex.",
-            ));
+            return Err(OAuthError::new(REFRESH_REJECTED));
         }
         let refreshed = refresh_credential(&credential, http, cfg).await?;
         save_credential(&refreshed)?;
@@ -387,6 +394,7 @@ pub async fn run_oauth(
         expires_at: expires_at(data.get("expires_in")),
         credential_type: CodexCredential::DEFAULT_TYPE.to_string(),
     };
+    let _guard = CREDENTIAL_WRITE.lock().await;
     save_credential(&credential)?;
     Ok(credential)
 }
@@ -394,6 +402,7 @@ pub async fn run_oauth(
 /// `revoke_credential(http)` — best-effort token revocation, then delete the
 /// local credential file regardless of the outcome.
 pub async fn revoke_credential(http: &reqwest::Client, cfg: &Config) -> Result<(), OAuthError> {
+    let _guard = CREDENTIAL_WRITE.lock().await;
     let credential = match load_credential()? {
         Some(c) => c,
         None => return Ok(()),
@@ -696,6 +705,31 @@ async fn post_token(
         .map_err(OAuthError::new)?;
     let status = response.status();
     if !status.is_success() {
+        if form
+            .iter()
+            .any(|(key, value)| *key == "grant_type" && value == "refresh_token")
+        {
+            if status == reqwest::StatusCode::UNAUTHORIZED {
+                return Err(OAuthError::new(REFRESH_REJECTED));
+            }
+            if status == reqwest::StatusCode::BAD_REQUEST {
+                let body = response.json::<Value>().await.unwrap_or_default();
+                let code = body["error"]["code"]
+                    .as_str()
+                    .or_else(|| body["error"].as_str());
+                if matches!(
+                    code,
+                    Some(
+                        "invalid_grant"
+                            | "refresh_token_expired"
+                            | "refresh_token_reused"
+                            | "refresh_token_invalidated"
+                    )
+                ) {
+                    return Err(OAuthError::new(REFRESH_REJECTED));
+                }
+            }
+        }
         return Err(OAuthError::new(format!(
             "Codex OAuth token endpoint failed with status {}",
             status.as_u16()
