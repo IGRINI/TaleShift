@@ -20,7 +20,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 use gml_config::Config;
-use gml_llm::{Backend, ConnectorId, ConnectorRegistry, ModelBinding};
+use gml_llm::{Backend, ConnectorId, ConnectorRegistry, ModelBinding, ModelConnector};
 use gml_orchestrator::{ClientFactory, CompactionThresholds, Session};
 use gml_types::ContentLocale;
 
@@ -236,6 +236,7 @@ pub struct DialogStore {
     /// legacy factory.
     connector_registry: Option<Arc<ConnectorRegistry>>,
     default_binding: ModelBinding,
+    default_connector: Option<Arc<dyn ModelConnector>>,
     /// Serializes every read/repair/write of the shared active-chat pointer.
     /// This also makes first access atomic: concurrent requests cannot each
     /// observe an empty scope and create a different initial chat.
@@ -284,6 +285,7 @@ impl DialogStore {
             client_factory,
             connector_registry: None,
             default_binding,
+            default_connector: None,
             active_state_lock: Mutex::new(()),
             cache: Mutex::new(HashMap::new()),
             config,
@@ -305,6 +307,9 @@ impl DialogStore {
         let default_client = connector_registry
             .create_backend(&default_binding)
             .map_err(|e| StoreError::Other(e.to_string()))?;
+        let default_connector = connector_registry
+            .connector(default_binding.connector_id())
+            .filter(|connector| connector.default_model_id() == default_binding.model_id());
         let factory_registry = connector_registry.clone();
         let factory_binding = default_binding.clone();
         let client_factory: ClientFactory = Arc::new(move || {
@@ -317,6 +322,7 @@ impl DialogStore {
             client_factory,
             connector_registry: Some(connector_registry),
             default_binding,
+            default_connector,
             active_state_lock: Mutex::new(()),
             cache: Mutex::new(HashMap::new()),
             config,
@@ -328,6 +334,13 @@ impl DialogStore {
 
     pub fn default_binding(&self) -> &ModelBinding {
         &self.default_binding
+    }
+
+    pub fn new_history_binding(&self) -> ModelBinding {
+        self.default_connector
+            .as_ref()
+            .and_then(|connector| self.default_binding.with_model(connector.default_model_id()).ok())
+            .unwrap_or_else(|| self.default_binding.clone())
     }
 
     pub fn connector_registry(&self) -> Option<Arc<ConnectorRegistry>> {
@@ -652,7 +665,7 @@ impl DialogStore {
         drop(con);
         // The active-state lock is already held, so create without activating
         // through the public path and install the pointer ourselves.
-        let binding = self.default_binding.clone();
+        let binding = self.new_history_binding();
         let (client, factory, binding) = self.client_bundle(&binding)?;
         let session =
             Session::new_bound_for_locale(client, factory, binding.clone(), content_locale);
@@ -815,7 +828,7 @@ impl DialogStore {
                 .expect("active-state mutex poisoned")
         });
         let chat_id = self.new_chat_id(guest_id)?;
-        let binding = binding.unwrap_or_else(|| self.default_binding.clone());
+        let binding = binding.unwrap_or_else(|| self.new_history_binding());
         let mut session = match session {
             Some(mut session) => {
                 if session.model_binding().connector_id() != binding.connector_id() {

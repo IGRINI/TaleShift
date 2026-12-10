@@ -57,7 +57,7 @@ pub(super) async fn saved_world_response(
                 && saved.art.is_empty()
                 && crate::image_generation_enabled(state) =>
         {
-            match crate::requested_binding(state, request, state.store.default_binding()) {
+            match crate::requested_binding(state, request, &state.store.new_history_binding()) {
                 Ok(binding) => {
                     jobs::schedule(state, &id, &saved, &binding, Some(world.clone()));
                     jobs::status(state, &id, &saved)
@@ -213,7 +213,7 @@ async fn regenerate(
     let binding = crate::requested_binding(
         &state,
         binding_fields.as_object().unwrap(),
-        state.store.default_binding(),
+        &state.store.new_history_binding(),
     )
     .map_err(|e| error(StatusCode::BAD_REQUEST, e))?;
     let world_id = id.clone();

@@ -1,41 +1,61 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde_json::Value;
 
 use gml_config::{Config, RuntimeSettings};
 use gml_llm::{
-    Backend, ConnectorDescriptor, ConnectorError, ConnectorId, ModelConnector, ModelDescriptor,
+    Backend, ConfiguredEndpoint, ConnectorDescriptor, ConnectorEndpoint, ConnectorError,
+    ConnectorId, ModelConnector, ModelDescriptor,
 };
 
+use crate::catalog::descriptors;
+use crate::endpoint::{Endpoint, Transport};
 use crate::OpenAICompatClient;
 
 /// Connector for configurable OpenAI-compatible chat-completions endpoints.
 pub struct OpenAICompatConnector {
     config: Arc<Config>,
     settings: Arc<RuntimeSettings>,
-    default_model: String,
+    transport: Transport,
+    endpoint_path: PathBuf,
 }
 
 impl OpenAICompatConnector {
     pub async fn discover(config: Arc<Config>, settings: Arc<RuntimeSettings>) -> Self {
-        let client = OpenAICompatClient::new(config.clone(), settings.clone()).await;
-        let default_model = {
-            let model = client.model();
-            if model.trim().is_empty() {
-                "default".to_string()
-            } else {
-                model
+        let endpoint_path = settings
+            .settings_path()
+            .with_file_name("connectors")
+            .join("openai-compatible")
+            .join("endpoint.json");
+        let transport = match Endpoint::read(&endpoint_path) {
+            Ok(endpoint) => {
+                let transport = Transport::new(endpoint);
+                transport
+                    .refresh("", config.use_llama_template_kwargs)
+                    .await;
+                transport
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Transport::from_discovery(&config).await
+            }
+            Err(error) => {
+                eprintln!(
+                    "Could not load the OpenAI-compatible connection ({:?})",
+                    error.kind()
+                );
+                Transport::new(Endpoint::unconfigured())
             }
         };
         Self {
             config,
             settings,
-            default_model,
+            transport,
+            endpoint_path,
         }
     }
 
-    fn id() -> ConnectorId {
+    pub(crate) fn id() -> ConnectorId {
         ConnectorId::new("openai-compatible").expect("openai-compatible connector id is valid")
     }
 }
@@ -43,7 +63,7 @@ impl OpenAICompatConnector {
 #[async_trait]
 impl ModelConnector for OpenAICompatConnector {
     fn default_model_id(&self) -> String {
-        self.default_model.clone()
+        self.transport.snapshot().default_model.clone()
     }
 
     fn legacy_backend_ids(&self) -> &'static [&'static str] {
@@ -61,55 +81,50 @@ impl ModelConnector for OpenAICompatConnector {
             .expect("static OpenAI-compatible descriptor is valid")
     }
 
+    fn endpoint(&self) -> Option<ConnectorEndpoint> {
+        Some(self.transport.snapshot().public())
+    }
+
+    async fn configure_endpoint(
+        &self,
+        base_url: &str,
+        api_key: Option<&str>,
+    ) -> Result<ConfiguredEndpoint, ConnectorError> {
+        self.transport
+            .configure(
+                &self.endpoint_path,
+                base_url,
+                api_key,
+                self.config.use_llama_template_kwargs,
+            )
+            .await
+    }
+
     async fn list_models(&self) -> Result<Vec<ModelDescriptor>, ConnectorError> {
-        let client = OpenAICompatClient::with_model(
-            self.config.clone(),
-            self.settings.clone(),
-            self.default_model.clone(),
+        let default_model = self.default_model_id();
+        let client = self.create_backend(&default_model);
+        let mut models = descriptors(
+            &client.list_models().await,
+            self.config.use_llama_template_kwargs,
         );
-        let mut models = Vec::new();
-        for value in Backend::list_models(&client).await {
-            let Some(id) = value.get("id").and_then(Value::as_str) else {
-                continue;
-            };
-            let display_name = value.get("name").and_then(Value::as_str).unwrap_or(id);
-            let selectable = value
-                .get("supported")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
-            if let Ok(mut model) = ModelDescriptor::new(id, display_name) {
-                if self.config.use_llama_template_kwargs {
-                    model.supported_reasoning_efforts = Some(vec!["none".into(), "low".into()]);
-                } else {
-                    model.supported_reasoning_efforts = value
-                        .get("supported_reasoning_efforts")
-                        .and_then(|levels| serde_json::from_value(levels.clone()).ok());
-                }
-                models.push(model.with_selectable(selectable));
-            }
-        }
         if models.is_empty() {
-            models.push(ModelDescriptor::new(
-                &self.default_model,
-                self.default_model.clone(),
-            )?);
+            models.push(ModelDescriptor::new(&default_model, &default_model)?);
         }
         Ok(models)
     }
 
     fn create_backend(&self, model_id: &str) -> Arc<dyn Backend> {
-        Arc::new(OpenAICompatClient::with_model(
+        Arc::new(OpenAICompatClient::with_transport(
             self.config.clone(),
             self.settings.clone(),
-            model_id,
+            self.transport.clone(),
+            model_id.to_owned(),
         ))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::{SystemTime, UNIX_EPOCH};
-
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -138,14 +153,8 @@ mod tests {
         let mut config = Config::from_env();
         config.model.clear();
         config.api_base = format!("http://{address}");
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let settings = RuntimeSettings::new(
-            &config,
-            std::env::temp_dir().join(format!("gml-openai-discovery-{nonce}.json")),
-        );
+        let dir = tempfile::tempdir().unwrap();
+        let settings = RuntimeSettings::new(&config, dir.path().join("settings.json"));
         let connector = OpenAICompatConnector::discover(Arc::new(config), Arc::new(settings)).await;
 
         assert_eq!(connector.default_model_id(), "advertised-model");

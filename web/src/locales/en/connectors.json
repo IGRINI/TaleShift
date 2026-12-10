@@ -33,6 +33,16 @@
     "tab": "Connections",
     "description": "Each connector manages its own sign-in method and models."
   },
+  "endpoint": {
+    "url": "Model server URL",
+    "apiKey": "API key (optional)",
+    "useSavedKey": "Use saved API key",
+    "save": "Test and save",
+    "checking": "Checking connection…",
+    "connected": "Connected. Default model is {{model}}.",
+    "failed": "Could not save the connection. Check the URL and the server’s OpenAI model list.",
+    "keyRejected": "The server denied access. Check the API key."
+  },
   "picker": {
     "ariaLabel": "Connector and model",
     "connector": "Connector",

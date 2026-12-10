@@ -317,7 +317,7 @@ pub(crate) async fn from_request(
         ));
     }
     let bestiary_settings = bestiary_image_settings(state, &mut data).await?;
-    let binding = crate::requested_binding(state, &data, state.store.default_binding())
+    let binding = crate::requested_binding(state, &data, &state.store.new_history_binding())
         .map_err(|why| ImageServiceError::new(StatusCode::BAD_REQUEST, why))?;
     data.remove("model_id");
     data.remove("connector_id");

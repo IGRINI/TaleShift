@@ -67,7 +67,7 @@ pub(super) async fn generate(
     let binding = crate::requested_binding(
         &state,
         binding_data.as_object().unwrap(),
-        state.store.default_binding(),
+        &state.store.new_history_binding(),
     )
     .map_err(|why| error(StatusCode::BAD_REQUEST, why))?;
     let _guard = state

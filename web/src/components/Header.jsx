@@ -16,6 +16,7 @@ import NarrationStyleField from "./NarrationStyleField.jsx";
 import TokenCounter from "./TokenCounter.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import { ConnectorAuthPrompt } from "./ConnectorModelPicker.jsx";
+import ConnectorEndpointFields from "./ConnectorEndpointFields.jsx";
 import {
   authMethods,
   connectorAuthenticated,
@@ -66,7 +67,7 @@ function connectorStatus(connector, t, language) {
       level: "ok",
       title: t("connectors:auth.available", { name }),
       rows: [],
-      note: t("connectors:auth.notRequired"),
+      note: connector.endpoint?.base_url || t("connectors:auth.notRequired"),
     };
   }
   const authNote = (fallback) => localizeServerMessage(auth, t, { fallbackText: fallback });
@@ -379,6 +380,7 @@ function ToggleField({ label, hint, checked, onChange }) {
 
 function ConnectorSettingsCard({
   connector,
+  onSaveEndpoint,
   busy,
   cancelling,
   authPrompt,
@@ -404,7 +406,9 @@ function ConnectorSettingsCard({
           </span>
         </span>
       </div>
-      {status?.note && <p className="settings-note conn-tab-note">{status.note}</p>}
+      {connector.endpoint ? (
+        <ConnectorEndpointFields connector={connector} onSave={onSaveEndpoint} />
+      ) : status?.note && <p className="settings-note conn-tab-note">{status.note}</p>}
       <ConnectorAuthPrompt prompt={authPrompt} connectorId={connectorIdOf(connector)} />
       <div className="connector-settings-actions">
         {!authenticated && busy ? (
@@ -445,6 +449,7 @@ function ConnectorSettingsCard({
 
 function SettingsModal({
   settings,
+  onSaveEndpoint,
   settingsOptions,
   sidecarStatus,
   currentModel,
@@ -641,6 +646,7 @@ function SettingsModal({
                 <ConnectorSettingsCard
                   key={connectorIdOf(connector)}
                   connector={connector}
+                  onSaveEndpoint={onSaveEndpoint}
                   busy={connectorAuthBusyIds.includes(connectorIdOf(connector))}
                   cancelling={connectorAuthCancellingIds.includes(connectorIdOf(connector))}
                   authPrompt={connectorAuthPrompts[connectorIdOf(connector)] || null}
@@ -938,6 +944,7 @@ function SettingsModal({
 }
 
 export default function Header({
+  onSaveEndpoint,
   onToggleChats,
   chatsOpen = false,
   showChatToggle = true,
@@ -1197,6 +1204,7 @@ export default function Header({
       {settingsOpen && (
         <SettingsModal
           settings={settings}
+          onSaveEndpoint={onSaveEndpoint}
           settingsOptions={settingsOptions}
           sidecarStatus={sidecarStatus}
           currentModel={currentModel}

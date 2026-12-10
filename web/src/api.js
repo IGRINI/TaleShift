@@ -128,6 +128,9 @@ export const api = {
 
   connectors: () => getJSON("/connectors"),
 
+  configureConnectorEndpoint: (connectorId, endpoint) =>
+    putJSON(`/connectors/${encodeURIComponent(connectorId)}/endpoint`, endpoint),
+
   connectorModels: (connectorId) =>
     getJSON(`/connectors/${encodeURIComponent(connectorId)}/models`),
 

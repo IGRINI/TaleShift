@@ -168,10 +168,10 @@ Then:
 
 1. Open the connection settings.
 2. Choose Codex, SuperGrok, or an OpenAI-compatible provider.
-3. Complete OAuth authorization, or enter the server address, model, and API key.
-4. Create or load a story and start playing.
+3. For Codex or SuperGrok, complete the sign-in. For **OpenAI-compatible**, enter your model server URL (for example, `http://127.0.0.1:47831/api`). Leave the API key blank if the server accepts anonymous requests, then click **Test and save**.
+4. Choose the connector and one of its advertised models when starting a new game or architect session.
 
-The Hugging Face token is needed only by the installer. Playing requires separate authorization with your chosen LLM provider.
+The installer uses its own Hugging Face token for model downloads.
 
 ### Server mode
 

@@ -738,6 +738,21 @@ export default function App() {
     return request;
   }, [notify]);
 
+  const saveConnectorEndpoint = useCallback(async (connectorId, endpoint) => {
+    const data = await api.configureConnectorEndpoint(connectorId, endpoint);
+    if (!data.ok) throw createServerMessageError(data);
+    await connectorModelsRequestsRef.current.get(connectorId);
+    connectorModelsLoadedRef.current.add(connectorId);
+    setModels((current) => [
+      ...current.filter((model) => modelConnectorId(model) !== connectorId),
+      ...normalizeModels([], data.models, connectorId),
+    ]);
+    setConnectors((current) => current.map((item) => connectorIdOf(item) === connectorId
+      ? { ...item, endpoint: data.endpoint, default_model_id: data.default_model_id }
+      : item));
+    return data;
+  }, []);
+
   const loadConnectors = useCallback(async () => {
     try {
       const data = await api.connectors();
@@ -2559,6 +2574,7 @@ export default function App() {
         </div>
       )}
       <Header
+        onSaveEndpoint={saveConnectorEndpoint}
         onToggleChats={toggleChats}
         chatsOpen={chatsOpen}
         mainView={mainView}

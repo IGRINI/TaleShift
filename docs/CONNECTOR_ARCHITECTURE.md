@@ -57,6 +57,7 @@ directory:
 ```text
 connectors/
   codex/auth.json
+  openai-compatible/endpoint.json
   xai/auth.json
 ```
 
@@ -78,13 +79,18 @@ assistant messages and is never interpreted by the core.
 
 ## HTTP contract
 
-The generic connector endpoints are:
-
-- `GET /connectors`;
-- `GET /connectors/{id}/models`;
-- `GET /connectors/{id}/auth/status`;
-- `POST /connectors/{id}/auth/start`;
-- `POST /connectors/{id}/auth/logout`.
+- `GET /connectors`
+- `GET /connectors/{id}/models`
+- `PUT /connectors/{id}/endpoint` for configurable connectors
+- `GET /connectors/{id}/auth/status`
+- `POST /connectors/{id}/auth/start`
+- `POST /connectors/{id}/auth/logout`
 
 Compatibility Codex endpoints are adapters over the same registry and contain
 no direct provider implementation.
+
+OpenAI-compatible accepts a `base_url` and an optional `api_key`. An empty key
+disables the Authorization header. An omitted key reuses the saved key only for
+the same URL. Saving discovers the API root through the model list and applies
+it to subsequent chat requests. The saved connection takes precedence over
+`GM_API_BASE` and `GM_API_KEY`. The catalog exposes the URL and a key-presence flag.

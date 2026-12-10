@@ -30,7 +30,7 @@ pub(in crate::atlas) async fn export(
     let binding = crate::requested_binding(
         &state,
         selection.as_object().unwrap(),
-        state.store.default_binding(),
+        &state.store.new_history_binding(),
     )
     .map_err(|why| error(StatusCode::BAD_REQUEST, why))?;
     let style = state.settings.image_style(None);

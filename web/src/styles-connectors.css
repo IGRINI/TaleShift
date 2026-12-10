@@ -113,6 +113,8 @@
 }
 
 .connector-settings-list { display: grid; gap: 10px; }
+.connector-endpoint-fields { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.connector-endpoint-fields [role="alert"] { color: var(--danger); }
 
 .connector-settings-card {
   display: grid;

@@ -17,6 +17,7 @@ mod background;
 mod bestiary;
 pub use bestiary::activity::BestiaryGenerations;
 mod campaign_restart;
+mod connector_endpoint;
 mod image_content;
 mod image_debug;
 pub mod openai_key;
@@ -711,6 +712,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/models", get(get_models))
         .route("/connectors", get(get_connectors))
         .route("/connectors/{id}/models", get(get_connector_models))
+        .route("/connectors/{id}/endpoint", put(connector_endpoint::put))
         .route(
             "/connectors/{id}/auth/status",
             get(get_connector_auth_status),
@@ -1308,8 +1310,8 @@ fn active_model_binding(state: &AppState) -> ModelBinding {
             .with_runtime(&scope, &chat_id, |rt| rt.session.model_binding().clone())
             .ok()
             .flatten()
-            .unwrap_or_else(|| store.default_binding().clone()),
-        _ => store.default_binding().clone(),
+            .unwrap_or_else(|| store.new_history_binding()),
+        _ => store.new_history_binding(),
     }
 }
 
@@ -3979,8 +3981,10 @@ async fn resolve_architect_binding(
         .as_ref()
         .map(|binding| &binding.model)
         .or_else(|| stored.state_exists.then(|| state.store.default_binding()));
-    let fallback = stored_binding.unwrap_or_else(|| state.store.default_binding());
-    let requested = requested_binding(state, request, fallback)?;
+    let fallback = stored_binding
+        .cloned()
+        .unwrap_or_else(|| state.store.new_history_binding());
+    let requested = requested_binding(state, request, &fallback)?;
     if let Some(bound) = stored_binding {
         if requested.connector_id() != bound.connector_id() {
             return Err(
@@ -6300,6 +6304,12 @@ async fn get_connectors(State(state): State<AppState>) -> Response {
                 "default_model_id".to_string(),
                 Value::String(default_binding.model_id().to_string()),
             );
+        }
+        if let Some(endpoint) = registry
+            .connector(&id)
+            .and_then(|connector| connector.endpoint())
+        {
+            value.insert("endpoint".into(), json!(endpoint));
         }
         value.insert("models".to_string(), Value::Array(Vec::new()));
         connectors.push(Value::Object(value));

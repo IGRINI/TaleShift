@@ -11,6 +11,7 @@
 
 pub mod backend;
 pub mod connector;
+mod endpoint;
 pub mod identity;
 pub mod json_helpers;
 pub mod parsing;
@@ -28,6 +29,7 @@ pub use connector::{
     ModelConnector, ModelDescriptor,
 };
 pub use identity::SessionIdentity;
+pub use endpoint::{ConfiguredEndpoint, ConnectorEndpoint};
 pub use json_helpers::{
     extract_json_string, json_unescape, loads_map, loads_value, parse_tool_calls,
 };

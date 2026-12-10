@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 
+use crate::catalog::model_rows;
+use crate::endpoint::Transport;
+
 use gml_config::{Config, RuntimeSettings, SamplingPreset};
 
 use gml_llm::{
@@ -26,13 +29,10 @@ use gml_llm::{
 
 /// The OpenAI-compatible chat client.
 ///
-/// Holds the resolved chat/models URLs, the reqwest client (no read timeout on
-/// streaming — mirrors httpx `read=None`), the active model id, a call log, and
+/// Shares the connector's transport and holds the active model id, a call log, and
 /// the shared [`Config`] / [`RuntimeSettings`] used to build request bodies.
 pub struct OpenAICompatClient {
-    chat_url: String,
-    models_url: String,
-    http: reqwest::Client,
+    transport: Transport,
     model: Mutex<String>,
     reasoning_effort: Mutex<Option<String>>,
     identity: SessionIdentity,
@@ -45,88 +45,29 @@ pub struct OpenAICompatClient {
 }
 
 impl OpenAICompatClient {
-    /// Build the client. Mirrors `OpenAICompatClient.__init__`:
-    /// - base = `(API_BASE or LLAMA_HOST).rstrip("/")`;
-    /// - if base ends with `/v1` -> append `/chat/completions` and `/models`,
-    ///   else append `/v1/chat/completions` and `/v1/models`;
-    /// - `Authorization: Bearer <API_KEY>` header when API_KEY is set;
-    /// - httpx Timeout(connect=10, read=None, write=60, pool=None) — no read
-    ///   timeout (essential for long streaming generations);
-    /// - model = `MODEL or _detect_model(base)`.
-    ///
-    /// The model detect performs a blocking GET, so construction is async to
-    /// match (Python did this synchronously in `__init__`).
     pub async fn new(cfg: Arc<Config>, settings: Arc<RuntimeSettings>) -> Self {
-        let (chat_url, models_url, http) = Self::transport(&cfg);
-        let model = if !cfg.model.is_empty() {
-            cfg.model.clone()
-        } else {
-            detect_model(&http, &models_url).await
-        };
-        Self::from_parts(cfg, settings, chat_url, models_url, http, model)
+        let transport = Transport::from_discovery(&cfg).await;
+        let model = transport.snapshot().default_model.clone();
+        Self::with_transport(cfg, settings, transport, model)
     }
 
-    /// Build synchronously with an already-resolved model. Connector startup
-    /// performs discovery once; lazy child clients then reuse that model and
-    /// avoid blocking the runtime on repeated `/models` probes.
     pub fn with_model(
         cfg: Arc<Config>,
         settings: Arc<RuntimeSettings>,
         model: impl Into<String>,
     ) -> Self {
-        let (chat_url, models_url, http) = Self::transport(&cfg);
-        Self::from_parts(cfg, settings, chat_url, models_url, http, model.into())
+        let transport = Transport::from_config(&cfg);
+        Self::with_transport(cfg, settings, transport, model.into())
     }
 
-    fn transport(cfg: &Config) -> (String, String, reqwest::Client) {
-        let base = {
-            let b = if !cfg.api_base.is_empty() {
-                cfg.api_base.clone()
-            } else {
-                cfg.llama_host.clone()
-            };
-            b.trim_end_matches('/').to_string()
-        };
-        let (chat_url, models_url) = if base.ends_with("/v1") {
-            (format!("{base}/chat/completions"), format!("{base}/models"))
-        } else {
-            (
-                format!("{base}/v1/chat/completions"),
-                format!("{base}/v1/models"),
-            )
-        };
-
-        let mut builder = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            // No overall/read timeout: streaming reads must be allowed to run
-            // indefinitely (httpx read=None). reqwest has no read timeout by
-            // default, so we simply do not set `.timeout(...)`.
-            .pool_idle_timeout(None);
-        if !cfg.api_key.is_empty() {
-            let mut headers = reqwest::header::HeaderMap::new();
-            if let Ok(val) =
-                reqwest::header::HeaderValue::from_str(&format!("Bearer {}", cfg.api_key))
-            {
-                headers.insert(reqwest::header::AUTHORIZATION, val);
-            }
-            builder = builder.default_headers(headers);
-        }
-        let http = builder.build().unwrap_or_else(|_| reqwest::Client::new());
-        (chat_url, models_url, http)
-    }
-
-    fn from_parts(
+    pub(crate) fn with_transport(
         cfg: Arc<Config>,
         settings: Arc<RuntimeSettings>,
-        chat_url: String,
-        models_url: String,
-        http: reqwest::Client,
+        transport: Transport,
         model: String,
     ) -> Self {
         Self {
-            chat_url,
-            models_url,
-            http,
+            transport,
             reasoning_effort: Mutex::default(),
             model: Mutex::new(model),
             identity: SessionIdentity::new(),
@@ -246,8 +187,8 @@ impl OpenAICompatClient {
     async fn post(&self, payload: &Value) -> Result<Value, BackendError> {
         let t0 = Instant::now();
         let resp = self
-            .http
-            .post(&self.chat_url)
+            .transport
+            .request(reqwest::Method::POST, "chat/completions")
             .json(payload)
             .send()
             .await
@@ -290,8 +231,8 @@ impl OpenAICompatClient {
 
         let t0 = Instant::now();
         let resp = self
-            .http
-            .post(&self.chat_url)
+            .transport
+            .request(reqwest::Method::POST, "chat/completions")
             .json(payload)
             .send()
             .await
@@ -352,25 +293,6 @@ fn process_sse_line<F: FnMut(Value)>(line: &[u8], on_chunk: &mut F) {
         on_chunk(v);
     }
     // else: continue (skip malformed chunk)
-}
-
-/// `_detect_model(base)` — GET /v1/models, return `data[0].id`, else `"default"`.
-async fn detect_model(http: &reqwest::Client, models_url: &str) -> String {
-    let attempt = async {
-        let resp = http
-            .get(models_url)
-            .timeout(Duration::from_secs(5))
-            .send()
-            .await
-            .ok()?;
-        let data: Value = resp.json().await.ok()?;
-        data.get("data")?
-            .get(0)?
-            .get("id")?
-            .as_str()
-            .map(|s| s.to_string())
-    };
-    attempt.await.unwrap_or_else(|| "default".to_string())
 }
 
 /// `_payload(...)` — free function so it can be unit-tested without a live
@@ -643,8 +565,8 @@ impl Backend for OpenAICompatClient {
             vec![serde_json::json!({"id": m, "name": m, "supported": true})]
         };
         let data: Value = match self
-            .http
-            .get(&self.models_url)
+            .transport
+            .request(reqwest::Method::GET, "models")
             .timeout(Duration::from_secs(10))
             .send()
             .await
@@ -658,51 +580,7 @@ impl Backend for OpenAICompatClient {
             },
             Err(_) => return fallback(),
         };
-        // raw_models = data.get("data") or data.get("models") or []
-        let raw_models = data
-            .get("data")
-            .filter(|v| is_truthy(v))
-            .or_else(|| data.get("models").filter(|v| is_truthy(v)));
-        let mut models = Vec::new();
-        if let Some(Value::Array(items)) = raw_models {
-            for raw in items {
-                let Some(obj) = raw.as_object() else {
-                    continue;
-                };
-                // model_id = id or slug or model
-                let model_id = obj
-                    .get("id")
-                    .filter(|v| is_truthy(v))
-                    .or_else(|| obj.get("slug").filter(|v| is_truthy(v)))
-                    .or_else(|| obj.get("model").filter(|v| is_truthy(v)))
-                    .and_then(|v| v.as_str());
-                if let Some(model_id) = model_id {
-                    let name = obj
-                        .get("name")
-                        .filter(|v| is_truthy(v))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or(model_id);
-                    let mut row = serde_json::json!({
-                        "id": model_id,
-                        "name": name,
-                        "supported": true
-                    });
-                    let efforts = gml_config::supported_reasoning_efforts(Some(obj));
-                    if !efforts.is_empty()
-                        || [
-                            "supported_reasoning_levels",
-                            "supported_reasoning_efforts",
-                            "reasoning_efforts",
-                        ]
-                        .iter()
-                        .any(|key| obj.get(*key).is_some_and(Value::is_array))
-                    {
-                        row["supported_reasoning_efforts"] = serde_json::json!(efforts);
-                    }
-                    models.push(row);
-                }
-            }
-        }
+        let models = model_rows(&data);
         if models.is_empty() {
             fallback()
         } else {

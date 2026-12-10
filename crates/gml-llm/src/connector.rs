@@ -459,6 +459,21 @@ impl ConnectorError {
 pub trait ModelConnector: Send + Sync {
     fn descriptor(&self) -> ConnectorDescriptor;
 
+    fn endpoint(&self) -> Option<crate::ConnectorEndpoint> {
+        None
+    }
+
+    async fn configure_endpoint(
+        &self,
+        _base_url: &str,
+        _api_key: Option<&str>,
+    ) -> Result<crate::ConfiguredEndpoint, ConnectorError> {
+        Err(ConnectorError::UnsupportedOperation {
+            connector_id: self.descriptor().id,
+            operation: "endpoint configuration".into(),
+        })
+    }
+
     /// Connector-owned model used for brand-new histories when the caller did
     /// not explicitly choose one.
     fn default_model_id(&self) -> String;
@@ -529,7 +544,6 @@ pub trait ModelConnector: Send + Sync {
 
 struct RegisteredConnector {
     descriptor: ConnectorDescriptor,
-    default_model_id: String,
     legacy_backend_ids: Vec<String>,
     connector: Arc<dyn ModelConnector>,
 }
@@ -582,7 +596,7 @@ impl ConnectorRegistry {
         let descriptor = connector.descriptor();
         validate_connector_descriptor(&descriptor)?;
         let connector_id = descriptor.id.clone();
-        let default_model_id = validate_model_id(connector.default_model_id())
+        validate_model_id(connector.default_model_id())
             .map_err(|error| descriptor_error(&connector_id, error))?;
         let legacy_backend_ids =
             normalize_legacy_backend_ids(&connector_id, connector.legacy_backend_ids())?;
@@ -619,7 +633,6 @@ impl ConnectorRegistry {
             connector_id,
             RegisteredConnector {
                 descriptor,
-                default_model_id,
                 legacy_backend_ids,
                 connector,
             },
@@ -651,16 +664,7 @@ impl ConnectorRegistry {
     /// Binding for a brand-new history, with the model selected by the
     /// connector rather than by application-core conditionals.
     pub fn default_binding(&self, id: &ConnectorId) -> Result<ModelBinding, ConnectorError> {
-        let connectors = self
-            .connectors
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let entry = connectors
-            .get(id)
-            .ok_or_else(|| ConnectorError::UnknownConnector {
-                connector_id: id.clone(),
-            })?;
-        ModelBinding::new(id.clone(), entry.default_model_id.clone())
+        ModelBinding::new(id.clone(), self.require_connector(id)?.default_model_id())
     }
 
     /// Stable descriptor snapshot, sorted by id for deterministic APIs/tests.
@@ -924,7 +928,7 @@ fn normalize_legacy_backend_ids(
     Ok(normalized)
 }
 
-fn validate_model_catalog(
+pub fn validate_model_catalog(
     connector_id: &ConnectorId,
     models: &[ModelDescriptor],
 ) -> Result<(), ConnectorError> {
