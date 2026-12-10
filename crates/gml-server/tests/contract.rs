@@ -21,6 +21,8 @@ mod architect_atlas;
 mod architect_cancel;
 #[path = "contract/architect_reasoning.rs"]
 mod architect_reasoning;
+#[path = "contract/model_fork.rs"]
+mod model_fork;
 #[path = "contract/atlas_edits.rs"]
 mod atlas_edits;
 #[path = "contract/deferred_visuals.rs"]

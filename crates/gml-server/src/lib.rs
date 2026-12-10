@@ -20,6 +20,7 @@ mod campaign_restart;
 mod connector_endpoint;
 mod image_content;
 mod image_debug;
+mod model_fork;
 pub mod openai_key;
 mod package_rules;
 pub mod payload;
@@ -796,6 +797,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/characters/{id}/export", get(get_character_export))
         // POST
         .route("/chats/{id}/activate", post(post_activate_chat))
+        .route("/chats/{id}/fork", post(model_fork::post))
         .route("/chats/{id}/delete", post(post_delete_chat))
         .route("/chats/{id}/save-character", post(post_save_character))
         .route("/stories/{id}", post(post_update_story))
@@ -7443,6 +7445,9 @@ async fn post_model(State(state): State<AppState>, body: Bytes) -> Response {
         Ok(chat_id) => chat_id,
         Err(response) => return response,
     };
+    if data.get("chat_id").and_then(Value::as_str).is_some_and(|expected| expected != chat_id) {
+        return history_mutation_error(gml_persistence::StoreError::HistoryChanged { chat_id });
+    }
     let current_binding = match with_chat(&state, chat_id.clone(), |rt| {
         rt.session.model_binding().clone()
     })

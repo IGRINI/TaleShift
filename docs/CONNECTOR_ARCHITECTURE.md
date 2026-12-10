@@ -8,6 +8,9 @@
 - The model may change only to another selectable model exposed by the same
   connector.
 - Starting a new history is the only way to select another connector.
+- Selecting a different provider in the header creates and activates a copy of the
+  current game. The copy keeps the transcript, world, visuals and retained rewind
+  checkpoints. Its GM and child clients start with the chosen provider and model.
 - Reset keeps the binding but starts fresh connector-owned cache identities.
 - Child model clients (NPC, character and location generation) are created by
   the history's connector and inherit its current model.
@@ -81,6 +84,7 @@ assistant messages and is never interpreted by the core.
 
 - `GET /connectors`
 - `GET /connectors/{id}/models`
+- `POST /chats/{id}/fork` with the destination `connector_id` and `model_id`
 - `PUT /connectors/{id}/endpoint` for configurable connectors
 - `GET /connectors/{id}/auth/status`
 - `POST /connectors/{id}/auth/start`

@@ -29,6 +29,7 @@ mod encounter_art;
 pub mod character_store;
 pub mod chat_search;
 mod image_log;
+mod model_fork;
 pub mod visual_assets;
 pub mod world_store;
 pub use character_store::{
@@ -1373,6 +1374,21 @@ impl DialogStore {
         updated_at: String,
         _row_turn_count: i64,
     ) -> Result<DialogRuntime, StoreError> {
+        self.restore_runtime(guest_id, chat_id, payload, title, preview, created_at, updated_at, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn restore_runtime(
+        &self,
+        guest_id: &str,
+        chat_id: &str,
+        payload: &str,
+        title: String,
+        preview: String,
+        created_at: String,
+        updated_at: String,
+        copy_to: Option<&ModelBinding>,
+    ) -> Result<DialogRuntime, StoreError> {
         let data: Value = serde_json::from_str(payload)
             .map_err(|e| StoreError::Payload(format!("json parse: {e}")))?;
         let sv = data
@@ -1395,10 +1411,15 @@ impl DialogStore {
         // the invariant that prevents a process-level default from silently
         // changing the connector of an existing history after restart.
         let session_payload = data.get("session").unwrap_or(&Value::Null);
-        let binding = self.binding_for_payload(session_payload)?;
-        let (client, factory, binding) = self.client_bundle(&binding)?;
-        let mut session = Session::from_payload_bound(session_payload, client, factory, binding)
-            .map_err(StoreError::Payload)?;
+        let mut session = if let Some(target) = copy_to {
+            let (client, factory, binding) = self.client_bundle(target)?;
+            Session::from_payload_for_connector_copy(session_payload, client, factory, binding)
+        } else {
+            let original = self.binding_for_payload(session_payload)?;
+            let (client, factory, binding) = self.client_bundle(&original)?;
+            Session::from_payload_bound(session_payload, client, factory, binding)
+        }
+        .map_err(StoreError::Payload)?;
         if session.world.world_canon.atlas.is_none() {
             let atlas = world_store::atlas::default_campaign_atlas(&session.world)?;
             session.world.restore_legacy_atlas(atlas);

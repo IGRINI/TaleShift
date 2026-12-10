@@ -21,6 +21,7 @@
 
 mod appearance;
 pub mod compact;
+mod connector_copy;
 mod encounter_history;
 mod content_locale;
 pub mod helpers;
