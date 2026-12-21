@@ -1,5 +1,5 @@
 /* ============================================================================
-   styles-redesign.css — header-nav, studio frame, Библиотека, toasts.
+   styles-redesign.css — header-nav, studio frame, toasts.
    Токены и примитивы — theme.css.
    ============================================================================ */
 
@@ -53,129 +53,14 @@
   .chat-pane-body { display: flex; flex-direction: column; }
 }
 
-/* ===== Библиотека ===== */
-.library-screen {
-  flex: 1; min-width: 0; min-height: 0; max-width: 1368px; display: flex;
-  flex-direction: column; gap: 16px; padding-top: 10px;
-}
-.library-screen-head {
-  flex: none; display: flex; align-items: center; justify-content: space-between;
-  gap: 12px; flex-wrap: wrap; padding: 0 2px;
-}
-.library-title { display: flex; align-items: center; gap: 18px; }
-.library-title h2 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
-.library-title .ruleset-picker { display: flex; padding: 0; }
-.library-title .ruleset-picker :is(span, small) {
-  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
-}
-.library-title .ruleset-picker select { width: auto; }
-.lib-filters { display: flex; gap: 14px; flex-wrap: wrap; min-width: 0; }
-.lib-pill {
-  cursor: pointer; display: inline-flex; align-items: center; gap: 9px; min-width: 0;
-  border: 0; background: transparent; color: var(--text-3);
-  padding: 8px 4px; font: 550 13px/1.2 var(--font-ui);
-  transition: color var(--dur-1) var(--ease);
-}
-.lib-pill:hover { color: var(--text-1); }
-.lib-pill.active { color: var(--brand-text); }
-.lib-pill-count { font-size: 12px; font-variant-numeric: tabular-nums; }
-.lib-toolbar-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.lib-toolbar-actions .btn { min-height: 38px; font-size: 13px; }
-.lib-toolbar-actions .btn.ghost { color: var(--text-3); padding-inline: 8px; }
-.lib-toolbar-actions .btn.ghost:hover { color: var(--text-1); }
-
-/* ---- popover menu (create + card «⋯») ---- */
-.lib-menu { position: relative; display: inline-flex; }
-.lib-menu-btn { white-space: nowrap; }
-.lib-menu-pop {
-  position: absolute; top: calc(100% + 6px); z-index: 30; min-width: 172px;
-  display: flex; flex-direction: column; gap: 2px; padding: 5px; border: 1px solid var(--border-1);
-  border-radius: var(--r-lg); background: var(--surface-2); box-shadow: var(--shadow-2);
-}
-.lib-menu-pop--right { right: 0; }
-.lib-menu-pop--left { left: 0; }
-.lib-menu-item {
-  cursor: pointer; text-align: left; width: 100%; border: 0;
-  border-radius: var(--r-md); background: transparent; color: var(--text-1);
-  font: 400 13px/1.3 var(--font-ui); padding: 7px 10px;
-  transition: background var(--dur-1) var(--ease);
-}
-.lib-menu-item:hover { background: var(--surface-3); }
-.lib-menu-item.danger { color: var(--danger); }
-.lib-menu-item.danger:hover { background: var(--danger-tint); }
-
 /* ---- import / status notices ---- */
 .lib-notice {
   flex: none; padding: 8px 11px; border: 1px solid var(--ok-line); border-radius: var(--r-md);
   background: var(--ok-tint); color: var(--ok); font-size: 12.5px; line-height: 1.4;
 }
 .lib-notice--error { border-color: var(--danger-line); background: var(--danger-tint); color: var(--danger); }
-
-/* ---- card grid ---- */
-.lib-grid-scroll { flex: 1; min-height: 0; overflow: auto; padding: 2px 2px 8px; }
-.lib-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(272px, 100%), 1fr)); }
-.lib-card {
-  display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 18px;
-  border: 1px solid var(--border-1); border-radius: var(--r-md); background: var(--surface-1);
-  transition: border-color var(--dur-1) var(--ease);
-}
-.lib-card:hover { border-color: var(--border-2); }
-.lib-card-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1; min-height: 114px; }
-.lib-card-head { display: flex; align-items: center; gap: 14px; min-width: 0; margin-bottom: 5px; }
-.lib-card-symbol {
-  flex: none; display: grid; place-items: center; width: 40px; height: 40px;
-  color: var(--brand); background: var(--brand-tint); border-radius: var(--r-md);
-}
-.lib-card--story .lib-card-symbol { color: #74b8ab; background: #74b8ab20; }
-.lib-card--character .lib-card-symbol { color: #b5a3ea; background: #b5a3ea22; }
-.lib-card-caption { min-width: 0; }
-.lib-card-title {
-  margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--text-1); font: 650 14px/1.4 var(--font-ui);
-}
-.lib-card-badge { display: block; color: var(--text-3); font-size: 11.5px; font-weight: 550; margin-bottom: 2px; }
-.lib-card-meta { color: var(--text-2); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-card-preview {
-  margin: 0; color: var(--text-3); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
-}
-.lib-card-preview--empty { font-style: italic; }
-.lib-card-actions { display: flex; align-items: center; gap: 4px; }
-.lib-card-actions .btn { min-height: 30px; padding: 6px 9px; font-size: 12.5px; }
-.lib-card-play { margin-right: auto; }
-.lib-card-actions .lib-menu-btn { width: 30px; padding: 0; }
-
-/* ---- empty / loading / error states ---- */
-.lib-empty {
-  display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center;
-  margin: 6px auto; padding: 44px 24px; max-width: 520px;
-  border: 1px solid var(--border-1); border-radius: var(--r-xl); background: var(--surface-1);
-}
-.lib-empty-icon {
-  width: 46px; height: 46px; display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid var(--brand-line); border-radius: var(--r-lg);
-  background: var(--brand-tint); color: var(--brand-text);
-}
-.lib-empty-title { margin: 0; color: var(--text-1); font: 650 20px/1.2 var(--font-ui); letter-spacing: -0.015em; }
-.lib-empty-text { max-width: 360px; margin: -5px 0 0; color: var(--text-3); font-size: 13.5px; line-height: 1.5; }
 .lib-status { padding: 26px 16px; color: var(--text-3); font-size: 13.5px; text-align: center; }
 .lib-status--error { color: var(--danger); }
-
-@media (max-width: 700px) {
-  .library-screen { gap: 9px; padding-top: 0; }
-  .library-screen-head { padding: 0; gap: 6px; }
-  .library-title { width: 100%; justify-content: space-between; }
-  .library-title h2 { font-size: 17px; }
-  .lib-toolbar-actions { width: 100%; gap: 2px; }
-  .lib-toolbar-actions .btn { min-height: 34px; }
-  .lib-toolbar-actions .btn.ghost { width: 36px; font-size: 0; gap: 0; }
-  .lib-toolbar-actions .lib-menu { margin-left: auto; }
-  .lib-filters { gap: 0; justify-content: space-between; }
-  .lib-pill { gap: 5px; font-size: 12px; }
-  .lib-grid { grid-template-columns: 1fr; gap: 10px; }
-  .lib-card { padding: 13px; gap: 10px; }
-  .lib-card-main { min-height: auto; }
-}
 
 /* ===== toast stack (bottom-right) ===== */
 .toast-stack {

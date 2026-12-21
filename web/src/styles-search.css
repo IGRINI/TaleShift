@@ -142,21 +142,6 @@
 
 @keyframes searchSpinner { to { transform: rotate(360deg); } }
 
-/* ---- Library search ------------------------------------------------------- */
-.library-search-row {
-  flex: none; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
-  padding-bottom: 13px; border-bottom: 1px solid var(--border-1);
-}
-.library-search-row .search-field { max-width: 310px; margin-left: auto; }
-
-.library-search-count {
-  flex: none;
-  color: var(--text-3);
-  font: 500 11.5px/1.2 var(--font-ui);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
 /* ---- Chat sidebar search and filters ------------------------------------- */
 .chat-search-block {
   position: relative;
@@ -668,14 +653,6 @@
 
 @media (max-width: 700px) {
   .header-search-trigger { order: 2; }
-
-  .library-search-row {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .library-search-row .search-field { max-width: none; }
-  .library-search-count { padding-left: 2px; }
 
   .chat-filter-popover {
     position: fixed;

@@ -12,6 +12,8 @@ The current version is `0.1.0`. The project is under active development and curr
 
 New Game and the Library open in **Narrative** by default. Select **DnD** for a campaign with dice, armor class and spell slots. Each ruleset has its own worlds, stories and characters.
 
+Open a world cover in the **Library** to browse its stories and characters. Expand a story to see its heroes or create a character for that story. Create a hero on the world's **Characters** tab to use the world alone as their starting point. You can still choose heroes from other worlds when starting a game. The gallery also lists self-contained adventures, independent characters and any packages whose original world or story is missing.
+
 In the world studio, tell the architect where the continents lie, who lives on each and which landscapes dominate. For example, ask for a volcanic demon homeland in the center, surrounded by human lowlands, elven forests and dwarven canyonlands. The hex map places the continents, biomes and settlements accordingly. When illustration is enabled, the artist receives their mapped positions, colors and architectural styles.
 
 Ask the story architect to open near a village ruled by a particular faction, or the character architect to find a hometown with a harbor. They look up places on the world map. If a plot needs a new dungeon, the architect can add it near an existing settlement and tie the opening to that location. Each place has a public description and private notes for the GM and story author. During play the GM updates the campaign’s own map as events change its places.

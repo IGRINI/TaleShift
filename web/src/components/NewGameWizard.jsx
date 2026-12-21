@@ -93,7 +93,7 @@ function deriveInitial(preselect, worlds, stories, characters) {
     return { step: 3, worldChoice, storyId: idOf(story.id), characterChoice: preChar };
   };
 
-  const fromStory = storyChoiceFor(idOf(pre.storyId), true);
+  const fromStory = pre.storyId !== "procedural" && storyChoiceFor(idOf(pre.storyId), true);
   if (fromStory) return fromStory;
 
   const worldChoiceFor = (worldId) => {
@@ -109,6 +109,9 @@ function deriveInitial(preselect, worlds, stories, characters) {
   };
 
   const fromWorld = worldChoiceFor(idOf(pre.worldId));
+  if (fromWorld && pre.storyId === "procedural") {
+    return { ...fromWorld, step: 3, storyId: "procedural" };
+  }
   if (fromWorld) return fromWorld;
 
   // A lone character: follow its base refs (story first — it implies the

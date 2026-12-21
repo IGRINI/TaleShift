@@ -359,6 +359,7 @@ export default function App() {
   const [chatsLoading, setChatsLoading] = useState(true);
   const [chatsError, setChatsError] = useState("");
   const [worlds, setWorlds] = useState([]);
+  const [libraryLocation, setLibraryLocation] = useState(null);
   const [catalogRuleset, setCatalogRuleset] = useState(NARRATIVE);
   const catalogRulesetRef = useRef(NARRATIVE);
   const studioVisitRef = useRef(0);
@@ -652,6 +653,7 @@ export default function App() {
     studioVisitRef.current++;
     catalogRulesetRef.current = ruleset;
     setCatalogRuleset(ruleset);
+    setLibraryLocation(null);
     setWizardPreselect(null);
     setWorlds([]);
     setStories([]);
@@ -1456,8 +1458,9 @@ export default function App() {
   }, []);
   const showLibrary = useCallback(() => {
     setStatus("");
+    if (!mainView.endsWith("-studio")) setLibraryLocation(null);
     setMainView("library");
-  }, []);
+  }, [mainView]);
   const showImage = useCallback(() => {
     if (!imageLabEnabled) return;
     setStatus("");
@@ -1539,7 +1542,9 @@ export default function App() {
         if (worldId) openStoryArchitect(worldId, "");
         else setBasePickerKind("story");
       } else if (kind === "character") {
-        if (ctx && (textValue(ctx.worldId) || textValue(ctx.storyId))) {
+        if (ctx?.standalone) {
+          openCharacterStudio("");
+        } else if (ctx && (textValue(ctx.worldId) || textValue(ctx.storyId))) {
           openCharacterStudio("", {
             worldId: textValue(ctx.worldId),
             storyId: textValue(ctx.storyId),
@@ -1885,6 +1890,7 @@ export default function App() {
           return;
         }
         if (sameChatId(worldId, selectedWorldId)) setSelectedWorldId("");
+        setLibraryLocation(current => sameChatId(current?.worldId, worldId) ? null : current);
         if (Array.isArray(data.worlds)) setWorlds(data.worlds);
         else await refreshWorlds();
       } catch (e) {
@@ -2639,6 +2645,9 @@ export default function App() {
         ) : mainView === "library" ? (
           <main className="world-creation-pane">
             <LibraryScreen
+              key={catalogRuleset}
+              location={libraryLocation}
+              onNavigate={setLibraryLocation}
               onBestiary={showBestiary}
               rulesetId={catalogRuleset}
               rulesetPicker={<RulesetPicker value={catalogRuleset} onChange={selectRuleset} disabled={interactionBusy} />}
@@ -2653,6 +2662,7 @@ export default function App() {
               charactersLoading={charactersLoading}
               charactersError={charactersError}
               onPlay={onPlayEntity}
+              onPlayFree={world => openWizard({ worldId: world.id, storyId: "procedural" })}
               onOpenStudio={onOpenStudio}
               onExport={onLibraryExport}
               onDelete={onLibraryDelete}
