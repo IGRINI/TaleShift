@@ -22,7 +22,8 @@ export function ConnectorAuthPrompt({ prompt, connectorId }) {
   const url = connectorAuthUrl(prompt);
   return (
     <div className="connector-auth-prompt" role="status">
-      <span>{isDeviceCode ? t("auth.devicePrompt") : t("auth.browserPrompt")}</span>
+      <span>{connectorId === "codex" ? t("auth.codexPrompt")
+        : isDeviceCode ? t("auth.devicePrompt") : t("auth.browserPrompt")}</span>
       {isDeviceCode && prompt.user_code && <code>{prompt.user_code}</code>}
       {url && (
         <a href={url} target="_blank" rel="noreferrer">

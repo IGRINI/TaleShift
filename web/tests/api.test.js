@@ -364,3 +364,19 @@ test("OpenAI image keys only travel in the dedicated write request", async (t) =
     ["/images/openai/key", "PUT", { action: "remove" }],
   ]);
 });
+
+test("OAuth cancellation is independent of signing out", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    calls.push([url, init.method, JSON.parse(init.body)]);
+    return Response.json({ ok: true });
+  });
+  await api.connectorAuthStart("codex", "chatgpt");
+  await api.connectorAuthCancel("codex");
+  await api.connectorAuthLogout("codex");
+  assert.deepEqual(calls, [
+    ["/connectors/codex/auth/start", "POST", { method_id: "chatgpt" }],
+    ["/connectors/codex/auth/cancel", "POST", {}],
+    ["/connectors/codex/auth/logout", "POST", {}],
+  ]);
+});

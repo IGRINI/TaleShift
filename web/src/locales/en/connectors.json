@@ -26,6 +26,7 @@
     "disconnecting": "Disconnecting…",
     "connectMethod": "Connect · {{method}}",
     "devicePrompt": "Open the page and confirm this code:",
+    "codexPrompt": "Finish signing in on the computer running TaleShift. If the browser did not open, open this link on that computer.",
     "browserPrompt": "Complete sign-in in your browser.",
     "openLogin": "Open sign-in page"
   },

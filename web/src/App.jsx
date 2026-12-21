@@ -2320,6 +2320,7 @@ export default function App() {
     while (!operation.controller.signal.aborted) {
       const authState = connectorAuthState(auth);
       if (authState === "signed_in" || authState === "not_required") return auth;
+      if (start.kind === "browser" && authState === "signed_out") return null;
       if (authState === "expired") {
         throw createServerMessageError(auth);
       }
@@ -2381,7 +2382,7 @@ export default function App() {
       const authUrl = connectorAuthUrl(start);
       if (start.kind === "device_code" || start.kind === "browser") {
         setConnectorAuthPromptFor(connectorId, { ...start, connector_id: connectorId });
-        if (authUrl) window.open(authUrl, "_blank", "noopener,noreferrer");
+        if (authUrl && connectorId !== "codex") window.open(authUrl, "_blank", "noopener,noreferrer");
       }
       operation.timeoutId = window.setTimeout(() => {
         operation.timedOut = true;
@@ -2422,7 +2423,7 @@ export default function App() {
       CONNECTOR_AUTH_CANCEL_TIMEOUT_MS
     );
     try {
-      const data = await api.connectorAuthLogout(connectorId, {
+      const data = await api.connectorAuthCancel(connectorId, {
         signal: cancelController.signal,
       });
       if (!data.ok) {

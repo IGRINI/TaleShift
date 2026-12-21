@@ -98,6 +98,7 @@ assistant messages and is never interpreted by the core.
 - `PUT /connectors/{id}/endpoint` for configurable connectors
 - `GET /connectors/{id}/auth/status`
 - `POST /connectors/{id}/auth/start`
+- `POST /connectors/{id}/auth/cancel` to stop an in-progress sign-in
 - `POST /connectors/{id}/auth/logout`
 
 Compatibility Codex endpoints are adapters over the same registry and contain

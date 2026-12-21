@@ -409,7 +409,7 @@ function ConnectorSettingsCard({
       </div>
       {connector.endpoint ? (
         <ConnectorEndpointFields connector={connector} onSave={onSaveEndpoint} />
-      ) : status?.note && <p className="settings-note conn-tab-note">{status.note}</p>}
+      ) : !authPrompt && status?.note && <p className="settings-note conn-tab-note">{status.note}</p>}
       <ConnectorAuthPrompt prompt={authPrompt} connectorId={connectorIdOf(connector)} />
       <div className="connector-settings-actions">
         {!authenticated && busy ? (

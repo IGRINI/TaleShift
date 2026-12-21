@@ -14,8 +14,7 @@ use gml_llm::{
 
 use crate::client::ModelProtocols;
 use crate::{
-    ensure_fresh_credential, is_near_expiry, load_credential, revoke_credential, run_oauth,
-    CodexClient,
+    ensure_fresh_credential, is_near_expiry, load_credential, revoke_credential, CodexClient,
 };
 
 pub struct CodexConnector {
@@ -23,6 +22,7 @@ pub struct CodexConnector {
     settings: Arc<RuntimeSettings>,
     http: reqwest::Client,
     protocols: ModelProtocols,
+    login: crate::oauth::LoginFlow,
 }
 
 impl CodexConnector {
@@ -32,6 +32,7 @@ impl CodexConnector {
             settings,
             http: reqwest::Client::new(),
             protocols: Default::default(),
+            login: Default::default(),
         }
     }
 
@@ -74,6 +75,9 @@ impl ModelConnector for CodexConnector {
     }
 
     async fn auth_status(&self) -> Result<ConnectorAuthStatus, ConnectorError> {
+        if let Some(status) = self.login.status().await {
+            return Ok(status);
+        }
         let Some(mut credential) =
             load_credential().map_err(|error| ConnectorError::operation(Self::id(), error))?
         else {
@@ -104,13 +108,19 @@ impl ModelConnector for CodexConnector {
                 method_id: method_id.to_string(),
             });
         }
-        run_oauth(&self.http, &self.config, ui_language)
+        self.login
+            .start(self.http.clone(), self.config.clone(), ui_language)
             .await
-            .map_err(|error| ConnectorError::operation(Self::id(), error))?;
-        Ok(ConnectorAuthStart::Complete)
+            .map_err(|error| ConnectorError::operation(Self::id(), error))
+    }
+
+    async fn cancel_auth(&self) -> Result<(), ConnectorError> {
+        self.login.cancel().await;
+        Ok(())
     }
 
     async fn logout_auth(&self) -> Result<(), ConnectorError> {
+        self.login.cancel().await;
         revoke_credential(&self.http, &self.config)
             .await
             .map_err(|error| ConnectorError::operation(Self::id(), error))

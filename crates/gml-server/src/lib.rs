@@ -838,6 +838,10 @@ pub fn build_router(state: AppState) -> Router {
             post(post_connector_auth_start),
         )
         .route(
+            "/connectors/{id}/auth/cancel",
+            post(post_connector_auth_cancel),
+        )
+        .route(
             "/connectors/{id}/auth/logout",
             post(post_connector_auth_logout),
         )
@@ -6445,6 +6449,26 @@ fn connector_http_status(error: &gml_llm::ConnectorError) -> StatusCode {
         .unwrap_or(StatusCode::BAD_REQUEST)
 }
 
+async fn post_connector_auth_cancel(
+    State(state): State<AppState>,
+    AxPath(id): AxPath<String>,
+) -> Response {
+    let id = match connector_id_from_path(id) {
+        Ok(id) => id,
+        Err(error) => return invalid_connector_id_response(error),
+    };
+    let Some(connector) = state.store.connector_registry().and_then(|r| r.connector(&id)) else {
+        return not_found();
+    };
+    match connector.cancel_auth().await {
+        Ok(()) => ok_json(&json!({"ok": true, "connector_id": id})),
+        Err(error) => json_response(
+            connector_http_status(&error),
+            &json!({"ok": false, "error": error.to_string()}),
+        ),
+    }
+}
+
 async fn post_connector_auth_logout(
     State(state): State<AppState>,
     AxPath(id): AxPath<String>,
@@ -11371,10 +11395,11 @@ async fn post_codex_login(State(state): State<AppState>, headers: HeaderMap) -> 
     let id = ConnectorId::new("codex").expect("codex connector id is valid");
     let ui_language = request_ui_locale(&headers).map(UiLocale::code);
     match registry.start_auth(&id, "chatgpt", ui_language).await {
-        Ok(_) => {
+        Ok(start) => {
             let auth = registry.auth_status(&id).await.ok();
             ok_json(&json!({
                 "ok": true,
+                "start": start,
                 "auth": auth.as_ref().map(legacy_codex_auth_payload),
             }))
         }

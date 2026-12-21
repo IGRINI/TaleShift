@@ -146,6 +146,9 @@ export const api = {
       method_id: methodId,
     }, { signal }),
 
+  connectorAuthCancel: (connectorId, { signal } = {}) =>
+    _post(`/connectors/${encodeURIComponent(connectorId)}/auth/cancel`, null, { signal }),
+
   connectorAuthLogout: (connectorId, { signal } = {}) =>
     _post(`/connectors/${encodeURIComponent(connectorId)}/auth/logout`, null, { signal }),
 

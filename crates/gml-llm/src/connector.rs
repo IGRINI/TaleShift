@@ -503,6 +503,10 @@ pub trait ModelConnector: Send + Sync {
         })
     }
 
+    async fn cancel_auth(&self) -> Result<(), ConnectorError> {
+        self.logout_auth().await
+    }
+
     async fn logout_auth(&self) -> Result<(), ConnectorError> {
         let connector_id = self.descriptor().id;
         Err(ConnectorError::UnsupportedOperation {
