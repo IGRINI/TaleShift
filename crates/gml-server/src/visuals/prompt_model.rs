@@ -44,6 +44,15 @@ impl<'a> PromptModel<'a> {
         }
     }
 
+    pub(super) fn atlas_fallback(&self) -> Option<Self> {
+        (self.binding() != self.fallback).then(|| Self {
+            state: self.state,
+            fallback: self.fallback,
+            selected: None,
+            client: OnceLock::new(),
+        })
+    }
+
     fn open(&self, binding: &ModelBinding) -> Result<Arc<dyn Backend>, String> {
         self.state
             .store

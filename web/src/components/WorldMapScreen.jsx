@@ -264,7 +264,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
             setResult({ key: requestKey, data: response });
             onWorldUpdated?.();
           }} />}
-        <AtlasArtStatus state={data?.art_status} />
+        <AtlasArtStatus state={data?.art_status} suppressFailure={pending || actionError || conflict} />
       </section>}
       {(pending || actionError) && <p className={actionError ? "notice notice--error" : "atlas-note"} role={actionError ? "alert" : "status"}>
         {actionError || t(pending)}</p>}

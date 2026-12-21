@@ -67,6 +67,12 @@ test("atlas upload limits and background translation failures use localized mess
   }, t);
   assert.match(translation, /модель подготовки промптов/);
   assert.doesNotMatch(translation, /translator detail/);
+  const unavailable = localizeServerMessage({
+    status: "failed", code: "atlas_translation_unavailable", error: "provider detail",
+  }, t);
+  assert.match(unavailable, /подключение модели/);
+  assert.doesNotMatch(unavailable, /provider detail/);
+  assert.notEqual(unavailable, translation);
 });
 
 test("legacy architect errors map to their user-safe category", async () => {

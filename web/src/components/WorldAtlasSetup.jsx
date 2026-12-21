@@ -80,7 +80,7 @@ export default function WorldAtlasSetup({ world, setup, disabled, imageEnabled, 
       disabled={working || conflict} onBusy={setBusy} onError={setError}
       onConflict={() => setConflict(true)} onUploaded={summary.refresh} />}
     {busy && <p className="atlas-note" role="status">{t(busy)}</p>}
-    <AtlasArtStatus state={data?.art_status} />
+    <AtlasArtStatus state={data?.art_status} suppressFailure={busy || error || summary.error || conflict} />
     {conflict && <div role="alert" className="atlas-edit-error">
       <p>{t("manual.updated")}</p>
       <button type="button" className="btn small" onClick={() => { setup.reload(); setConflict(false); }}>{t("manual.reload")}</button>

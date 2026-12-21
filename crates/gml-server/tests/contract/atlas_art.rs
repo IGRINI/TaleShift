@@ -485,6 +485,106 @@ async fn export_and_image_provider_share_one_translated_key_for_the_actual_conti
 }
 
 #[tokio::test]
+async fn offline_prompt_writer_retries_atlas_creation_export_and_redraw_with_the_map_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state_with_provider(&tmp, "artist", "codex");
+    let offline = json!({"connector_id":"artist","model_id":"offline"});
+    state.settings.update(
+        json!({"image_provider":"codex","image_prompt_binding":offline,
+        "image_style":"Fine ink"})
+        .as_object(),
+    );
+    translations(&images, &[("Ледяное море", "The Frozen Sea")]);
+    let (status, body) = post(
+        &state,
+        "/worlds",
+        json!({
+            "title":"Ледяное море","draft":true,"connector_id":"artist","model_id":"artist",
+            "atlas_generation":{"seed":73,"illustrate":true,"factions":[]}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let response: Value = serde_json::from_slice(&body).unwrap();
+    let id = response["world"]["id"].as_str().unwrap();
+    let path = format!("/worlds/{id}/atlas");
+    let ready = timeout(Duration::from_secs(8), async {
+        loop {
+            let summary = image_log(&state, &format!("{path}?summary=true")).await;
+            let status = &summary["art_status"]["status"];
+            assert_ne!(status, "failed", "{}", summary["art_status"]);
+            if status == "ready" {
+                break summary;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut request =
+        json!({"base_revision":ready["revision"],"connector_id":"artist","model_id":"artist"});
+    let (status, bytes) = post(&state, &format!("{path}/art/export"), request.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    let (prompt, reference) = exported_files(&bytes);
+    assert!(prompt.contains("The Frozen Sea"));
+    assert!(!prompt.contains("Ледяное море"));
+    request["seed"] = ready["seed"].clone();
+    request["settings"] = ready["settings"].clone();
+    let (status, body) = post(&state, &format!("{path}/art"), request).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(*images.prompts.lock().unwrap(), [prompt.clone(), prompt]);
+    assert_eq!(images.last_references.lock().unwrap()[0].bytes, reference);
+    assert_eq!(
+        images.artist.prompt_calls.lock().unwrap().as_slice(),
+        &[("artist".to_owned(), "image_prompt".to_owned(), Some(true))]
+    );
+    assert_eq!(state.settings.get()["image_prompt_binding"], offline);
+}
+
+#[tokio::test]
+async fn atlas_uses_the_configured_writer_first_and_does_not_retry_the_same_failed_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    let id = create_saved_world(&state, "Tidal Coast").await;
+    let path = format!("/worlds/{id}/atlas/art/export");
+    let revision = state.world_store.world_atlas(&id).unwrap().revision();
+    let mut request = json!({"base_revision":revision, "art_direction":"Речные арки",
+        "connector_id":"artist","model_id":"offline"});
+    let set_writer = |model| {
+        state.settings.update(
+            json!({
+                "image_prompt_binding":{"connector_id":"artist","model_id":model}
+            })
+            .as_object(),
+        )
+    };
+    set_writer("offline");
+    let (status, body) = post(&state, &path, request.clone()).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["code"],
+        "atlas_translation_unavailable"
+    );
+    assert_eq!(images.artist.requests.lock().unwrap().len(), 1);
+    set_writer("prompt-editor");
+    translations(&images, &[("Речные арки", "River arches")]);
+    let (status, bytes) = post(&state, &path, request.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(exported_files(&bytes).0.contains("River arches"));
+    assert_eq!(
+        images.artist.prompt_calls.lock().unwrap()[0].0,
+        "prompt-editor"
+    );
+    state.settings.update(
+        json!({"image_prompt_binding":{"connector_id":"missing","model_id":"offline"}}).as_object(),
+    );
+    request["model_id"] = json!("artist");
+    assert_eq!(post(&state, &path, request).await.0, StatusCode::OK);
+    assert_eq!(images.artist.prompt_calls.lock().unwrap()[1].0, "artist");
+    assert!(images.prompts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn english_atlas_export_downloads_without_calling_a_model_and_reports_translation_failure() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, images) = image_state(&tmp);

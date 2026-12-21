@@ -17,10 +17,11 @@ export function AtlasReferenceLink({ id, revision }) {
   </>;
 }
 
-export default function AtlasArtStatus({ state }) {
+export default function AtlasArtStatus({ state, suppressFailure }) {
   const { t } = useTranslation("atlas");
   if (!state?.status || state.status === "none") return null;
   const failed = state.status === "failed";
+  if (failed && suppressFailure) return null;
   const detail = failed && (state.code ? localizeServerMessage(state, t) : state.error);
   return <p className={failed ? "notice notice--error" : "atlas-note"} role={failed ? "alert" : "status"}>
     {t("setup.artState." + state.status)}{detail ? " " + detail : ""}

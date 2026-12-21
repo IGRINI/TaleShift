@@ -17,6 +17,7 @@ const KNOWN_CODES = new Set([
   "atlas_image_dimensions",
   "atlas_file_too_large",
   "atlas_translation_failed",
+  "atlas_translation_unavailable",
   "model_call_failed",
   "bestiary_cards_rejected",
   "bestiary_generation_conflict",

@@ -40,8 +40,19 @@ fn valid_translation(text: &str) -> bool {
 }
 
 fn translation_failure(status: StatusCode) -> ImageServiceError {
-    ImageServiceError::new(status, "Could not translate the map into English. Check the image prompt text model in Settings and try again.")
-        .with_code("atlas_translation_failed")
+    ImageServiceError::new(
+        status,
+        "The text model did not return a complete English translation of the map.",
+    )
+    .with_code("atlas_translation_failed")
+}
+
+fn provider_failure(error: ImageServiceError) -> ImageServiceError {
+    if error.code == Some("image_prompt_timeout") {
+        return error;
+    }
+    ImageServiceError::new(error.status, "The map translation model is unavailable. Check the prompt model or the map's text model and try again.")
+        .with_code("atlas_translation_unavailable")
 }
 
 async fn translate_batch(
@@ -55,7 +66,7 @@ async fn translate_batch(
         Sha256::digest(input.as_bytes())
     );
     let cached = prepared::cached(state, key, async {
-        let client = writer.client().map_err(|why| translation_failure(why.status))?;
+        let client = writer.client().map_err(provider_failure)?;
         let rows: BTreeMap<_, _> = terms.iter().enumerate().map(|(i, s)| (i.to_string(), s)).collect();
         let system = render_prompt(PromptId::VisualAtlasTranslation, json!({}))
             .expect("embedded map translation instructions");
@@ -65,7 +76,7 @@ async fn translate_batch(
         ];
         for attempt in 1..=ATTEMPTS {
             crate::image_debug::step("prompt_write", Some(attempt));
-            let reply = ask(client, &messages).await.map_err(|why| translation_failure(why.status))?;
+            let reply = ask(client, &messages).await.map_err(provider_failure)?;
             if let Some(translations) = read_terms(&reply, terms.len()) {
                 return serde_json::to_string(&translations).map_err(prepared::cache_error);
             }
@@ -82,6 +93,33 @@ async fn translate_batch(
 }
 
 pub(crate) async fn translate_atlas_terms(
+    state: &AppState,
+    writer: &PromptModel<'_>,
+    terms: &BTreeSet<String>,
+) -> Result<BTreeMap<String, String>, ImageServiceError> {
+    let error = match translate_terms(state, writer, terms).await {
+        Ok(result) => return Ok(result),
+        Err(error) => error,
+    };
+    if !matches!(
+        error.code,
+        Some("atlas_translation_unavailable" | "image_prompt_timeout" | "atlas_translation_failed")
+    ) || error.status == StatusCode::INTERNAL_SERVER_ERROR
+    {
+        return Err(error);
+    }
+    let Some(fallback) = writer.atlas_fallback() else {
+        return Err(error);
+    };
+    tracing::warn!(
+        code = error.code,
+        model = fallback.binding().model_id(),
+        "retrying atlas translation with the map's text model"
+    );
+    translate_terms(state, &fallback, terms).await
+}
+
+async fn translate_terms(
     state: &AppState,
     writer: &PromptModel<'_>,
     terms: &BTreeSet<String>,

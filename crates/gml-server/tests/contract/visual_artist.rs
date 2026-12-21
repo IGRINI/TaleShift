@@ -82,6 +82,9 @@ impl Backend for ArtistBackend {
             .unwrap_or_default();
         let reply = if system.starts_with("Translate the supplied map terms into English.") {
             self.artist.requests.lock().unwrap().push(messages.clone());
+            if self.model == "offline" {
+                return Err(BackendError::new("prompt server connection refused"));
+            }
             let request: Value = serde_json::from_str(input).unwrap();
             let dictionary = self.artist.atlas_translations.lock().unwrap();
             let translations: Map<_, _> = request["terms"]
