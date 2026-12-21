@@ -134,8 +134,11 @@
     "downscaleToRequested": "Downscale to requested",
     "downscaleToRequestedHint": "Reduce larger images to the requested dimensions after generation.",
     "automaticImageModel": "Automatic",
-    "imageProviderHint": "The local model is loaded only while selected. Grok uses the saved SuperGrok sign-in.",
+    "imageProviderHint": "Codex uses your ChatGPT sign-in and Grok uses SuperGrok. Both send the prompt and reference images to the selected provider.",
+    "codexImageModel": "Codex image model",
+    "codexImageHint": "GPT Image 2 draws directly. Other models in your catalog need the image_generation tool. This selection leaves the chat model unchanged.",
     "imageProviders": {
+      "codex": "Codex (ChatGPT OAuth)",
       "local": "Local ComfyUI",
       "grok": "Grok Imagine",
       "grok_quality": "Grok Imagine — quality"

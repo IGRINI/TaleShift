@@ -30,6 +30,8 @@ use crate::responses::{
 };
 use crate::stream::{channel as sse_channel, StreamAccumulator, StreamResult};
 
+mod images;
+
 const RESPONSES_LITE_HEADER: &str = "x-openai-internal-codex-responses-lite";
 
 #[derive(Clone, Default)]
@@ -390,20 +392,36 @@ impl CodexClient {
         sink: &mut (dyn DeltaSink + Send),
         content_channel: &str,
     ) -> Result<(StreamResult, f64), BackendError> {
+        let t0 = Instant::now();
+        let mut acc = StreamAccumulator::new();
+        self.stream_events(payload, None, |event| {
+            forward_event(&mut acc, event, sink, content_channel)?;
+            Ok(acc.done)
+        })
+        .await?;
+        Ok((acc.finish(), t0.elapsed().as_secs_f64() * 1000.0))
+    }
+
+    async fn stream_events(
+        &self,
+        payload: &Value,
+        timeout: Option<std::time::Duration>,
+        mut handle: impl FnMut(&Value) -> Result<bool, BackendError> + Send,
+    ) -> Result<(), BackendError> {
         use futures_util::StreamExt;
 
-        let t0 = Instant::now();
         let use_responses_lite =
             payload.pointer("/input/0/type").and_then(Value::as_str) == Some("additional_tools");
         let headers = self.auth_headers(true, use_responses_lite).await?;
-        let resp = self
+        let mut request = self
             .http
             .post(&self.responses_url)
             .headers(headers)
-            .json(payload)
-            .send()
-            .await
-            .map_err(BackendError::new)?;
+            .json(payload);
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
+        let resp = request.send().await.map_err(BackendError::new)?;
 
         if !resp.status().is_success() {
             let status = resp.status().as_u16();
@@ -420,7 +438,6 @@ impl CodexClient {
             }
         }
 
-        let mut acc = StreamAccumulator::new();
         let mut byte_stream = resp.bytes_stream();
         let mut buf: Vec<u8> = Vec::new();
         let mut data_lines: Vec<String> = Vec::new();
@@ -430,11 +447,14 @@ impl CodexClient {
         // line flushes the accumulated `data:` lines as one event payload.
         'outer: while let Some(item) = byte_stream.next().await {
             let bytes = item.map_err(BackendError::new)?;
+            let mut scanned = buf.len();
             buf.extend_from_slice(&bytes);
             loop {
-                let Some(pos) = buf.iter().position(|&b| b == b'\n') else {
+                let Some(offset) = buf[scanned..].iter().position(|&b| b == b'\n') else {
                     break;
                 };
+                let pos = scanned + offset;
+                scanned = 0;
                 let mut raw: Vec<u8> = buf.drain(..=pos).collect();
                 if raw.last() == Some(&b'\n') {
                     raw.pop();
@@ -453,8 +473,7 @@ impl CodexClient {
                             break 'outer;
                         }
                         let event = json_event(&payload_text)?;
-                        forward_event(&mut acc, &event, sink, content_channel)?;
-                        if acc.done {
+                        if handle(&event)? {
                             done = true;
                             break 'outer;
                         }
@@ -472,12 +491,11 @@ impl CodexClient {
             let payload_text = data_lines.join("\n");
             if payload_text != "[DONE]" {
                 let event = json_event(&payload_text)?;
-                forward_event(&mut acc, &event, sink, content_channel)?;
+                handle(&event)?;
             }
         }
 
-        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        Ok((acc.finish(), elapsed_ms))
+        Ok(())
     }
 }
 

@@ -8,7 +8,8 @@ use serde_json::Value;
 use gml_config::{Config, RuntimeSettings};
 use gml_llm::{
     Backend, ConnectorAuthKind, ConnectorAuthMethod, ConnectorAuthStart, ConnectorAuthStatus,
-    ConnectorDescriptor, ConnectorError, ConnectorId, ModelConnector, ModelDescriptor,
+    ConnectorCapability, ConnectorDescriptor, ConnectorError, ConnectorId, ImageGenerationRequest,
+    ImageGenerationResult, ModelConnector, ModelDescriptor,
 };
 
 use crate::client::ModelProtocols;
@@ -69,6 +70,7 @@ impl ModelConnector for CodexConnector {
                 )?)
             })
             .expect("static Codex descriptor is valid")
+            .with_capability(ConnectorCapability::ImageGeneration)
     }
 
     async fn auth_status(&self) -> Result<ConnectorAuthStatus, ConnectorError> {
@@ -148,6 +150,18 @@ impl ModelConnector for CodexConnector {
             models.push(configured);
         }
         Ok(models)
+    }
+
+    async fn generate_images(
+        &self,
+        request: &ImageGenerationRequest,
+    ) -> Result<ImageGenerationResult, ConnectorError> {
+        let client = CodexClient::with_protocols(
+            self.config.clone(),
+            self.settings.clone(),
+            self.protocols.clone(),
+        );
+        client.generate_images(request, Self::id()).await
     }
 
     fn create_backend(&self, model_id: &str) -> Arc<dyn Backend> {

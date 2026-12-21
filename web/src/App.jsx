@@ -2799,7 +2799,8 @@ export default function App() {
         ) : mainView === "image" && imageLabVisible ? (
           <main className="image-lab-pane" aria-busy={!imageLabEnabled}>
             <ImageLabPanel
-              locked={interactionBusy || !imageLabEnabled}
+              key={settings.image_provider}
+              locked={interactionBusy || !imageLabEnabled || settings.image_provider !== sidecarStatus?.components?.image?.provider}
               sidecarStatus={sidecarStatus}
               historyEnabled={settings.image_debug === true}
               onGenerateImage={onGenerateImage}

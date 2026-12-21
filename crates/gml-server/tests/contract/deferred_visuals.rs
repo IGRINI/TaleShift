@@ -22,6 +22,7 @@ mod atlas_upload;
 mod image_progress;
 
 struct GatedImages {
+    connector: &'static str,
     started: Arc<Semaphore>,
     release: Arc<Semaphore>,
     bases: AtomicUsize,
@@ -34,7 +35,7 @@ struct GatedImages {
 #[async_trait::async_trait]
 impl ModelConnector for GatedImages {
     fn descriptor(&self) -> ConnectorDescriptor {
-        ConnectorDescriptor::new(ConnectorId::new("xai").unwrap(), "Test pictures")
+        ConnectorDescriptor::new(ConnectorId::new(self.connector).unwrap(), "Test pictures")
             .unwrap()
             .with_capability(ConnectorCapability::ImageGeneration)
     }
@@ -44,7 +45,10 @@ impl ModelConnector for GatedImages {
     }
 
     async fn list_models(&self) -> Result<Vec<ModelDescriptor>, ConnectorError> {
-        Ok(vec![ModelDescriptor::new("test", "Test")?])
+        Ok(vec![
+            ModelDescriptor::new("test", "Test")?,
+            ModelDescriptor::new("catalog-model", "Catalog model")?,
+        ])
     }
 
     fn create_backend(&self, _: &str) -> Arc<dyn Backend> {
@@ -73,7 +77,7 @@ impl ModelConnector for GatedImages {
             self.release.acquire().await.unwrap().forget();
         }
         Ok(ImageGenerationResult {
-            model: "test".into(),
+            model: req.model.clone().unwrap_or_else(|| "test".into()),
             images: vec![
                 GeneratedImage {
                     bytes: STUB_PNG.to_vec(),
@@ -93,11 +97,20 @@ fn image_state_with_binding(
     tmp: &tempfile::TempDir,
     connector: &str,
 ) -> (AppState, Arc<GatedImages>) {
+    image_state_with_provider(tmp, connector, "xai")
+}
+
+fn image_state_with_provider(
+    tmp: &tempfile::TempDir,
+    connector: &str,
+    image_connector: &'static str,
+) -> (AppState, Arc<GatedImages>) {
     let mut state = mock_state(tmp);
     let registry = Arc::new(ConnectorRegistry::with_response_language_source(|| {
         "ru".into()
     }));
     let images = Arc::new(GatedImages {
+        connector: image_connector,
         started: Arc::new(Semaphore::new(0)),
         release: Arc::new(Semaphore::new(0)),
         bases: AtomicUsize::new(0),
@@ -125,6 +138,48 @@ fn image_state_with_binding(
         .settings
         .update(json!({"image_provider": "grok", "image_enabled": true}).as_object());
     (state, images)
+}
+
+#[tokio::test]
+async fn codex_images_use_the_saved_model_and_auth_independently_of_the_chat() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state_with_provider(&tmp, "artist", "codex");
+    let binding = state.store.new_history_binding();
+    let (status, body) = post(
+        &state,
+        "/settings",
+        json!({"image_provider":"codex","image_codex_model":"catalog-model"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let (status, _) = post(
+        &state,
+        "/settings",
+        json!({"image_codex_model":"not-in-catalog"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let health = image_log(&state, "/sidecar/status").await;
+    let component = &health["components"]["image"];
+    assert_eq!(component["up"], true);
+    assert_eq!(component["provider"], "codex");
+    assert_eq!(component["models"], json!(["catalog-model"]));
+    assert_eq!(component["max_references"], 5);
+    let request = json!({
+        "prompt":"a quiet tavern", "batch":2, "apply_style":false,
+        "references":["iVBORw0KGgo="], "require_references":true,
+    });
+    let (status, body) = post(&state, "/images/generate", request).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let result: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(result["provider"], "codex");
+    assert_eq!(result["model"], "catalog-model");
+    assert_eq!(result["references_used"], 1);
+    assert_eq!(images.last_references.lock().unwrap().len(), 1);
+    assert_eq!(result["images"].as_array().unwrap().len(), 2);
+    let url = result["images"][0]["url"].as_str().unwrap();
+    assert_eq!(get(&state, url).await.1, STUB_PNG);
+    assert_eq!(state.store.new_history_binding(), binding);
 }
 
 #[tokio::test]

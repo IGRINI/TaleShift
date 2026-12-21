@@ -529,10 +529,7 @@ pub(super) fn missing(
         &runtime.visual_assets,
         &ids,
         runtime.session.turn,
-        settings
-            .get("image_model")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
+        super::image_model(&state.settings.image_provider(Some(&settings)), &settings),
         &state.settings.image_style(Some(&settings)),
     )
 }

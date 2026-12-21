@@ -13,8 +13,10 @@ const GROK_LIMIT: usize = 3;
 const SHEET_SIDE: u32 = 1024;
 
 pub(super) async fn provider_limit(state: &AppState) -> Result<usize, ImageServiceError> {
-    if state.settings.image_provider(None) != IMAGE_PROVIDER_LOCAL {
-        return Ok(GROK_LIMIT);
+    match state.settings.image_provider(None).as_str() {
+        gml_config::IMAGE_PROVIDER_CODEX => return Ok(gml_config::CODEX_IMAGE_REFERENCES),
+        IMAGE_PROVIDER_LOCAL => {}
+        _ => return Ok(GROK_LIMIT),
     }
     let sidecar = crate::ready_image_sidecar(state).await?;
     let target = gml_config::comfy::ComfyTarget::from(&state.settings.get());

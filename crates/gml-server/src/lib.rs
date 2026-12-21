@@ -48,7 +48,7 @@ use tokio::sync::Mutex;
 
 use gml_audio::{cache_lookup, cache_store, compress_audio, tts_format, tts_synth, Sidecar};
 use gml_config::{
-    Config, RuntimeSettings, SettingsMap, IMAGE_PROVIDER_GROK_QUALITY, IMAGE_PROVIDER_LOCAL,
+    Config, RuntimeSettings, SettingsMap, IMAGE_PROVIDER_CODEX, IMAGE_PROVIDER_LOCAL,
 };
 use gml_llm::{
     Backend, ConnectorAuthStatus, ConnectorId, GeneratedImage, ImageGenerationRequest, ModelBinding,
@@ -5757,6 +5757,15 @@ fn local_image_generation_enabled(state: &AppState, settings: Option<&SettingsMa
             .unwrap_or(false)
 }
 
+fn remote_image_connector(provider: &str) -> (ConnectorId, &'static str) {
+    let (id, name) = if provider == IMAGE_PROVIDER_CODEX {
+        ("codex", "Codex")
+    } else {
+        ("xai", "SuperGrok")
+    };
+    (ConnectorId::new(id).expect("valid image connector"), name)
+}
+
 async fn remote_image_status(
     state: &AppState,
     image_enabled: bool,
@@ -5768,22 +5777,20 @@ async fn remote_image_status(
     let Some(registry) = state.store.connector_registry() else {
         return (false, "connector registry is unavailable".to_string());
     };
-    let connector_id = ConnectorId::new("xai").expect("xai connector id is valid");
+    let (connector_id, name) = remote_image_connector(provider);
     match registry.auth_status(&connector_id).await {
         Ok(ConnectorAuthStatus::SignedIn { .. } | ConnectorAuthStatus::NotRequired) => {
             (true, String::new())
         }
         Ok(ConnectorAuthStatus::Pending { message }) => (
             false,
-            message.unwrap_or_else(|| "SuperGrok authentication is pending".to_string()),
+            message.unwrap_or_else(|| format!("{name} authentication is pending")),
         ),
         Ok(ConnectorAuthStatus::Expired { message }) => (
             false,
-            message.unwrap_or_else(|| "SuperGrok authentication expired".to_string()),
+            message.unwrap_or_else(|| format!("{name} authentication expired")),
         ),
-        Ok(ConnectorAuthStatus::SignedOut) => {
-            (false, "SuperGrok authentication is required".to_string())
-        }
+        Ok(ConnectorAuthStatus::SignedOut) => (false, format!("{name} authentication is required")),
         Err(error) => (false, error.to_string()),
     }
 }
@@ -5940,11 +5947,8 @@ fn sidecar_components(
             "error": error,
         })
     } else {
-        let model = if image_provider == IMAGE_PROVIDER_GROK_QUALITY {
-            "grok-imagine-image-quality"
-        } else {
-            "grok-imagine-image"
-        };
+        let settings = state.settings.get();
+        let model = visuals::image_model(image_provider, &settings);
         json!({
             "enabled": image_enabled,
             "provider": image_provider,
@@ -5956,6 +5960,7 @@ fn sidecar_components(
             "comfy_url": Value::Null,
             "comfy_up": false,
             "models": [model],
+            "max_references": if image_provider == IMAGE_PROVIDER_CODEX { gml_config::CODEX_IMAGE_REFERENCES } else { 6 },
             "error": remote_image_error,
         })
     };
@@ -7524,6 +7529,14 @@ async fn post_settings(State(state): State<AppState>, body: Bytes) -> Response {
         .and_then(|patch| patch.get("image_prompt_binding"))
     {
         if let Err(error) = visuals::prompt_model::validate_setting(&state, value).await {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({"ok": false, "error": error}),
+            );
+        }
+    }
+    if let Some(value) = update.as_ref().and_then(|patch| patch.get("image_codex_model")) {
+        if let Err(error) = visuals::validate_codex_image_model(&state, value).await {
             return json_response(
                 StatusCode::BAD_REQUEST,
                 &json!({"ok": false, "error": error}),
@@ -9260,10 +9273,10 @@ async fn post_generate_image(
     bestiary::activity::respond(stream, async move {
         image_debug::track(&app, source, &subject, async {
             let settings = app.settings.get();
-            let limit = if app.settings.image_provider(Some(&settings)) == IMAGE_PROVIDER_LOCAL {
-                gml_config::comfy::ComfyTarget::from(&settings).family.max_references()
-            } else {
-                6
+            let limit = match app.settings.image_provider(Some(&settings)).as_str() {
+                IMAGE_PROVIDER_LOCAL => gml_config::comfy::ComfyTarget::from(&settings).family.max_references(),
+                IMAGE_PROVIDER_CODEX => gml_config::CODEX_IMAGE_REFERENCES,
+                _ => 6,
             };
             let references = visuals::references::read_uploads(data.remove("references"), limit)?;
             visuals::references::from_request(&app, data, &references).await
@@ -9362,7 +9375,8 @@ async fn generate_image_once(
     let mut generated = if provider == IMAGE_PROVIDER_LOCAL {
         generate_local_image_value(state, &data, references).await
     } else {
-        generate_remote_image_value(state, &data, &provider, references).await
+        let model = visuals::image_model(&provider, &settings);
+        generate_remote_image_value(state, &data, &provider, model, references).await
     }?;
     if data.get("require_references") == Some(&Value::Bool(true))
         && generated.get("references_used").and_then(Value::as_u64) != Some(references.len() as u64)
@@ -9463,6 +9477,7 @@ async fn generate_remote_image_value(
     state: &AppState,
     data: &Map<String, Value>,
     provider: &str,
+    model: &str,
     references: &[gml_llm::ImageReference],
 ) -> Result<Value, ImageServiceError> {
     image_debug::stage("remote_render");
@@ -9492,18 +9507,13 @@ async fn generate_remote_image_value(
         "batch",
     )
     .map_err(|error| ImageServiceError::new(StatusCode::BAD_REQUEST, error))?;
-    let model = if provider == IMAGE_PROVIDER_GROK_QUALITY {
-        "grok-imagine-image-quality"
-    } else {
-        "grok-imagine-image"
-    };
+    let (connector_id, _) = remote_image_connector(provider);
     let Some(registry) = state.store.connector_registry() else {
         return Err(ImageServiceError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "connector registry is unavailable",
         ));
     };
-    let connector_id = ConnectorId::new("xai").expect("xai connector id is valid");
     image_debug::inputs::capture(state, provider, references).await;
     let started = std::time::Instant::now();
     let generated = registry
@@ -9528,6 +9538,21 @@ async fn generate_remote_image_value(
             ImageServiceError::new(status, error.to_string())
         })?;
     let elapsed = started.elapsed().as_secs_f64();
+    let (width, height) = if provider == IMAGE_PROVIDER_CODEX {
+        generated
+            .images
+            .first()
+            .and_then(|image| {
+                image::ImageReader::new(std::io::Cursor::new(&image.bytes))
+                    .with_guessed_format()
+                    .ok()?
+                    .into_dimensions()
+                    .ok()
+            })
+            .unwrap_or((width, height))
+    } else {
+        (width, height)
+    };
     let (run_id, images) = persist_generated_images(state, generated.images)
         .await
         .map_err(|error| ImageServiceError::new(StatusCode::INTERNAL_SERVER_ERROR, error))?;

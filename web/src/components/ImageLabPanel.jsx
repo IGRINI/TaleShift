@@ -35,7 +35,8 @@ export default function ImageLabPanel({ locked, sidecarStatus, historyEnabled, o
 
   const imageStatus = sidecarStatus?.components?.image;
   const maxPictures = imageStatus?.max_references || 0;
-  const supportsEdit = imageStatus?.provider === "local" && maxPictures > 0;
+  const local = imageStatus?.provider === "local";
+  const supportsEdit = (local || imageStatus?.provider === "codex") && maxPictures > 0;
   const withPictures = supportsEdit && pictures.length > 0;
   const imageReady = isImageReady(sidecarStatus);
   const imageError = error || (withPictures && pictures.length > maxPictures && t("imageLab.errors.pictureLimit", { count: maxPictures }))
@@ -67,7 +68,7 @@ export default function ImageLabPanel({ locked, sidecarStatus, historyEnabled, o
         width: 1024,
         height: 1024,
         apply_style: false,
-        ...(withPictures && { edit_picture: editPicture, references: await prepareImageReferences(pictures) }),
+        ...(withPictures && { edit_picture: !local || editPicture, references: await prepareImageReferences(pictures) }),
       });
       if (!data?.ok) {
         setError(localizeServerMessage(data, t, {
@@ -130,11 +131,13 @@ export default function ImageLabPanel({ locked, sidecarStatus, historyEnabled, o
             </label>
             {pictures.length > 0 && (
               <>
-                <label className="field check-field">
-                  <span>{t("imageLab.editPicture")}</span>
-                  <input type="checkbox" checked={editPicture} disabled={locked || busy}
-                    onChange={(e) => setEditPicture(e.target.checked)} />
-                </label>
+                {local && (
+                  <label className="field check-field">
+                    <span>{t("imageLab.editPicture")}</span>
+                    <input type="checkbox" checked={editPicture} disabled={locked || busy}
+                      onChange={(e) => setEditPicture(e.target.checked)} />
+                  </label>
+                )}
                 <ol>
                   {pictures.map((file, index) => (
                     <li key={`${index}-${file.name}`}>

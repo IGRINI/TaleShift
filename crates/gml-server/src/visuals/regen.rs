@@ -100,16 +100,6 @@ async fn draw(
         .map_err(|message| ImageServiceError::new(StatusCode::BAD_GATEWAY, message))
 }
 
-fn image_model(state: &AppState) -> String {
-    state
-        .settings
-        .get()
-        .get("image_model")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
-}
-
 struct LocationPlan {
     setting: String,
     origin: Option<(i64, String)>,
@@ -126,7 +116,9 @@ struct LocationPlan {
 /// art style has changed since: the old prompt may name the old style, so the
 /// place is described afresh from its name and description.
 async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), ImageServiceError> {
-    let model = image_model(state);
+    let settings = state.settings.get();
+    let model =
+        super::image_model(&state.settings.image_provider(Some(&settings)), &settings).to_owned();
     let style = state.settings.image_style(None);
     let wanted = wanted.trim().to_string();
     let plan = read(state, chat_id, move |runtime| {

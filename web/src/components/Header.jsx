@@ -10,6 +10,7 @@ import {
   setUiLanguage,
 } from "../i18n/index.js";
 import ImageStyleField from "./ImageStyleField.jsx";
+import CodexImageModelField from "./CodexImageModelField.jsx";
 import ImageModelFields from "./ImageModelFields.jsx";
 import ImagePromptFields from "./ImagePromptFields.jsx";
 import NarrationStyleField from "./NarrationStyleField.jsx";
@@ -484,6 +485,7 @@ function SettingsModal({
     ? availableLanguages
     : [...availableLanguages, { code: rawResponseLanguage, name: rawResponseLanguage }];
   const image = sidecarStatus?.components?.image;
+  const codex = connectorById(connectors, "codex");
 
   // Leaving developer mode hides the debug-view tab; bounce off it if it's open.
   useEffect(() => {
@@ -726,13 +728,34 @@ function SettingsModal({
             onChange={(e) => set({ image_provider: e.target.value })}
             disabled={draft.image_enabled === false}
           >
-            {(settingsOptions.image_providers || ["local", "grok", "grok_quality"]).map((value) => (
+            {(settingsOptions.image_providers || ["local", "grok", "grok_quality", "codex"]).map((value) => (
               <option key={value} value={value}>
                 {t(`settings:general.imageProviders.${value}`)}
               </option>
             ))}
           </select>
         </label>
+
+        {draft.image_provider === "codex" && draft.image_enabled !== false && (
+          !codex ? <p role="status">{t("connectors:picker.connectorUnavailable")}</p>
+          : connectorAuthenticated(codex) ? (
+            <CodexImageModelField
+              models={models}
+              defaultModel={settingsOptions.default_codex_image_model}
+              value={draft.image_codex_model}
+              loading={connectorModelsLoadingIds.includes("codex")}
+              load={onEnsureConnectorModels}
+              onChange={image_codex_model => set({ image_codex_model })}
+            />
+          ) : (
+            <ConnectorSettingsCard connector={codex}
+              busy={connectorAuthBusyIds.includes("codex")}
+              cancelling={connectorAuthCancellingIds.includes("codex")}
+              authPrompt={connectorAuthPrompts.codex}
+              onAuthStart={onConnectorAuthStart} onAuthCancel={onConnectorAuthCancel}
+              onLogout={onConnectorLogout} />
+          )
+        )}
 
         {draft.image_provider === "local" && draft.image_enabled !== false && (
           <ImageModelFields draft={draft} set={set} maxSteps={image?.max_steps} />

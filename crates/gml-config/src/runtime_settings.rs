@@ -41,11 +41,15 @@ pub const IMAGE_PROVIDER_LOCAL: &str = "local";
 pub const IMAGE_PROVIDER_GROK: &str = "grok";
 /// Quality Grok Imagine image generation through the SuperGrok connector.
 pub const IMAGE_PROVIDER_GROK_QUALITY: &str = "grok_quality";
+pub const IMAGE_PROVIDER_CODEX: &str = "codex";
+pub const CODEX_IMAGE_MODEL: &str = "gpt-image-2";
+pub const CODEX_IMAGE_REFERENCES: usize = 5;
 /// Image providers exposed by runtime settings and the settings UI.
-pub const IMAGE_PROVIDERS: [&str; 3] = [
+pub const IMAGE_PROVIDERS: [&str; 4] = [
     IMAGE_PROVIDER_LOCAL,
     IMAGE_PROVIDER_GROK,
     IMAGE_PROVIDER_GROK_QUALITY,
+    IMAGE_PROVIDER_CODEX,
 ];
 /// `MAX_TOOL_HOPS_CAP = 100`.
 pub const MAX_TOOL_HOPS_CAP: i64 = 100;
@@ -204,6 +208,10 @@ impl RuntimeSettings {
                     .map(|s| Value::from(*s))
                     .collect::<Vec<_>>(),
             ),
+        );
+        m.insert(
+            "default_codex_image_model".into(),
+            Value::from(CODEX_IMAGE_MODEL),
         );
         m.insert(
             "image_providers".into(),
@@ -779,6 +787,12 @@ impl RuntimeSettings {
                 out.insert("image_provider".into(), Value::from(provider));
             }
         }
+        if let Some(model) = data.get("image_codex_model").and_then(Value::as_str) {
+            let id = gml_llm::ConnectorId::new("codex").expect("valid Codex connector");
+            if let Ok(binding) = gml_llm::ModelBinding::new(id, model) {
+                out.insert("image_codex_model".into(), Value::from(binding.model_id()));
+            }
+        }
         if data.contains_key(IMAGE_SELF_CHECKS) {
             if let Some(checks) = clean_int(data.get(IMAGE_SELF_CHECKS)) {
                 out.insert(
@@ -1175,6 +1189,7 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     narration_style::add_defaults(&mut defaults);
     defaults.insert(IMAGE_DEBUG.into(), Value::from(false));
     crate::comfy::add_defaults(&mut defaults);
+    defaults.insert("image_codex_model".into(), Value::from(CODEX_IMAGE_MODEL));
     defaults.insert("image_prompt_binding".into(), Value::Null);
     defaults.insert(IMAGE_STEPS.into(), Value::from(DEFAULT_IMAGE_STEPS));
     defaults.insert(
@@ -1237,6 +1252,7 @@ fn env_lower_or(name: &str, default: &str) -> String {
 
 fn normalize_image_provider(value: &str) -> &'static str {
     match value.trim().to_lowercase().as_str() {
+        IMAGE_PROVIDER_CODEX => IMAGE_PROVIDER_CODEX,
         IMAGE_PROVIDER_GROK => IMAGE_PROVIDER_GROK,
         IMAGE_PROVIDER_GROK_QUALITY => IMAGE_PROVIDER_GROK_QUALITY,
         _ => IMAGE_PROVIDER_LOCAL,
@@ -1435,6 +1451,21 @@ mod tests {
             unchanged.get("image_provider"),
             Some(&Value::from(IMAGE_PROVIDER_GROK_QUALITY))
         );
+    }
+
+    #[test]
+    fn codex_image_model_survives_provider_switches() {
+        let (rs, _dir) = temp_settings();
+        assert_eq!(rs.get()["image_codex_model"], CODEX_IMAGE_MODEL);
+        rs.update(
+            serde_json::json!({"image_provider":"codex","image_codex_model":" test-model "})
+                .as_object(),
+        );
+        assert_eq!(rs.image_provider(None), IMAGE_PROVIDER_CODEX);
+        rs.update(
+            serde_json::json!({"image_provider":"local","image_codex_model":"  "}).as_object(),
+        );
+        assert_eq!(rs.load()["image_codex_model"], "test-model");
     }
 
     #[test]
