@@ -2,9 +2,14 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
 
-export function useOpenAIKey(enabled, scope) {
-  const status = scope === "rag" ? api.ragKeyStatus : api.imageKeyStatus;
-  const update = scope === "rag" ? api.updateRagKey : api.updateImageKey;
+const keyApis = {
+  images: [api.imageKeyStatus, api.updateImageKey],
+  rag: [api.ragKeyStatus, api.updateRagKey],
+  tts: [api.ttsKeyStatus, api.updateTtsKey],
+};
+
+export function useOpenAIKey(enabled, scope = "images") {
+  const [status, update] = keyApis[scope];
   const [source, setSource] = useState("");
   const [key, setKey] = useState("");
   const [remove, setRemove] = useState(false);
@@ -56,12 +61,12 @@ export default function OpenAIKeyFields({ credentials, model, models = [], onCha
   const { source, key, setKey, remove, setRemove, busy, error, setError } = credentials;
   return (
     <>
-      <label className="field">
+      {models.length > 0 && <label className="field">
         <span className="toggle-label">{modelLabel || t("model")}<small>{billing || t("billing")}</small></span>
         <select value={model || models[0]} onChange={event => onChange(event.target.value)} disabled={busy}>
           {models.map(id => <option key={id} value={id}>{id}</option>)}
         </select>
-      </label>
+      </label>}
       {source === "environment" ? <p className="settings-note">{t("environment")}</p> : (
         <label className="field">
           <span className="toggle-label">{t("key")}<small>{t("storage")}</small></span>

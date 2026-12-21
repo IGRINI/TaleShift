@@ -32,6 +32,7 @@ rustls-pemfile = { workspace = true }
 
 # http client (TTS proxy)
 reqwest = { workspace = true }
+tempfile = { workspace = true }
 
 # serialization
 serde = { workspace = true }
@@ -60,7 +61,6 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 [dev-dependencies]
 gml-mock = { workspace = true }
 async-trait = { workspace = true }
-tempfile = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 zip = { workspace = true }

@@ -285,6 +285,8 @@ export default function Composer({
   contextUsage,
   modelWindow,
   speechToTextEnabled = false,
+  speechMuted = false,
+  onToggleSpeech,
 }) {
   const { t } = useTranslation("game");
   const [value, setValue] = useState("");
@@ -564,6 +566,13 @@ export default function Composer({
             </div>
           ) : null}
           <div className="composer">
+            {onToggleSpeech && (
+              <button type="button" className="mic-btn speech-toggle" aria-pressed={!speechMuted}
+                title={t(speechMuted ? "tts.enable" : "tts.disable")}
+                aria-label={t(speechMuted ? "tts.enable" : "tts.disable")} onClick={onToggleSpeech}>
+                <Icon name={speechMuted ? "muted" : "volume"} size={20} />
+              </button>
+            )}
             <div className="inp-wrap">
               <PlayerTextInput
                 id="inp"

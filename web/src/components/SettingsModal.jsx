@@ -91,7 +91,7 @@ function GameSettings({ draft, settingsOptions, set }) {
   );
 }
 
-function InterfaceSettings({ draft, set }) {
+function InterfaceSettings({ draft, set, ttsKey }) {
   const { i18n, t } = useTranslation("settings");
   const interfaceSettings = useInterfaceSettings();
   const language = resolveUiLanguage(i18n.resolvedLanguage || i18n.language);
@@ -110,9 +110,25 @@ function InterfaceSettings({ draft, set }) {
       </section>
       <section className="settings-section">
         <h3>{t("general.sound")}</h3>
-        <Toggle label={t("general.tts")} checked={draft.tts_enabled} onChange={tts_enabled => set({ tts_enabled })} />
-        <Toggle label={t("general.ttsAutoplay")} checked={draft.tts_autoplay}
-          disabled={!draft.tts_enabled} onChange={tts_autoplay => set({ tts_autoplay })} />
+        <Choice label={t("general.tts")} value={draft.tts_enabled ? draft.tts_provider || "local" : "off"}
+          options={["off", "local", "openai"]} labelFor={id => t(`speech.${id}`)}
+          onChange={provider => set(provider === "off"
+            ? { tts_enabled: false }
+            : { tts_enabled: true, tts_provider: provider })} />
+        {draft.tts_enabled && draft.tts_provider === "openai" ? (
+          <>
+            <p className="settings-note">{t("speech.billing")}</p>
+            <OpenAIKeyFields credentials={ttsKey} removeLabel={t("speech.remove")} />
+            <label className="field speech-prompt">
+              <span className="toggle-label">{t("speech.narrator")}<small>{t("speech.casting")}</small></span>
+              <textarea rows={4} maxLength={2000} value={draft.tts_gm_prompt || ""}
+                onChange={event => set({ tts_gm_prompt: event.target.value })} />
+            </label>
+          </>
+        ) : draft.tts_enabled && (
+          <Toggle label={t("general.ttsAutoplay")} checked={draft.tts_autoplay}
+            onChange={tts_autoplay => set({ tts_autoplay })} />
+        )}
       </section>
     </>
   );
@@ -321,10 +337,13 @@ export default function SettingsModal({
   const imageKey = useOpenAIKey(openai, "images");
   const ragOpenAI = draft.rag_provider === "openai";
   const ragKey = useOpenAIKey(ragOpenAI, "rag");
+  const openaiTts = draft.tts_enabled && draft.tts_provider === "openai";
+  const ttsKey = useOpenAIKey(openaiTts, "tts");
   const changed = portEdited || Object.keys(patch).length > 0
+    || (openaiTts && (ttsKey.remove || !!ttsKey.key.trim()))
     || (openai && (imageKey.remove || !!imageKey.key.trim()))
     || (ragOpenAI && (ragKey.remove || !!ragKey.key.trim()));
-  const busy = saving || imageKey.busy || ragKey.busy;
+  const busy = saving || imageKey.busy || ragKey.busy || ttsKey.busy;
   const incompletePrompt = !!draft.image_prompt_binding && !draft.image_prompt_binding.model_id;
   const tabs = [
     { id: "game", icon: "d20", label: t("tabs.game") },
@@ -435,6 +454,11 @@ export default function SettingsModal({
         return;
       }
       if (ragOpenAI && ragKey.remove) patch.rag_provider = "off";
+      if (openaiTts && !(await ttsKey.save(true))) {
+        setTab("view");
+        return;
+      }
+      if (openaiTts && ttsKey.remove) patch.tts_enabled = false;
       if (Object.keys(patch).length) await onApply(patch);
       onClose();
     } catch (reason) {
@@ -482,7 +506,7 @@ export default function SettingsModal({
           <div ref={panel} className="settings-main-body" role="tabpanel" aria-labelledby={prefix + active.id}
             id={prefix + "-panel"} inert={busy}>
             {active.id === "game" && <GameSettings draft={draft} set={set} settingsOptions={settingsOptions} />}
-            {active.id === "view" && <InterfaceSettings draft={draft} set={set} />}
+            {active.id === "view" && <InterfaceSettings draft={draft} set={set} ttsKey={ttsKey} />}
             {active.id === "images" && (
               <ImageSettings draft={draft} set={set} settingsOptions={settingsOptions} imageKey={imageKey} onPortEdit={setPortEdited}
                 sidecarStatus={sidecarStatus} binding={binding} picker={picker} connectorCard={connectorCard} />

@@ -128,6 +128,10 @@ export const api = {
 
   connectors: () => getJSON("/connectors"),
 
+  ttsKeyStatus: () => getJSON("/tts/openai/key", { cache: "no-store" }),
+  updateTtsKey: key => putJSON("/tts/openai/key",
+    key === null ? { action: "remove" } : { action: "save", api_key: key }),
+
   ragKeyStatus: () => getJSON("/rag/openai/key", { cache: "no-store" }),
   updateRagKey: key => putJSON("/rag/openai/key",
     key === null ? { action: "remove" } : { action: "save", api_key: key }),

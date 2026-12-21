@@ -22,6 +22,7 @@
 //! cannot start, every TTS path returns a clean 503-style [`tts::TtsError`] and
 //! the rest of the app is unaffected.
 
+pub mod live;
 pub mod proc;
 pub mod sidecar;
 pub mod stt;

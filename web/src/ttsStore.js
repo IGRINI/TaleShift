@@ -9,12 +9,14 @@
 //
 // Message key: `${sid}:narration` (GM) or `${sid}:npc`.
 // Segment: { text, body } where body = { role:"gm" } or { voice:"male"|"female" }.
-import { useSyncExternalStore } from "react";
+import { createContext, useSyncExternalStore } from "react";
 import { uiFetch } from "./api.js";
 import { runtimeText } from "./i18n/runtime.js";
 import { localizeServerMessage } from "./serverMessages.js";
 
 const cache = new Map(); // key -> { status, buffers?: AudioBuffer[], priming?: bool, error? }
+export const SpeechContext = createContext("");
+const priming = new Set();
 const listeners = new Set();
 const IDLE = { status: "idle" };
 let ac = null;
@@ -53,30 +55,40 @@ function getEntry(key) {
 }
 
 // ---- segment builders (shared by auto-generation and the speaker button) ----
-export function gmSegments(text) {
-  return [{ text, body: { role: "gm" } }];
+export function gmSegments(text, chatId) {
+  return [{ text, body: chatId ? { provider: "openai", role: "gm" } : { role: "gm" } }];
+}
+export function characterVoice(chatId, npc) {
+  return {
+    provider: "openai", role: "npc", chat_id: chatId, npc_id: npc.id || npc.name,
+    name: npc.name, pronouns: npc.pronouns || npc.gender, character_role: npc.role,
+    physical_type: npc.physical_type, distinctive_features: npc.distinctive_features,
+    current_appearance: npc.current_appearance || npc.appearance,
+  };
 }
 export function genderVoice(gender) {
   const g = String(gender || "").toLowerCase();
   return /жен|^f|female/.test(g) ? "female" : "male";
 }
-export function npcSegments({ name, response, beats, speech, action, voice }) {
+export function npcSegments({ name, response, beats, speech, action, voice, chatId, npc }) {
   const segs = [];
+  const body = chatId ? characterVoice(chatId, npc) : { voice: voice || "male" };
+  const narrate = text => gmSegments(`${name || ""} ${text}`.trim(), chatId)[0];
   if (Array.isArray(beats) && beats.length) {
     for (const beat of beats) {
       const text = String(beat?.text || "").trim();
       if (!text) continue;
-      if (beat.kind === "speech") segs.push({ text, body: { voice: voice || "male" } });
-      else if (beat.kind === "action") segs.push({ text: `${name || ""} ${text}`.trim(), body: { role: "gm" } });
+      if (beat.kind === "speech") segs.push({ text, body });
+      else if (beat.kind === "action") segs.push(narrate(text));
     }
     if (segs.length) return segs;
   }
-  if (response && response.trim()) {
-    segs.push({ text: response, body: { role: "gm" } });
+  if (response?.trim() && (!chatId || (!speech?.trim() && !action?.trim()))) {
+    segs.push({ text: response, body: chatId ? body : { role: "gm" } });
     return segs;
   }
-  if (speech && speech.trim()) segs.push({ text: speech, body: { voice: voice || "male" } });
-  if (action && action.trim()) segs.push({ text: `${name || ""} ${action}`.trim(), body: { role: "gm" } });
+  if (speech?.trim()) segs.push({ text: speech, body });
+  if (action?.trim()) segs.push(narrate(action));
   return segs;
 }
 function usable(segments) {
@@ -106,7 +118,7 @@ export function stripMarkup(input) {
   return t.trim();
 }
 
-async function postTts(seg, { stream, signal }) {
+export async function postTts(seg, { stream, signal }) {
   const r = await uiFetch("/tts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -144,7 +156,7 @@ function pcmChunkToBuffer(bytes, sr) {
 // Fetch one segment; schedule its audio on the running playhead (live for PCM,
 // whole for a decoded clip). Returns a single AudioBuffer for replay caching.
 async function playSegment(seg, ctrl, schedule, { stream }) {
-  const r = await postTts(seg, { stream, signal: ctrl.abort.signal });
+  const r = seg.request ? await seg.request : await postTts(seg, { stream, signal: ctrl.abort.signal });
   const ct = r.headers.get("Content-Type") || "";
   if (!ct.includes("audio/pcm")) {
     const buf = await audioCtx().decodeAudioData(await r.arrayBuffer());
@@ -172,7 +184,7 @@ async function playSegment(seg, ctrl, schedule, { stream }) {
     leftover = bytes.slice(whole);
     if (whole === 0) continue;
     const { buf, f32 } = pcmChunkToBuffer(bytes.subarray(0, whole), sr);
-    parts.push(f32);
+    if (!seg.request) parts.push(f32);
     schedule(buf);
   }
   const total = parts.reduce((a, f) => a + f.length, 0);
@@ -195,9 +207,11 @@ export function ttsPrime(key, segments) {
   const e = cache.get(key);
   if (e?.buffers || e?.priming) return;
   setEntry(key, { priming: true });
+  const controller = new AbortController();
+  priming.add(controller);
   Promise.all(
     segs.map(async (s) => {
-      const r = await postTts(s, { stream: false });
+      const r = await postTts(s, { stream: false, signal: controller.signal });
       return audioCtx().decodeAudioData(await r.arrayBuffer());
     })
   )
@@ -205,7 +219,8 @@ export function ttsPrime(key, segments) {
       const playing = cache.get(key)?.status === "playing";
       setEntry(key, { buffers: bufs, priming: false, status: playing ? "playing" : "ready" });
     })
-    .catch(() => setEntry(key, { priming: false }));
+    .catch(() => setEntry(key, { priming: false }))
+    .finally(() => priming.delete(controller));
 }
 
 function stopPlayback() {
@@ -234,6 +249,7 @@ function stopPlayback() {
   }
   const e = cache.get(ctrl.key);
   if (e && (e.status === "playing" || e.status === "paused")) setEntry(ctrl.key, { status: "ready" });
+  ctrl.onStop?.();
 }
 
 // Pause/resume the currently playing message (suspends the whole Web Audio clock).
@@ -262,7 +278,7 @@ export function ttsStop(key) {
 
 // Core playback of one message's segment sequence. Calls onEnd(reason) when the
 // clip finishes naturally or errors — NOT when the user stops it.
-async function _play(key, segments, onEnd) {
+async function _play(key, segments, onEnd, role) {
   const segs = usable(segments);
   if (!segs.length) {
     if (onEnd) onEnd("empty");
@@ -270,33 +286,51 @@ async function _play(key, segments, onEnd) {
   }
   stopPlayback();
   const ctxx = audioCtx();
+  const ctrl = { key, sources: [], abort: new AbortController(), cancelled: false, onStop: role?.onStop };
+  cur = ctrl;
   setAudioSessionType("playback"); // re-assert speaker route (mic use may have flipped it)
   try {
-    await ctxx.resume();
+    if (ctxx.state !== "running") {
+      await Promise.race([ctxx.resume(), new Promise(resolve => setTimeout(resolve, 1500))]);
+    }
   } catch {
     /* gesture should have unlocked it */
   }
-  const ctrl = { key, sources: [], abort: new AbortController(), cancelled: false };
-  cur = ctrl;
+  if (ctrl.cancelled) return;
+  if (ctxx.state !== "running") {
+    cur = null;
+    onEnd?.("error");
+    return;
+  }
   setEntry(key, { status: "playing", error: undefined });
   let playhead = ctxx.currentTime + 0.06;
+  let started = false;
+  let loaded = false;
+  const finish = () => {
+    if (cur !== ctrl || ctrl.cancelled || !loaded || ctrl.sources.length) return;
+    setEntry(key, { status: "ready" });
+    cur = null;
+    onEnd?.(started ? "ended" : "empty");
+  };
   const schedule = (buf) => {
     if (ctrl.cancelled || !buf) return;
     const src = ctxx.createBufferSource();
     src.buffer = buf;
     src.connect(ctxx.destination);
     const at = Math.max(playhead, ctxx.currentTime);
-    try {
-      src.start(at);
-    } catch {
-      return;
-    }
+    src.onended = () => {
+      ctrl.sources = ctrl.sources.filter(source => source !== src);
+      finish();
+    };
+    src.start(at);
+    if (!started) role?.onStart();
+    started = true;
     playhead = at + buf.duration;
     ctrl.sources.push(src);
   };
 
   try {
-    const cached = cache.get(key)?.buffers;
+    const cached = !role && cache.get(key)?.buffers;
     if (cached && cached.length) {
       cached.forEach(schedule);
     } else {
@@ -306,26 +340,26 @@ async function _play(key, segments, onEnd) {
         const buf = await playSegment(seg, ctrl, schedule, { stream: true });
         if (buf) collected.push(buf);
       }
-      if (!ctrl.cancelled && collected.length) setEntry(key, { buffers: collected });
+      if (!ctrl.cancelled && collected.length && !role) setEntry(key, { buffers: collected });
     }
   } catch (e) {
-    if (!ctrl.cancelled) setEntry(key, { status: "error", error: String(e.message || e) });
-    if (cur === ctrl) cur = null;
+    if (ctrl.cancelled) return;
+    ctrl.onStop = null;
+    stopPlayback();
+    setEntry(key, { status: "error", error: String(e.message || e) });
     if (onEnd) onEnd("error");
     return;
   }
 
-  if (ctrl.cancelled) return;
-  const finish = (reason) => {
-    if (cur === ctrl && !ctrl.cancelled) {
-      setEntry(key, { status: "ready" });
-      cur = null;
-      if (onEnd) onEnd(reason);
-    }
-  };
-  const last = ctrl.sources[ctrl.sources.length - 1];
-  if (last) last.onended = () => finish("ended");
-  else finish("ended");
+  loaded = true;
+  finish();
+}
+
+export function playRoleSegment(key, segment, onStart) {
+  return new Promise(resolve => {
+    _play(key, [segment], resolve, { onStart, onStop: () => resolve("stopped") })
+      .catch(() => resolve("error"));
+  });
 }
 
 // Speaker button: play this message (streaming on a miss), or stop if playing/paused.
@@ -352,6 +386,12 @@ export function ttsAutoEnqueue(key, segments) {
 export function ttsAutoReset() {
   autoQueue = [];
   stopPlayback();
+  for (const controller of priming) controller.abort();
+}
+export function clearSpeechCache() {
+  ttsAutoReset();
+  cache.clear();
+  emit();
 }
 // Unlock the AudioContext inside a user gesture so later auto-play makes sound.
 export function ttsUnlock() {

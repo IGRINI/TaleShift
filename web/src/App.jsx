@@ -12,6 +12,7 @@ import {
   streamCharacterArchitect,
 } from "./api.js";
 import { createTimeline } from "./timelineStore.js";
+import { createSpokenTurn, prepareCast } from "./roleSpeech.js";
 import { historicalFailedTurn, localPlayerLabel } from "./turnRetry.js";
 import {
   ttsPrime,
@@ -21,6 +22,8 @@ import {
   gmSegments,
   npcSegments,
   genderVoice,
+  SpeechContext,
+  clearSpeechCache,
 } from "./ttsStore.js";
 import Header from "./components/Header.jsx";
 import Chat from "./components/Chat.jsx";
@@ -46,7 +49,7 @@ import GlobalSearchPalette from "./components/GlobalSearchPalette.jsx";
 import LocationMapOverlay from "./components/LocationMapOverlay.jsx";
 import { normalizeEntities } from "./entityContext.js";
 import { useDevSettings, computeVisibility, VisibilityContext, isMessageVisible } from "./devSettings.js";
-import { useInterfaceSettings } from "./interfaceSettings.js";
+import { setSpeechMuted, useInterfaceSettings } from "./interfaceSettings.js";
 import useMainView from "./useMainView.js";
 import useGameSidebar from "./useGameSidebar.js";
 import {
@@ -415,19 +418,42 @@ export default function App() {
     [worlds, selectedWorldId]
   );
 
-  // Auto-generate TTS as GM/NPC lines finalize, read live inside the stream closure.
-  const ttsEnabledRef = useRef(false);
+  const speechMuted = interfaceSettings.speechMuted;
+  const speechEnabled = !!settings.tts_enabled && !speechMuted;
+  const liveSpeech = speechEnabled && settings.tts_provider === "openai";
+  const cast = useRef(null);
+  const speechRef = useRef({});
   useEffect(() => {
-    ttsEnabledRef.current = !!settings.tts_enabled;
-  }, [settings.tts_enabled]);
-  const ttsAutoplayRef = useRef(false);
+    speechRef.current = { enabled: speechEnabled, live: liveSpeech, autoplay: settings.tts_autoplay };
+    if (!liveSpeech) activeTurnRef.current?.speech?.skip();
+  }, [speechEnabled, liveSpeech, settings.tts_autoplay]);
+
   useEffect(() => {
-    ttsAutoplayRef.current = !!settings.tts_autoplay;
-  }, [settings.tts_autoplay]);
-  const npcsRef = useRef([]); // roster, for voice resolution inside the stream closure
+    const controller = new AbortController();
+    cast.current = { prepared: new Set(), signal: controller.signal };
+    return () => {
+      controller.abort();
+      activeTurnRef.current?.speech?.skip();
+      clearSpeechCache();
+    };
+  }, [activeChatId, settings.tts_provider, settings.tts_gm_prompt, speechEnabled]);
+
   useEffect(() => {
-    npcsRef.current = srv.npcs || [];
-  }, [srv.npcs]);
+    if (!liveSpeech || !activeChatId || mainView !== "chat") return;
+    if (srv.visuals?.chat_id && srv.visuals.chat_id !== activeChatId) return;
+    prepareCast(activeChatId, srv.scene, srv.npcs, cast.current.prepared, cast.current.signal);
+  }, [activeChatId, liveSpeech, mainView, srv.scene, srv.npcs, srv.visuals?.chat_id]);
+
+  const toggleSpeech = () => {
+    if (speechMuted) ttsUnlock();
+    else {
+      speechRef.current = { enabled: false, live: false };
+      activeTurnRef.current?.speech?.skip();
+      if (activeTurnRef.current) activeTurnRef.current.speech = null;
+      ttsAutoReset();
+    }
+    setSpeechMuted(!speechMuted);
+  };
 
   useEffect(() => () => {
     for (const operation of connectorAuthOperationsRef.current.values()) {
@@ -910,22 +936,41 @@ export default function App() {
       // A reconnect replays the feed from the start; each narration/speech may
       // reach this handler several times but must be voiced at most once.
       const ttsSeenKeys = new Set();
+      const publishEvent = ev => {
+        store.dispatch(ev);
+        if (ev.kind === "player_options") setPlayerOptions(normalizePlayerOptions(ev.data));
+      };
+      const startSpeech = () => createSpokenTurn({
+        chatId: attemptChatId,
+        dispatch: publishEvent,
+        onError: () => notify(i18n.t("game:tts.unavailable")),
+      });
+      controller.signal.addEventListener("abort", () => activeTurn.speech?.cancel(), { once: true });
       const handleTurnEvent = (ev) => {
+        if (controller.signal.aborted || activeTurn.canonicalRestored) return;
+        if (speechRef.current.live && attemptChatId && !activeTurn.speech && !activeTurn.cancelling) {
+          activeTurn.speech = startSpeech();
+        }
         if (ev.kind === "state_sync") {
           if (!acceptStateSyncEvent(activeTurn.stateSyncSequences, ev)) return;
           applyLiveStateSync(ev, {
             animateLocationChange: activeTurn.animateLocationChange,
           });
+          if (speechRef.current.live && attemptChatId && cast.current) {
+            const { scene, npcs } = srvRef.current;
+            prepareCast(attemptChatId, scene, npcs, cast.current.prepared, cast.current.signal);
+          }
         }
-        store.dispatch(ev);
+        if (activeTurn.speech) activeTurn.speech.accept(ev, srvRef.current.npcs || []);
+        else publishEvent(ev);
         if (ev.kind === "error") {
           streamError = {
             agent: textValue(ev.agent) || "GM",
             text: textValue(ev.data) || appText("errors.turnFailed"),
           };
         }
-        const auto = ttsAutoplayRef.current;
-        if (auto || ttsEnabledRef.current) {
+        const auto = speechRef.current.autoplay;
+        if (!activeTurn.speech && speechRef.current.enabled && !speechRef.current.live) {
           const emit = (key, segs) => {
             if (ttsSeenKeys.has(key)) return;
             ttsSeenKeys.add(key);
@@ -935,7 +980,7 @@ export default function App() {
           if (ev.kind === "gm_narration" && typeof ev.data === "string" && ev.data.trim())
             emit(`${ev.sid}:narration`, gmSegments(ev.data));
           else if (ev.kind === "npc_speech" && (ev.data?.response || ev.data?.speech || ev.data?.action)) {
-            const npc = (npcsRef.current || []).find(
+            const npc = (srvRef.current.npcs || []).find(
               (n) => (ev.data.npc_id && n.id === ev.data.npc_id) || n.name === ev.agent
             );
             emit(
@@ -951,7 +996,6 @@ export default function App() {
             );
           }
         }
-        if (ev.kind === "player_options") setPlayerOptions(normalizePlayerOptions(ev.data));
         if (ev.kind === "player") {
           playerEventSeen = true;
           if (!failedAttempt.text) failedAttempt.text = textValue(ev.data);
@@ -1000,6 +1044,7 @@ export default function App() {
                 attempt < TURN_RECONNECT_ATTEMPTS;
               if (!reconnectable) throw error;
               streamError = null;
+              activeTurn.speech?.reconnect();
               playerEventSeen = false;
               restoreLiveStateCheckpoint(activeTurn.stateCheckpoint);
               activeTurn.stateSyncSequences.clear();
@@ -1013,7 +1058,14 @@ export default function App() {
             }
           }
           setTurnGenerating(false);
+          if (terminal.ok && !terminal.cancelled) {
+            setStatus("");
+            await activeTurn.speech?.finish();
+          } else {
+            activeTurn.speech?.skip();
+          }
         } catch (e) {
+          activeTurn.speech?.skip();
           if (controller.signal.aborted || isAbortError(e)) {
             if (!activeTurn.canonicalRestored) {
               restoreAttemptUi();
@@ -1217,6 +1269,7 @@ export default function App() {
       activeTurn.controller.signal.aborted
     ) return;
     activeTurn.cancelling = true;
+    activeTurn.speech?.skip();
     ttsAutoReset();
     setStatus(appText("status.stopping"));
     const cancelPromise = (async () => {
@@ -2835,22 +2888,24 @@ export default function App() {
                   onTravel={requestMappedLocationTravel}
                 />}
               </ScenePanel>
-              <Chat
-                key={`chat-timeline-${activeChatId}`}
-                messages={visibleMessages}
-                storyBrief={srv.storyBrief}
-                scene={srv.scene}
-                npcs={srv.npcs}
-                entities={srv.entities}
-                statusLabels={srv.statusLabels}
-                onRetry={retryableTurn ? retryFailedTurn : undefined}
-                retryErrorId={retryableTurn?.errorId}
-                retryBusy={interactionBusy}
-                onEditFrom={editFromTurn}
-                onBranchFrom={branchFromTurn}
-                historyBusy={interactionBusy}
-                onRegenerateVisual={onRegenerateVisual}
-              />
+              <SpeechContext.Provider value={speechMuted ? null : liveSpeech ? activeChatId : ""}>
+                <Chat
+                  key={`chat-timeline-${activeChatId}`}
+                  messages={visibleMessages}
+                  storyBrief={srv.storyBrief}
+                  scene={srv.scene}
+                  npcs={srv.npcs}
+                  entities={srv.entities}
+                  statusLabels={srv.statusLabels}
+                  onRetry={retryableTurn ? retryFailedTurn : undefined}
+                  retryErrorId={retryableTurn?.errorId}
+                  retryBusy={interactionBusy}
+                  onEditFrom={editFromTurn}
+                  onBranchFrom={branchFromTurn}
+                  historyBusy={interactionBusy}
+                  onRegenerateVisual={onRegenerateVisual}
+                />
+              </SpeechContext.Provider>
               {srv.narrative && <NarrativeJournal state={srv.narrative} />}
               <Composer
                 onSend={send}
@@ -2863,6 +2918,8 @@ export default function App() {
                 contextUsage={contextUsage}
                 modelWindow={currentModel?.context_window || currentModel?.max_context_window || 0}
                 speechToTextEnabled={speechToTextEnabled}
+                speechMuted={speechMuted}
+                onToggleSpeech={settings.tts_enabled ? toggleSpeech : undefined}
               />
             </div>
           </main>

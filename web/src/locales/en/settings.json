@@ -20,6 +20,15 @@
     "billing": "Queries and entries available to the character are sent to OpenAI. API usage is billed separately. The server caches embeddings locally.",
     "remove": "Delete the RAG key and switch to keyword search on save"
   },
+  "speech": {
+    "off": "Off",
+    "local": "Local · Qwen3-TTS",
+    "openai": "OpenAI · GPT-Live 1.2 (experimental)",
+    "billing": "The GM and NPCs speak automatically with AI-generated voices. Dialogue and character descriptions go to OpenAI. Voice sessions are billed separately.",
+    "narrator": "GM voice prompt",
+    "casting": "Describe the tone, pace and delivery. A new prompt creates a new voice. OpenAI allows 100 prompt-generated voices per organization.",
+    "remove": "Delete the speech key and turn off speech when saving"
+  },
   "openaiImages": {
     "model": "OpenAI model",
     "billing": "API image generation is billed separately from ChatGPT subscriptions.",

@@ -22,6 +22,7 @@ mod image_content;
 mod image_debug;
 mod model_fork;
 pub mod openai_key;
+mod openai_tts;
 mod rag_api;
 mod package_rules;
 pub mod payload;
@@ -837,6 +838,12 @@ pub fn build_router(state: AppState) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(TRANSCRIBE_BODY_LIMIT)),
         )
         .route("/tts", post(post_tts))
+        .route("/tts/openai/voice", post(openai_tts::prepare))
+        .route(
+            "/tts/openai/key",
+            get(openai_tts::status).put(openai_tts::update)
+                .layer(axum::extract::DefaultBodyLimit::max(8192)),
+        )
         .route("/codex/login", post(post_codex_login))
         .route("/codex/logout", post(post_codex_logout))
         .route(
@@ -5622,9 +5629,14 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
     let stt_requested = gml_config::config::env_bool("GM_STT_ENABLED", false);
     let stt_available = local_stt_available(state);
     let stt_enabled = stt_requested && stt_available;
-    let tts_requested = state.settings.tts_enabled(None);
-    let tts_available = local_tts_available(state);
-    let tts_enabled = tts_requested && tts_available;
+    let tts_requested = state.settings.tts_enabled(Some(&retrieval));
+    let remote_tts = retrieval["tts_provider"] == "openai";
+    let tts_available = if remote_tts {
+        openai_tts::available(state)
+    } else {
+        local_tts_available(state)
+    };
+    let tts_enabled = tts_requested && !remote_tts && tts_available;
     let image_enabled = image_generation_enabled(state);
     let image_provider = state.settings.image_provider(None);
     let local_image_requested = image_enabled && image_provider == IMAGE_PROVIDER_LOCAL;
@@ -5642,6 +5654,8 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
         "OpenAI RAG API key required"
     } else if stt_requested && !stt_available {
         "Local STT is not installed. Run setup.cmd with the Voice or Full profile."
+    } else if remote_tts && tts_requested && !tts_available {
+        "OpenAI TTS API key required"
     } else if tts_requested && !tts_available {
         "Local TTS is not installed. Run setup.cmd with the Voice or Full profile."
     } else if local_image_requested && !local_image_available {
@@ -5932,7 +5946,6 @@ fn sidecar_components(
     rag_key_present: bool,
 ) -> Value {
     let stt_available = local_stt_available(state);
-    let tts_available = local_tts_available(state);
     let local_image_available = state
         .sidecar
         .as_ref()
@@ -5999,6 +6012,12 @@ fn sidecar_components(
     };
     let settings = state.settings.get();
     let local_rag = settings["rag_provider"] == "local";
+    let remote_tts = settings["tts_provider"] == "openai";
+    let tts_available = if remote_tts {
+        openai_tts::available(state)
+    } else {
+        local_tts_available(state)
+    };
     let embedder = if settings["rag_provider"] == "openai" {
         json!({
             "enabled":true, "up":rag_key_present, "provider":"openai",
@@ -6040,7 +6059,13 @@ fn sidecar_components(
                 ""
             },
         },
-        "tts": {
+        "tts": if remote_tts {
+            json!({
+                "provider":"openai", "enabled":tts_enabled, "available":tts_available,
+                "up":tts_enabled && tts_available, "model":gml_audio::live::MODEL,
+                "voices":[], "error": if tts_enabled && !tts_available { "OpenAI TTS API key required" } else { "" }
+            })
+        } else { json!({
             "enabled": tts_enabled,
             "available": tts_available,
             "up": health.map(|body| component_up(body, "tts")).unwrap_or(false),
@@ -6051,7 +6076,7 @@ fn sidecar_components(
             } else {
                 ""
             },
-        },
+        }) },
         "image": image,
     })
 }
@@ -7599,12 +7624,14 @@ async fn post_settings(State(state): State<AppState>, body: Bytes) -> Response {
         }
     }
     if let Some(patch) = &update {
-        if let Err(message) = rag_api::validate(&state.settings, patch) {
+        if let Err(message) = rag_api::validate(&state.settings, patch)
+            .and_then(|_| openai_tts::validate(&state, patch))
+        {
             return json_response(StatusCode::BAD_REQUEST, &json!({"ok":false, "error":message}));
         }
     }
     let local_rag_before = state.settings.local_rag_enabled();
-    let tts_was_enabled = state.settings.tts_enabled(None) && local_tts_available(&state);
+    let tts_was_enabled = state.settings.local_tts_enabled(None) && local_tts_available(&state);
     let local_image_was_enabled = local_image_generation_enabled(&state, None);
     let images_were_enabled = image_generation_enabled(&state);
     let settings_map = match state.settings.try_update(update.as_ref()) {
@@ -7620,7 +7647,7 @@ async fn post_settings(State(state): State<AppState>, body: Bytes) -> Response {
         sidecar.set_comfy_target((&settings_map).into());
     }
     let tts_now_enabled =
-        state.settings.tts_enabled(Some(&settings_map)) && local_tts_available(&state);
+        state.settings.local_tts_enabled(Some(&settings_map)) && local_tts_available(&state);
     let local_image_now_enabled = local_image_generation_enabled(&state, Some(&settings_map));
     if !images_were_enabled && image_generation_enabled(&state) {
         state.resume_bestiary_illustrations();
@@ -11274,6 +11301,9 @@ async fn post_tts(State(state): State<AppState>, body: Bytes) -> Response {
             &json!({"ok": false, "error": "empty text"}),
         );
     }
+    if data.get("provider").and_then(Value::as_str) == Some("openai") {
+        return openai_tts::speech(&state, &data, text).await;
+    }
     // Resolve the voice (explicit / role / npc gender), mirroring the handler.
     let explicit = data
         .get("voice")
@@ -11307,7 +11337,7 @@ async fn post_tts(State(state): State<AppState>, body: Bytes) -> Response {
     if let Some(clip) = cache_lookup(&dir, &voice, &text, fmt) {
         return tts_clip_response(clip.bytes, clip.content_type, &voice);
     }
-    if !state.settings.tts_enabled(None) {
+    if !state.settings.local_tts_enabled(None) {
         return json_response(
             StatusCode::SERVICE_UNAVAILABLE,
             &json!({"ok": false, "error": "TTS is disabled"}),

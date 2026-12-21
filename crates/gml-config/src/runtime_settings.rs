@@ -499,6 +499,19 @@ impl RuntimeSettings {
         self.bool_setting(settings, "tts_enabled", false)
     }
 
+    pub fn local_tts_enabled(&self, settings: Option<&SettingsMap>) -> bool {
+        let owned;
+        let values = match settings {
+            Some(values) => values,
+            None => {
+                owned = self.get();
+                &owned
+            }
+        };
+        values.get("tts_provider").and_then(Value::as_str) != Some("openai")
+            && self.tts_enabled(Some(values))
+    }
+
     /// `image_enabled(settings?)` (default from GM_IMAGE_ENABLED).
     pub fn image_enabled(&self, settings: Option<&SettingsMap>) -> bool {
         self.bool_setting(settings, "image_enabled", true)
@@ -820,6 +833,19 @@ impl RuntimeSettings {
             }
         }
 
+        if let Some(provider @ ("local" | "openai")) =
+            data.get("tts_provider").and_then(Value::as_str)
+        {
+            out.insert("tts_provider".into(), Value::from(provider));
+        }
+        if let Some(prompt) = data.get("tts_gm_prompt").and_then(Value::as_str) {
+            if !prompt.trim().is_empty() {
+                out.insert(
+                    "tts_gm_prompt".into(),
+                    Value::from(prompt.trim().chars().take(2000).collect::<String>()),
+                );
+            }
+        }
         if let Some(provider) = data.get("rag_provider").and_then(Value::as_str) {
             if matches!(provider, "off" | "openai")
                 || (provider == "local" && self.local_rag_available)
@@ -1207,6 +1233,14 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     defaults.insert(
         "gm_suggest_options".into(),
         Value::from(config::env_bool("GM_SUGGEST_OPTIONS", false)),
+    );
+    defaults.insert("tts_provider".into(), Value::from("local"));
+    defaults.insert(
+        "tts_gm_prompt".into(),
+        Value::from(
+            gml_prompts::render_prompt(gml_prompts::PromptId::TtsNarrator, ())
+                .expect("narrator voice prompt"),
+        ),
     );
     defaults.insert(
         "tts_enabled".into(),

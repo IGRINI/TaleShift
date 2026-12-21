@@ -21,6 +21,7 @@ import {
   ttsResume,
   ttsStop,
   useTtsState,
+  SpeechContext,
   gmSegments,
   npcSegments,
   genderVoice,
@@ -331,6 +332,7 @@ function Message({
 }) {
   const { t } = useTranslation("game");
   const roster = useContext(NpcRosterContext);
+  const speechChat = useContext(SpeechContext);
   const statusLabels = useContext(StatusLabelsContext);
   const vis = useContext(VisibilityContext);
   const visualActions = useContext(VisualActionsContext);
@@ -349,7 +351,7 @@ function Message({
     case "narration":
       return (
         <div className="narration has-tts">
-          <TtsButton msgKey={`${m.sid}:narration`} segments={gmSegments(m.text)} />
+          {speechChat !== null && <TtsButton msgKey={`${m.sid}:narration`} segments={gmSegments(m.text, speechChat)} />}
           <div className="who"><Icon name="d20" size={15} />{t("message.gameMaster")}</div>
           <MarkdownText>{m.text}</MarkdownText>
         </div>
@@ -380,9 +382,11 @@ function Message({
             />
           )}
           <div className="npc-message-body">
-            <TtsButton
+            {speechChat !== null && <TtsButton
               msgKey={`${m.sid}:npc`}
               segments={npcSegments({
+                chatId: speechChat,
+                npc: npc || { id: m.npc_id, name: m.name },
                 name: m.name,
                 response: m.response,
                 beats: m.beats,
@@ -390,7 +394,7 @@ function Message({
                 action: m.action,
                 voice: npcVoice(roster, m.npc_id, m.name),
               })}
-            />
+            />}
             <div className="hd">
               <span className="dot" style={{ "--c": npcAccent }} />
               <b><MarkdownInline>{m.name}</MarkdownInline></b>

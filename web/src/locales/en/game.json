@@ -391,6 +391,9 @@
     }
   },
   "tts": {
+    "enable": "Enable speech generation and playback",
+    "disable": "Disable speech generation and playback",
+    "unavailable": "OpenAI speech is unavailable. Showing text. Check the API key, GPT-Live access and voice limit.",
     "pause": "Pause",
     "pauseNote": "Pause the current narration.",
     "resume": "Resume",

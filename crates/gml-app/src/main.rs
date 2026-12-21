@@ -473,7 +473,7 @@ async fn build_app() -> Result<App, String> {
     let mut sidecar_cfg = SidecarConfig::from_env();
     let b01 = |on: bool| if on { "1" } else { "0" }.to_string();
     let local_stt_enabled = env_flag("GM_STT_ENABLED") && sidecar_cfg.stt_available;
-    let local_tts_enabled = state.settings.tts_enabled(None) && sidecar_cfg.tts_available;
+    let local_tts_enabled = state.settings.local_tts_enabled(None) && sidecar_cfg.tts_available;
     let local_image_enabled = state.config.image_enabled
         && state.settings.image_enabled(None)
         && state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL
@@ -696,7 +696,7 @@ async fn run_server(lan: bool) {
         let sidecar = app.sidecar.clone();
         let rag = app.state.settings.local_rag_enabled();
         let stt = sidecar.stt_enabled();
-        let tts = app.state.settings.tts_enabled(None) && sidecar.tts_available();
+        let tts = app.state.settings.local_tts_enabled(None) && sidecar.tts_available();
         let image = app.state.config.image_enabled
             && app.state.settings.image_enabled(None)
             && app.state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL
@@ -836,7 +836,7 @@ fn run_desktop() {
     let sidecar = app.sidecar.clone();
     handle.spawn(async move {
         let stt = sidecar.stt_enabled();
-        let tts = state.settings.tts_enabled(None) && sidecar.tts_available();
+        let tts = state.settings.local_tts_enabled(None) && sidecar.tts_available();
         let image = state.config.image_enabled
             && state.settings.image_enabled(None)
             && state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL

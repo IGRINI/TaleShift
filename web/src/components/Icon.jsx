@@ -37,6 +37,7 @@ const P = {
   play: <path d="M8 5.5l10.5 6.5L8 18.5V5.5Z" />,
   pause: <path d="M9 5.5v13M15 5.5v13" />,
   volume: <><path d="M4.5 9.8v4.4h3.2L13 18.5v-13L7.7 9.8H4.5Z" /><path d="M16.2 8.7a4.8 4.8 0 0 1 0 6.6" /></>,
+  muted: <><path d="M3 9.8v4.4h3.2l5.3 4.3v-13L6.2 9.8H3Z" /><path d="m16 9 5 6m0-6-5 6" /></>,
 
   // статусы
   info: <><circle cx="12" cy="12" r="8.6" /><path d="M12 8v.01M12 11.5V16" /></>,

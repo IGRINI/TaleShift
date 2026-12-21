@@ -1553,6 +1553,8 @@
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
 .mic-btn:hover:not(:disabled) { background: var(--surface-3); color: var(--text-1); }
+.speech-toggle { align-self: flex-end; margin: 0 6px 7px 0; }
+.speech-toggle[aria-pressed="true"] { color: var(--brand); background: var(--brand-tint); }
 .mic-btn:disabled { opacity: 0.5; cursor: default; }
 .mic-btn[data-recording="true"] { background: var(--danger-strong); color: #fff; animation: p 1s infinite; }
 

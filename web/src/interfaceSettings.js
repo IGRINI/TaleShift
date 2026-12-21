@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 const STORAGE_KEY = "gmlab.interfaceSettings";
-const DEFAULTS = Object.freeze({ sceneBackground: false });
+const DEFAULTS = Object.freeze({ sceneBackground: false, speechMuted: false });
 
 function load() {
   if (typeof window === "undefined") return DEFAULTS;
@@ -9,6 +9,7 @@ function load() {
     const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "null");
     return {
       sceneBackground: saved?.sceneBackground === true,
+      speechMuted: saved?.speechMuted === true,
     };
   } catch {
     return { ...DEFAULTS };
@@ -34,6 +35,10 @@ function setState(next) {
 
 export function setSceneBackground(on) {
   setState({ ...state, sceneBackground: !!on });
+}
+
+export function setSpeechMuted(speechMuted) {
+  setState({ ...state, speechMuted });
 }
 
 function subscribe(listener) {

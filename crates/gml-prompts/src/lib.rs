@@ -119,6 +119,10 @@ pub enum PromptId {
     OrchestratorAppearanceCheck,
     VisualImageCriticSystem,
     VisualImageCriticUser,
+    TtsNarrator,
+    TtsCharacter,
+    TtsPerformance,
+    TtsLine,
 }
 
 impl PromptId {
@@ -217,6 +221,10 @@ impl PromptId {
         Self::OrchestratorAppearanceCheck,
         Self::VisualImageCriticSystem,
         Self::VisualImageCriticUser,
+        Self::TtsNarrator,
+        Self::TtsCharacter,
+        Self::TtsPerformance,
+        Self::TtsLine,
     ];
 
     pub(crate) const fn path(self) -> &'static str {
@@ -349,6 +357,10 @@ impl PromptId {
             Self::OrchestratorAppearanceCheck => "orchestrator/appearance_check.prompt.md",
             Self::VisualImageCriticSystem => "visual/image_critic_system.prompt.md",
             Self::VisualImageCriticUser => "visual/image_critic_user.prompt.md",
+            Self::TtsNarrator => "tts/narrator.prompt.md",
+            Self::TtsCharacter => "tts/character.prompt.md",
+            Self::TtsPerformance => "tts/performance.prompt.md",
+            Self::TtsLine => "tts/line.prompt.md",
         }
     }
 }
