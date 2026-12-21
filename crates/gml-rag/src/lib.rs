@@ -26,6 +26,7 @@ pub mod client;
 pub mod doc;
 pub mod engine;
 pub mod error;
+mod openai;
 pub mod retrieve;
 pub mod tokenize;
 pub mod vector;

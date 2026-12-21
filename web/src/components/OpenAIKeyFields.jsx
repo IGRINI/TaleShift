@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
 
-export function useImageKey(enabled) {
+export function useOpenAIKey(enabled, scope) {
+  const status = scope === "rag" ? api.ragKeyStatus : api.imageKeyStatus;
+  const update = scope === "rag" ? api.updateRagKey : api.updateImageKey;
   const [source, setSource] = useState("");
   const [key, setKey] = useState("");
   const [remove, setRemove] = useState(false);
@@ -16,13 +18,13 @@ export function useImageKey(enabled) {
     setError("");
     if (!enabled) return;
     let active = true;
-    api.imageKeyStatus().then(result => {
+    status().then(result => {
       if (active) setSource(result.ok ? result.source : "unavailable");
     }).catch(() => {
       if (active) setSource("unavailable");
     });
     return () => { active = false; };
-  }, [enabled]);
+  }, [enabled, status]);
 
   async function save(requireKey) {
     if (source === "environment" || (!remove && !key.trim() && (source === "file" || !requireKey))) return true;
@@ -32,7 +34,7 @@ export function useImageKey(enabled) {
     }
     setBusy(true);
     try {
-      const result = await api.updateImageKey(remove ? null : key.trim());
+      const result = await update(remove ? null : key.trim());
       if (!result.ok) throw new Error();
       setSource(result.source);
       setKey("");
@@ -49,13 +51,13 @@ export function useImageKey(enabled) {
   return { source, key, setKey, remove, setRemove, busy, error, setError, save };
 }
 
-export default function OpenAIImageFields({ imageKey, model, models = [], onChange }) {
+export default function OpenAIKeyFields({ credentials, model, models = [], onChange, modelLabel, billing, removeLabel }) {
   const { t } = useTranslation("settings", { keyPrefix: "openaiImages" });
-  const { source, key, setKey, remove, setRemove, busy, error, setError } = imageKey;
+  const { source, key, setKey, remove, setRemove, busy, error, setError } = credentials;
   return (
     <>
       <label className="field">
-        <span className="toggle-label">{t("model")}<small>{t("billing")}</small></span>
+        <span className="toggle-label">{modelLabel || t("model")}<small>{billing || t("billing")}</small></span>
         <select value={model || models[0]} onChange={event => onChange(event.target.value)} disabled={busy}>
           {models.map(id => <option key={id} value={id}>{id}</option>)}
         </select>
@@ -71,7 +73,7 @@ export default function OpenAIImageFields({ imageKey, model, models = [], onChan
       )}
       {source === "file" && (
         <label className="field check-field">
-          <span>{t("remove")}</span>
+          <span>{removeLabel || t("remove")}</span>
           <input type="checkbox" checked={remove} disabled={busy}
             onChange={event => { setRemove(event.target.checked); setKey(""); setError(""); }} />
         </label>

@@ -15,10 +15,9 @@ use reqwest::{
 };
 use serde_json::{json, Value};
 
-mod key;
 #[cfg(test)]
 mod tests;
-use key::ApiKey;
+use gml_config::api_key::ApiKey;
 
 pub struct OpenAIImages {
     config: Arc<Config>,
@@ -106,7 +105,7 @@ impl ImageApi for OpenAIImages {
     }
 
     fn set_key(&self, key: Option<&str>) -> Result<(), ConnectorError> {
-        self.key.set(key)
+        self.key.set(key).map_err(|error| ConnectorError::operation(id(), error))
     }
 
     async fn generate_images(

@@ -7,7 +7,7 @@ import { connectorAuthenticated, connectorById, connectorIdOf, modelsForConnecto
 import { changedSettings, effortPatch, roleChoices, roleModel } from "../settingsDraft.js";
 import Icon from "./Icon.jsx";
 import ImageStyleField from "./ImageStyleField.jsx";
-import OpenAIImageFields, { useImageKey } from "./OpenAIImageFields.jsx";
+import OpenAIKeyFields, { useOpenAIKey } from "./OpenAIKeyFields.jsx";
 import ImageModelFields from "./ImageModelFields.jsx";
 import ImagePromptFields from "./ImagePromptFields.jsx";
 import NarrationStyleField from "./NarrationStyleField.jsx";
@@ -179,7 +179,7 @@ function RoleRow({ role, draft, settingsOptions, currentModel, set }) {
   );
 }
 
-function ModelSettings({ draft, set, settingsOptions, binding, models }) {
+function ModelSettings({ draft, set, settingsOptions, binding, models, ragKey }) {
   const { t } = useTranslation("settings");
   return (
     <>
@@ -194,6 +194,21 @@ function ModelSettings({ draft, set, settingsOptions, binding, models }) {
               currentModel={roleModel(role, binding, models, settingsOptions)} />
           ))}
         </div>
+      </section>
+      <section className="settings-section">
+        <h3>{t("rag.title")}</h3>
+        <label className="field">
+          <span className="toggle-label">{t("rag.provider")}<small>{t("rag.hint")}</small></span>
+          <select value={draft.rag_provider || "off"} onChange={event => set({ rag_provider: event.target.value })}>
+            <option value="off">{t("rag.off")}</option>
+            {settingsOptions.rag_local_available && <option value="local">{t("rag.local")}</option>}
+            <option value="openai">OpenAI API</option>
+          </select>
+        </label>
+        {draft.rag_provider === "openai" && <OpenAIKeyFields credentials={ragKey}
+          model={draft.rag_openai_model} models={settingsOptions.rag_openai_models}
+          modelLabel={t("rag.model")} billing={t("rag.billing")} removeLabel={t("rag.remove")}
+          onChange={rag_openai_model => set({ rag_openai_model })} />}
       </section>
       <section className="settings-section">
         <h3>{t("general.limits")}</h3>
@@ -230,7 +245,7 @@ function ImageSettings({ draft, set, settingsOptions, imageKey, sidecarStatus, b
               value={provider} options={settingsOptions.image_providers || ["local", "grok", "grok_quality", "codex", "openai"]}
               labelFor={value => t("general.imageProviders." + value)} onChange={image_provider => set({ image_provider })} />
             {provider === "openai" && (
-              <OpenAIImageFields imageKey={imageKey} model={draft.image_openai_model} models={settingsOptions.openai_image_models}
+              <OpenAIKeyFields credentials={imageKey} model={draft.image_openai_model} models={settingsOptions.openai_image_models}
                 onChange={image_openai_model => set({ image_openai_model })} />
             )}
             {provider === "codex" && (
@@ -303,9 +318,13 @@ export default function SettingsModal({
   const draft = { ...settings, ...edits };
   const patch = changedSettings(settings, edits);
   const openai = draft.image_provider === "openai" && draft.image_enabled !== false;
-  const imageKey = useImageKey(openai);
-  const changed = portEdited || Object.keys(patch).length > 0 || (openai && (imageKey.remove || !!imageKey.key.trim()));
-  const busy = saving || imageKey.busy;
+  const imageKey = useOpenAIKey(openai, "images");
+  const ragOpenAI = draft.rag_provider === "openai";
+  const ragKey = useOpenAIKey(ragOpenAI, "rag");
+  const changed = portEdited || Object.keys(patch).length > 0
+    || (openai && (imageKey.remove || !!imageKey.key.trim()))
+    || (ragOpenAI && (ragKey.remove || !!ragKey.key.trim()));
+  const busy = saving || imageKey.busy || ragKey.busy;
   const incompletePrompt = !!draft.image_prompt_binding && !draft.image_prompt_binding.model_id;
   const tabs = [
     { id: "game", icon: "d20", label: t("tabs.game") },
@@ -411,6 +430,11 @@ export default function SettingsModal({
         panel.current.scrollTop = 0;
         return;
       }
+      if (ragOpenAI && !(await ragKey.save(patch.rag_provider === "openai" || !!patch.rag_openai_model))) {
+        setTab("model");
+        return;
+      }
+      if (ragOpenAI && ragKey.remove) patch.rag_provider = "off";
       if (Object.keys(patch).length) await onApply(patch);
       onClose();
     } catch (reason) {
@@ -463,7 +487,7 @@ export default function SettingsModal({
               <ImageSettings draft={draft} set={set} settingsOptions={settingsOptions} imageKey={imageKey} onPortEdit={setPortEdited}
                 sidecarStatus={sidecarStatus} binding={binding} picker={picker} connectorCard={connectorCard} />
             )}
-            {active.id === "model" && <ModelSettings draft={draft} set={set} settingsOptions={settingsOptions}
+            {active.id === "model" && <ModelSettings draft={draft} set={set} settingsOptions={settingsOptions} ragKey={ragKey}
               binding={binding} models={models} />}
             {!!connectors?.length && (
               <div hidden={active.id !== "connection"}>

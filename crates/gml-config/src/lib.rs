@@ -14,9 +14,11 @@
 //! Role strings come from `gml_types::Role` / `REASONING_ROLES` (the single
 //! source of truth); they are re-exported here for convenience.
 
+pub mod api_key;
 pub mod comfy;
 pub mod config;
 mod narration_style;
+pub mod rag;
 pub mod runtime_settings;
 
 pub use config::{

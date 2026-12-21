@@ -3,11 +3,11 @@
 //!
 //! The engine was a process-global singleton pinned to ONE cache path (the
 //! first config's `rag_cache_path`). Phase A (RAG_PER_WORLD_TZ §2.2) replaces
-//! it with a process REGISTRY keyed by the resolved cache path: the global path
+//! it with a registry keyed by cache path and embedding profile. The global path
 //! is the sentinel for `world.world_ref == None` (built-in stories); every
 //! world with a `world_ref` routes to `<GM_RAG_WORLDS_DIR>/<id>.sqlite3`. The
 //! "first config wins" semantics of the old singleton are preserved, now
-//! per-key — one [`RagEngine`] (one `init_db`) per cache file per process, so
+//! per-key — one [`RagEngine`] per cache file and profile per process, so
 //! nothing is rebuilt on the hot path. Two sessions of the same world share one
 //! file; WAL + `busy_timeout=10000` + content-addressed `INSERT OR REPLACE`
 //! (see [`crate::cache`]) make concurrent writers safe.
@@ -26,10 +26,8 @@ use crate::engine::{RagEngine, GOOD_STATUS};
 use crate::error::Result;
 use crate::vector::sha_text;
 
-/// Process registry of per-cache-path engines. Key = the resolved cache path
-/// (the global `rag_cache_path` is the sentinel for `world_ref == None`); value
-/// = the shared engine built from the FIRST config that touched that path.
-type EngineRegistry = HashMap<PathBuf, Arc<RagEngine<LocalEmbeddingClient>>>;
+type EngineKey = (PathBuf, Option<gml_config::rag::OpenAI>);
+type EngineRegistry = HashMap<EngineKey, Arc<RagEngine<LocalEmbeddingClient>>>;
 
 static ENGINES: OnceLock<Mutex<EngineRegistry>> = OnceLock::new();
 
@@ -98,12 +96,13 @@ pub fn with_engine_at<T>(
     // and distinct engines are independent.
     let engine = {
         let mut guard = registry().lock().expect("engine registry mutex poisoned");
-        if let Some(existing) = guard.get(&cache_path) {
+        let key = (cache_path.clone(), config.rag_openai.clone());
+        if let Some(existing) = guard.get(&key) {
             existing.clone()
         } else {
             let client = LocalEmbeddingClient::from_config_at(config, &cache_path)?;
             let engine = Arc::new(RagEngine::new(client));
-            guard.insert(cache_path.clone(), engine.clone());
+            guard.insert(key, engine.clone());
             engine
         }
     };
@@ -142,7 +141,7 @@ pub fn delete_world_cache(config: &Config, world_id: &str) -> bool {
     let existed = main.is_file();
     // Evict the in-process engine for this path first (best-effort).
     if let Ok(mut guard) = registry().lock() {
-        guard.remove(&main);
+        guard.retain(|(path, _), _| *path != main);
     }
     let _ = std::fs::remove_file(&main);
     for suffix in ["-wal", "-shm", "-journal"] {
@@ -266,7 +265,8 @@ pub fn purge_embeddings_for_texts(
     config: &Config,
     world_id: Option<&str>,
 ) -> i64 {
-    if !config.rag_enabled {
+    let path = resolve_cache_path(config, world_id);
+    if !path.is_file() {
         return 0;
     }
     let clean: Vec<String> = texts
@@ -278,7 +278,6 @@ pub fn purge_embeddings_for_texts(
         return 0;
     }
     let hashes: Vec<String> = clean.iter().map(|t| sha_text(t)).collect();
-    let path = resolve_cache_path(config, world_id);
     match EmbeddingCache::new(&path) {
         Ok(cache) => cache.delete_by_text_hashes(&hashes).unwrap_or(0),
         Err(_) => 0,

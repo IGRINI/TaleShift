@@ -176,7 +176,7 @@ function sidecarUiStatus(status, t) {
   const hasImage = !!c.image?.enabled;
   const drawing = Number(status.image_generating) > 0;
   const parts = [];
-  if (hasRag) parts.push("RAG");
+  if (hasRag) parts.push(c.embedder?.provider === "openai" ? "RAG · OpenAI" : "RAG");
   if (hasTts) parts.push("TTS");
   if (hasImage) parts.push(t("settings:sidecar.image"));
   const name = parts.join("/") || t("settings:sidecar.inference");

@@ -134,6 +134,7 @@ pub struct RuntimeSettings {
     path: PathBuf,
     defaults: SettingsMap,
     base_reasoning_summary: String,
+    pub(crate) local_rag_available: bool,
     compact_models: Map<String, Value>,
     max_output_tokens_cap: i64,
     cache: Mutex<Option<SettingsMap>>,
@@ -156,6 +157,7 @@ impl RuntimeSettings {
             path,
             defaults,
             base_reasoning_summary,
+            local_rag_available: cfg.rag_enabled,
             compact_models: [
                 ("codex", cfg.codex_compact_model.clone()),
                 ("openai-compatible", cfg.compact_model.clone()),
@@ -186,6 +188,14 @@ impl RuntimeSettings {
     /// `options()` — allowed-value lists for the UI plus the two caps.
     pub fn options(&self) -> Map<String, Value> {
         let mut m = Map::new();
+        m.insert(
+            "rag_local_available".into(),
+            Value::from(self.local_rag_available),
+        );
+        m.insert(
+            "rag_openai_models".into(),
+            serde_json::json!(crate::rag::MODELS),
+        );
         if !self.compact_models.is_empty() {
             m.insert(
                 "compact_models".into(),
@@ -810,6 +820,18 @@ impl RuntimeSettings {
             }
         }
 
+        if let Some(provider) = data.get("rag_provider").and_then(Value::as_str) {
+            if matches!(provider, "off" | "openai")
+                || (provider == "local" && self.local_rag_available)
+            {
+                out.insert("rag_provider".into(), Value::from(provider));
+            }
+        }
+        if let Some(model) = data.get("rag_openai_model").and_then(Value::as_str) {
+            if crate::rag::MODELS.contains(&model) {
+                out.insert("rag_openai_model".into(), Value::from(model));
+            }
+        }
         if data.contains_key("image_provider") {
             let provider = string_of(data.get("image_provider")).trim().to_lowercase();
             if IMAGE_PROVIDERS.contains(&provider.as_str()) {
@@ -1193,6 +1215,14 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     defaults.insert(
         "tts_autoplay".into(),
         Value::from(config::env_bool("GM_TTS_AUTOPLAY", false)),
+    );
+    defaults.insert(
+        "rag_provider".into(),
+        Value::from(if cfg.rag_enabled { "local" } else { "off" }),
+    );
+    defaults.insert(
+        "rag_openai_model".into(),
+        Value::from(crate::rag::MODELS[0]),
     );
     defaults.insert("image_enabled".into(), Value::from(cfg.image_enabled));
     defaults.insert(IMAGE_STYLE.into(), Value::from(DEFAULT_IMAGE_STYLE));

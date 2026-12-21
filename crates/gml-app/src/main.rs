@@ -504,11 +504,11 @@ async fn build_app() -> Result<App, String> {
     ));
     sidecar_cfg.envs.push((
         "EMBEDDER_ENABLED".to_string(),
-        b01(state.config.rag_enabled),
+        b01(state.settings.local_rag_enabled()),
     ));
     sidecar_cfg.envs.push((
         "RERANKER_ENABLED".to_string(),
-        b01(state.config.rag_enabled && state.config.rag_rerank_enabled),
+        b01(state.settings.local_rag_enabled() && state.config.rag_rerank_enabled),
     ));
     sidecar_cfg
         .envs
@@ -694,7 +694,7 @@ async fn run_server(lan: bool) {
     // delays binding the HTTP listener. The app runs degraded without it.
     {
         let sidecar = app.sidecar.clone();
-        let rag = app.state.config.rag_enabled;
+        let rag = app.state.settings.local_rag_enabled();
         let stt = sidecar.stt_enabled();
         let tts = app.state.settings.tts_enabled(None) && sidecar.tts_available();
         let image = app.state.config.image_enabled
@@ -842,7 +842,7 @@ fn run_desktop() {
             && state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL
             && sidecar.image_available();
         let _ = sidecar
-            .ensure_started(state.config.rag_enabled || stt || tts || image)
+            .ensure_started(state.settings.local_rag_enabled() || stt || tts || image)
             .await;
     });
     let router = build_router(app.state.clone());

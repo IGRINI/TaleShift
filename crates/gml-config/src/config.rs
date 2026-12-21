@@ -279,6 +279,7 @@ pub struct Config {
     pub prelude_callbrief_chars: i64, // GM_PRELUDE_CALLBRIEF_CHARS, 4000
 
     // --- RAG / embeddings ---
+    pub rag_openai: Option<crate::rag::OpenAI>,
     pub rag_enabled: bool,            // GM_RAG_ENABLED, true
     pub rag_embeddings_url: String,   // GM_RAG_EMBEDDINGS_URL
     pub rag_embeddings_model: String, // GM_RAG_EMBEDDINGS_MODEL
@@ -425,6 +426,7 @@ impl Config {
             compact_input_chars: env_int_or("GM_COMPACT_INPUT_CHARS", 12_000),
             prelude_callbrief_chars: env_int_or("GM_PRELUDE_CALLBRIEF_CHARS", 4_000),
 
+            rag_openai: None,
             rag_enabled: env_bool("GM_RAG_ENABLED", true),
             // Unified inference sidecar (serve.py) hosts embeddings + rerank; both
             // URLs default off GM_INFER_URL so they always agree on host:port.

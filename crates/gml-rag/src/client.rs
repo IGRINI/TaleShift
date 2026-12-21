@@ -44,6 +44,7 @@ pub struct LocalEmbeddingClient {
     pub batch_size: usize,
     pub timeout: f64,
     pub cache: EmbeddingCache,
+    openai: Option<gml_config::rag::OpenAI>,
 }
 
 impl LocalEmbeddingClient {
@@ -64,7 +65,19 @@ impl LocalEmbeddingClient {
         cache_path: impl AsRef<std::path::Path>,
     ) -> Result<Self> {
         let batch_size = std::cmp::max(1, config.rag_batch_size) as usize;
+        if let Some(api) = &config.rag_openai {
+            return Ok(Self {
+                url: crate::openai::ENDPOINT.into(),
+                model: format!("openai/{}", api.model),
+                encoding_format: "float".into(),
+                batch_size: batch_size.min(32),
+                timeout: config.rag_timeout_seconds,
+                cache: EmbeddingCache::new(cache_path)?,
+                openai: Some(api.clone()),
+            });
+        }
         Ok(LocalEmbeddingClient {
+            openai: None,
             url: config.rag_embeddings_url.clone(),
             // Fold the embedder quant into the cache key so switching bf16<->nf4
             // (or the model) never serves stale/incompatible cached vectors. The
@@ -75,6 +88,35 @@ impl LocalEmbeddingClient {
             timeout: config.rag_timeout_seconds,
             cache: EmbeddingCache::new(cache_path)?,
         })
+    }
+
+    fn batch(&self, batch: &[String]) -> Result<HashMap<i64, Vec<f64>>> {
+        if let Some(api) = &self.openai {
+            return crate::openai::embed(api, batch, self.timeout);
+        }
+        let payload = json!({
+            "model": self.model,
+            "input": batch,
+            "encoding_format": self.encoding_format,
+        });
+        let body = post_json(&self.url, payload, self.timeout)?;
+        let data = body
+            .get("data")
+            .and_then(|d| d.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        let mut vectors_by_index: HashMap<i64, Vec<f64>> = HashMap::new();
+        for (idx, item) in data.iter().enumerate() {
+            let index = item
+                .get("index")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(idx as i64);
+            let embedding = item.get("embedding").ok_or(RagError::BadEmbedding)?;
+            vectors_by_index.insert(index, decode_embedding_value(embedding)?);
+        }
+
+        Ok(vectors_by_index)
     }
 }
 
@@ -164,12 +206,13 @@ impl Embedder for LocalEmbeddingClient {
         let normalized_texts: Vec<String> = texts.iter().map(|t| py_strip(t).to_string()).collect();
         let cached = self.cache.get_many(&self.model, &normalized_texts)?;
         let mut out: HashMap<String, Vec<f64>> = HashMap::new();
+        let mut seen = std::collections::HashSet::new();
         let mut missing: Vec<String> = Vec::new();
         for text in &normalized_texts {
             let text_hash = sha_text(text);
             if let Some(vec) = cached.get(&text_hash) {
                 out.insert(text_hash, vec.clone());
-            } else {
+            } else if seen.insert(text) {
                 missing.push(text.clone());
             }
         }
@@ -178,35 +221,11 @@ impl Embedder for LocalEmbeddingClient {
         while start < missing.len() {
             let end = std::cmp::min(start + self.batch_size, missing.len());
             let batch = &missing[start..end];
-            // Key order: model, input, encoding_format (matches Python dict).
-            let payload = json!({
-                "model": self.model,
-                "input": batch,
-                "encoding_format": self.encoding_format,
-            });
-            let body = post_json(&self.url, payload, self.timeout)?;
-            let data = body
-                .get("data")
-                .and_then(|d| d.as_array())
-                .cloned()
-                .unwrap_or_default();
-
-            // vectors_by_index: int(item.get("index", idx)) -> decoded vec
-            let mut vectors_by_index: HashMap<i64, Vec<f64>> = HashMap::new();
-            for (idx, item) in data.iter().enumerate() {
-                let index = item
-                    .get("index")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(idx as i64);
-                let embedding = item.get("embedding").ok_or(RagError::BadEmbedding)?;
-                vectors_by_index.insert(index, decode_embedding_value(embedding)?);
-            }
-
+            let mut vectors_by_index = self.batch(batch)?;
             let mut rows: Vec<(String, Vec<f64>)> = Vec::with_capacity(batch.len());
             for (idx, text) in batch.iter().enumerate() {
                 let vec = vectors_by_index
-                    .get(&(idx as i64))
-                    .cloned()
+                    .remove(&(idx as i64))
                     .ok_or_else(|| RagError::Value(format!("missing embedding for index {idx}")))?;
                 out.insert(sha_text(text), vec.clone());
                 rows.push((text.clone(), vec));
@@ -231,6 +250,9 @@ impl Embedder for LocalEmbeddingClient {
         // the `Instruct: {task}\nQuery:{q}` template (documents are embedded bare
         // via `embed`). Queries are transient, so no cache round-trip here.
         let q = py_strip(query).to_string();
+        if self.openai.is_some() {
+            return self.batch(&[q])?.remove(&0).ok_or(RagError::BadEmbedding);
+        }
         let payload = json!({
             "model": self.model,
             "input": [q],

@@ -349,7 +349,7 @@ test("createTurnRequestId returns a UUID", () => {
   );
 });
 
-test("OpenAI image keys only travel in the dedicated write request", async (t) => {
+test("OpenAI image and RAG keys only travel in their own dedicated write requests", async (t) => {
   const calls = [];
   t.mock.method(globalThis, "fetch", (url, init) => {
     calls.push([url, init.method || "GET", init.body && JSON.parse(init.body)]);
@@ -358,10 +358,16 @@ test("OpenAI image keys only travel in the dedicated write request", async (t) =
   await api.imageKeyStatus();
   await api.updateImageKey("fixture-only");
   await api.updateImageKey(null);
+  await api.ragKeyStatus();
+  await api.updateRagKey("rag-only");
+  await api.updateRagKey(null);
   assert.deepEqual(calls, [
     ["/images/openai/key", "GET", undefined],
     ["/images/openai/key", "PUT", { action: "save", api_key: "fixture-only" }],
     ["/images/openai/key", "PUT", { action: "remove" }],
+    ["/rag/openai/key", "GET", undefined],
+    ["/rag/openai/key", "PUT", { action: "save", api_key: "rag-only" }],
+    ["/rag/openai/key", "PUT", { action: "remove" }],
   ]);
 });
 

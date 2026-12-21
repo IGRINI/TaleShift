@@ -10,6 +10,16 @@
   },
   "closeAria": "Close",
   "endpointPending": "Use the button below to check and save the URL and key separately.",
+  "rag": {
+    "title": "Memory and world fact search (RAG)",
+    "provider": "Semantic search",
+    "hint": "Find entries by meaning. Keyword search works without a model.",
+    "off": "Keywords only",
+    "local": "Local model",
+    "model": "Embedding model",
+    "billing": "Queries and entries available to the character are sent to OpenAI. API usage is billed separately. The server caches embeddings locally.",
+    "remove": "Delete the RAG key and switch to keyword search on save"
+  },
   "openaiImages": {
     "model": "OpenAI model",
     "billing": "API image generation is billed separately from ChatGPT subscriptions.",

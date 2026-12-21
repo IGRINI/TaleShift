@@ -22,6 +22,7 @@ mod image_content;
 mod image_debug;
 mod model_fork;
 pub mod openai_key;
+mod rag_api;
 mod package_rules;
 pub mod payload;
 pub mod search;
@@ -750,6 +751,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/codex/status", get(get_codex_status))
         .route("/sidecar/status", get(get_sidecar_status))
         .route("/images/catalog/{family}", get(visuals::catalog::get))
+        .route(
+            "/rag/openai/key",
+            get(rag_api::status).put(rag_api::update)
+                .layer(axum::extract::DefaultBodyLimit::max(8192)),
+        )
         .route(
             "/images/openai/key",
             get(visuals::api_key::status).put(visuals::api_key::update)
@@ -5607,8 +5613,12 @@ async fn get_sidecar_status(State(state): State<AppState>) -> Response {
 }
 
 async fn sidecar_status_payload(state: &AppState) -> Value {
-    let rag_enabled = state.config.rag_enabled;
-    let reranker_enabled = state.config.rag_enabled && state.config.rag_rerank_enabled;
+    let retrieval = state.settings.get();
+    let rag_enabled = retrieval["rag_provider"] == "local";
+    let remote_rag = retrieval["rag_provider"] == "openai";
+    let rag_key_present = remote_rag
+        && gml_config::rag::key(state.settings.settings_path()).source() != gml_llm::image_api::KeySource::Missing;
+    let reranker_enabled = rag_enabled && state.config.rag_rerank_enabled;
     let stt_requested = gml_config::config::env_bool("GM_STT_ENABLED", false);
     let stt_available = local_stt_available(state);
     let stt_enabled = stt_requested && stt_available;
@@ -5627,8 +5637,10 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
     let (remote_image_ready, remote_image_error) =
         remote_image_status(state, image_enabled, &image_provider).await;
     let sidecar_enabled = rag_enabled || stt_enabled || tts_enabled || local_image_enabled;
-    let enabled = rag_enabled || stt_requested || tts_requested || image_enabled;
-    let capability_error = if stt_requested && !stt_available {
+    let enabled = rag_enabled || remote_rag || stt_requested || tts_requested || image_enabled;
+    let capability_error = if remote_rag && !rag_key_present {
+        "OpenAI RAG API key required"
+    } else if stt_requested && !stt_available {
         "Local STT is not installed. Run setup.cmd with the Voice or Full profile."
     } else if tts_requested && !tts_available {
         "Local TTS is not installed. Run setup.cmd with the Voice or Full profile."
@@ -5639,7 +5651,8 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
     };
 
     let Some(sidecar) = &state.sidecar else {
-        let ready = image_enabled && remote_image_ready && !sidecar_enabled;
+        let ready = enabled && !sidecar_enabled && capability_error.is_empty()
+            && (!image_enabled || remote_image_ready);
         return json!({
             "ok": true,
             "enabled": enabled,
@@ -5657,6 +5670,7 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
                 &image_provider,
                 remote_image_ready,
                 &remote_image_error,
+                rag_key_present,
             ),
             "error": if ready || !enabled {
                 String::new()
@@ -5689,7 +5703,8 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
     let image_ready = !image_enabled
         || (local_image_requested && local_image_enabled)
         || (!local_image_requested && remote_image_ready);
-    let capabilities_ready = (!stt_requested || stt_available)
+    let capabilities_ready = (!remote_rag || rag_key_present)
+        && (!stt_requested || stt_available)
         && (!tts_requested || tts_available)
         && (!local_image_requested || local_image_available);
     let ready = enabled && sidecar_ready && image_ready && capabilities_ready;
@@ -5731,6 +5746,7 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
             &image_provider,
             remote_image_ready,
             &remote_image_error,
+            rag_key_present,
         ),
         "error": error,
     })
@@ -5824,7 +5840,10 @@ fn restart_sidecar_in_background(
     let stt_enabled = sidecar.stt_enabled();
     sidecar.set_env("TTS_ENABLED", bool_env(tts_enabled));
     sidecar.set_env("IMAGE_ENABLED", bool_env(image_enabled));
-    let should_start = state.config.rag_enabled || stt_enabled || tts_enabled || image_enabled;
+    let local_rag = state.settings.local_rag_enabled();
+    sidecar.set_env("EMBEDDER_ENABLED", bool_env(local_rag));
+    sidecar.set_env("RERANKER_ENABLED", bool_env(local_rag && state.config.rag_rerank_enabled));
+    let should_start = local_rag || stt_enabled || tts_enabled || image_enabled;
     let http = state.http.clone();
     let base_url = state.config.infer_base_url.clone();
     let target = gml_config::comfy::ComfyTarget::from(&state.settings.get());
@@ -5910,6 +5929,7 @@ fn sidecar_components(
     image_provider: &str,
     remote_image_ready: bool,
     remote_image_error: &str,
+    rag_key_present: bool,
 ) -> Value {
     let stt_available = local_stt_available(state);
     let tts_available = local_tts_available(state);
@@ -5977,9 +5997,16 @@ fn sidecar_components(
             "error": remote_image_error,
         })
     };
-    json!({
-        "embedder": {
-            "enabled": state.config.rag_enabled,
+    let settings = state.settings.get();
+    let local_rag = settings["rag_provider"] == "local";
+    let embedder = if settings["rag_provider"] == "openai" {
+        json!({
+            "enabled":true, "up":rag_key_present, "provider":"openai",
+            "model":settings["rag_openai_model"], "quant":null, "dim":null
+        })
+    } else {
+        json!({
+            "enabled": local_rag,
             "up": health.map(|body| component_up(body, "embedder")).unwrap_or(false),
             "model": component_field(health, "embedder", "model")
                 .and_then(Value::as_str)
@@ -5988,9 +6015,12 @@ fn sidecar_components(
                 .and_then(Value::as_str)
                 .unwrap_or(state.config.embedder_quant.as_str()),
             "dim": component_field(health, "embedder", "dim").cloned().unwrap_or(Value::Null),
-        },
+        })
+    };
+    json!({
+        "embedder": embedder,
         "reranker": {
-            "enabled": state.config.rag_enabled && state.config.rag_rerank_enabled,
+            "enabled": local_rag && state.config.rag_rerank_enabled,
             "up": health.map(|body| component_up(body, "reranker")).unwrap_or(false),
             "model": component_field(health, "reranker", "model")
                 .and_then(Value::as_str)
@@ -7568,6 +7598,12 @@ async fn post_settings(State(state): State<AppState>, body: Bytes) -> Response {
             );
         }
     }
+    if let Some(patch) = &update {
+        if let Err(message) = rag_api::validate(&state.settings, patch) {
+            return json_response(StatusCode::BAD_REQUEST, &json!({"ok":false, "error":message}));
+        }
+    }
+    let local_rag_before = state.settings.local_rag_enabled();
     let tts_was_enabled = state.settings.tts_enabled(None) && local_tts_available(&state);
     let local_image_was_enabled = local_image_generation_enabled(&state, None);
     let images_were_enabled = image_generation_enabled(&state);
@@ -7589,7 +7625,10 @@ async fn post_settings(State(state): State<AppState>, body: Bytes) -> Response {
     if !images_were_enabled && image_generation_enabled(&state) {
         state.resume_bestiary_illustrations();
     }
-    if tts_was_enabled != tts_now_enabled || local_image_was_enabled != local_image_now_enabled {
+    if tts_was_enabled != tts_now_enabled
+        || local_image_was_enabled != local_image_now_enabled
+        || local_rag_before != state.settings.local_rag_enabled()
+    {
         restart_sidecar_in_background(
             &state,
             tts_now_enabled,

@@ -39,7 +39,7 @@ Requested illustrations are queued. Play can continue while an image is being dr
 - track character state and movement, and handle dice rolls;
 - create custom worlds, stories, and characters in the built-in studios;
 - keep them in a searchable library, and import or export packages;
-- retrieve relevant world facts through local RAG;
+- retrieve world facts and memories with local or OpenAI embeddings,
 - read responses aloud with a local TTS model;
 - transcribe speech locally with a multilingual Whisper model or through a supported cloud connector;
 - create illustrations with Codex, the OpenAI API, Grok or local ComfyUI in a style you choose, show a character's picture when you ask to see them and draw any picture again with one click;
@@ -96,6 +96,12 @@ For an interactive installation, you can also double-click `setup.cmd`.
 | `Full` | RAG, voice, and ComfyUI connection |
 
 Setup honors explicit `.env` and process settings. For example, `GM_RAG_RERANK_ENABLED=false` skips installing and running the reranker. TaleShift verifies the checksums of the models it downloads.
+
+### Search world facts and memory with OpenAI
+
+In **Settings → Model → Memory and world fact search (RAG)**, select **OpenAI API**, choose `text-embedding-3-small` or `text-embedding-3-large`, enter an API key and save. This works with the Minimal installation. The server stores the RAG key separately from the image key, unencrypted in `connectors/openai-rag/auth.json` beside the settings file. The server's `OPENAI_API_KEY` environment variable takes precedence for both features.
+
+OpenAI charges for [embeddings](https://developers.openai.com/api/docs/guides/embeddings/). When this mode is selected, TaleShift sends queries and uncached text available to the requesting actor to OpenAI. It caches document vectors locally by world and model. This mode skips the local embedding and reranking models, including the reranker-based NPC duplicate check. If the API fails, search falls back to keywords. Select **Keywords only** or **Local model** to stop sending retrieval requests to OpenAI.
 
 ### Generate pictures with Codex or the OpenAI API
 

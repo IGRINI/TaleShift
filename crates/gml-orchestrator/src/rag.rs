@@ -94,7 +94,7 @@ pub struct NpcDedupReport {
 /// rerank error all return an empty-or-partial report with NO `duplicate` flag so
 /// the caller proceeds with generation.
 pub fn npc_dedup_report(world: &World, brief: &str) -> NpcDedupReport {
-    let config = Config::from_env();
+    let config = gml_config::rag::retrieval_config();
     if !config.npc_dedup_enabled {
         return NpcDedupReport {
             candidates: Vec::new(),
@@ -201,12 +201,24 @@ impl DocRetriever {
     }
 }
 
+fn blocking_search<T>(search: impl FnOnce() -> T) -> T {
+    if tokio::runtime::Handle::try_current().is_ok_and(|handle| {
+        handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
+    }) {
+        tokio::task::block_in_place(search)
+    } else {
+        search()
+    }
+}
+
 impl RagRetriever for DocRetriever {
     fn retrieve_world_fact(&self, query: &str, _actor_id: &str) -> Option<RetrievedFact> {
-        gml_rag::retrieve_world_fact_at(&self.cache_path, query, &self.documents, &self.config)
-            .ok()
-            .flatten()
-            .map(retrieved_fact_from_payload)
+        blocking_search(|| {
+            gml_rag::retrieve_world_fact_at(&self.cache_path, query, &self.documents, &self.config)
+        })
+        .ok()
+        .flatten()
+        .map(retrieved_fact_from_payload)
     }
 }
 
@@ -216,7 +228,7 @@ impl RagRetriever for DocRetriever {
 ///
 /// Errors building the embedding client / docs degrade to `None`.
 pub fn build_retriever(world: &mut World, actor_id: &str, _query: &str) -> Option<DocRetriever> {
-    let config = Config::from_env();
+    let config = gml_config::rag::retrieval_config();
     if !config.rag_enabled {
         return None;
     }
@@ -237,7 +249,7 @@ pub fn retrieve_world_fact_report(
     actor_id: &str,
     query: &str,
 ) -> WorldFactRetrievalReport {
-    let config = Config::from_env();
+    let config = gml_config::rag::retrieval_config();
     if !config.rag_enabled {
         return WorldFactRetrievalReport {
             fact: None,
@@ -267,7 +279,9 @@ pub fn retrieve_world_fact_report(
             }),
         };
     }
-    match gml_rag::retrieve_world_fact_at(&cache_path, query, &documents, &config) {
+    match blocking_search(|| {
+        gml_rag::retrieve_world_fact_at(&cache_path, query, &documents, &config)
+    }) {
         Ok(Some(payload)) => WorldFactRetrievalReport {
             fact: Some(retrieved_fact_from_payload(payload)),
             status: json!({
@@ -326,7 +340,7 @@ pub fn retrieve_memory_rows_report(
     include_cold: bool,
     include_details: bool,
 ) -> MemoryRetrievalReport {
-    let config = Config::from_env();
+    let config = gml_config::rag::retrieval_config();
     if !config.rag_enabled {
         return MemoryRetrievalReport {
             rows: None,
@@ -414,8 +428,10 @@ fn retrieve_memory_rows_with_documents(
     }
     // Memory texts are this world's session texts; route them to the world's
     // per-world cache (closes the `with_default_engine` cross-world hole).
-    let hits = match gml_rag::with_engine_at(config, cache_path, |engine| {
-        engine.search(query, documents, Some(limit), config)
+    let hits = match blocking_search(|| {
+        gml_rag::with_engine_at(config, cache_path, |engine| {
+            engine.search(query, documents, Some(limit), config)
+        })
     }) {
         Ok(hits) => hits,
         Err(error) => {

@@ -5,7 +5,7 @@ use std::{
     sync::RwLock,
 };
 
-use gml_llm::{image_api::KeySource, ConnectorError};
+use gml_llm::image_api::KeySource;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -13,14 +13,14 @@ struct StoredKey {
     api_key: String,
 }
 
-pub(super) struct ApiKey {
+pub struct ApiKey {
     path: PathBuf,
     environment: Option<String>,
     stored: RwLock<Option<StoredKey>>,
 }
 
 impl ApiKey {
-    pub(super) fn new(path: PathBuf, environment: Option<String>) -> Self {
+    pub fn new(path: PathBuf, environment: Option<String>) -> Self {
         let environment = environment
             .map(|key| key.trim().to_owned())
             .filter(|key| !key.is_empty());
@@ -35,47 +35,40 @@ impl ApiKey {
         }
     }
 
-    pub(super) fn source(&self) -> KeySource {
+    pub fn source(&self) -> KeySource {
         if self.environment.is_some() {
             KeySource::Environment
-        } else if self.stored.read().expect("image key lock").is_some() {
+        } else if self.stored.read().expect("API key lock").is_some() {
             KeySource::File
         } else {
             KeySource::Missing
         }
     }
 
-    pub(super) fn get(&self) -> Option<String> {
+    pub fn get(&self) -> Option<String> {
         self.environment.clone().or_else(|| {
             self.stored
                 .read()
-                .expect("image key lock")
+                .expect("API key lock")
                 .as_ref()
                 .map(|k| k.api_key.clone())
         })
     }
 
-    pub(super) fn set(&self, key: Option<&str>) -> Result<(), ConnectorError> {
+    pub fn set(&self, key: Option<&str>) -> Result<(), &'static str> {
         if self.environment.is_some() {
-            return Err(ConnectorError::operation(
-                super::id(),
-                "OPENAI_API_KEY is set",
-            ));
+            return Err("OPENAI_API_KEY is set");
         }
         let key = key.map(str::trim);
         if key.is_some_and(|key| !valid(key)) {
-            return Err(ConnectorError::operation(
-                super::id(),
-                "Invalid API key format",
-            ));
+            return Err("Invalid API key format");
         }
-        let mut stored = self.stored.write().expect("image key lock");
+        let mut stored = self.stored.write().expect("API key lock");
         let next = key.map(|key| StoredKey {
             api_key: key.to_owned(),
         });
-        self.persist(next.as_ref()).map_err(|_| {
-            ConnectorError::operation(super::id(), "Cannot update the image API key")
-        })?;
+        self.persist(next.as_ref())
+            .map_err(|_| "Cannot update the API key")?;
         *stored = next;
         Ok(())
     }
@@ -87,7 +80,7 @@ impl ApiKey {
                 result => result,
             };
         };
-        let dir = self.path.parent().expect("image connector directory");
+        let dir = self.path.parent().expect("connector directory");
         fs::create_dir_all(dir)?;
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         serde_json::to_writer(&mut tmp, key)?;

@@ -152,6 +152,9 @@ impl<E: Embedder> RagEngine<E> {
         let query_vec = self.embedder.embed_query(query)?;
         let doc_inputs: Vec<String> = docs.iter().map(|doc| doc.contextual_text()).collect();
         let doc_vecs = self.embedder.embed(&doc_inputs)?;
+        if doc_vecs.len() != docs.len() || doc_vecs.iter().any(|v| v.len() != query_vec.len()) {
+            return Err(crate::RagError::BadEmbedding);
+        }
 
         let dense_scores: Vec<f64> = doc_vecs
             .iter()
