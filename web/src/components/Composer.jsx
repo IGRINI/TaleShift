@@ -262,6 +262,7 @@ function QuickReplies({ playerOptions, busy, onPick }) {
                 disabled={busy}
                 onClick={() => onPick(option.message)}
               >
+                <b aria-hidden="true">{index + 1}</b>
                 <span>{option.label}</span>
                 <small>{option.message}</small>
               </button>
@@ -303,6 +304,18 @@ export default function Composer({
   useEffect(() => {
     resize();
   }, [value, resize]);
+
+  useEffect(() => {
+    const input = ref.current;
+    let width = input.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (width === input.clientWidth) return;
+      width = input.clientWidth;
+      resize();
+    });
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [resize]);
 
   // --- voice input (speech-to-text of the active chat connector) ----------
   const [recording, setRecording] = useState(false);

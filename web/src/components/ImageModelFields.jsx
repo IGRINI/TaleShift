@@ -19,7 +19,7 @@ function AssetSelect({ label, value, options = [], empty, available, onChange })
   );
 }
 
-export default function ImageModelFields({ draft, set, maxSteps }) {
+export default function ImageModelFields({ draft, set, maxSteps, onPortEdit }) {
   const { t } = useTranslation("settings");
   const family = draft.image_family || "h3";
   const savedPort = draft.image_comfy_port ?? 8189;
@@ -28,6 +28,11 @@ export default function ImageModelFields({ draft, set, maxSteps }) {
   const validPort = Number.isInteger(port) && port > 0 && port <= 65535;
   const [preview, setPreview] = useState(null);
   const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    onPortEdit(validPort && port !== savedPort);
+    return () => onPortEdit(false);
+  }, [onPortEdit, port, savedPort, validPort]);
 
   useEffect(() => {
     if (!validPort) return;

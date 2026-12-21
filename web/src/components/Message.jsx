@@ -350,7 +350,7 @@ function Message({
       return (
         <div className="narration has-tts">
           <TtsButton msgKey={`${m.sid}:narration`} segments={gmSegments(m.text)} />
-          <div className="who">{t("message.gameMaster")}</div>
+          <div className="who"><Icon name="d20" size={15} />{t("message.gameMaster")}</div>
           <MarkdownText>{m.text}</MarkdownText>
         </div>
       );

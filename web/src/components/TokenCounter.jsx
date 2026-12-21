@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import Modal from "./Modal.jsx";
-import Tooltip, { TipContent } from "./Tooltip.jsx";
 import { api } from "../api.js";
 import { useTranslation } from "react-i18next";
 import { localizeServerMessage } from "../serverMessages.js";
 
 export default function TokenCounter({ models = [], currentModel = "", onClose }) {
   const { t } = useTranslation("game");
+  const modelHint = useId();
   const modelOptions = useMemo(() => {
     const list = (models || []).map((m) => m.id || m.slug).filter(Boolean);
     if (currentModel && !list.includes(currentModel)) list.unshift(currentModel);
@@ -150,30 +150,16 @@ export default function TokenCounter({ models = [], currentModel = "", onClose }
           onChange={(e) => setText(e.target.value)}
         />
 
+        <small className="tok-hint" id={modelHint}>{t("tokenCounter.modelNote")}</small>
         <div className="tok-controls">
-          <Tooltip
-            className="tooltip-wrap"
-            tipClassName="ui-tip-wrap"
-            focusable={false}
-            content={
-              <TipContent
-                title={t("tokenCounter.modelTitle")}
-                note={t("tokenCounter.modelNote")}
-              />
-            }
-          >
-            <select value={model} onChange={(e) => setModel(e.target.value)} aria-label={t("tokenCounter.modelAria")}>
-              {modelOptions.length ? (
-                modelOptions.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))
-              ) : (
-                <option value="">{t("tokenCounter.modelsNotLoaded")}</option>
-              )}
-            </select>
-          </Tooltip>
+          <select value={model} onChange={(e) => setModel(e.target.value)}
+            aria-label={t("tokenCounter.modelTitle")} aria-describedby={modelHint}>
+            {modelOptions.length ? (
+              modelOptions.map((m) => <option key={m} value={m}>{m}</option>)
+            ) : (
+              <option value="">{t("tokenCounter.modelsNotLoaded")}</option>
+            )}
+          </select>
           <button
             type="button"
             className="btn primary"

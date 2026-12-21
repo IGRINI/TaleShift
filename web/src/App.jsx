@@ -48,6 +48,7 @@ import { normalizeEntities } from "./entityContext.js";
 import { useDevSettings, computeVisibility, VisibilityContext, isMessageVisible } from "./devSettings.js";
 import { useInterfaceSettings } from "./interfaceSettings.js";
 import useMainView from "./useMainView.js";
+import useGameSidebar from "./useGameSidebar.js";
 import {
   createLocationTransition,
   hasLocationGraph,
@@ -354,19 +355,7 @@ export default function App() {
   useEffect(() => {
     activeChatIdRef.current = activeChatId;
   }, [activeChatId]);
-  const [chatsOpen, setChatsOpen] = useState(() => {
-    // Desktop: docked sidebar starts expanded; mobile: drawer starts closed.
-    // A saved choice (localStorage) wins so a collapse/expand sticks across reloads.
-    if (typeof window === "undefined") return false;
-    try {
-      const saved = window.localStorage.getItem("gmlab.chatsOpen");
-      if (saved === "0") return false;
-      if (saved === "1") return true;
-    } catch {
-      /* localStorage unavailable — fall through to breakpoint default */
-    }
-    return window.matchMedia("(min-width: 701px)").matches;
-  });
+  const { mobile, open: chatsOpen, toggle: toggleChats, closeDrawer: closeChatsOnMobile } = useGameSidebar();
   const [chatsLoading, setChatsLoading] = useState(true);
   const [chatsError, setChatsError] = useState("");
   const [worlds, setWorlds] = useState([]);
@@ -1359,16 +1348,6 @@ export default function App() {
     [store, setStateFromServer, refreshChats, notify, notifyApiError]
   );
 
-  const closeChats = useCallback(() => setChatsOpen(false), []);
-  const toggleChats = useCallback(() => setChatsOpen((value) => !value), []);
-  // On desktop the sidebar is a docked, collapsible column, so it must stay open
-  // after picking a game; only the mobile drawer should auto-close on selection.
-  const closeChatsOnMobile = useCallback(() => {
-    if (typeof window !== "undefined" && window.matchMedia("(max-width: 700px)").matches) {
-      setChatsOpen(false);
-    }
-  }, []);
-
   const regenerateFromTurn = useCallback(
     async (mode, turn, rawText, previousRequestId = "") => {
       const text = textValue(rawText);
@@ -1495,15 +1474,6 @@ export default function App() {
   };
   const openGlobalSearch = useCallback(() => setGlobalSearchOpen(true), []);
   const closeGlobalSearch = useCallback(() => setGlobalSearchOpen(false), []);
-
-  // Remember the collapse/expand choice across reloads.
-  useEffect(() => {
-    try {
-      window.localStorage.setItem("gmlab.chatsOpen", chatsOpen ? "1" : "0");
-    } catch {
-      /* localStorage unavailable (private mode) — non-fatal */
-    }
-  }, [chatsOpen]);
 
   // ---- studios ----
   const openWorldStudio = useCallback(
@@ -2256,10 +2226,10 @@ export default function App() {
         }
         if (data.state) setStateFromServer(data.state);
       } catch (e) {
-        notify(userErrorText(e, appText("errors.settingsSave")));
+        throw new Error(userErrorText(e, appText("errors.settingsSave")), { cause: e });
       }
     },
-    [setStateFromServer, notify]
+    [setStateFromServer]
   );
 
   const updateConnectorAuth = useCallback((connectorId, auth) => {
@@ -2602,6 +2572,7 @@ export default function App() {
         modelChangeBusy={interactionBusy || !activeChatId}
         onSaveEndpoint={saveConnectorEndpoint}
         onToggleChats={toggleChats}
+        showChatToggle={mobile}
         chatsOpen={chatsOpen}
         mainView={mainView}
         onNavGame={showGame}
@@ -2643,7 +2614,7 @@ export default function App() {
           busy={interactionBusy}
           loading={chatsLoading}
           error={chatsError}
-          onClose={closeChats}
+          onClose={closeChatsOnMobile}
           onNewGame={() => openWizard(null)}
           onActivate={onActivateChat}
           onDelete={onDeleteChat}
@@ -2808,25 +2779,27 @@ export default function App() {
             />
           </main>
         ) : (
-          <main className={"chat-pane" + (playerOptions ? " has-options" : "")}>
-            <GameContextBar
-              story={contextStory}
-              world={contextWorld}
-              procedural={contextProcedural}
-              narrativeSheet={srv.narrative?.player_character}
-              playerCharacter={srv.playerCharacter}
-              scene={srv.scene}
-              npcs={srv.npcs}
-              statusLabels={srv.statusLabels}
-              mapAvailable={locationMapAvailable}
-              onOpenMap={openLocationMap}
-              onExportJson={onExportJson}
-              onReset={onReset}
-              onRegenerate={imageLabEnabled ? onRegenerateVisual : undefined}
-              basePortraitActions={basePortraitActions}
-              locked={interactionBusy}
-            />
+          <main className="chat-pane">
             <div className="chat-pane-body">
+              <GameContextBar
+                onToggleChats={mobile ? undefined : toggleChats}
+                chatsOpen={chatsOpen}
+                story={contextStory}
+                world={contextWorld}
+                procedural={contextProcedural}
+                narrativeSheet={srv.narrative?.player_character}
+                playerCharacter={srv.playerCharacter}
+                scene={srv.scene}
+                npcs={srv.npcs}
+                statusLabels={srv.statusLabels}
+                mapAvailable={locationMapAvailable}
+                onOpenMap={openLocationMap}
+                onExportJson={onExportJson}
+                onReset={onReset}
+                onRegenerate={imageLabEnabled ? onRegenerateVisual : undefined}
+                basePortraitActions={basePortraitActions}
+                locked={interactionBusy}
+              />
               <ScenePanel
                 key={`scene-panel-${activeChatId}`}
                 time={srv.time}

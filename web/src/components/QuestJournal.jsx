@@ -58,6 +58,8 @@ export default function QuestJournal({ quests, busy, currentLocation, onTurn, on
   const offered = quests.filter((quest) => quest.status === "offered");
   const archive = quests.filter((quest) => quest.status === "completed" || quest.status === "failed");
   const openQuests = [...active, ...offered];
+  const current = active[0];
+  const objective = current?.objectives?.find(item => !item.done);
 
   function send(text) {
     dialog.current.close();
@@ -86,6 +88,12 @@ export default function QuestJournal({ quests, busy, currentLocation, onTurn, on
         {t("title")}
         {openQuests.length > 0 && <span className="quest-count">{openQuests.length}</span>}
       </button>
+      {current && (
+        <div className="quest-preview">
+          <b>{current.title}</b>
+          {objective && <span>{objective.text}</span>}
+        </div>
+      )}
       <dialog ref={dialog} className="quest-journal" aria-labelledby={titleId}
         onClick={(event) => { if (event.target === dialog.current) dialog.current.close(); }}>
         <div className="quest-page">

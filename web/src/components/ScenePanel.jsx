@@ -128,9 +128,7 @@ export default function ScenePanel({
           )}
           <Icon name={expanded ? "chevron-up" : "chevron-down"} size={14} className="scene-summary-caret" />
         </button>
-        {children}
         <section className="scene-group">
-          <div className="scene-group-kicker">{t("scenePanel.scene")}</div>
           {txt(scene?.image_url) && (
             <>
               <ZoomableImage
@@ -155,8 +153,9 @@ export default function ScenePanel({
               )}
             </>
           )}
-          <div className="scene-row">
-            <span>{t("scenePanel.location")}</span>
+          <div className="scene-location">
+            <Icon name="pin" size={16} />
+            <span className="visually-hidden-input">{t("scenePanel.location")}</span>
             {sceneClickable ? (
               <Tooltip
                 className="tooltip-block"
@@ -178,18 +177,13 @@ export default function ScenePanel({
               <b>{sceneTitle || "—"}</b>
             )}
           </div>
-          <div className="scene-row">
-            <span>{t("scenePanel.date")}</span>
-            <b>{calendar ? `${calendar}, ${dateLabel || "—"}` : dateLabel || "—"}</b>
-          </div>
-          <div className="scene-row">
-            <span>{t("scenePanel.time")}</span>
-            <b>{timeOfDay || "—"}</b>
-          </div>
+          {(calendar || dateLabel || timeOfDay) && (
+            <div className="scene-time">{[calendar, dateLabel, timeOfDay].filter(Boolean).join(" · ")}</div>
+          )}
         </section>
 
-        {(present.length > 0 || !scene?.creatures?.length) && <section className="scene-group">
-          <div className="scene-group-kicker">{t("scenePanel.nearby")}</div>
+        {(present.length > 0 || !scene?.creatures?.length) && <section className="scene-group scene-nearby">
+          {present.length > 0 && <div className="scene-group-kicker">{t("scenePanel.nearby")}</div>}
           {present.length > 0 ? (
             <div className="scene-npcs">
               {present.map((n) => (
@@ -238,7 +232,6 @@ export default function ScenePanel({
 
         {(pcName || canSaveCharacter) && (
           <section className="scene-group">
-            <div className="scene-group-kicker">{t("scenePanel.hero")}</div>
             {txt(playerCharacter?.portrait_url) && (
               <ZoomableImage
                 className="scene-hero-portrait"
@@ -252,23 +245,22 @@ export default function ScenePanel({
                 hostClassName="scene-hero-host"
               />
             )}
-            {pcName && (
-              <div className="scene-row">
-                <span>{t("scenePanel.name")}</span>
-                {pcClickable ? (
-                  <button type="button" className="scene-link" onClick={() => setDetail("character")}>
-                    {pcName}
-                  </button>
-                ) : (
-                  <b>{pcName}</b>
+            <div className="scene-hero">
+              {!txt(playerCharacter?.portrait_url) && (
+                <span className="scene-initial" aria-hidden="true">
+                  {pcName ? Array.from(pcName)[0] : <Icon name="user" size={16} />}
+                </span>
+              )}
+              <div className="scene-identity">
+                {pcClickable && (
+                  <button type="button" className="scene-link" onClick={() => setDetail("character")}>{pcName}</button>
                 )}
+                <div className="scene-group-kicker">{t("scenePanel.hero")}</div>
               </div>
-            )}
-            {hpText && (
-              <div className="scene-row">
-                <span>{t("scenePanel.hp")}</span>
-                <b>{hpText}</b>
-              </div>
+              {hpText && <b>{hpText} {t("scenePanel.hp")}</b>}
+            </div>
+            {Number.isFinite(hp?.current) && hp.max > 0 && (
+              <progress className="scene-health" max={hp.max} value={hp.current} aria-label={t("scenePanel.hp")} />
             )}
             <div className="scene-hero-actions">
               {pcClickable && (
@@ -277,7 +269,7 @@ export default function ScenePanel({
                   className="btn small scene-hero-btn"
                   onClick={() => setDetail("character")}
                 >
-                  <Icon name="user" size={13} /> {t("scenePanel.characterSheet")}
+                  {t("scenePanel.characterSheet")} <Icon name="chevron-right" size={14} />
                 </button>
               )}
               {canSaveCharacter &&
@@ -316,7 +308,7 @@ export default function ScenePanel({
                     onClick={() => setSaveState(true)}
                     disabled={saveBusy}
                   >
-                    <Icon name="download" size={13} /> {saveBusy ? t("scenePanel.saving") : t("scenePanel.saveToLibrary")}
+                    {saveBusy ? t("scenePanel.saving") : t("scenePanel.saveToLibrary")} <Icon name="download" size={14} />
                   </button>
                 ) : (
                   <button
@@ -325,12 +317,13 @@ export default function ScenePanel({
                     onClick={() => runSave("")}
                     disabled={saveBusy}
                   >
-                    <Icon name="download" size={13} /> {saveBusy ? t("scenePanel.saving") : t("scenePanel.saveToLibrary")}
+                    {saveBusy ? t("scenePanel.saving") : t("scenePanel.saveToLibrary")} <Icon name="download" size={14} />
                   </button>
                 ))}
             </div>
           </section>
         )}
+        {children}
       </aside>
 
       {detail && (

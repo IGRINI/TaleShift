@@ -1,20 +1,8 @@
-import Icon from "./Icon.jsx";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useDevSettings, setDeveloperMode, setFlag, FLAG_META } from "../devSettings.js";
-import { useInterfaceSettings, setSceneBackground } from "../interfaceSettings.js";
-import {
-  availableLanguages,
-  DEFAULT_LANGUAGE,
-  resolveUiLanguage,
-  setUiLanguage,
-} from "../i18n/index.js";
-import ImageStyleField from "./ImageStyleField.jsx";
-import OpenAIImageFields, { useImageKey } from "./OpenAIImageFields.jsx";
-import ImageModelFields from "./ImageModelFields.jsx";
-import ImagePromptFields from "./ImagePromptFields.jsx";
-import NarrationStyleField from "./NarrationStyleField.jsx";
-import TokenCounter from "./TokenCounter.jsx";
+import { resolveUiLanguage } from "../i18n/index.js";
+import Icon from "./Icon.jsx";
+import SettingsModal from "./SettingsModal.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import { ConnectorAuthPrompt } from "./ConnectorModelPicker.jsx";
 import ConnectorEndpointFields from "./ConnectorEndpointFields.jsx";
@@ -266,119 +254,6 @@ function SidecarTooltip({ status, ui }) {
   );
 }
 
-const ROLE_CONFIG = [
-  { key: "gm" },
-  { key: "npc" },
-  { key: "compact" },
-];
-
-function settingLabel(value, t) {
-  return t(`settings:values.${value}`, { defaultValue: value });
-}
-
-function effortFromItem(item) {
-  if (!item) return "";
-  if (typeof item === "string") return item;
-  if (typeof item === "object") return item.effort || item.id || item.value || "";
-  return String(item);
-}
-
-function modelReasoningEfforts(model, fallback, current) {
-  if (model?.supports_reasoning_summaries === false) return ["none"];
-  const raw = model?.supported_reasoning_levels || model?.supported_reasoning_efforts || [];
-  const fromModel = Array.isArray(raw)
-    ? raw.map(effortFromItem).filter(Boolean)
-    : [];
-  const base = fromModel.length ? fromModel : fallback;
-  const out = ["none"];
-  for (const effort of base) {
-    if (effort && !out.includes(effort)) out.push(effort);
-  }
-  for (const item of Array.isArray(current) ? current : [current]) {
-    if (item && !out.includes(item)) out.push(item);
-  }
-  return out;
-}
-
-function summaryOptionsFor(model, fallback, effort, current) {
-  if (effort === "none" || model?.supports_reasoning_summaries === false) return ["none"];
-  const out = [...fallback];
-  if (current && !out.includes(current)) out.push(current);
-  return out;
-}
-
-function roleField(role, field) {
-  return `${role}_reasoning_${field}`;
-}
-
-function RoleReasoningFields({ role, draft, settingsOptions, currentModel, setRole }) {
-  const { t } = useTranslation("settings");
-  const effortKey = roleField(role, "effort");
-  const summaryKey = roleField(role, "summary");
-  const effort = draft[effortKey] || "none";
-  const summary = draft[summaryKey] || "none";
-  const effortOptions = modelReasoningEfforts(
-    currentModel,
-    settingsOptions.reasoning_efforts || [],
-    effort
-  );
-  const effortValue = effortOptions.includes(effort) ? effort : effortOptions[0];
-  const summaryOptions = summaryOptionsFor(
-    currentModel,
-    settingsOptions.reasoning_summaries || [],
-    effortValue,
-    summary
-  );
-  const summaryValue = summaryOptions.includes(summary) ? summary : summaryOptions[0];
-
-  return (
-    <>
-      <label className="field">
-        <span>{t("reasoning.effort")}</span>
-        <select
-          value={effortValue}
-          onChange={(e) => {
-            const next = e.target.value;
-            setRole(role, {
-              effort: next,
-              summary: next === "none" ? "none" : summary,
-            });
-          }}
-        >
-          {effortOptions.map((value) => (
-            <option key={value} value={value}>{settingLabel(value, t)}</option>
-          ))}
-        </select>
-      </label>
-
-      <label className="field">
-        <span>{t("reasoning.summary")}</span>
-        <select
-          value={summaryValue}
-          disabled={effortValue === "none"}
-          onChange={(e) => setRole(role, { summary: e.target.value })}
-        >
-          {summaryOptions.map((value) => (
-            <option key={value} value={value}>{settingLabel(value, t)}</option>
-          ))}
-        </select>
-      </label>
-    </>
-  );
-}
-
-function ToggleField({ label, hint, checked, onChange }) {
-  return (
-    <label className="field check-field toggle-field">
-      <span className="toggle-label">
-        {label}
-        {hint ? <small>{hint}</small> : null}
-      </span>
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-    </label>
-  );
-}
-
 function ConnectorSettingsCard({
   connector,
   onSaveEndpoint,
@@ -448,530 +323,6 @@ function ConnectorSettingsCard({
   );
 }
 
-function SettingsModal({
-  settings,
-  onSaveEndpoint,
-  settingsOptions,
-  sidecarStatus,
-  currentModel,
-  binding,
-  models,
-  connectorModelsLoadingIds,
-  onEnsureConnectorModels,
-  connectors,
-  connectorAuthBusyIds,
-  connectorAuthCancellingIds,
-  connectorAuthPrompts,
-  onApply,
-  onClose,
-  onOpenTokenCounter,
-  onConnectorAuthStart,
-  onConnectorAuthCancel,
-  onConnectorLogout,
-}) {
-  const { i18n, t } = useTranslation(["common", "connectors", "settings"]);
-  const [edits, setEdits] = useState({});
-  const draft = { ...settings, ...edits };
-  const dev = useDevSettings();
-  const interfaceSettings = useInterfaceSettings();
-  const [tab, setTab] = useState("model");
-  const interfaceLanguage = resolveUiLanguage(i18n.resolvedLanguage || i18n.language);
-  const rawResponseLanguage = String(draft.response_language || DEFAULT_LANGUAGE);
-  const installedResponseLanguage = availableLanguages.find(
-    (language) => language.code.toLowerCase() === rawResponseLanguage.toLowerCase()
-  );
-  const responseLanguage = installedResponseLanguage?.code || rawResponseLanguage;
-  const responseLanguages = installedResponseLanguage
-    ? availableLanguages
-    : [...availableLanguages, { code: rawResponseLanguage, name: rawResponseLanguage }];
-  const image = sidecarStatus?.components?.image;
-  const codex = connectorById(connectors, "codex");
-  const openai = draft.image_provider === "openai" && draft.image_enabled !== false;
-  const imageKey = useImageKey(openai);
-
-  // Leaving developer mode hides the debug-view tab; bounce off it if it's open.
-  useEffect(() => {
-    if (!dev.developerMode && tab === "debug") setTab("view");
-  }, [dev.developerMode, tab]);
-
-  // The connection tab follows the generic connector catalog.
-  useEffect(() => {
-    if ((!connectors || connectors.length === 0) && tab === "connection") setTab("model");
-  }, [connectors, tab]);
-
-  const set = (patch) => setEdits((prev) => ({ ...prev, ...patch }));
-  const setRole = (role, patch) => {
-    const next = {};
-    if ("effort" in patch) next[roleField(role, "effort")] = patch.effort;
-    if ("summary" in patch) next[roleField(role, "summary")] = patch.summary;
-    set(next);
-  };
-  const submit = async (e) => {
-    e.preventDefault();
-    if (imageKey.busy) return;
-    if (openai && !(await imageKey.save(edits.image_provider === "openai" || edits.image_enabled === true))) {
-      setTab("images");
-      return;
-    }
-    onApply(edits);
-    onClose();
-  };
-
-  const tabs = [
-    { id: "model", label: t("settings:tabs.model") },
-    { id: "images", label: t("settings:tabs.images") },
-    { id: "view", label: t("settings:tabs.interface") },
-    ...((connectors || []).length > 0
-      ? [{ id: "connection", label: t("connectors:settings.tab") }]
-      : []),
-    ...(dev.developerMode ? [{ id: "debug", label: t("settings:tabs.debug") }] : []),
-  ];
-
-  const activeTab = tabs.find((t) => t.id === tab) || tabs[0];
-
-  return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
-      <form className="settings-modal" onSubmit={submit} onMouseDown={(e) => e.stopPropagation()}>
-        <div className="settings-side">
-          <div className="settings-side-head">{t("settings:title")}</div>
-          <nav className="settings-tabs" role="tablist" aria-label={t("settings:sectionsAria")}>
-            {tabs.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === t.id}
-                className={"settings-tab-btn" + (tab === t.id ? " active" : "")}
-                onClick={() => setTab(t.id)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </nav>
-        </div>
-
-        <div className="settings-main">
-        <div className="settings-main-head">
-          <h2>{activeTab.label}</h2>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={onClose}
-            aria-label={t("settings:closeAria")}
-          >
-            <Icon name="x" size={15} />
-          </button>
-        </div>
-
-        <div className="settings-main-body">
-        {tab === "view" && (
-          <>
-          <section className="settings-section">
-            <h3>{t("settings:language.section")}</h3>
-            <label className="field">
-              <span className="toggle-label">
-                {t("settings:language.interface")}
-                <small>{t("settings:language.interfaceHint")}</small>
-              </span>
-              <select
-                value={interfaceLanguage}
-                onChange={(event) => void setUiLanguage(event.target.value)}
-              >
-                {availableLanguages.map((language) => (
-                  <option key={language.code} value={language.code}>{language.name}</option>
-                ))}
-              </select>
-            </label>
-          </section>
-          <section className="settings-section">
-            <h3>{t("settings:appearance.section")}</h3>
-            <p>{t("settings:appearance.description")}</p>
-            <ToggleField
-              label={t("settings:appearance.sceneBackground")}
-              hint={t("settings:appearance.sceneBackgroundHint")}
-              checked={interfaceSettings.sceneBackground}
-              onChange={setSceneBackground}
-            />
-          </section>
-          <section className="settings-section">
-            <h3>{t("settings:developer.section")}</h3>
-            <p>{t("settings:developer.description")}</p>
-            <ToggleField
-              label={t("settings:developer.label")}
-              hint={t("settings:developer.hint")}
-              checked={dev.developerMode}
-              onChange={setDeveloperMode}
-            />
-            {dev.developerMode && (
-              <p className="settings-note">
-                {t("settings:developer.debugNote")}
-              </p>
-            )}
-          </section>
-          </>
-        )}
-
-        {tab === "debug" && dev.developerMode && (
-          <>
-            <section className="settings-section">
-              <h3>{t("settings:debug.visibilitySection")}</h3>
-              <p>{t("settings:debug.visibilityDescription")}</p>
-              {FLAG_META.map((flag) => (
-                <ToggleField
-                  key={flag.key}
-                  label={t(`settings:debug.flags.${flag.key}.label`)}
-                  hint={t(`settings:debug.flags.${flag.key}.hint`)}
-                  checked={dev.flags[flag.key] !== false}
-                  onChange={(on) => setFlag(flag.key, on)}
-                />
-              ))}
-            </section>
-            <section className="settings-section">
-              <h3>{t("settings:debug.imagesSection")}</h3>
-            <label className="field check-field" title={t("settings:general.imageDebugHint")}>
-              <span>{t("settings:general.imageDebug")}</span>
-              <input
-                type="checkbox"
-                checked={!!draft.image_debug}
-                onChange={(e) => set({ image_debug: e.target.checked })}
-              />
-            </label>
-            </section>
-            <section className="settings-section">
-              <h3>{t("settings:debug.toolsSection")}</h3>
-              <p>{t("settings:debug.toolsDescription")}</p>
-              <button type="button" className="btn" onClick={() => onOpenTokenCounter?.()}>
-                {t("settings:debug.tokenCounter")}
-              </button>
-            </section>
-          </>
-        )}
-
-        {tab === "connection" && (
-          <section className="settings-section">
-            <p>{t("connectors:settings.description")}</p>
-            <div className="connector-settings-list">
-              {(connectors || []).map((connector) => (
-                <ConnectorSettingsCard
-                  key={connectorIdOf(connector)}
-                  connector={connector}
-                  onSaveEndpoint={onSaveEndpoint}
-                  busy={connectorAuthBusyIds.includes(connectorIdOf(connector))}
-                  cancelling={connectorAuthCancellingIds.includes(connectorIdOf(connector))}
-                  authPrompt={connectorAuthPrompts[connectorIdOf(connector)] || null}
-                  onAuthStart={onConnectorAuthStart}
-                  onAuthCancel={onConnectorAuthCancel}
-                  onLogout={onConnectorLogout}
-                />
-              ))}
-            </div>
-          </section>
-        )}
-
-        {tab === "images" && (
-          <>
-            <section className="settings-section">
-              <label className="field check-field">
-                <span>{t("settings:general.images")}</span>
-                <input type="checkbox" checked={draft.image_enabled !== false}
-                  onChange={event => set({ image_enabled: event.target.checked })} />
-              </label>
-            </section>
-            <ImagePromptFields draft={draft} set={set} settingsOptions={settingsOptions} binding={binding}
-              connectors={connectors} models={models} connectorModelsLoadingIds={connectorModelsLoadingIds}
-              onEnsureConnectorModels={onEnsureConnectorModels} authBusyConnectorIds={connectorAuthBusyIds}
-              authCancellingConnectorIds={connectorAuthCancellingIds} authPrompts={connectorAuthPrompts}
-              onAuthStart={onConnectorAuthStart} onAuthCancel={onConnectorAuthCancel} />
-            <section className="settings-section">
-        <ImageStyleField
-          value={draft.image_style}
-          onChange={(style) => set({ image_style: style })}
-          disabled={draft.image_enabled === false}
-        />
-
-        {draft.image_provider === "local" && draft.image_enabled !== false && (
-          <>
-            <label className="field" title={t("settings:general.imageSelfChecksHint")}>
-              <span>{t("settings:general.imageSelfChecks")}</span>
-              <input
-                type="number"
-                min="0"
-                max="5"
-                value={draft.image_self_checks ?? 1}
-                onChange={(e) => set({ image_self_checks: Math.max(0, Math.min(5, Number.parseInt(e.target.value, 10) || 0)) })}
-              />
-            </label>
-            <label className="field" title={t("settings:general.imageResolutionHint")}>
-              <span>{t("settings:general.imageResolution")}</span>
-              <select
-                value={String(draft.image_resolution ?? 0)}
-                onChange={(e) => set({ image_resolution: Number(e.target.value) })}
-              >
-                <option value="0">{t("settings:general.imageResolutionAuto")}</option>
-                {[512, 1024, 2048].map((size) => (
-                  <option key={size} value={size}>{size}</option>
-                ))}
-              </select>
-            </label>
-          </>
-        )}
-
-        <label className="field" title={t("settings:general.imageRedrawMinTurnsHint")}>
-          <span>{t("settings:general.imageRedrawMinTurns")}</span>
-          <input
-            type="number"
-            min="0"
-            max="50"
-            value={draft.image_redraw_min_turns ?? 2}
-            onChange={(e) => set({ image_redraw_min_turns: Math.max(0, Math.min(50, Number.parseInt(e.target.value, 10) || 0)) })}
-            disabled={draft.image_enabled === false}
-          />
-        </label>
-
-        <label className="field" title={t("settings:general.imageProviderHint")}>
-          <span>{t("settings:general.imageProvider")}</span>
-          <select
-            value={draft.image_provider || "local"}
-            onChange={(e) => set({ image_provider: e.target.value })}
-            disabled={draft.image_enabled === false}
-          >
-            {(settingsOptions.image_providers || ["local", "grok", "grok_quality", "codex", "openai"]).map((value) => (
-              <option key={value} value={value}>
-                {t(`settings:general.imageProviders.${value}`)}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        {openai && (
-          <OpenAIImageFields imageKey={imageKey}
-            model={draft.image_openai_model} models={settingsOptions.openai_image_models}
-            onChange={model => set({ image_openai_model: model })} />
-        )}
-
-        {draft.image_provider === "codex" && draft.image_enabled !== false && (
-          !codex ? <p role="status">{t("connectors:picker.connectorUnavailable")}</p>
-          : connectorAuthenticated(codex) ? (
-            <p className="settings-note">{t("settings:general.codexImageHint")}</p>
-          ) : (
-            <ConnectorSettingsCard connector={codex}
-              busy={connectorAuthBusyIds.includes("codex")}
-              cancelling={connectorAuthCancellingIds.includes("codex")}
-              authPrompt={connectorAuthPrompts.codex}
-              onAuthStart={onConnectorAuthStart} onAuthCancel={onConnectorAuthCancel}
-              onLogout={onConnectorLogout} />
-          )
-        )}
-
-        {draft.image_provider === "local" && draft.image_enabled !== false && (
-          <ImageModelFields draft={draft} set={set} maxSteps={image?.max_steps} />
-        )}
-
-        <label className="field">
-          <span className="toggle-label">
-            {t("settings:contentRating.images")}
-            <small>{t("settings:contentRating.imagesHint")}</small>
-          </span>
-          <select
-            value={draft.image_content_rating || "safe"}
-            onChange={(event) => set({ image_content_rating: event.target.value })}
-            disabled={draft.image_enabled === false}
-          >
-            {(settingsOptions.content_ratings || ["safe", "adult"]).map((value) => (
-              <option key={value} value={value}>{t(`settings:contentRating.${value}`)}</option>
-            ))}
-          </select>
-        </label>
-
-          </section>
-          </>
-        )}
-
-        {tab === "model" && (
-        <>
-        {ROLE_CONFIG.map((role) => (
-          <section className="settings-section" key={role.key}>
-            <h3>{t(`settings:roles.${role.key}.title`)}</h3>
-            <p>{t(`settings:roles.${role.key}.note`)}</p>
-            <RoleReasoningFields
-              role={role.key}
-              draft={draft}
-              settingsOptions={settingsOptions}
-              currentModel={currentModel}
-              setRole={setRole}
-            />
-          </section>
-        ))}
-
-        <section className="settings-section">
-          <h3>{t("settings:general.section")}</h3>
-          <p>{t("settings:general.description")}</p>
-
-        <label className="field">
-          <span className="toggle-label">
-            {t("settings:language.response")}
-            <small>{t("settings:language.responseHint")}</small>
-          </span>
-          <select
-            value={responseLanguage}
-            onChange={(event) => set({ response_language: event.target.value })}
-          >
-            {responseLanguages.map((language) => (
-              <option key={language.code} value={language.code}>{language.name}</option>
-            ))}
-          </select>
-        </label>
-
-        <NarrationStyleField draft={draft} settingsOptions={settingsOptions} onChange={set} />
-
-        <label className="field">
-          <span className="toggle-label">
-            {t("settings:contentRating.gm")}
-            <small>{t("settings:contentRating.gmHint")}</small>
-          </span>
-          <select
-            value={draft.gm_content_rating || "safe"}
-            onChange={(event) => set({ gm_content_rating: event.target.value })}
-          >
-            {(settingsOptions.content_ratings || ["safe", "adult"]).map((value) => (
-              <option key={value} value={value}>{t(`settings:contentRating.${value}`)}</option>
-            ))}
-          </select>
-        </label>
-
-        <ToggleField
-          label={t("settings:creativeMode.label")}
-          hint={t("settings:creativeMode.hint")}
-          checked={!!draft.creative_mode}
-          onChange={(on) => set({ creative_mode: on })}
-        />
-
-        <label className="field">
-          <span>{t("settings:general.verbosity")}</span>
-          <select
-            value={draft.text_verbosity || "default"}
-            onChange={(e) => set({ text_verbosity: e.target.value })}
-          >
-            {(settingsOptions.text_verbosities || []).map((value) => (
-              <option key={value} value={value}>{settingLabel(value, t)}</option>
-            ))}
-          </select>
-        </label>
-
-        <label className="field">
-          <span>{t("settings:general.tools")}</span>
-          <select
-            value={draft.tool_choice || "auto"}
-            onChange={(e) => set({ tool_choice: e.target.value })}
-          >
-            {(settingsOptions.tool_choices || []).map((value) => (
-              <option key={value} value={value}>{settingLabel(value, t)}</option>
-            ))}
-          </select>
-        </label>
-
-        <label className="field check-field">
-          <span>{t("settings:general.streamGm")}</span>
-          <input
-            type="checkbox"
-            checked={draft.stream_gm_content !== false}
-            onChange={(e) => set({ stream_gm_content: e.target.checked })}
-          />
-        </label>
-
-        <label className="field check-field">
-          <span>{t("settings:general.parallelTools")}</span>
-          <input
-            type="checkbox"
-            checked={!!draft.parallel_tool_calls}
-            onChange={(e) => set({ parallel_tool_calls: e.target.checked })}
-          />
-        </label>
-
-        <label className="field check-field">
-          <span>{t("settings:general.suggestOptions")}</span>
-          <input
-            type="checkbox"
-            checked={!!draft.gm_suggest_options}
-            onChange={(e) => set({ gm_suggest_options: e.target.checked })}
-          />
-        </label>
-
-        <label className="field check-field">
-          <span>{t("settings:general.tts")}</span>
-          <input
-            type="checkbox"
-            checked={!!draft.tts_enabled}
-            onChange={(e) => set({ tts_enabled: e.target.checked })}
-          />
-        </label>
-
-        <label className="field check-field">
-          <span>{t("settings:general.ttsAutoplay")}</span>
-          <input
-            type="checkbox"
-            checked={!!draft.tts_autoplay}
-            onChange={(e) => set({ tts_autoplay: e.target.checked })}
-          />
-        </label>
-
-        <label className="field">
-          <span>{t("settings:general.toolHopLimit")}</span>
-          <Tooltip
-            className="tooltip-block"
-            tipClassName="ui-tip-wrap"
-            focusable={false}
-            content={
-              <TipContent
-                title={t("settings:general.toolHopLimit")}
-                subtitle={t("settings:general.toolHopSubtitle")}
-                rows={[["0", t("settings:general.unlimited")]]}
-                note={t("settings:general.toolHopNote")}
-              />
-            }
-          >
-            <input
-              type="number"
-              min="0"
-              max={settingsOptions.max_tool_hops_max || undefined}
-              step="1"
-              value={draft.max_tool_hops || 0}
-              onChange={(e) => set({ max_tool_hops: Number(e.target.value || 0) })}
-            />
-          </Tooltip>
-        </label>
-
-        <label className="field">
-          <span>{t("settings:general.outputLimit")}</span>
-          <input
-            type="number"
-            min="0"
-            max={settingsOptions.max_output_tokens_max || undefined}
-            step="256"
-            value={draft.max_output_tokens || 0}
-            onChange={(e) => set({ max_output_tokens: Number(e.target.value || 0) })}
-          />
-        </label>
-        </section>
-        </>
-        )}
-
-        </div>
-
-        <div className="modal-actions">
-          <button type="button" className="btn" onClick={onClose}>
-            {tab === "model" || tab === "images" || tab === "debug" ? t("common:actions.cancel") : t("common:actions.close")}
-          </button>
-          {(tab === "model" || tab === "images" || tab === "debug") && (
-            <button type="submit" className="btn primary" disabled={imageKey.busy || (!!draft.image_prompt_binding && !draft.image_prompt_binding.model_id)}>{t("common:actions.save")}</button>
-          )}
-        </div>
-        </div>
-      </form>
-    </div>
-  );
-}
-
 export default function Header({
   modelChangeBusy,
   onRefreshHeaderModels,
@@ -1007,7 +358,6 @@ export default function Header({
 }) {
   const { i18n, t } = useTranslation(["common", "connectors", "settings"]);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [tokenCounterOpen, setTokenCounterOpen] = useState(false);
   const interfaceLanguage = resolveUiLanguage(i18n.resolvedLanguage || i18n.language);
 
   const binding = normalizeModelBinding(modelBinding || {
@@ -1067,7 +417,7 @@ export default function Header({
       )}
       <h1>
         <span className="logo-tile" aria-hidden="true">
-          <Icon name="d20" size={16} className="logo-mark" />
+          <Icon name="d20" size={24} className="logo-mark" />
         </span>
         <span>Tale<b>Shift</b></span>
       </h1>
@@ -1076,6 +426,7 @@ export default function Header({
         <button
           type="button"
           className={"header-nav-btn" + (isGame ? " active" : "")}
+          title={t("common:nav.game")}
           onClick={onNavGame}
           aria-current={isGame ? "page" : undefined}
         >
@@ -1083,12 +434,14 @@ export default function Header({
           <span>{t("common:nav.game")}</span>
         </button>
         <button type="button" className={"header-nav-btn" + (isAtlas ? " active" : "")}
+          title={t("atlas:title")}
           onClick={onNavAtlas} aria-current={isAtlas ? "page" : undefined}>
           <Icon name="map" size={14} /><span>{t("atlas:title")}</span>
         </button>
         <button
           type="button"
           className={"header-nav-btn" + (isLibrary ? " active" : "")}
+          title={t("common:nav.library")}
           onClick={onNavLibrary}
           aria-current={isLibrary ? "page" : undefined}
         >
@@ -1099,6 +452,7 @@ export default function Header({
           <button
             type="button"
             className={"header-nav-btn" + (isImage ? " active" : "")}
+            title={t("common:nav.imageLab")}
             onClick={onNavImage}
             aria-current={isImage ? "page" : undefined}
           >
@@ -1107,6 +461,7 @@ export default function Header({
           </button>
         )}
         <button type="button" className={"header-nav-btn" + (isBestiary ? " active" : "")}
+          title={t("bestiary:title")}
           onClick={onNavBestiary} aria-current={isBestiary ? "page" : undefined}>
           <Icon name="paw" size={14} /><span>{t("bestiary:title")}</span>
         </button>
@@ -1157,7 +512,6 @@ export default function Header({
           className="tooltip-wrap"
           tipClassName="ui-tip-wrap"
           focusable={false}
-          disabled={settingsOpen}
           content={
             <TipContent
               title={t("settings:tooltip.title")}
@@ -1192,17 +546,10 @@ export default function Header({
           connectorAuthPrompts={connectorAuthPrompts}
           onApply={onSettingsChange}
           onClose={() => setSettingsOpen(false)}
-          onOpenTokenCounter={() => setTokenCounterOpen(true)}
+          ConnectorSettingsCard={ConnectorSettingsCard}
           onConnectorAuthStart={onConnectorAuthStart}
           onConnectorAuthCancel={onConnectorAuthCancel}
           onConnectorLogout={onConnectorLogout}
-        />
-      )}
-      {tokenCounterOpen && (
-        <TokenCounter
-          models={connectorModels}
-          currentModel={binding.model_id}
-          onClose={() => setTokenCounterOpen(false)}
         />
       )}
     </header>

@@ -4,10 +4,12 @@
   "tabs": {
     "model": "Model",
     "images": "Images",
-    "interface": "Interface",
-    "debug": "Debug view"
+    "interface": "Interface & sound",
+    "debug": "Developer",
+    "game": "Game"
   },
   "closeAria": "Close",
+  "endpointPending": "Use the button below to check and save the URL and key separately.",
   "openaiImages": {
     "model": "OpenAI model",
     "billing": "API image generation is billed separately from ChatGPT subscriptions.",
@@ -20,10 +22,11 @@
     "keyFailed": "Could not read the key status or save the OpenAI key. Check your key and settings file access."
   },
   "imagePrompt": {
-    "title": "Image prompt preparation",
+    "title": "Prompt preparation",
     "customModel": "Use a separate model",
     "modelHint": "By default, the current chat or studio model prepares image prompts.",
-    "effort": "Reasoning effort"
+    "effort": "Reasoning effort",
+    "pickModel": "Choose a model under Images → Prompt preparation."
   },
   "tooltip": {
     "title": "Settings",
@@ -34,11 +37,11 @@
     "interface": "Interface language",
     "interfaceHint": "Applied immediately and saved only for this browser.",
     "response": "Response language",
-    "responseHint": "The model will answer in this language. This setting is independent from the interface language."
+    "responseHint": "Can differ from the interface language."
   },
   "narrationStyle": {
     "label": "Narration style",
-    "hint": "Applies to new GM narration and player-visible NPC speech and actions. Each NPC keeps the voice on their card.",
+    "hint": "Applies to new narration and dialogue. Characters keep their own voice.",
     "customPrompt": "Your style instructions",
     "presetPrompt": "Preset instructions",
     "options": {
@@ -49,25 +52,25 @@
     }
   },
   "appearance": {
-    "section": "Appearance",
-    "description": "Visual preferences apply immediately and are saved for this browser.",
+    "section": "Interface",
+    "description": "Changes apply immediately in this browser.",
     "sceneBackground": "Current scene background",
-    "sceneBackgroundHint": "Blurs the generated image for the current scene and uses it as the game background."
+    "sceneBackgroundHint": "Use a blurred scene illustration behind the game."
   },
   "developer": {
     "section": "Developer mode",
-    "description": "When disabled, players get a clean view without token counters, tool calls, GM and character thoughts, world-memory operations, or the story debug panel. Enable it to see the internal workflow.",
+    "description": "Show technical details in the game and enable debugging tools.",
     "label": "Developer mode",
     "hint": "Disabled by default.",
-    "debugNote": "Choose exactly what to show on the Debug view tab. The switches apply immediately."
+    "debugNote": "Choose visible details under Developer."
   },
   "debug": {
     "visibilitySection": "Visible details",
-    "visibilityDescription": "Fine-grained interface visibility. Changes apply in real time.",
-    "imagesSection": "Image generation",
+    "visibilityDescription": "These switches apply immediately in this browser.",
+    "imagesSection": "Image log",
     "toolsSection": "Tools",
     "toolsDescription": "Count text tokens through the OpenAI API (requires a saved API key).",
-    "tokenCounter": "🔢 Token counter",
+    "tokenCounter": "Token counter",
     "flags": {
       "tokenCards": {
         "label": "Token counters beside the composer",
@@ -102,33 +105,35 @@
   "roles": {
     "gm": {
       "title": "Game master",
-      "note": "Decides what happens in the scene, which tools to call, and what to tell the player."
+      "note": "Runs the scene and chooses actions."
     },
     "npc": {
       "title": "Characters",
-      "note": "Plays an individual character: speech, actions, memory, and hidden motives."
+      "note": "Act and respond in character."
     },
     "compact": {
       "title": "Compaction",
-      "note": "Compresses old history. High reasoning is usually unnecessary here."
+      "note": "Summarizes earlier turns."
     }
   },
   "reasoning": {
-    "effort": "Reasoning effort",
-    "summary": "Reasoning summary"
+    "effort": "Effort",
+    "summary": "Summary",
+    "section": "Reasoning by role",
+    "role": "Role"
   },
   "general": {
     "section": "General",
     "description": "These parameters apply to every model request.",
-    "verbosity": "Text verbosity",
-    "tools": "Tools",
-    "streamGm": "Stream GM text",
-    "parallelTools": "Parallel tools",
-    "suggestOptions": "GM suggests actions",
-    "tts": "Read dialogue aloud (TTS)",
-    "ttsAutoplay": "Autoplay speech in sequence",
-    "images": "Image generation",
-    "imageProvider": "Image provider",
+    "verbosity": "Response detail",
+    "tools": "Tool use",
+    "streamGm": "Show responses as they are generated",
+    "parallelTools": "Run tools in parallel",
+    "suggestOptions": "Suggest actions",
+    "tts": "Read dialogue aloud",
+    "ttsAutoplay": "Autoplay dialogue in order",
+    "images": "Generate images",
+    "imageProvider": "Provider",
     "imageCatalogLoading": "Loading ComfyUI models…",
     "imageCatalogUnavailable": "Couldn’t load the ComfyUI model list. Check that ComfyUI is available and has compatible models.",
     "imageCatalogEmpty": "This ComfyUI instance has no diffusion models for the selected family.",
@@ -154,10 +159,10 @@
       "grok": "Grok Imagine",
       "grok_quality": "Grok Imagine — quality"
     },
-    "imageStyle": "Picture style",
+    "imageStyle": "Image style",
     "imageStylePlaceholder": "e.g. photorealistic, natural light",
     "imageStyleExamples": "Example styles",
-    "imageStyleHint": "Added to every picture prompt. Type your own style or pick an example; empty leaves the look to the image model. It applies to new and redrawn pictures.",
+    "imageStyleHint": "Choose a preset or enter a style for new and redrawn images.",
     "imageStylePresets": {
       "visualNovel": "Visual novel",
       "realism": "Realism",
@@ -169,47 +174,59 @@
       "pixel": "Pixel art",
       "noir": "Noir"
     },
-    "toolHopLimit": "Tool-hop limit",
-    "toolHopSubtitle": "How many internal tools the GM can call during one turn.",
+    "toolHopLimit": "Tool calls per turn",
+    "toolHopSubtitle": "Set to 0 for unlimited calls.",
     "unlimited": "unlimited",
     "toolHopNote": "Set a number to stop an excessively long chain of actions.",
-    "outputLimit": "Response limit",
-    "imageRedrawMinTurns": "Turns between portrait redraws",
-    "imageRedrawMinTurnsHint": "How many turns to wait before redrawing a changed appearance. Set to 0 to redraw immediately. Moving to a new location always updates the portrait in the background.",
+    "outputLimit": "Response token limit",
+    "imageRedrawMinTurns": "Turns between portrait updates",
+    "imageRedrawMinTurnsHint": "Use 0 for immediate appearance updates. Changing location always refreshes portraits in the background.",
     "imageDebug": "Image debug log",
     "imageDebugHint": "Saves prompts, sent reference images, results and self-check ratings from chats, studios and Image Lab. Open the history in Image Lab or in the debug panel next to the chat.",
     "imageSteps": "Sampling steps",
     "imageStepsHint": "Set to 0 for the workflow default ({{steps}} steps).",
     "imageResolution": "Requested resolution",
     "imageResolutionHint": "Sets the long side in pixels. The picture keeps its aspect ratio.",
-    "imageSelfChecks": "Self-checks (local generation)",
+    "imageSelfChecks": "Self-checks",
     "imageSelfChecksHint": "How many times a vision model may rate a local picture and redraw it with corrected prompts when the rating is low. The best picture is kept. 0 turns the check off.",
-    "imageResolutionAuto": "Auto (each picture's own size)"
+    "imageResolutionAuto": "Auto (each picture's own size)",
+    "sound": "Speech",
+    "limits": "Tools and limits",
+    "imageSource": "Generation",
+    "imageAppearance": "Style and content",
+    "comfySettings": "ComfyUI settings",
+    "outputLimitHint": "Set to 0 to use the model’s own limit."
   },
   "contentRating": {
-    "gm": "GM content rating",
-    "gmHint": "Safe keeps narration suitable for a general audience. Adult allows mature themes.",
-    "images": "Image content rating",
-    "imagesHint": "Safe blocks common explicit tags. Adult allows mature prompts within the image provider's limits.",
-    "safe": "Safe",
-    "adult": "Adult (18+)"
+    "gm": "Story rating",
+    "gmHint": "Controls which topics the GM may introduce.",
+    "images": "Image rating",
+    "imagesHint": "The selected model’s own restrictions always apply.",
+    "safe": "General audience",
+    "adult": "Adults (18+)"
   },
   "creativeMode": {
     "label": "Creative mode",
-    "hint": "The game master and the architects accept your homebrew rules, powers, and world changes without pushing back. Logic, dice, and consistency still apply."
+    "hint": "The GM and architects accept your custom rules and world changes. Checks and rolls still apply."
   },
   "values": {
-    "none": "off",
-    "minimal": "minimal",
-    "low": "low",
-    "medium": "medium",
-    "high": "high",
-    "xhigh": "very high",
-    "auto": "auto",
-    "concise": "concise",
-    "detailed": "detailed",
-    "default": "default",
-    "required": "required"
+    "none": "Off",
+    "minimal": "Minimal",
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "Extra high",
+    "auto": "Automatic",
+    "concise": "Concise",
+    "detailed": "Detailed",
+    "default": "Default",
+    "required": "Required"
+  },
+  "saving": "Saving…",
+  "saveFailed": "Could not save settings.",
+  "game": {
+    "narration": "Narration",
+    "actions": "Gameplay"
   },
   "sidecar": {
     "off": "off",

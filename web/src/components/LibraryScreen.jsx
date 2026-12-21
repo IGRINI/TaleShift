@@ -151,29 +151,34 @@ function DropMenu({ label, ariaLabel, items, disabled, align = "right", buttonCl
 function LibraryCard({ kind, title, badge, meta, preview, playLabel, studioLabel, onPlay, onOpenStudio, menuItems, locked }) {
   const { t } = useTranslation("library");
   return (
-    <article className="lib-card">
+    <article className={`lib-card lib-card--${kind}`}>
       <div className="lib-card-main">
         <div className="lib-card-head">
-          <h3 className="lib-card-title" title={title}>{title}</h3>
-          {badge && <span className="lib-card-badge">{badge}</span>}
+          <span className="lib-card-symbol">
+            <Icon name={({ world: "globe", story: "book", character: "user" })[kind]} size={21} />
+          </span>
+          <div className="lib-card-caption">
+            {badge && <span className="lib-card-badge">{badge}</span>}
+            <h3 className="lib-card-title" title={title}>{title}</h3>
+          </div>
         </div>
         {meta && <div className="lib-card-meta">{meta}</div>}
-        {preview
-          ? <p className="lib-card-preview">{preview}</p>
-          : <p className="lib-card-preview lib-card-preview--empty">{t("cards.noDescription")}</p>}
+        {preview && <p className="lib-card-preview">{preview}</p>}
+        {!meta && !preview && <p className="lib-card-preview lib-card-preview--empty">{t("cards.noDescription")}</p>}
       </div>
       <div className="lib-card-actions">
-        <button type="button" className="btn primary lib-card-play" disabled={locked} onClick={onPlay}>
+        <button type="button" className="btn lib-card-play" disabled={locked} onClick={onPlay}>
           <Icon name="play" size={13} /> {playLabel}
         </button>
         {onOpenStudio && (
-          <button type="button" className="btn lib-card-studio" disabled={locked} onClick={onOpenStudio}>
+          <button type="button" className="btn ghost lib-card-studio" disabled={locked} onClick={onOpenStudio}>
             <Icon name="pen" size={13} /> {studioLabel}
           </button>
         )}
         <DropMenu
           label={<Icon name="dots" size={15} />}
           ariaLabel={t("cards.more", { title })}
+          buttonClassName="ghost"
           align="right"
           items={menuItems}
           disabled={locked}
@@ -593,8 +598,40 @@ export default function LibraryScreen({
 
   return (
     <div className="library-screen">
-      {rulesetPicker}
       <div className="library-screen-head">
+        <div className="library-title">
+          <h2>{t("title")}</h2>
+          {rulesetPicker}
+        </div>
+        <div className="lib-toolbar-actions">
+          <button type="button" className="btn ghost" title={t("bestiary:title")} onClick={onBestiary}>
+            <Icon name="paw" size={15} /> {t("bestiary:title")}
+          </button>
+          <button type="button" className="btn ghost" title={t("actions.openFolder")} onClick={() => onReveal?.()}>
+            <Icon name="folder" size={15} /> {t("actions.openFolder")}
+          </button>
+          <button type="button" className="btn ghost" title={t("import.action")} onClick={triggerImport} disabled={locked || importing}>
+            <Icon name="upload" size={15} /> {importing ? t("import.inProgress") : t("import.action")}
+          </button>
+          <DropMenu
+            label={<><Icon name="plus" size={15} /> {t("actions.create")} <Icon name="chevron-down" size={13} /></>}
+            ariaLabel={t("create.packageAria")}
+            align="right"
+            buttonClassName="primary"
+            items={createItems}
+            disabled={locked}
+          />
+          <input
+            ref={importInputRef}
+            type="file"
+            className="visually-hidden-input"
+            onChange={onImportFile}
+            aria-hidden="true"
+            tabIndex={-1}
+          />
+        </div>
+      </div>
+      <div className="library-search-row">
         <div className="lib-filters" role="tablist" aria-label={t("title")}>
           {FILTERS.map((tab) => (
             <button
@@ -610,35 +647,8 @@ export default function LibraryScreen({
             </button>
           ))}
         </div>
-        <div className="lib-toolbar-actions">
-          <button type="button" className="btn" onClick={onBestiary}>{t("bestiary:title")}</button>
-          <DropMenu
-            label={<><Icon name="plus" size={14} /> {t("actions.create")}</>}
-            ariaLabel={t("create.packageAria")}
-            align="right"
-            buttonClassName="primary"
-            items={createItems}
-            disabled={locked}
-          />
-          <button type="button" className="btn" onClick={triggerImport} disabled={locked || importing}>
-            <Icon name="upload" size={14} /> {importing ? t("import.inProgress") : t("import.action")}
-          </button>
-          <button type="button" className="btn" onClick={() => onReveal?.()}>
-            <Icon name="folder" size={14} /> {t("actions.openFolder")}
-          </button>
-          <input
-            ref={importInputRef}
-            type="file"
-            className="visually-hidden-input"
-            onChange={onImportFile}
-            aria-hidden="true"
-            tabIndex={-1}
-          />
-        </div>
-      </div>
-
-      <div className="library-search-row">
         <SearchField
+          compact
           value={searchQuery}
           onChange={setSearchQuery}
           placeholder={

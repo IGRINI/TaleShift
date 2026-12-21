@@ -217,6 +217,7 @@ export default function ChatHistorySidebar({
       />
       <aside
         id="chat-history-sidebar"
+        inert={!open}
         className={
           "chat-sidebar" +
           (open ? " is-open" : "") +
@@ -360,8 +361,7 @@ export default function ChatHistorySidebar({
                 >
                   <span className="chat-row-head">
                     <span className="chat-row-title-wrap">
-                      {active && <span className="chat-row-active-dot" aria-hidden="true" />}
-                      <span className="chat-row-title">{chatTitle(chat, t)}</span>
+                      <span className="chat-row-title" title={chatTitle(chat, t)}>{chatTitle(chat, t)}</span>
                     </span>
                     <span className="chat-row-date">{chatDate(chat, dateFormatter)}</span>
                   </span>

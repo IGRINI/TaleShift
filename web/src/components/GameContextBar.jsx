@@ -61,21 +61,23 @@ function InfoModal({ title, subtitle, rows = [], body = "", empty, onClose }) {
 
 // One read-only context badge (История / Мир / Персонаж). Clickable badges open
 // their info modal; static ones render as a plain box.
-function Badge({ kicker, value, onClick, clickable }) {
+function Badge({ kicker, icon, value, onClick, clickable }) {
   const body = (
     <>
-      <span className="game-badge-k">{kicker}</span>
+      {icon && <Icon name={icon} size={15} />}
+      <span className="visually-hidden-input">{kicker}</span>
       <b className="game-badge-v">{value}</b>
+      {!icon && clickable && <Icon name="chevron-down" size={14} />}
     </>
   );
   if (clickable) {
     return (
-      <button type="button" className="game-badge game-badge-btn" onClick={onClick}>
+      <button type="button" className="game-badge game-badge-btn" onClick={onClick} title={value}>
         {body}
       </button>
     );
   }
-  return <div className="game-badge">{body}</div>;
+  return <div className="game-badge" title={value}>{body}</div>;
 }
 
 // The «Сброс партии» confirm dialog (reuses the shared .confirm-* styling).
@@ -118,6 +120,8 @@ function ResetConfirm({ busy, onConfirm, onCancel }) {
 }
 
 export default function GameContextBar({
+  onToggleChats,
+  chatsOpen,
   story = null,
   world = null,
   procedural = false,
@@ -194,6 +198,19 @@ export default function GameContextBar({
 
   return (
     <div className="game-context-bar">
+      {onToggleChats && (
+        <button
+          type="button"
+          className="icon-btn chat-toggle"
+          aria-expanded={chatsOpen}
+          aria-controls="chat-history-sidebar"
+          aria-label={t(chatsOpen ? "common:sidebar.collapse" : "common:sidebar.expand")}
+          title={t(chatsOpen ? "common:sidebar.collapse" : "common:sidebar.expand")}
+          onClick={onToggleChats}
+        >
+          <Icon name="panel-left" size={18} />
+        </button>
+      )}
       <div className="game-badges">
         <Badge
           kicker={t("context.story")}
@@ -203,12 +220,14 @@ export default function GameContextBar({
         />
         <Badge
           kicker={t("context.world")}
+          icon="globe"
           value={worldName}
           clickable={worldInfoAvailable}
           onClick={() => setDetail("world")}
         />
         <Badge
           kicker={t("context.character")}
+          icon="user"
           value={pcName}
           clickable={pcInfoAvailable}
           onClick={() => setDetail("character")}
@@ -224,7 +243,8 @@ export default function GameContextBar({
           disabled={!mapAvailable}
           onClick={onOpenMap}
         >
-          <Icon name="map" size={18} />
+          <Icon name="map" size={16} />
+          <span>{t("locationMap.title")}</span>
         </button>
         <div className="game-context-menu" ref={menuRef}>
           <button

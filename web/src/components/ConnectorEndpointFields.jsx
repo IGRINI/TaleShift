@@ -12,6 +12,7 @@ export default function ConnectorEndpointFields({ connector, onSave }) {
   const url = baseUrl.trim().replace(/\/+$/, "");
   const hasSavedKey = endpoint.has_api_key && url === endpoint.base_url;
   const keepKey = hasSavedKey && useSavedKey;
+  const pending = url !== endpoint.base_url || !!apiKey.trim() || (hasSavedKey && !useSavedKey);
 
   const save = async () => {
     if (!url || busy) return;
@@ -42,7 +43,7 @@ export default function ConnectorEndpointFields({ connector, onSave }) {
     }}>
       <label className="field">
         <span>{t("endpoint.url")}</span>
-        <input className="control" type="url" value={baseUrl} placeholder="http://127.0.0.1:47831/api"
+        <input className="control" type="url" form="" value={baseUrl} placeholder="http://127.0.0.1:47831/api"
           disabled={busy} spellCheck={false} onChange={(event) => {
             setBaseUrl(event.target.value);
             setResult(null);
@@ -65,6 +66,7 @@ export default function ConnectorEndpointFields({ connector, onSave }) {
             onChange={(event) => { setApiKey(event.target.value); setResult(null); }} />
         </label>
       )}
+      {pending && <p className="settings-note" role="status">{t("settings:endpointPending")}</p>}
       <div className="connector-settings-actions">
         <button type="button" className="btn primary" disabled={!url || busy} onClick={save}>
           {t(busy ? "endpoint.checking" : "endpoint.save")}

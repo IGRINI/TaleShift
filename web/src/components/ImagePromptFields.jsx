@@ -27,7 +27,6 @@ export default function ImagePromptFields({ draft, set, binding, settingsOptions
   }
 
   return <section className="settings-section">
-    <h3>{t("imagePrompt.title")}</h3>
     <label className="field check-field">
       <span className="toggle-label">{t("imagePrompt.customModel")}
         <small>{t("imagePrompt.modelHint")}</small>

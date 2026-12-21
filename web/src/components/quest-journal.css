@@ -1,6 +1,26 @@
-.quest-launch { justify-content: flex-start; }
+.btn.quest-launch {
+  justify-content: flex-start;
+  background: transparent;
+  border-color: transparent;
+  font-weight: 600;
+  padding: 0;
+  min-height: 28px;
+}
+.quest-launch .ico { color: var(--brand-text); }
+.quest-preview {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+.quest-preview b { color: var(--text-1); font-weight: 500; font-size: 13px; }
 .quest-count {
   margin-left: auto;
+  border: 1px solid var(--border-1);
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 11px;
   color: var(--brand-text);
   font-variant-numeric: tabular-nums;
 }

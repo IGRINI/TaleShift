@@ -16,29 +16,26 @@
   color-scheme: dark;
 
   /* ---- поверхности: нейтральный тёплый графит ---- */
-  --surface-0: #181818;
-  --surface-1: #202020;
-  --surface-2: #282828;
-  --surface-3: #323232;
+  --surface-0: #18191b;
+  --surface-1: #1e2023;
+  --surface-2: #282b2f;
+  --surface-3: #34373d;
 
-  /* ---- рамки ---- */
-  --border-0: #2a2a2a;
-  --border-1: #363636;
-  --border-2: #4a4a4a;
+  --border-0: #2b2e33;
+  --border-1: #32353a;
+  --border-2: #4b5058;
 
-  /* ---- текст ---- */
-  --text-1: #f5f5f5;
-  --text-2: #b8b8b8;
-  --text-3: #9a9a9a;
-  --text-book: #d8d8d8;
+  --text-1: #eeeef0;
+  --text-2: #c3c6cd;
+  --text-3: #a6a8b2;
+  --text-book: var(--text-1);
 
-  /* ---- акцент: тёплая терракота ---- */
-  --brand: #d97757;
-  --brand-hover: #c4664a;
-  --brand-ink: #191919;
-  --brand-text: #e18a6e;
-  --brand-tint: rgba(217, 119, 87, 0.12);
-  --brand-line: rgba(217, 119, 87, 0.38);
+  --brand: #fa916e;
+  --brand-hover: #ffa685;
+  --brand-ink: #221c18;
+  --brand-text: var(--brand);
+  --brand-tint: rgba(250, 145, 110, 0.12);
+  --brand-line: rgba(250, 145, 110, 0.38);
 
   /* ---- активные элементы остаются частью тёмного интерфейса ---- */
   --active-pill: var(--surface-3);
@@ -129,7 +126,7 @@
   /* ---- лейаут ---- */
   --composer-max: 168px;
   --drawer-w: min(520px, calc(100vw - 20px));
-  --header-h: 64px;
+  --header-h: 52px;
 }
 
 /* ============================================================================

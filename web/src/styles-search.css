@@ -12,7 +12,7 @@
   justify-content: center;
   gap: 8px;
   padding: 6px 9px;
-  border: 1px solid var(--border-0);
+  border: 1px solid transparent;
   border-radius: var(--r-sm);
   background: var(--surface-1);
   color: var(--text-2);
@@ -144,14 +144,10 @@
 
 /* ---- Library search ------------------------------------------------------- */
 .library-search-row {
-  flex: none;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  flex: none; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  padding-bottom: 13px; border-bottom: 1px solid var(--border-1);
 }
-
-.library-search-row .search-field { max-width: 620px; }
+.library-search-row .search-field { max-width: 310px; margin-left: auto; }
 
 .library-search-count {
   flex: none;
@@ -175,12 +171,8 @@
   gap: 6px;
 }
 
-.chat-search-controls .search-field {
-  flex: 1;
-  min-height: 32px;
-  border-color: var(--border-0);
-  background: transparent;
-}
+.chat-search-controls .search-field { flex: 1; min-height: 34px; }
+.chat-search-controls .search-field input { font-size: 12px; }
 
 .chat-search-controls .search-field:focus-within { box-shadow: 0 0 0 2px var(--brand-tint); }
 

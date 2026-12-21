@@ -27,12 +27,12 @@
     "refreshNote": "Reload models from connected providers."
   },
   "sidebar": {
-    "hide": "Hide chats and worlds",
-    "show": "Show chats and worlds",
+    "hide": "Hide games",
+    "show": "Show games",
     "hideNote": "Free up space for the current scene and conversation.",
-    "showNote": "Open the sidebar with chats and worlds.",
-    "collapse": "Collapse chats and worlds",
-    "expand": "Expand chats and worlds"
+    "showNote": "Open the sidebar with games and navigation.",
+    "collapse": "Collapse game list",
+    "expand": "Expand game list"
   },
   "usage": {
     "input": "input",
