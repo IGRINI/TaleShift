@@ -6,7 +6,7 @@ const signedIn = (id) => ({ id, auth_methods: ["oauth"], auth: { state: "signed_
 const local = { id: "openai-compatible", endpoint: { base_url: "http://localhost:9000/api" } };
 const catalog = (connector_id, ...ids) => ids.map((id) => ({ connector_id, id }));
 
-test("the header merges authenticated catalogs and curates only the cloud choices", () => {
+test("the header preserves the Codex catalog order and the curated Grok choices", () => {
   const rows = [
     ...catalog("codex", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.1-terra"),
     ...catalog("xai", "grok-4.7", "grok-4.20", "grok-4.5", "grok-4.6"),
@@ -16,7 +16,7 @@ test("the header merges authenticated catalogs and curates only the cloud choice
   assert.deepEqual(headerModelGroups([signedIn("xai"), signedIn("codex"), local, {id:"mock"}], rows)
     .map(({id, choices}) => [id, choices.map((m) => m.id)]), [
     ["xai", ["grok-4.5", "grok-4.6", "grok-4.7"]],
-    ["codex", ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"]],
+    ["codex", ["gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.1-terra"]],
     [local.id, ["my/model", "gpt-6.2-sol", "default"]],
   ]);
 });
@@ -31,4 +31,23 @@ test("expired providers, unselectable models and offline fallback rows do not be
   const [group, ...rest] = headerModelGroups(providers, rows);
   assert.deepEqual(group.choices, [{id:"prefix/gpt-6.2-sol",label:"GPT-6.2 Sol"}]);
   assert.deepEqual(rest, []);
+});
+
+test("Codex refresh discovers Astra and future models without changing the model IDs", () => {
+  const providers = [signedIn("codex")];
+  const luna = catalog("codex", "gpt-5.6-luna");
+  assert.deepEqual(headerModelGroups(providers, luna)[0].choices, [
+    { id: "gpt-5.6-luna", label: "GPT-5.6 Luna" },
+  ]);
+  const refreshed = [
+    { connector_id: "codex", id: "gpt-6.3-astra", display_name: "GPT-6.3-Astra" },
+    { connector_id: "codex", id: "new-model", display_name: "New model" },
+    { connector_id: "codex", id: "offline", configured_fallback: true },
+    ...luna,
+  ];
+  assert.deepEqual(headerModelGroups(providers, refreshed)[0].choices, [
+    { id: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
+    { id: "new-model", label: "New model" },
+    { id: "gpt-5.6-luna", label: "GPT-5.6 Luna" },
+  ]);
 });

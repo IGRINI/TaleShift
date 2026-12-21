@@ -356,7 +356,7 @@ impl Config {
 
         let prompt_cache_key = env_str("GM_PROMPT_CACHE_KEY", "");
 
-        let codex_client_version = env_str("GM_CODEX_CLIENT_VERSION", "0.144.0");
+        let codex_client_version = env_str("GM_CODEX_CLIENT_VERSION", "0.179.0");
         // default: f"codex_cli_rs/{CODEX_CLIENT_VERSION} (TaleShift)"
         let codex_user_agent = env_str(
             "GM_CODEX_USER_AGENT",
@@ -728,7 +728,8 @@ EXPORTSPACED=export   spaced
             assert_eq!(c.codex_compact_model, "");
             assert_eq!(c.codex_reasoning_effort, "low");
             assert_eq!(c.codex_reasoning_summary, "auto");
-            assert_eq!(c.codex_user_agent, "codex_cli_rs/0.144.0 (TaleShift)");
+            assert_eq!(c.codex_client_version, "0.179.0");
+            assert_eq!(c.codex_user_agent, "codex_cli_rs/0.179.0 (TaleShift)");
             assert!((c.rag_min_dense_score - 0.60).abs() < 1e-12);
             assert!((c.rag_status_boost - 1.04).abs() < 1e-12);
             assert!(c.npc_dedup_enabled);
