@@ -134,6 +134,7 @@ pub struct RuntimeSettings {
     path: PathBuf,
     defaults: SettingsMap,
     base_reasoning_summary: String,
+    codex_compact_model: String,
     max_output_tokens_cap: i64,
     cache: Mutex<Option<SettingsMap>>,
 }
@@ -155,6 +156,7 @@ impl RuntimeSettings {
             path,
             defaults,
             base_reasoning_summary,
+            codex_compact_model: cfg.codex_compact_model.trim().to_owned(),
             max_output_tokens_cap: cfg.max_output_tokens_cap,
             cache: Mutex::new(None),
         }
@@ -173,6 +175,12 @@ impl RuntimeSettings {
     /// `options()` — allowed-value lists for the UI plus the two caps.
     pub fn options(&self) -> Map<String, Value> {
         let mut m = Map::new();
+        if !self.codex_compact_model.is_empty() {
+            m.insert(
+                "codex_compact_model".into(),
+                Value::from(self.codex_compact_model.as_str()),
+            );
+        }
         m.insert(
             "reasoning_efforts".into(),
             Value::from(

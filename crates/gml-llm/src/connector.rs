@@ -339,6 +339,8 @@ pub struct ModelDescriptor {
     pub configured_fallback: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supported_reasoning_efforts: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_reasoning_summaries: Option<bool>,
 }
 
 impl ModelDescriptor {
@@ -352,6 +354,7 @@ impl ModelDescriptor {
             selectable: true,
             configured_fallback: false,
             supported_reasoning_efforts: None,
+            supports_reasoning_summaries: None,
         })
     }
 

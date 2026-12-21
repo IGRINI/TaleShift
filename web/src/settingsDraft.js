@@ -1,3 +1,11 @@
+import { modelEffortOptions, reasoningModel } from "./connectorCatalog.js";
+
+export function roleModel(role, binding, models, options, current) {
+  if (binding?.connector_id !== "codex") return current;
+  const model_id = role === "compact" && options.codex_compact_model || binding.model_id;
+  return reasoningModel({ connector_id: "codex", model_id }, models) || { connector_id: "codex" };
+}
+
 function effortFromItem(item) {
   if (!item) return "";
   if (typeof item === "string") return item;
@@ -6,6 +14,7 @@ function effortFromItem(item) {
 }
 
 function modelReasoningEfforts(model, fallback, current) {
+  if (model?.connector_id === "codex") return modelEffortOptions(model);
   if (model?.supports_reasoning_summaries === false) return ["none"];
   const raw = model?.supported_reasoning_levels || model?.supported_reasoning_efforts || [];
   const fromModel = Array.isArray(raw)
@@ -23,7 +32,7 @@ function modelReasoningEfforts(model, fallback, current) {
 }
 
 function summaryOptionsFor(model, fallback, effort, current) {
-  if (effort === "none" || model?.supports_reasoning_summaries === false) return ["none"];
+  if (effort === "none" || effort === "default" || model?.supports_reasoning_summaries === false) return ["none"];
   const out = [...fallback];
   if (current && !out.includes(current)) out.push(current);
   return out;

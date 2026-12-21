@@ -31,31 +31,44 @@ use crate::responses::{
 use crate::stream::{channel as sse_channel, StreamAccumulator, StreamResult};
 
 mod images;
+#[cfg(test)]
+mod reasoning_tests;
 
 const RESPONSES_LITE_HEADER: &str = "x-openai-internal-codex-responses-lite";
 
 #[derive(Clone, Default)]
-pub(crate) struct ModelProtocols(Arc<RwLock<HashMap<String, bool>>>);
+pub(crate) struct ModelProtocols(Arc<RwLock<HashMap<String, ModelProtocol>>>);
+
+#[derive(Clone, Default)]
+struct ModelProtocol {
+    lite: Option<bool>,
+    efforts: Vec<String>,
+    summaries: Option<bool>,
+}
 
 impl ModelProtocols {
     pub fn update(&self, rows: &[Value]) {
         let mut protocols = self.0.write().expect("model protocols lock");
         for row in rows {
-            if let (Some(id), Some(lite)) =
-                (row["id"].as_str(), row["use_responses_lite"].as_bool())
-            {
-                protocols.insert(id.to_owned(), lite);
+            if let Some(id) = row["id"].as_str() {
+                protocols.insert(
+                    id.to_owned(),
+                    ModelProtocol {
+                        lite: row["use_responses_lite"].as_bool(),
+                        efforts: gml_config::supported_reasoning_efforts(row.as_object()),
+                        summaries: row["supports_reasoning_summaries"].as_bool(),
+                    },
+                );
             }
         }
     }
 
-    fn uses_lite(&self, model: &str) -> bool {
+    fn get(&self, model: &str) -> Option<ModelProtocol> {
         self.0
             .read()
             .expect("model protocols lock")
             .get(model)
-            .copied()
-            .unwrap_or_else(|| model_uses_responses_lite(model))
+            .cloned()
     }
 }
 
@@ -167,7 +180,11 @@ impl CodexClient {
     ) -> Value {
         let settings = self.settings.get();
         let model = self.model_for_role(reasoning_role);
-        let use_responses_lite = self.protocols.uses_lite(&model);
+        let protocol = self.protocols.get(&model);
+        let use_responses_lite = protocol
+            .as_ref()
+            .and_then(|p| p.lite)
+            .unwrap_or_else(|| model_uses_responses_lite(&model));
         let (instructions, mut input_items) = split_messages_for_responses(messages);
 
         // json_object text.format requires the word "json" somewhere in the INPUT
@@ -262,6 +279,21 @@ impl CodexClient {
             }
             Some(_) => Map::new(),
         };
+        if let Some(level) = reasoning.get("effort").and_then(Value::as_str) {
+            if level == "default"
+                || protocol
+                    .as_ref()
+                    .is_some_and(|p| !p.efforts.iter().any(|e| e == level))
+            {
+                reasoning.clear();
+            }
+        }
+        if protocol
+            .as_ref()
+            .is_some_and(|p| p.summaries == Some(false))
+        {
+            reasoning.remove("summary");
+        }
         if use_responses_lite {
             reasoning.insert("context".into(), Value::String("all_turns".into()));
         }
@@ -558,7 +590,9 @@ impl Backend for CodexClient {
         // Python raises on failure; the Backend signature returns Vec. Surface an
         // empty list rather than panicking (callers treat empty as "no models").
         // The error path is exercised only on live calls.
-        self.list_models_inner().await.unwrap_or_default()
+        let rows = self.list_models_inner().await.unwrap_or_default();
+        self.protocols.update(&rows);
+        rows
     }
 
     async fn chat(
@@ -791,15 +825,7 @@ impl CodexClient {
                         .cloned()
                         .unwrap_or(Value::Null),
                 );
-                let levels = obj
-                    .get("supported_reasoning_levels")
-                    .filter(|v| is_truthy(v))
-                    .or_else(|| {
-                        obj.get("supported_reasoning_efforts")
-                            .filter(|v| is_truthy(v))
-                    })
-                    .cloned()
-                    .unwrap_or(Value::Array(Vec::new()));
+                let levels = json!(gml_config::supported_reasoning_efforts(Some(obj)));
                 entry.insert("supported_reasoning_levels".into(), levels);
                 entry.insert(
                     "default_verbosity".into(),

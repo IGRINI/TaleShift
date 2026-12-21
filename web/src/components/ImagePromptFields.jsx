@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { modelIdOf, modelsForConnector } from "../connectorCatalog.js";
+import { architectEffortOptions } from "../connectorCatalog.js";
 import ConnectorModelPicker from "./ConnectorModelPicker.jsx";
 
 export default function ImagePromptFields({ draft, set, binding, settingsOptions, ...picker }) {
@@ -8,10 +8,7 @@ export default function ImagePromptFields({ draft, set, binding, settingsOptions
   const disabled = draft.image_enabled === false;
 
   function effortsFor(target) {
-    const model = modelsForConnector(picker.models, target?.connector_id)
-      .find(row => modelIdOf(row) === target?.model_id);
-    const levels = model?.supported_reasoning_efforts ?? settingsOptions.reasoning_efforts ?? [];
-    return ["default", ...levels];
+    return architectEffortOptions(target, picker.models, settingsOptions.reasoning_efforts);
   }
 
   const levels = effortsFor(selected || binding);

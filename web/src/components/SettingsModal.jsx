@@ -4,7 +4,7 @@ import { useDevSettings, setDeveloperMode, setFlag, FLAG_META } from "../devSett
 import { useInterfaceSettings, setSceneBackground } from "../interfaceSettings.js";
 import { availableLanguages, DEFAULT_LANGUAGE, resolveUiLanguage, setUiLanguage } from "../i18n/index.js";
 import { connectorAuthenticated, connectorById, connectorIdOf, modelsForConnector } from "../connectorCatalog.js";
-import { changedSettings, effortPatch, roleChoices } from "../settingsDraft.js";
+import { changedSettings, effortPatch, roleChoices, roleModel } from "../settingsDraft.js";
 import Icon from "./Icon.jsx";
 import ImageStyleField from "./ImageStyleField.jsx";
 import OpenAIImageFields, { useImageKey } from "./OpenAIImageFields.jsx";
@@ -170,7 +170,7 @@ function RoleRow({ role, draft, settingsOptions, currentModel, set }) {
       </label>
       <label>
         <span>{t("reasoning.summary")}</span>
-        <select aria-label={title + " · " + t("reasoning.summary")} value={summary} disabled={effort === "none"}
+        <select aria-label={title + " · " + t("reasoning.summary")} value={summary} disabled={summaries.length === 1}
           onChange={event => set({ [summaryKey]: event.target.value })}>
           {summaries.map(render)}
         </select>
@@ -179,7 +179,7 @@ function RoleRow({ role, draft, settingsOptions, currentModel, set }) {
   );
 }
 
-function ModelSettings({ draft, set, settingsOptions, currentModel }) {
+function ModelSettings({ draft, set, settingsOptions, currentModel, binding, models }) {
   const { t } = useTranslation("settings");
   return (
     <>
@@ -190,7 +190,8 @@ function ModelSettings({ draft, set, settingsOptions, currentModel }) {
             <span>{t("reasoning.role")}</span><span>{t("reasoning.effort")}</span><span>{t("reasoning.summary")}</span>
           </div>
           {["gm", "npc", "compact"].map(role => (
-            <RoleRow key={role} role={role} draft={draft} set={set} settingsOptions={settingsOptions} currentModel={currentModel} />
+            <RoleRow key={role} role={role} draft={draft} set={set} settingsOptions={settingsOptions}
+              currentModel={roleModel(role, binding, models, settingsOptions, currentModel)} />
           ))}
         </div>
       </section>
@@ -462,7 +463,8 @@ export default function SettingsModal({
               <ImageSettings draft={draft} set={set} settingsOptions={settingsOptions} imageKey={imageKey} onPortEdit={setPortEdited}
                 sidecarStatus={sidecarStatus} binding={binding} picker={picker} connectorCard={connectorCard} />
             )}
-            {active.id === "model" && <ModelSettings draft={draft} set={set} settingsOptions={settingsOptions} currentModel={currentModel} />}
+            {active.id === "model" && <ModelSettings draft={draft} set={set} settingsOptions={settingsOptions}
+              currentModel={currentModel} binding={binding} models={models} />}
             {!!connectors?.length && (
               <div hidden={active.id !== "connection"}>
                 <section className="settings-section">
