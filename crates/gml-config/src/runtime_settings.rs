@@ -134,7 +134,7 @@ pub struct RuntimeSettings {
     path: PathBuf,
     defaults: SettingsMap,
     base_reasoning_summary: String,
-    codex_compact_model: String,
+    compact_models: Map<String, Value>,
     max_output_tokens_cap: i64,
     cache: Mutex<Option<SettingsMap>>,
 }
@@ -156,7 +156,18 @@ impl RuntimeSettings {
             path,
             defaults,
             base_reasoning_summary,
-            codex_compact_model: cfg.codex_compact_model.trim().to_owned(),
+            compact_models: [
+                ("codex", cfg.codex_compact_model.clone()),
+                ("openai-compatible", cfg.compact_model.clone()),
+                (
+                    "xai",
+                    std::env::var("GM_SUPERGROK_COMPACT_MODEL").unwrap_or_default(),
+                ),
+            ]
+            .into_iter()
+            .filter(|(_, model)| !model.trim().is_empty())
+            .map(|(id, model)| (id.into(), Value::from(model.trim())))
+            .collect(),
             max_output_tokens_cap: cfg.max_output_tokens_cap,
             cache: Mutex::new(None),
         }
@@ -175,11 +186,14 @@ impl RuntimeSettings {
     /// `options()` — allowed-value lists for the UI plus the two caps.
     pub fn options(&self) -> Map<String, Value> {
         let mut m = Map::new();
-        if !self.codex_compact_model.is_empty() {
+        if !self.compact_models.is_empty() {
             m.insert(
-                "codex_compact_model".into(),
-                Value::from(self.codex_compact_model.as_str()),
+                "compact_models".into(),
+                Value::Object(self.compact_models.clone()),
             );
+        }
+        if let Some(model) = self.compact_models.get("codex") {
+            m.insert("codex_compact_model".into(), model.clone());
         }
         m.insert(
             "reasoning_efforts".into(),
@@ -425,9 +439,7 @@ impl RuntimeSettings {
         }
         let values = self.role_settings(role, None);
         let image_prompt = role == config::Role::ImagePrompt.as_str();
-        if (image_prompt && values.effort == "default")
-            || (!image_prompt && values.effort == "none")
-        {
+        if values.effort == "default" || (!image_prompt && values.effort == "none") {
             return None;
         }
         let mut out = Map::new();
@@ -441,7 +453,7 @@ impl RuntimeSettings {
     /// `role_reasoning_enabled(role)` — role effort != none (ignores think).
     pub fn role_reasoning_enabled(&self, role: &str) -> bool {
         let effort = self.role_settings(role, None).effort;
-        effort != "none" && !(role == config::Role::ImagePrompt.as_str() && effort == "default")
+        !matches!(effort.as_str(), "none" | "default")
     }
 
     /// `tool_choice_for_request(has_tools)`.
@@ -899,48 +911,42 @@ pub struct RoleSettings {
 /// model metadata (keys tried in order: supported_reasoning_levels,
 /// supported_reasoning_efforts, reasoning_efforts). Items may be dicts.
 pub fn supported_reasoning_efforts(model: Option<&Map<String, Value>>) -> Vec<String> {
-    let Some(model) = model else {
-        return Vec::new();
-    };
-    let raw = model
-        .get("supported_reasoning_levels")
-        .filter(|v| !is_empty_value(v))
-        .or_else(|| {
-            model
-                .get("supported_reasoning_efforts")
-                .filter(|v| !is_empty_value(v))
-        })
-        .or_else(|| {
-            model
-                .get("reasoning_efforts")
-                .filter(|v| !is_empty_value(v))
-        });
+    model
+        .and_then(advertised_reasoning_efforts)
+        .unwrap_or_default()
+}
 
-    let mut out: Vec<String> = Vec::new();
-    if let Some(Value::Array(items)) = raw {
-        for item in items {
-            let effort = match item {
-                Value::Object(obj) => {
-                    let e = string_of(obj.get("effort"));
-                    if !e.is_empty() {
-                        e
-                    } else {
-                        let i = string_of(obj.get("id"));
-                        if !i.is_empty() {
-                            i
-                        } else {
-                            string_of(obj.get("value"))
-                        }
-                    }
-                }
-                other => string_of(Some(other)),
-            };
-            if !effort.is_empty() && !out.contains(&effort) {
-                out.push(effort);
+pub fn advertised_reasoning_efforts(model: &Map<String, Value>) -> Option<Vec<String>> {
+    let keys = [
+        "supported_reasoning_levels",
+        "supported_reasoning_efforts",
+        "reasoning_efforts",
+    ];
+    let capabilities = model.get("capabilities").and_then(Value::as_object);
+    let items = std::iter::once(model)
+        .chain(capabilities)
+        .find_map(|source| {
+            if source.get("supports_reasoning") == Some(&Value::Bool(false)) {
+                return Some(&[][..]);
+            }
+            keys.iter()
+                .find_map(|key| source.get(*key)?.as_array().map(Vec::as_slice))
+        })?;
+    let mut levels = Vec::new();
+    for item in items {
+        let level = item.as_str().or_else(|| {
+            ["effort", "id", "value"]
+                .iter()
+                .find_map(|key| item.get(*key)?.as_str().filter(|s| !s.trim().is_empty()))
+        });
+        if let Some(level) = level {
+            let level = level.trim().to_lowercase();
+            if !level.is_empty() && level != "default" && !levels.contains(&level) {
+                levels.push(level);
             }
         }
     }
-    out
+    Some(levels)
 }
 
 /// `_migrate_legacy_reasoning(data)` — map old global `reasoning_effort` /
@@ -1084,18 +1090,6 @@ fn is_number_zero(n: &serde_json::Number) -> bool {
         f == 0.0
     } else {
         false
-    }
-}
-
-fn is_empty_value(v: &Value) -> bool {
-    // Python falsiness for the `model.get(a) or model.get(b)` chain.
-    match v {
-        Value::Null => true,
-        Value::Bool(b) => !*b,
-        Value::String(s) => s.is_empty(),
-        Value::Number(n) => is_number_zero(n),
-        Value::Array(a) => a.is_empty(),
-        Value::Object(o) => o.is_empty(),
     }
 }
 

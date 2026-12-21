@@ -265,6 +265,18 @@ impl CodexClient {
         // Responses Lite requires all_turns even when effort/summary are disabled.
         let effort = self.reasoning_effort.lock().expect("reasoning effort lock");
         let mut reasoning = match effort.as_deref() {
+            None if think_flag == Some(true)
+                && protocol
+                    .as_ref()
+                    .is_some_and(|p| p.efforts.iter().any(|e| e == "none"))
+                && self
+                    .settings
+                    .role_settings(reasoning_role, Some(&settings))
+                    .effort
+                    == "none" =>
+            {
+                Map::from_iter([("effort".into(), json!("none"))])
+            }
             None => self
                 .settings
                 .reasoning_for_request(think_flag, reasoning_role)

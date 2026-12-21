@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { resolveUiLanguage } from "../i18n/index.js";
 import Icon from "./Icon.jsx";
@@ -13,8 +13,6 @@ import {
   connectorById,
   connectorIdOf,
   connectorName,
-  modelIdOf,
-  modelsForConnector,
   normalizeModelBinding,
 } from "../connectorCatalog.js";
 import { localizeServerMessage } from "../serverMessages.js";
@@ -365,12 +363,6 @@ export default function Header({
     model_id: srv.model,
   });
   const activeConnector = connectorById(connectors, binding.connector_id);
-  const connectorModels = modelsForConnector(models, binding.connector_id);
-  const currentModel = useMemo(
-    () => connectorModels.find((model) => modelIdOf(model) === binding.model_id) || null,
-    [connectorModels, binding.model_id]
-  );
-
   const chip = activeConnector ? connectorName(activeConnector) : binding.connector_id || "…";
   const conn = connectorStatus(activeConnector, t, interfaceLanguage);
   const sidecar = sidecarUiStatus(sidecarStatus, t);
@@ -535,7 +527,6 @@ export default function Header({
           onSaveEndpoint={onSaveEndpoint}
           settingsOptions={settingsOptions}
           sidecarStatus={sidecarStatus}
-          currentModel={currentModel}
           binding={binding}
           models={models}
           connectorModelsLoadingIds={connectorModelsLoadingIds}

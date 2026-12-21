@@ -225,7 +225,6 @@ export default function CharacterArchitectPanel({
   connectorModelsLoadingIds = [],
   onEnsureConnectorModels,
   initialModelBinding = null,
-  reasoningEfforts,
   connectorAuthBusyIds = [],
   connectorAuthCancellingIds = [],
   connectorAuthPrompts = {},
@@ -293,7 +292,7 @@ export default function CharacterArchitectPanel({
     setBindingLoadFailed,
     lockConnector,
     resetModelBinding,
-  } = useConnectorModelBinding(initialModelBinding, connectors, models, reasoningEfforts);
+  } = useConnectorModelBinding(initialModelBinding, connectors, models);
   const bindingContextPending =
     (textValue(character?.id) || null) !== loadedCharacterIdRef.current;
 

@@ -885,7 +885,9 @@ impl ModelConnector for SpeechMockConnector {
     }
 
     async fn list_models(&self) -> Result<Vec<ModelDescriptor>, ConnectorError> {
-        Ok(vec![ModelDescriptor::new("mock", "Mock")?])
+        let mut model = ModelDescriptor::new("mock", "Mock")?;
+        model.supported_reasoning_efforts = Some(vec!["none".into(), "low".into(), "high".into()]);
+        Ok(vec![model])
     }
 
     fn create_backend(&self, model_id: &str) -> Arc<dyn Backend> {

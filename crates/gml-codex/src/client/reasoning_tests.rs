@@ -36,6 +36,12 @@ fn catalog_gates_requests_by_actual_role_model_without_rewriting_saved_preferenc
     assert_eq!(settings.get()["gm_reasoning_effort"], "persistent");
     client.set_model("no-levels");
     assert_eq!(payload("gm")["reasoning"], json!({"context":"all_turns"}));
+    catalog.update(&[json!({"id":"optional","supported_reasoning_efforts":["none","low"]})]);
+    client.set_model("optional");
+    settings.update(json!({"gm_reasoning_effort":"none"}).as_object());
+    assert_eq!(payload("gm")["reasoning"], json!({"effort":"none"}));
+    settings.update(json!({"gm_reasoning_effort":"default"}).as_object());
+    assert!(payload("gm").get("reasoning").is_none());
     client.set_model("astra");
     client.set_reasoning_effort("high");
     assert!(payload("gm").get("reasoning").is_none());

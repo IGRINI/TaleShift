@@ -33,6 +33,7 @@ pub struct SuperGrokClient {
     oauth: SuperGrokOAuth,
     model: Mutex<String>,
     reasoning_effort: Mutex<Option<String>>,
+    model_cache: crate::connector::SharedModels,
     identity: SessionIdentity,
     call_log: Mutex<Vec<Map<String, Value>>>,
 }
@@ -58,7 +59,13 @@ impl SuperGrokClient {
 
     pub fn with_http(config: Arc<SuperGrokConfig>, http: Client) -> Result<Self, OAuthError> {
         let oauth = SuperGrokOAuth::with_http(config.clone(), http.clone())?;
-        Ok(Self::from_parts(config, http, oauth, None))
+        Ok(Self::from_parts(
+            config,
+            http,
+            oauth,
+            None,
+            Default::default(),
+        ))
     }
 
     pub(crate) fn from_parts(
@@ -66,6 +73,7 @@ impl SuperGrokClient {
         http: Client,
         oauth: SuperGrokOAuth,
         settings: Option<Arc<gml_config::RuntimeSettings>>,
+        model_cache: crate::connector::SharedModels,
     ) -> Self {
         let model = config.model.trim();
         let model = if model.is_empty() {
@@ -75,6 +83,7 @@ impl SuperGrokClient {
         };
         Self {
             reasoning_effort: Mutex::default(),
+            model_cache,
             model: Mutex::new(model.to_string()),
             config,
             settings,
@@ -134,31 +143,24 @@ impl SuperGrokClient {
             .clone();
         let image_prompt = reasoning_role == gml_config::Role::ImagePrompt.as_str();
         let requested = client_effort.or_else(|| {
-            if image_prompt {
-                self.settings
-                    .as_ref()
-                    .map(|settings| settings.role_settings(reasoning_role, None).effort)
-            } else {
-                None
-            }
+            self.settings
+                .as_ref()
+                .map(|settings| settings.role_settings(reasoning_role, None).effort)
         });
-        let supported = crate::config::prompt_reasoning_efforts(&model);
+        let supported =
+            crate::connector::model_efforts(&self.model_cache, self.oauth.auth_epoch(), &model);
         let explicit = requested
             .as_deref()
-            .filter(|level| *level != "default" && think != Some(false));
-        if let (Some(level), Some(minimum)) = (explicit, supported.first()) {
-            let level = if supported.contains(&level) {
-                level
-            } else {
-                minimum
-            };
-            payload["reasoning"] = json!({"effort": level});
-        } else if is_grok_47_model(&model) {
-            let level = if think == Some(false) || image_prompt {
-                "low"
-            } else {
-                "medium"
-            };
+            .filter(|level| think != Some(false) && supported.iter().any(|effort| effort == level));
+        let default = if think == Some(false) || image_prompt {
+            "low"
+        } else {
+            "medium"
+        };
+        let fallback = (is_grok_47_model(&model)
+            && supported.iter().any(|effort| effort == default))
+        .then_some(default);
+        if let Some(level) = explicit.or(fallback) {
             payload["reasoning"] = json!({"effort": level});
         }
         (payload, reasoning_scope)
@@ -175,6 +177,10 @@ impl SuperGrokClient {
     pub(crate) async fn list_models_inner(&self) -> Result<Vec<Value>, BackendError> {
         let response = self.send_models_request().await?;
         let body: Value = response.json().await.map_err(BackendError::new)?;
+        Self::model_rows(&body)
+    }
+
+    pub(crate) fn model_rows(body: &Value) -> Result<Vec<Value>, BackendError> {
         let items = body
             .get("data")
             .or_else(|| body.get("models"))
@@ -191,7 +197,7 @@ impl SuperGrokClient {
             else {
                 continue;
             };
-            if !is_responses_language_model(&item, id) {
+            if !is_responses_language_model(item, id) {
                 continue;
             }
             let name = item
@@ -203,6 +209,11 @@ impl SuperGrokClient {
             model.insert("id".into(), Value::String(id.to_string()));
             model.insert("name".into(), Value::String(name.to_string()));
             model.insert("supported".into(), Value::Bool(true));
+            let efforts = item
+                .as_object()
+                .and_then(gml_config::advertised_reasoning_efforts)
+                .unwrap_or_else(|| crate::config::fallback_efforts(id));
+            model.insert("supported_reasoning_efforts".into(), json!(efforts));
             if let Some(context) = item
                 .get("context_window")
                 .or_else(|| item.get("max_context_window"))

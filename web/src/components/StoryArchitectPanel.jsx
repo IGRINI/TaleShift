@@ -267,7 +267,6 @@ export default function StoryArchitectPanel({
   connectorModelsLoadingIds = [],
   onEnsureConnectorModels,
   initialModelBinding = null,
-  reasoningEfforts,
   connectorAuthBusyIds = [],
   connectorAuthCancellingIds = [],
   connectorAuthPrompts = {},
@@ -327,7 +326,7 @@ export default function StoryArchitectPanel({
     setBindingLoadFailed,
     lockConnector,
     resetModelBinding,
-  } = useConnectorModelBinding(initialModelBinding, connectors, models, reasoningEfforts);
+  } = useConnectorModelBinding(initialModelBinding, connectors, models);
   const bindingContextPending = (textValue(story?.id) || null) !== loadedStoryIdRef.current;
 
   const serialize = (draft) => native ? { ...cleanStoryDraft(draft), player_character: draft.player_character || null, public_facts: draft.public_facts, ...(draft.narrative && {narrative: draft.narrative}) } : cleanStoryDraft(draft);

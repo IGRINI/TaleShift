@@ -4010,9 +4010,9 @@ async fn resolve_architect_binding(
         .model_binding
         .as_ref()
         .filter(|binding| binding.model == requested);
-    let supported = descriptor
-        .as_ref()
-        .and_then(|model| model.supported_reasoning_efforts.as_deref());
+    let supported = descriptor.as_ref().map(|model| {
+        model.supported_reasoning_efforts.as_deref().unwrap_or_default()
+    });
     let reasoning_effort =
         architect::resolve_effort(request.get("reasoning_effort"), previous, supported)?;
     Ok(ArchitectBinding {

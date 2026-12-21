@@ -137,6 +137,64 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn catalog_refresh_changes_effort_by_model_and_role() {
+        use serde_json::{json, Value};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut cfg = Config::from_env();
+        cfg.api_base = format!("http://{}", listener.local_addr().unwrap());
+        cfg.api_key.clear();
+        cfg.model.clear();
+        cfg.compact_model = "small".into();
+        cfg.use_llama_template_kwargs = false;
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(RuntimeSettings::new(&cfg, dir.path().join("settings.json")));
+        settings.update(
+            json!({"gm_reasoning_effort":"max","npc_reasoning_effort":"high",
+            "compact_reasoning_effort":"low","image_prompt_reasoning_effort":"none"})
+            .as_object(),
+        );
+        let server = tokio::spawn(async move {
+            for body in [
+                json!({"data":[{"id":"main","supported_reasoning_efforts":["max","none"]},
+                    {"id":"small","capabilities":{"reasoning_efforts":[{"id":"low"}]}}]}),
+                json!({"data":[{"id":"main","supported_reasoning_levels":[{"value":"high"}]},
+                    {"id":"small","supported_reasoning_efforts":[]}]}),
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = vec![0u8; 2048];
+                socket.read(&mut request).await.unwrap();
+                let response = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",body.to_string().len());
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let connector = OpenAICompatConnector::discover(Arc::new(cfg), settings).await;
+        let client = connector.client("main");
+        let send = |role| {
+            client.payload(&json!([]), None, Some(true), false, false, role)["reasoning_effort"]
+                .clone()
+        };
+        assert_eq!(send("gm"), "max");
+        assert_eq!(send("npc"), Value::Null);
+        assert_eq!(send("compact"), "low");
+        assert_eq!(send("image_prompt"), "none");
+        let models = connector.list_models().await.unwrap();
+        assert_eq!(
+            models[0].supported_reasoning_efforts,
+            Some(vec!["high".into()])
+        );
+        assert_eq!(models[1].supported_reasoning_efforts, Some(vec![]));
+        assert_eq!(send("gm"), Value::Null);
+        assert_eq!(send("npc"), "high");
+        assert_eq!(send("compact"), Value::Null);
+        assert_eq!(send("image_prompt"), Value::Null);
+        client.set_reasoning_effort("high");
+        assert_eq!(send("gm"), "high");
+        client.set_model("small");
+        assert_eq!(send("gm"), Value::Null);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn discover_uses_the_advertised_model_as_default() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();

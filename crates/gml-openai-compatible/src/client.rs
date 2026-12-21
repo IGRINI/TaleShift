@@ -84,9 +84,10 @@ impl OpenAICompatClient {
     }
 
     pub(crate) async fn advertised_models(&self) -> Vec<Value> {
+        let endpoint = self.transport.snapshot();
         let response = self
             .transport
-            .request(reqwest::Method::GET, "models")
+            .models_request(&endpoint)
             .timeout(Duration::from_secs(10))
             .send()
             .await
@@ -95,7 +96,11 @@ impl OpenAICompatClient {
             Ok(response) => response
                 .json::<Value>()
                 .await
-                .map(|catalog| model_rows(&catalog))
+                .map(|catalog| {
+                    let rows = model_rows(&catalog);
+                    endpoint.remember_models(&rows);
+                    rows
+                })
                 .unwrap_or_default(),
             Err(_) => Vec::new(),
         }
@@ -113,7 +118,25 @@ impl OpenAICompatClient {
         reasoning_role: &str,
     ) -> Value {
         let model = self.model_for_role(reasoning_role);
-        let effort = self.reasoning_effort.lock().expect("reasoning effort lock");
+        let override_effort = self
+            .reasoning_effort
+            .lock()
+            .expect("reasoning effort lock")
+            .clone();
+        let levels = self
+            .transport
+            .snapshot()
+            .reasoning_efforts(&model, self.cfg.use_llama_template_kwargs);
+        let explicit = override_effort.is_some();
+        let effort = override_effort
+            .unwrap_or_else(|| self.settings.role_settings(reasoning_role, None).effort);
+        let template = self.cfg.use_llama_template_kwargs && levels.is_none();
+        let selected = match levels {
+            Some(levels) if levels.contains(&effort) => effort.as_str(),
+            None if template && matches!(effort.as_str(), "none" | "low") => effort.as_str(),
+            None if !template && explicit => effort.as_str(),
+            _ => "default",
+        };
         let mut payload = build_payload_with_effort(
             &self.cfg,
             &self.settings,
@@ -124,7 +147,8 @@ impl OpenAICompatClient {
             json_mode,
             stream,
             reasoning_role,
-            effort.as_deref(),
+            Some(selected),
+            template,
         );
         if !self.cfg.prompt_cache_key.trim().is_empty() {
             payload
@@ -339,6 +363,7 @@ pub fn build_payload(
         stream,
         reasoning_role,
         None,
+        cfg.use_llama_template_kwargs,
     )
 }
 
@@ -354,6 +379,7 @@ fn build_payload_with_effort(
     stream: bool,
     reasoning_role: &str,
     effort: Option<&str>,
+    template: bool,
 ) -> Value {
     let mut p = Map::new();
     // p = {"model": ..., "messages": ..., "stream": ...}
@@ -420,7 +446,7 @@ fn build_payload_with_effort(
         } else {
             gml_config::SAMPLING_PLAIN
         };
-        if cfg.use_llama_template_kwargs {
+        if template {
             // p["chat_template_kwargs"] = {"enable_thinking": bool(effective_think)}
             let mut ctk = Map::new();
             ctk.insert("enable_thinking".to_string(), Value::Bool(effective_think));

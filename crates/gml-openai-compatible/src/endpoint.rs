@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -19,6 +20,8 @@ pub(crate) struct Endpoint {
     api_root: String,
     api_key: String,
     pub default_model: String,
+    #[serde(skip)]
+    efforts: RwLock<Option<HashMap<String, Vec<String>>>>,
 }
 
 impl Endpoint {
@@ -45,12 +48,36 @@ impl Endpoint {
             base_url,
             api_root,
             api_key: cfg.api_key.trim().into(),
+            efforts: RwLock::default(),
             default_model: if cfg.model.trim().is_empty() {
                 "default".into()
             } else {
                 cfg.model.clone()
             },
         }
+    }
+
+    pub fn remember_models(&self, rows: &[Value]) {
+        let levels = rows
+            .iter()
+            .filter_map(|row| {
+                let id = row["id"].as_str()?;
+                let efforts = gml_config::advertised_reasoning_efforts(row.as_object()?)?;
+                Some((id.to_owned(), efforts))
+            })
+            .collect();
+        *self.efforts.write().expect("model efforts lock") = Some(levels);
+    }
+
+    pub fn reasoning_efforts(&self, model: &str, llama_kwargs: bool) -> Option<Vec<String>> {
+        let cache = self.efforts.read().expect("model efforts lock");
+        if let Some(levels) = cache.as_ref().and_then(|levels| levels.get(model)) {
+            return Some(levels.clone());
+        }
+        if llama_kwargs {
+            return None;
+        }
+        cache.as_ref().map(|_| Vec::new())
     }
 
     pub fn public(&self) -> ConnectorEndpoint {
@@ -144,6 +171,10 @@ impl Transport {
         self.current.read().expect("endpoint lock").clone()
     }
 
+    pub fn models_request(&self, endpoint: &Endpoint) -> RequestBuilder {
+        endpoint.request(&self.http, Method::GET, "models")
+    }
+
     pub fn request(&self, method: Method, path: &str) -> RequestBuilder {
         self.snapshot().request(&self.http, method, path)
     }
@@ -224,6 +255,7 @@ impl Transport {
             api_key: api_key.into(),
             api_root: String::new(),
             default_model: String::new(),
+            efforts: RwLock::default(),
         };
         for root in api_roots(&base_url) {
             endpoint.api_root = root;
@@ -254,7 +286,8 @@ impl Transport {
             if !data["data"].is_array() && !data["models"].is_array() {
                 continue;
             }
-            let models = descriptors(&model_rows(&data), llama_kwargs);
+            let rows = model_rows(&data);
+            let models = descriptors(&rows, llama_kwargs);
             validate_model_catalog(&OpenAICompatConnector::id(), &models)?;
             let first = models
                 .first()
@@ -264,6 +297,7 @@ impl Transport {
                 .find(|m| same_endpoint && m.id == current.default_model)
                 .unwrap_or(first);
             endpoint.default_model.clone_from(&default.id);
+            endpoint.remember_models(&rows);
             return Ok((endpoint, models));
         }
         Err(error("no OpenAI-compatible model catalog at this URL"))

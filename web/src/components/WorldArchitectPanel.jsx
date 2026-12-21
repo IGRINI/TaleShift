@@ -73,7 +73,6 @@ export default function WorldArchitectPanel({
   connectorModelsLoadingIds = [],
   onEnsureConnectorModels,
   initialModelBinding = null,
-  reasoningEfforts,
   connectorAuthBusyIds = [],
   connectorAuthCancellingIds = [],
   connectorAuthPrompts = {},
@@ -165,7 +164,7 @@ export default function WorldArchitectPanel({
     setBindingLoadFailed,
     lockConnector,
     resetModelBinding,
-  } = useConnectorModelBinding(initialModelBinding, connectors, models, reasoningEfforts);
+  } = useConnectorModelBinding(initialModelBinding, connectors, models);
   const bindingContextPending = (world?.id ?? null) !== loadedWorldIdRef.current;
   const worldPayload = useMemo(() => cleanWorldDraft(worldDraft), [worldDraft]);
   const atlasSetup = useWorldAtlasSetup(world, imageEnabled);

@@ -26,9 +26,11 @@ async fn architect_reasoning_round_trips_independently_for_each_studio() {
         request[&id_field] = json!(id);
         request.as_object_mut().unwrap().remove("reasoning_effort");
         let mut invalid = request.clone();
-        invalid["reasoning_effort"] = json!("unknown-level");
-        let (_, body) = post(&state, &route, invalid).await;
-        assert_eq!(architect_result(&body)["kind"], "architect_error");
+        for unsupported in ["unknown-level", "medium"] {
+            invalid["reasoning_effort"] = json!(unsupported);
+            let (_, body) = post(&state, &route, invalid.clone()).await;
+            assert_eq!(architect_result(&body)["kind"], "architect_error");
+        }
         for level in [None, Some("default")] {
             if let Some(level) = level {
                 request["reasoning_effort"] = json!(level);

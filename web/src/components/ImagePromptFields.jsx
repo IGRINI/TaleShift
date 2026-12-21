@@ -2,13 +2,13 @@ import { useTranslation } from "react-i18next";
 import { architectEffortOptions } from "../connectorCatalog.js";
 import ConnectorModelPicker from "./ConnectorModelPicker.jsx";
 
-export default function ImagePromptFields({ draft, set, binding, settingsOptions, ...picker }) {
+export default function ImagePromptFields({ draft, set, binding, ...picker }) {
   const { t } = useTranslation("settings");
   const selected = draft.image_prompt_binding;
   const disabled = draft.image_enabled === false;
 
   function effortsFor(target) {
-    return architectEffortOptions(target, picker.models, settingsOptions.reasoning_efforts);
+    return architectEffortOptions(target, picker.models);
   }
 
   const levels = effortsFor(selected || binding);

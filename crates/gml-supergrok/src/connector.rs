@@ -20,9 +20,28 @@ pub const SUPERGROK_CONNECTOR_ID: &str = "xai";
 pub const SUPERGROK_DEVICE_AUTH_METHOD_ID: &str = "device";
 
 #[derive(Clone)]
-struct ModelCache {
+pub(crate) struct ModelCache {
     auth_epoch: u64,
     models: Vec<ModelDescriptor>,
+}
+
+pub(crate) type SharedModels = Arc<RwLock<Option<ModelCache>>>;
+
+pub(crate) fn model_efforts(cache: &SharedModels, epoch: u64, id: &str) -> Vec<String> {
+    cache
+        .read()
+        .ok()
+        .and_then(|guard| {
+            guard
+                .as_ref()
+                .filter(|cache| cache.auth_epoch == epoch)?
+                .models
+                .iter()
+                .find(|row| row.id == id)?
+                .supported_reasoning_efforts
+                .clone()
+        })
+        .unwrap_or_else(|| crate::config::fallback_efforts(id))
 }
 
 /// Application-lifetime SuperGrok connector.
@@ -37,7 +56,7 @@ pub struct SuperGrokConnector {
     oauth: SuperGrokOAuth,
     start_lock: tokio::sync::Mutex<()>,
     auth_flow: Arc<tokio::sync::Mutex<AuthFlowState>>,
-    model_cache: RwLock<Option<ModelCache>>,
+    model_cache: SharedModels,
 }
 
 impl SuperGrokConnector {
@@ -51,7 +70,7 @@ impl SuperGrokConnector {
             oauth,
             start_lock: tokio::sync::Mutex::new(()),
             auth_flow: Arc::new(tokio::sync::Mutex::new(AuthFlowState::default())),
-            model_cache: RwLock::new(None),
+            model_cache: SharedModels::default(),
         })
     }
 
@@ -83,6 +102,7 @@ impl SuperGrokConnector {
             self.http.clone(),
             self.oauth.clone(),
             self.settings.clone(),
+            self.model_cache.clone(),
         );
         client.set_model(model);
         client
@@ -331,40 +351,7 @@ impl ModelConnector for SuperGrokConnector {
                 return Ok(cached);
             }
         };
-        let mut models = Vec::new();
-        let mut seen = HashSet::new();
-        for value in values {
-            let Some(id) = value
-                .get("id")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-            else {
-                continue;
-            };
-            if !seen.insert(id.to_string()) {
-                continue;
-            }
-            let display_name = value
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .unwrap_or(id);
-            let selectable = value
-                .get("supported")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
-            if let Ok(mut model) = ModelDescriptor::new(id, display_name) {
-                model.supported_reasoning_efforts = Some(
-                    crate::config::prompt_reasoning_efforts(id)
-                        .iter()
-                        .map(|effort| (*effort).to_owned())
-                        .collect(),
-                );
-                models.push(model.with_selectable(selectable));
-            }
-        }
+        let models = descriptors(values);
         self.cache_models(auth_epoch, &models);
         Ok(models)
     }
@@ -372,6 +359,41 @@ impl ModelConnector for SuperGrokConnector {
     fn create_backend(&self, model_id: &str) -> Arc<dyn Backend> {
         Arc::new(self.client(model_id))
     }
+}
+
+fn descriptors(values: Vec<Value>) -> Vec<ModelDescriptor> {
+    let mut models = Vec::new();
+    let mut seen = HashSet::new();
+    for value in values {
+        let Some(id) = value
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        if !seen.insert(id.to_string()) {
+            continue;
+        }
+        let display_name = value
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(id);
+        let selectable = value
+            .get("supported")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        if let Ok(mut model) = ModelDescriptor::new(id, display_name) {
+            model.supported_reasoning_efforts =
+                Some(gml_config::supported_reasoning_efforts(value.as_object()));
+            model.supports_reasoning_summaries = Some(false);
+            models.push(model.with_selectable(selectable));
+        }
+    }
+    models
 }
 
 #[derive(Default)]
@@ -471,6 +493,49 @@ mod tests {
         backend.set_model("grok-later");
         assert_eq!(backend.model(), "grok-later");
         assert_eq!(connector.descriptor().id.as_str(), SUPERGROK_CONNECTOR_ID);
+    }
+
+    #[test]
+    fn catalog_levels_override_family_defaults_for_existing_clients() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(gml_config::RuntimeSettings::new(
+            &gml_config::Config::from_env(),
+            dir.path().join("settings.json"),
+        ));
+        settings.update(
+            json!({"gm_reasoning_effort":"max", "npc_reasoning_effort":"high",
+            "compact_reasoning_effort":"low"})
+            .as_object(),
+        );
+        let mut config = SuperGrokConfig::new(dir.path().join("auth.json"));
+        config.compact_model = "grok-4.5".into();
+        let connector = SuperGrokConnector::new(Arc::new(config))
+            .unwrap()
+            .with_runtime_settings(settings);
+        let client = connector.client("grok-4.7");
+        let models = descriptors(SuperGrokClient::model_rows(&json!({"models":[
+            {"id":"grok-4.7", "supports_responses":true, "supported_reasoning_levels":[{"effort":" MAX "}, "max"]},
+            {"id":"grok-4.5", "supports_responses":true},
+            {"id":"grok-4.7-alt", "supports_responses":true, "reasoning_efforts":[]}
+        ]})).unwrap());
+        assert_eq!(
+            models[0].supported_reasoning_efforts,
+            Some(vec!["max".into()])
+        );
+        assert_eq!(models[2].supported_reasoning_efforts, Some(vec![]));
+        connector.cache_models(connector.oauth.auth_epoch(), &models);
+        let send =
+            |role| client.payload(&json!([]), None, false, role)["reasoning"]["effort"].clone();
+        assert_eq!(send("gm"), "max");
+        assert_eq!(send("npc"), Value::Null);
+        assert_eq!(send("compact"), "low");
+        client.set_reasoning_effort("high");
+        assert_eq!(send("gm"), Value::Null);
+        client.set_model("grok-4.7-alt");
+        assert_eq!(send("gm"), Value::Null);
+        connector.clear_model_cache();
+        assert_eq!(send("gm"), "high");
     }
 
     #[test]

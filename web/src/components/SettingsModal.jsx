@@ -179,7 +179,7 @@ function RoleRow({ role, draft, settingsOptions, currentModel, set }) {
   );
 }
 
-function ModelSettings({ draft, set, settingsOptions, currentModel, binding, models }) {
+function ModelSettings({ draft, set, settingsOptions, binding, models }) {
   const { t } = useTranslation("settings");
   return (
     <>
@@ -191,7 +191,7 @@ function ModelSettings({ draft, set, settingsOptions, currentModel, binding, mod
           </div>
           {["gm", "npc", "compact"].map(role => (
             <RoleRow key={role} role={role} draft={draft} set={set} settingsOptions={settingsOptions}
-              currentModel={roleModel(role, binding, models, settingsOptions, currentModel)} />
+              currentModel={roleModel(role, binding, models, settingsOptions)} />
           ))}
         </div>
       </section>
@@ -255,7 +255,7 @@ function ImageSettings({ draft, set, settingsOptions, imageKey, sidecarStatus, b
           </section>
           <details className="settings-disclosure">
             <summary>{t("imagePrompt.title")}<Icon name="chevron-down" size={15} /></summary>
-            <ImagePromptFields draft={draft} set={set} settingsOptions={settingsOptions} binding={binding} {...picker} />
+            <ImagePromptFields draft={draft} set={set} binding={binding} {...picker} />
           </details>
           {provider === "local" && (
             <details className="settings-disclosure">
@@ -284,7 +284,7 @@ function ImageSettings({ draft, set, settingsOptions, imageKey, sidecarStatus, b
 }
 
 export default function SettingsModal({
-  settings, onSaveEndpoint, settingsOptions, sidecarStatus, currentModel, binding, models,
+  settings, onSaveEndpoint, settingsOptions, sidecarStatus, binding, models,
   connectorModelsLoadingIds, onEnsureConnectorModels, connectors, connectorAuthBusyIds,
   connectorAuthCancellingIds, connectorAuthPrompts, onApply, onClose, ConnectorSettingsCard,
   onConnectorAuthStart, onConnectorAuthCancel, onConnectorLogout,
@@ -464,7 +464,7 @@ export default function SettingsModal({
                 sidecarStatus={sidecarStatus} binding={binding} picker={picker} connectorCard={connectorCard} />
             )}
             {active.id === "model" && <ModelSettings draft={draft} set={set} settingsOptions={settingsOptions}
-              currentModel={currentModel} binding={binding} models={models} />}
+              binding={binding} models={models} />}
             {!!connectors?.length && (
               <div hidden={active.id !== "connection"}>
                 <section className="settings-section">

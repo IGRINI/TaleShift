@@ -19,16 +19,7 @@ pub(crate) fn model_rows(data: &Value) -> Vec<Value> {
                 .filter(|name| !name.is_empty())
                 .unwrap_or(id);
             let mut row = json!({"id": id, "name": name, "supported": true});
-            let efforts = gml_config::supported_reasoning_efforts(Some(obj));
-            if !efforts.is_empty()
-                || [
-                    "supported_reasoning_levels",
-                    "supported_reasoning_efforts",
-                    "reasoning_efforts",
-                ]
-                .iter()
-                .any(|key| raw[*key].is_array())
-            {
+            if let Some(efforts) = gml_config::advertised_reasoning_efforts(obj) {
                 row["supported_reasoning_efforts"] = json!(efforts);
             }
             Some(row)
@@ -41,12 +32,42 @@ pub(crate) fn descriptors(rows: &[Value], llama_kwargs: bool) -> Vec<ModelDescri
         .filter_map(|row| {
             let id = row["id"].as_str()?;
             let mut model = ModelDescriptor::new(id, row["name"].as_str().unwrap_or(id)).ok()?;
-            model.supported_reasoning_efforts = if llama_kwargs {
-                Some(vec!["none".into(), "low".into()])
-            } else {
-                serde_json::from_value(row["supported_reasoning_efforts"].clone()).ok()
-            };
+            model.supported_reasoning_efforts = row
+                .as_object()
+                .and_then(gml_config::advertised_reasoning_efforts)
+                .or_else(|| llama_kwargs.then(|| vec!["none".into(), "low".into()]));
+            model.supports_reasoning_summaries = Some(false);
             Some(model.with_selectable(row["supported"].as_bool().unwrap_or(true)))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn template_fallback_only_applies_when_the_provider_omits_levels() {
+        let rows = model_rows(&json!({"models":[
+            {"id":"binary"},
+            {"id":"off","supports_reasoning":false},
+            {"id":"empty","reasoning_efforts":[]},
+            {"id":"custom","supported_reasoning_levels":[null, 1, {"effort":" MAX "}, "max", "default"]}
+        ]}));
+        let models = descriptors(&rows, true);
+        assert_eq!(
+            models[0].supported_reasoning_efforts,
+            Some(vec!["none".into(), "low".into()])
+        );
+        assert_eq!(models[1].supported_reasoning_efforts, Some(vec![]));
+        assert_eq!(models[2].supported_reasoning_efforts, Some(vec![]));
+        assert_eq!(
+            models[3].supported_reasoning_efforts,
+            Some(vec!["max".into()])
+        );
+        assert_eq!(
+            descriptors(&rows, false)[0].supported_reasoning_efforts,
+            None
+        );
+    }
 }

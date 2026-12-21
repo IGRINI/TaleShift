@@ -165,18 +165,17 @@ export function reasoningModel(binding, models) {
     .find(row => modelIdOf(row) === model_id && !row.configured_fallback);
 }
 
-export function modelEffortOptions(model, fallback = []) {
+export function modelEffortOptions(model) {
   const values = [model?.supported_reasoning_efforts, model?.supported_reasoning_levels,
-    model?.reasoning_efforts].find(Array.isArray) ?? fallback;
+    model?.reasoning_efforts].find(Array.isArray) ?? [];
   const levels = values.map(item => typeof item === "string" ? item : item?.effort || item?.id || item?.value)
     .filter(level => typeof level === "string" && level.trim())
     .map(level => level.trim().toLowerCase());
   return [...new Set(["default", ...levels])];
 }
 
-export function architectEffortOptions(binding, models, fallback = []) {
-  const model = reasoningModel(binding, models);
-  return modelEffortOptions(model, model && binding.connector_id !== "codex" ? fallback : []);
+export function architectEffortOptions(binding, models) {
+  return modelEffortOptions(reasoningModel(binding, models));
 }
 
 export function bindingReady(binding, connectors, models) {

@@ -16,19 +16,19 @@ test("a draft across tabs only submits edited server values", () => {
   assert.deepEqual(changedSettings(saved, saved), {});
 });
 
-test("role choices include saved levels omitted by a connector and remove duplicates", () => {
+test("role choices discard stale levels and remove duplicates", () => {
   const model = { supported_reasoning_levels: [{ effort: "medium" }, { id: "high" }, "medium"] };
   const choices = roleChoices(model, options, "low", "auto");
-  assert.deepEqual(choices.efforts, ["none", "medium", "high", "low"]);
-  assert.equal(choices.effort, "low");
-  assert.equal(choices.summary, "auto");
-  assert.deepEqual(roleChoices(null, options, "low", "auto").efforts, options.reasoning_efforts);
+  assert.deepEqual(choices.efforts, ["default", "medium", "high"]);
+  assert.equal(choices.effort, "default");
+  assert.equal(choices.summary, "none");
+  assert.deepEqual(roleChoices(null, options, "low", "auto").efforts, ["default"]);
 });
 
 test("models with reasoning disabled cannot offer a stale summary", () => {
   const model = { supports_reasoning_summaries: false };
   assert.deepEqual(roleChoices(model, options, "high", "detailed"), {
-    efforts: ["none"], summaries: ["none"], effort: "none", summary: "none",
+    efforts: ["default"], summaries: ["none"], effort: "default", summary: "none",
   });
 });
 

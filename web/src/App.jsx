@@ -2678,7 +2678,6 @@ export default function App() {
                 connectorModelsLoadingIds={connectorModelsLoadingIds}
                 onEnsureConnectorModels={loadConnectorModels}
                 initialModelBinding={srv.modelBinding}
-                reasoningEfforts={settingsOptions.reasoning_efforts}
                 connectorAuthBusyIds={connectorAuthBusyIds}
                 connectorAuthCancellingIds={connectorAuthCancellingIds}
                 connectorAuthPrompts={connectorAuthPrompts}
@@ -2717,7 +2716,6 @@ export default function App() {
                 connectorModelsLoadingIds={connectorModelsLoadingIds}
                 onEnsureConnectorModels={loadConnectorModels}
                 initialModelBinding={srv.modelBinding}
-                reasoningEfforts={settingsOptions.reasoning_efforts}
                 connectorAuthBusyIds={connectorAuthBusyIds}
                 connectorAuthCancellingIds={connectorAuthCancellingIds}
                 connectorAuthPrompts={connectorAuthPrompts}
@@ -2754,7 +2752,6 @@ export default function App() {
                 connectorModelsLoadingIds={connectorModelsLoadingIds}
                 onEnsureConnectorModels={loadConnectorModels}
                 initialModelBinding={srv.modelBinding}
-                reasoningEfforts={settingsOptions.reasoning_efforts}
                 connectorAuthBusyIds={connectorAuthBusyIds}
                 connectorAuthCancellingIds={connectorAuthCancellingIds}
                 connectorAuthPrompts={connectorAuthPrompts}

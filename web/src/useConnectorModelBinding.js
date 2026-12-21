@@ -5,7 +5,7 @@ import { architectEffortOptions, normalizeModelBinding, resolveModelBinding } fr
 // binding locks the connector; a fresh history starts from the application
 // default and locks as soon as its first request is submitted. The model never
 // locks and can be changed between turns.
-export default function useConnectorModelBinding(initialBinding, connectors, models, fallbackEfforts) {
+export default function useConnectorModelBinding(initialBinding, connectors, models) {
   const [selection, setSelection] = useState(null);
   const [connectorLocked, setConnectorLocked] = useState(false);
   const [bindingLoading, setBindingLoading] = useState(false);
@@ -15,18 +15,18 @@ export default function useConnectorModelBinding(initialBinding, connectors, mod
     selection || initialBinding, connectors, models
   ), [selection, initialBinding, connectors, models]);
   const effortOptions = useMemo(() => architectEffortOptions(
-    binding, models, fallbackEfforts
-  ), [binding, models, fallbackEfforts]);
+    binding, models
+  ), [binding, models]);
   const effort = selection?.reasoning_effort;
   const modelBinding = useMemo(() => ({
     ...binding, reasoning_effort: effortOptions.includes(effort) ? effort : "default",
   }), [binding, effortOptions, effort]);
 
   const setModelBinding = useCallback((next) => {
-    const levels = architectEffortOptions(next, models, fallbackEfforts);
+    const levels = architectEffortOptions(next, models);
     const requested = next.reasoning_effort ?? "default";
     setSelection({ ...next, reasoning_effort: levels.includes(requested) ? requested : "default" });
-  }, [models, fallbackEfforts]);
+  }, [models]);
 
   const resetModelBinding = useCallback((persisted) => {
     const bound = Boolean(normalizeModelBinding(persisted).connector_id);
