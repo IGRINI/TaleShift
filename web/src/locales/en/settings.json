@@ -8,6 +8,17 @@
     "debug": "Debug view"
   },
   "closeAria": "Close",
+  "openaiImages": {
+    "model": "OpenAI model",
+    "billing": "API image generation is billed separately from ChatGPT subscriptions.",
+    "key": "OpenAI API key",
+    "storage": "The key is stored in a separate unencrypted file on the computer running the TaleShift server.",
+    "saved": "Key saved. Enter a new key to replace it",
+    "environment": "Using the key from OPENAI_API_KEY.",
+    "remove": "Delete the stored key when saving",
+    "keyRequired": "Enter an OpenAI API key or choose another provider.",
+    "keyFailed": "Could not read the key status or save the OpenAI key. Check your key and settings file access."
+  },
   "imagePrompt": {
     "title": "Image prompt preparation",
     "customModel": "Use a separate model",
@@ -134,10 +145,10 @@
     "downscaleToRequested": "Downscale to requested",
     "downscaleToRequestedHint": "Reduce larger images to the requested dimensions after generation.",
     "automaticImageModel": "Automatic",
-    "imageProviderHint": "Codex uses your ChatGPT sign-in and Grok uses SuperGrok. Both send the prompt and reference images to the selected provider.",
-    "codexImageModel": "Codex image model",
-    "codexImageHint": "GPT Image 2 draws directly. Other models in your catalog need the image_generation tool. This selection leaves the chat model unchanged.",
+    "imageProviderHint": "For remote generation, TaleShift sends prompts and references to the selected provider.",
+    "codexImageHint": "Codex uses your ChatGPT sign-in and selects the image model automatically. You can choose a separate prompt writer.",
     "imageProviders": {
+      "openai": "OpenAI (API key)",
       "codex": "Codex (ChatGPT OAuth)",
       "local": "Local ComfyUI",
       "grok": "Grok Imagine",

@@ -128,6 +128,10 @@ export const api = {
 
   connectors: () => getJSON("/connectors"),
 
+  imageKeyStatus: () => getJSON("/images/openai/key", { cache: "no-store" }),
+  updateImageKey: key => putJSON("/images/openai/key",
+    key === null ? { action: "remove" } : { action: "save", api_key: key }),
+
   configureConnectorEndpoint: (connectorId, endpoint) =>
     putJSON(`/connectors/${encodeURIComponent(connectorId)}/endpoint`, endpoint),
 

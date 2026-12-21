@@ -36,7 +36,7 @@ export default function ImageLabPanel({ locked, sidecarStatus, historyEnabled, o
   const imageStatus = sidecarStatus?.components?.image;
   const maxPictures = imageStatus?.max_references || 0;
   const local = imageStatus?.provider === "local";
-  const supportsEdit = (local || imageStatus?.provider === "codex") && maxPictures > 0;
+  const supportsEdit = (local || ["codex", "openai"].includes(imageStatus?.provider)) && maxPictures > 0;
   const withPictures = supportsEdit && pictures.length > 0;
   const imageReady = isImageReady(sidecarStatus);
   const imageError = error || (withPictures && pictures.length > maxPictures && t("imageLab.errors.pictureLimit", { count: maxPictures }))

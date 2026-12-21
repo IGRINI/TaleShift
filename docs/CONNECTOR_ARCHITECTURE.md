@@ -60,6 +60,7 @@ directory:
 ```text
 connectors/
   codex/auth.json
+  openai-images/auth.json
   openai-compatible/endpoint.json
   xai/auth.json
 ```
@@ -67,6 +68,13 @@ connectors/
 No password prompt or OS keyring is required. Writes are atomic. OAuth refresh,
 token rotation, logout and concurrent refresh coordination remain private to
 the connector.
+
+Codex image requests use the fixed native image model and the connector's
+ChatGPT OAuth session. The separate OpenAI Images API uses an image-only
+client supplied by `gml-app`. It accepts a saved key or `OPENAI_API_KEY` and
+posts only to the OpenAI Images endpoint. It never uses the configurable
+chat endpoint or the token counter's saved key. The image provider and prompt
+writer are independent of each history's model binding.
 
 ## Cache lifecycle
 
@@ -82,6 +90,8 @@ assistant messages and is never interpreted by the core.
 
 ## HTTP contract
 
+- `GET /images/openai/key` for the key source only
+- `PUT /images/openai/key` to save or remove the image key
 - `GET /connectors`
 - `GET /connectors/{id}/models`
 - `POST /chats/{id}/fork` with the destination `connector_id` and `model_id`

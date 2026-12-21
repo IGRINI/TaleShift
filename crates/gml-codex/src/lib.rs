@@ -29,6 +29,8 @@ pub mod client;
 pub mod connector;
 pub mod install_id;
 pub mod oauth;
+mod openai_images;
+pub use openai_images::OpenAIImages;
 pub mod responses;
 pub mod stream;
 

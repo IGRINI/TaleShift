@@ -44,12 +44,21 @@ pub const IMAGE_PROVIDER_GROK_QUALITY: &str = "grok_quality";
 pub const IMAGE_PROVIDER_CODEX: &str = "codex";
 pub const CODEX_IMAGE_MODEL: &str = "gpt-image-2";
 pub const CODEX_IMAGE_REFERENCES: usize = 5;
+pub const IMAGE_PROVIDER_OPENAI: &str = "openai";
+pub const OPENAI_IMAGE_MODELS: [&str; 4] = [
+    "gpt-image-2",
+    "gpt-image-1.5",
+    "gpt-image-1",
+    "gpt-image-1-mini",
+];
+pub const OPENAI_IMAGE_REFERENCES: usize = 16;
 /// Image providers exposed by runtime settings and the settings UI.
-pub const IMAGE_PROVIDERS: [&str; 4] = [
+pub const IMAGE_PROVIDERS: [&str; 5] = [
     IMAGE_PROVIDER_LOCAL,
     IMAGE_PROVIDER_GROK,
     IMAGE_PROVIDER_GROK_QUALITY,
     IMAGE_PROVIDER_CODEX,
+    IMAGE_PROVIDER_OPENAI,
 ];
 /// `MAX_TOOL_HOPS_CAP = 100`.
 pub const MAX_TOOL_HOPS_CAP: i64 = 100;
@@ -210,8 +219,8 @@ impl RuntimeSettings {
             ),
         );
         m.insert(
-            "default_codex_image_model".into(),
-            Value::from(CODEX_IMAGE_MODEL),
+            "openai_image_models".into(),
+            Value::from(OPENAI_IMAGE_MODELS.to_vec()),
         );
         m.insert(
             "image_providers".into(),
@@ -787,10 +796,9 @@ impl RuntimeSettings {
                 out.insert("image_provider".into(), Value::from(provider));
             }
         }
-        if let Some(model) = data.get("image_codex_model").and_then(Value::as_str) {
-            let id = gml_llm::ConnectorId::new("codex").expect("valid Codex connector");
-            if let Ok(binding) = gml_llm::ModelBinding::new(id, model) {
-                out.insert("image_codex_model".into(), Value::from(binding.model_id()));
+        if let Some(model) = data.get("image_openai_model").and_then(Value::as_str) {
+            if OPENAI_IMAGE_MODELS.contains(&model.trim()) {
+                out.insert("image_openai_model".into(), Value::from(model.trim()));
             }
         }
         if data.contains_key(IMAGE_SELF_CHECKS) {
@@ -1189,7 +1197,10 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     narration_style::add_defaults(&mut defaults);
     defaults.insert(IMAGE_DEBUG.into(), Value::from(false));
     crate::comfy::add_defaults(&mut defaults);
-    defaults.insert("image_codex_model".into(), Value::from(CODEX_IMAGE_MODEL));
+    defaults.insert(
+        "image_openai_model".into(),
+        Value::from(OPENAI_IMAGE_MODELS[0]),
+    );
     defaults.insert("image_prompt_binding".into(), Value::Null);
     defaults.insert(IMAGE_STEPS.into(), Value::from(DEFAULT_IMAGE_STEPS));
     defaults.insert(
@@ -1253,6 +1264,7 @@ fn env_lower_or(name: &str, default: &str) -> String {
 fn normalize_image_provider(value: &str) -> &'static str {
     match value.trim().to_lowercase().as_str() {
         IMAGE_PROVIDER_CODEX => IMAGE_PROVIDER_CODEX,
+        IMAGE_PROVIDER_OPENAI => IMAGE_PROVIDER_OPENAI,
         IMAGE_PROVIDER_GROK => IMAGE_PROVIDER_GROK,
         IMAGE_PROVIDER_GROK_QUALITY => IMAGE_PROVIDER_GROK_QUALITY,
         _ => IMAGE_PROVIDER_LOCAL,
@@ -1454,18 +1466,28 @@ mod tests {
     }
 
     #[test]
-    fn codex_image_model_survives_provider_switches() {
+    fn only_the_key_provider_persists_a_selectable_image_model() {
         let (rs, _dir) = temp_settings();
-        assert_eq!(rs.get()["image_codex_model"], CODEX_IMAGE_MODEL);
+        assert_eq!(rs.get()["image_openai_model"], "gpt-image-2");
         rs.update(
-            serde_json::json!({"image_provider":"codex","image_codex_model":" test-model "})
-                .as_object(),
+            serde_json::json!({
+                "image_provider":"openai", "image_openai_model":"gpt-image-1-mini"
+            })
+            .as_object(),
+        );
+        assert_eq!(rs.image_provider(None), IMAGE_PROVIDER_OPENAI);
+        rs.update(
+            serde_json::json!({
+                "image_provider":"codex", "image_codex_model":"chat-model",
+                "image_openai_model":"chat-model", "openai_api_key":"fixture"
+            })
+            .as_object(),
         );
         assert_eq!(rs.image_provider(None), IMAGE_PROVIDER_CODEX);
-        rs.update(
-            serde_json::json!({"image_provider":"local","image_codex_model":"  "}).as_object(),
-        );
-        assert_eq!(rs.load()["image_codex_model"], "test-model");
+        let saved = rs.load();
+        assert!(!saved.contains_key("image_codex_model"));
+        assert!(!saved.contains_key("openai_api_key"));
+        assert_eq!(saved["image_openai_model"], "gpt-image-1-mini");
     }
 
     #[test]

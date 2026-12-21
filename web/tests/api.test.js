@@ -348,3 +348,19 @@ test("createTurnRequestId returns a UUID", () => {
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
   );
 });
+
+test("OpenAI image keys only travel in the dedicated write request", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    calls.push([url, init.method || "GET", init.body && JSON.parse(init.body)]);
+    return Response.json({ ok: true, source: "file" });
+  });
+  await api.imageKeyStatus();
+  await api.updateImageKey("fixture-only");
+  await api.updateImageKey(null);
+  assert.deepEqual(calls, [
+    ["/images/openai/key", "GET", undefined],
+    ["/images/openai/key", "PUT", { action: "save", api_key: "fixture-only" }],
+    ["/images/openai/key", "PUT", { action: "remove" }],
+  ]);
+});

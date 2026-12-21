@@ -156,11 +156,7 @@ impl ModelConnector for CodexConnector {
         &self,
         request: &ImageGenerationRequest,
     ) -> Result<ImageGenerationResult, ConnectorError> {
-        let client = CodexClient::with_protocols(
-            self.config.clone(),
-            self.settings.clone(),
-            self.protocols.clone(),
-        );
+        let client = CodexClient::new(self.config.clone(), self.settings.clone());
         client.generate_images(request, Self::id()).await
     }
 

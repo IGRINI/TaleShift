@@ -10,7 +10,7 @@ import {
   setUiLanguage,
 } from "../i18n/index.js";
 import ImageStyleField from "./ImageStyleField.jsx";
-import CodexImageModelField from "./CodexImageModelField.jsx";
+import OpenAIImageFields, { useImageKey } from "./OpenAIImageFields.jsx";
 import ImageModelFields from "./ImageModelFields.jsx";
 import ImagePromptFields from "./ImagePromptFields.jsx";
 import NarrationStyleField from "./NarrationStyleField.jsx";
@@ -486,6 +486,8 @@ function SettingsModal({
     : [...availableLanguages, { code: rawResponseLanguage, name: rawResponseLanguage }];
   const image = sidecarStatus?.components?.image;
   const codex = connectorById(connectors, "codex");
+  const openai = draft.image_provider === "openai" && draft.image_enabled !== false;
+  const imageKey = useImageKey(openai);
 
   // Leaving developer mode hides the debug-view tab; bounce off it if it's open.
   useEffect(() => {
@@ -504,8 +506,13 @@ function SettingsModal({
     if ("summary" in patch) next[roleField(role, "summary")] = patch.summary;
     set(next);
   };
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
+    if (imageKey.busy) return;
+    if (openai && !(await imageKey.save(edits.image_provider === "openai" || edits.image_enabled === true))) {
+      setTab("images");
+      return;
+    }
     onApply(edits);
     onClose();
   };
@@ -728,7 +735,7 @@ function SettingsModal({
             onChange={(e) => set({ image_provider: e.target.value })}
             disabled={draft.image_enabled === false}
           >
-            {(settingsOptions.image_providers || ["local", "grok", "grok_quality", "codex"]).map((value) => (
+            {(settingsOptions.image_providers || ["local", "grok", "grok_quality", "codex", "openai"]).map((value) => (
               <option key={value} value={value}>
                 {t(`settings:general.imageProviders.${value}`)}
               </option>
@@ -736,17 +743,16 @@ function SettingsModal({
           </select>
         </label>
 
+        {openai && (
+          <OpenAIImageFields imageKey={imageKey}
+            model={draft.image_openai_model} models={settingsOptions.openai_image_models}
+            onChange={model => set({ image_openai_model: model })} />
+        )}
+
         {draft.image_provider === "codex" && draft.image_enabled !== false && (
           !codex ? <p role="status">{t("connectors:picker.connectorUnavailable")}</p>
           : connectorAuthenticated(codex) ? (
-            <CodexImageModelField
-              models={models}
-              defaultModel={settingsOptions.default_codex_image_model}
-              value={draft.image_codex_model}
-              loading={connectorModelsLoadingIds.includes("codex")}
-              load={onEnsureConnectorModels}
-              onChange={image_codex_model => set({ image_codex_model })}
-            />
+            <p className="settings-note">{t("settings:general.codexImageHint")}</p>
           ) : (
             <ConnectorSettingsCard connector={codex}
               busy={connectorAuthBusyIds.includes("codex")}
@@ -957,7 +963,7 @@ function SettingsModal({
             {tab === "model" || tab === "images" || tab === "debug" ? t("common:actions.cancel") : t("common:actions.close")}
           </button>
           {(tab === "model" || tab === "images" || tab === "debug") && (
-            <button type="submit" className="btn primary" disabled={!!draft.image_prompt_binding && !draft.image_prompt_binding.model_id}>{t("common:actions.save")}</button>
+            <button type="submit" className="btn primary" disabled={imageKey.busy || (!!draft.image_prompt_binding && !draft.image_prompt_binding.model_id)}>{t("common:actions.save")}</button>
           )}
         </div>
         </div>

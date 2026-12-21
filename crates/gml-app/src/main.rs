@@ -450,6 +450,10 @@ async fn build_app() -> Result<App, String> {
         world_store,
         story_store,
         character_store,
+        image_api: Some(Arc::new(
+            gml_codex::OpenAIImages::new(config.clone(), &settings)
+                .map_err(|error| format!("initialize image API: {error}"))?,
+        )),
         config,
         settings,
         http: reqwest::Client::new(),

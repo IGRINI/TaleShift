@@ -14,7 +14,9 @@ const SHEET_SIDE: u32 = 1024;
 
 pub(super) async fn provider_limit(state: &AppState) -> Result<usize, ImageServiceError> {
     match state.settings.image_provider(None).as_str() {
-        gml_config::IMAGE_PROVIDER_CODEX => return Ok(gml_config::CODEX_IMAGE_REFERENCES),
+        provider @ (gml_config::IMAGE_PROVIDER_CODEX | gml_config::IMAGE_PROVIDER_OPENAI) => {
+            return Ok(super::super::remote_reference_limit(provider));
+        }
         IMAGE_PROVIDER_LOCAL => {}
         _ => return Ok(GROK_LIMIT),
     }

@@ -13,6 +13,7 @@ pub mod backend;
 pub mod connector;
 mod endpoint;
 pub mod identity;
+pub mod image_api;
 pub mod json_helpers;
 pub mod parsing;
 pub mod response_language;

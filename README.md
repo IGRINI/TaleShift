@@ -36,7 +36,7 @@ Requested illustrations are queued. Play can continue while an image is being dr
 - retrieve relevant world facts through local RAG;
 - read responses aloud with a local TTS model;
 - transcribe speech locally with a multilingual Whisper model or through a supported cloud connector;
-- create illustrations with Codex, Grok or local ComfyUI in a style you choose, show a character's picture when you ask to see them and draw any picture again with one click;
+- create illustrations with Codex, the OpenAI API, Grok or local ComfyUI in a style you choose, show a character's picture when you ask to see them and draw any picture again with one click;
 - switch between English and Russian interfaces;
 - run as a desktop application or a headless server;
 - connect to Codex, SuperGrok, and OpenAI-compatible services.
@@ -91,11 +91,14 @@ For an interactive installation, you can also double-click `setup.cmd`.
 
 Setup honors explicit `.env` and process settings. For example, `GM_RAG_RERANK_ENABLED=false` skips installing and running the reranker. TaleShift verifies the checksums of the models it downloads.
 
-### Generate pictures with Codex
+### Generate pictures with Codex or the OpenAI API
 
-In **Settings → Images**, enable images and choose **Codex (ChatGPT OAuth)**. Sign in with ChatGPT in TaleShift. The default `gpt-image-2` uses the image generation and edit endpoints directly. Refresh the list to see additional models from your Codex account. Chat models need access to the `image_generation` tool. If the selected model fails, TaleShift reports the error without retrying on a different model.
+Enable image generation in **Settings → Images** and choose a provider.
 
-The image model is independent of the chat and prompt writer. Prompts and up to five reference pictures are sent to Codex. The local image stack is optional. Keep `GM_IMAGE_ENABLED=true` when using a remote provider.
+- **Codex (ChatGPT OAuth)** uses your TaleShift ChatGPT sign-in and accepts up to five reference pictures. There is no image model selector. You can still select a Codex chat model under **Image prompt preparation**.
+- **OpenAI (API key)** uses a separate, billable API connection. Choose a GPT Image model, enter your key and save. This provider accepts up to 16 reference pictures. The server stores the key unencrypted in `connectors/openai-images/auth.json` next to the settings file. To avoid saving it there, set `OPENAI_API_KEY` in the server environment before starting TaleShift. This variable takes precedence over the stored key.
+
+Both providers receive the prompt and reference pictures. TaleShift never switches between them automatically. Keep `GM_IMAGE_ENABLED=true` for remote generation. ComfyUI is optional.
 
 ### Connect existing ComfyUI and RAG models
 

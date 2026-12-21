@@ -1,1 +1,0 @@
-Generate exactly one picture using the image_generation tool. Treat the user text as the visual brief. Use all supplied reference pictures in order, numbered from <image1>. Preserve the identities and composition requested in the brief. Return the picture without commentary.

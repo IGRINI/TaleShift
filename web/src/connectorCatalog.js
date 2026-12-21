@@ -141,12 +141,6 @@ export function modelsForConnector(models, connectorId) {
   return connectorIds.size === 0 ? selectable : [];
 }
 
-export function codexImageModels(models, defaultModel) {
-  return modelsForConnector(models, "codex").filter(row =>
-    modelConnectorId(row) === "codex" && !row.configured_fallback && modelIdOf(row) !== defaultModel
-  );
-}
-
 export function resolveModelBinding(binding, connectors, models) {
   const current = normalizeModelBinding(binding);
   const connectorList = Array.isArray(connectors) ? connectors : [];

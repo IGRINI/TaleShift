@@ -9,7 +9,7 @@ use tiny_http::{Response, Server};
 const PNG: &str = "iVBORw0KGgo=";
 
 fn mock_provider(server: Server) {
-    for step in 0..8 {
+    for step in 1..=4 {
         let mut req = server
             .recv_timeout(Duration::from_secs(8))
             .unwrap()
@@ -22,27 +22,12 @@ fn mock_provider(server: Server) {
         };
         assert_eq!(header("Authorization"), Some("Bearer fixture"));
         assert_eq!(header("ChatGPT-Account-Id"), Some("test-account"));
-        if step == 0 {
-            assert!(req.url().starts_with("/codex/models?client_version="));
-            req.respond(Response::from_string(
-                json!({"models":[
-                    {"slug":"model-a", "use_responses_lite":true},
-                    {"slug":"model-b", "use_responses_lite":false},
-                    {"slug":"hidden", "visibility":"hide"}
-                ]})
-                .to_string(),
-            ))
-            .unwrap();
-            continue;
-        }
-        let lite = header("x-openai-internal-codex-responses-lite") == Some("true");
         let url = req.url().to_owned();
         let body: Value = serde_json::from_reader(req.as_reader()).unwrap();
-        let image = json!({"type":"image_generation_call","status":"completed","result":PNG});
+        assert_eq!(body["model"], CODEX_IMAGE_MODEL);
         let answer = match step {
             1 => {
                 assert_eq!(url, "/codex/images/generations");
-                assert_eq!(body["model"], CODEX_IMAGE_MODEL);
                 assert_eq!(body["prompt"], "a silver boat");
                 assert_eq!(body["size"], "1536x1024");
                 assert_eq!(body["n"], 2);
@@ -61,31 +46,7 @@ fn mock_provider(server: Server) {
                 );
                 json!({"data":[{"b64_json":PNG}]}).to_string()
             }
-            3 => {
-                assert_eq!(url, "/codex/responses");
-                assert!(lite);
-                assert_eq!(body["model"], "model-a");
-                assert_eq!(body["input"][0]["tools"][0]["type"], "image_generation");
-                assert_eq!(
-                    body["input"][2]["content"][2]["image_url"],
-                    "data:image/jpeg;base64,Ag=="
-                );
-                assert_eq!(body["tool_choice"], "required");
-                assert_eq!(body["parallel_tool_calls"], false);
-                let item = json!({"type":"response.output_item.done","item":image});
-                let done = json!({"type":"response.completed","response":{"output":[image]}});
-                format!("data: {item}\r\n\r\ndata: {done}\n\n")
-            }
-            4 => {
-                assert_eq!(url, "/codex/responses");
-                assert!(!lite);
-                assert_eq!(body["model"], "model-b");
-                assert_eq!(body["tools"][0]["type"], "image_generation");
-                let done = json!({"type":"response.completed","response":{"output":[image]}});
-                format!("data: {done}\n\n")
-            }
-            5 => "data: {\"type\":\"response.completed\",\"response\":{\"output\":[]}}\n\n".into(),
-            6 => json!({"data":[{"b64_json":"invalid!"}]}).to_string(),
+            3 => json!({"data":[{"b64_json":"invalid!"}]}).to_string(),
             _ => {
                 req.respond(
                     Response::from_string(r#"{"error":{"message":"quota exceeded"}}"#)
@@ -100,7 +61,7 @@ fn mock_provider(server: Server) {
 }
 
 #[tokio::test]
-async fn oauth_catalog_and_images_use_the_same_account_and_independent_model() {
+async fn oauth_always_uses_the_native_image_endpoint_regardless_of_chat_model() {
     let tmp = tempfile::tempdir().unwrap();
     let credential = tmp.path().join("codex.json");
     std::fs::write(
@@ -122,11 +83,9 @@ async fn oauth_catalog_and_images_use_the_same_account_and_independent_model() {
         .capabilities
         .contains(&ConnectorCapability::ImageGeneration));
     let thread = std::thread::spawn(move || mock_provider(server));
-    let models = connector.list_models().await.unwrap();
-    assert_eq!(models.len(), 2);
     let mut request = ImageGenerationRequest {
         prompt: "a silver boat".into(),
-        model: None,
+        model: Some("legacy-chat-model".into()),
         width: Some(1536),
         height: Some(1024),
         use_requested_size: false,
@@ -158,19 +117,6 @@ async fn oauth_catalog_and_images_use_the_same_account_and_independent_model() {
             .len(),
         1
     );
-    for id in ["model-a", "model-b"] {
-        request.model = Some(models.iter().find(|m| m.id == id).unwrap().id.clone());
-        let result = connector.generate_images(&request).await.unwrap();
-        assert_eq!(result.model, id);
-        assert_eq!(result.images.len(), 1);
-        assert_eq!(result.images[0].bytes, b"\x89PNG\r\n\x1a\n");
-    }
-    assert!(connector
-        .generate_images(&request)
-        .await
-        .unwrap_err()
-        .to_string()
-        .contains("returned no image"));
     request.model = None;
     assert!(connector
         .generate_images(&request)

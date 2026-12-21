@@ -48,7 +48,7 @@ use tokio::sync::Mutex;
 
 use gml_audio::{cache_lookup, cache_store, compress_audio, tts_format, tts_synth, Sidecar};
 use gml_config::{
-    Config, RuntimeSettings, SettingsMap, IMAGE_PROVIDER_CODEX, IMAGE_PROVIDER_LOCAL,
+    Config, RuntimeSettings, SettingsMap, IMAGE_PROVIDER_CODEX, IMAGE_PROVIDER_LOCAL, IMAGE_PROVIDER_OPENAI,
 };
 use gml_llm::{
     Backend, ConnectorAuthStatus, ConnectorId, GeneratedImage, ImageGenerationRequest, ModelBinding,
@@ -174,6 +174,7 @@ pub struct AppState {
     pub settings: Arc<RuntimeSettings>,
     /// HTTP client for the TTS sidecar proxy.
     pub http: reqwest::Client,
+    pub image_api: Option<Arc<dyn gml_llm::image_api::ImageApi>>,
     /// Unified inference sidecar manager (RAG embeddings + rerank + optional TTS).
     pub sidecar: Option<Arc<Sidecar>>,
     /// Per-resource async locks — held across streamed turns and architect edits.
@@ -749,6 +750,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/codex/status", get(get_codex_status))
         .route("/sidecar/status", get(get_sidecar_status))
         .route("/images/catalog/{family}", get(visuals::catalog::get))
+        .route(
+            "/images/openai/key",
+            get(visuals::api_key::status).put(visuals::api_key::update)
+                .layer(axum::extract::DefaultBodyLimit::max(8192)),
+        )
         .route(
             "/images/generate",
             post(post_generate_image).layer(axum::extract::DefaultBodyLimit::max(
@@ -5774,6 +5780,9 @@ async fn remote_image_status(
     if !image_enabled || provider == IMAGE_PROVIDER_LOCAL {
         return (false, String::new());
     }
+    if provider == IMAGE_PROVIDER_OPENAI {
+        return visuals::api_key::readiness(state);
+    }
     let Some(registry) = state.store.connector_registry() else {
         return (false, "connector registry is unavailable".to_string());
     };
@@ -5960,7 +5969,7 @@ fn sidecar_components(
             "comfy_url": Value::Null,
             "comfy_up": false,
             "models": [model],
-            "max_references": if image_provider == IMAGE_PROVIDER_CODEX { gml_config::CODEX_IMAGE_REFERENCES } else { 6 },
+            "max_references": visuals::remote_reference_limit(image_provider),
             "error": remote_image_error,
         })
     };
@@ -7529,14 +7538,6 @@ async fn post_settings(State(state): State<AppState>, body: Bytes) -> Response {
         .and_then(|patch| patch.get("image_prompt_binding"))
     {
         if let Err(error) = visuals::prompt_model::validate_setting(&state, value).await {
-            return json_response(
-                StatusCode::BAD_REQUEST,
-                &json!({"ok": false, "error": error}),
-            );
-        }
-    }
-    if let Some(value) = update.as_ref().and_then(|patch| patch.get("image_codex_model")) {
-        if let Err(error) = visuals::validate_codex_image_model(&state, value).await {
             return json_response(
                 StatusCode::BAD_REQUEST,
                 &json!({"ok": false, "error": error}),
@@ -9275,8 +9276,7 @@ async fn post_generate_image(
             let settings = app.settings.get();
             let limit = match app.settings.image_provider(Some(&settings)).as_str() {
                 IMAGE_PROVIDER_LOCAL => gml_config::comfy::ComfyTarget::from(&settings).family.max_references(),
-                IMAGE_PROVIDER_CODEX => gml_config::CODEX_IMAGE_REFERENCES,
-                _ => 6,
+                provider => visuals::remote_reference_limit(provider),
             };
             let references = visuals::references::read_uploads(data.remove("references"), limit)?;
             visuals::references::from_request(&app, data, &references).await
@@ -9507,38 +9507,41 @@ async fn generate_remote_image_value(
         "batch",
     )
     .map_err(|error| ImageServiceError::new(StatusCode::BAD_REQUEST, error))?;
-    let (connector_id, _) = remote_image_connector(provider);
-    let Some(registry) = state.store.connector_registry() else {
-        return Err(ImageServiceError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "connector registry is unavailable",
-        ));
-    };
     image_debug::inputs::capture(state, provider, references).await;
     let started = std::time::Instant::now();
-    let generated = registry
-        .generate_images(
-            &connector_id,
-            &ImageGenerationRequest {
-                prompt: prompt.to_string(),
-                model: Some(model.to_string()),
-                width: Some(width),
-                height: Some(height),
-                use_requested_size: data.get("use_requested_size") == Some(&Value::Bool(true)),
-                count: batch,
-                references: references.to_vec(),
-            },
-        )
-        .await
-        .map_err(|error| {
-            let status = error
-                .http_status()
-                .and_then(|status| StatusCode::from_u16(status).ok())
-                .unwrap_or(StatusCode::BAD_GATEWAY);
-            ImageServiceError::new(status, error.to_string())
+    let request = ImageGenerationRequest {
+        prompt: prompt.to_string(),
+        model: Some(model.to_owned()),
+        width: Some(width),
+        height: Some(height),
+        use_requested_size: data.get("use_requested_size") == Some(&Value::Bool(true)),
+        count: batch,
+        references: references.to_vec(),
+    };
+    let generated = if provider == IMAGE_PROVIDER_OPENAI {
+        let api = state.image_api.as_ref().ok_or_else(|| {
+            ImageServiceError::new(StatusCode::SERVICE_UNAVAILABLE, "Image API unavailable")
         })?;
+        api.generate_images(&request).await
+    } else {
+        let registry = state.store.connector_registry().ok_or_else(|| {
+            ImageServiceError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "connector registry is unavailable",
+            )
+        })?;
+        let (connector_id, _) = remote_image_connector(provider);
+        registry.generate_images(&connector_id, &request).await
+    }
+    .map_err(|error| {
+        let status = error
+            .http_status()
+            .and_then(|status| StatusCode::from_u16(status).ok())
+            .unwrap_or(StatusCode::BAD_GATEWAY);
+        ImageServiceError::new(status, error.to_string())
+    })?;
     let elapsed = started.elapsed().as_secs_f64();
-    let (width, height) = if provider == IMAGE_PROVIDER_CODEX {
+    let (width, height) = if matches!(provider, IMAGE_PROVIDER_CODEX | IMAGE_PROVIDER_OPENAI) {
         generated
             .images
             .first()
@@ -12216,6 +12219,7 @@ mod chat_concurrency_tests {
             config,
             settings,
             http: reqwest::Client::new(),
+            image_api: None,
             sidecar: None,
             locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
             turn_registry: Arc::new(TurnRegistry::default()),

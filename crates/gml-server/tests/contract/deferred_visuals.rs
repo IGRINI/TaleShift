@@ -3,6 +3,9 @@ use gml_llm::{GeneratedImage, ImageGenerationRequest, ImageGenerationResult};
 use tokio::sync::Semaphore;
 use tokio::time::{timeout, Duration};
 
+#[path = "image_api.rs"]
+mod image_api;
+
 #[path = "base_portraits.rs"]
 mod base_portraits;
 
@@ -45,10 +48,7 @@ impl ModelConnector for GatedImages {
     }
 
     async fn list_models(&self) -> Result<Vec<ModelDescriptor>, ConnectorError> {
-        Ok(vec![
-            ModelDescriptor::new("test", "Test")?,
-            ModelDescriptor::new("catalog-model", "Catalog model")?,
-        ])
+        Ok(vec![ModelDescriptor::new("test", "Test")?])
     }
 
     fn create_backend(&self, _: &str) -> Arc<dyn Backend> {
@@ -141,7 +141,7 @@ fn image_state_with_provider(
 }
 
 #[tokio::test]
-async fn codex_images_use_the_saved_model_and_auth_independently_of_the_chat() {
+async fn codex_images_ignore_legacy_chat_model_and_use_oauth() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, images) = image_state_with_provider(&tmp, "artist", "codex");
     let binding = state.store.new_history_binding();
@@ -152,18 +152,14 @@ async fn codex_images_use_the_saved_model_and_auth_independently_of_the_chat() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let (status, _) = post(
-        &state,
-        "/settings",
-        json!({"image_codex_model":"not-in-catalog"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let settings = image_log(&state, "/settings").await;
+    assert!(settings["settings"].get("image_codex_model").is_none());
+    assert!(settings["settings_options"].get("default_codex_image_model").is_none());
     let health = image_log(&state, "/sidecar/status").await;
     let component = &health["components"]["image"];
     assert_eq!(component["up"], true);
     assert_eq!(component["provider"], "codex");
-    assert_eq!(component["models"], json!(["catalog-model"]));
+    assert_eq!(component["models"], json!(["gpt-image-2"]));
     assert_eq!(component["max_references"], 5);
     let request = json!({
         "prompt":"a quiet tavern", "batch":2, "apply_style":false,
@@ -173,7 +169,7 @@ async fn codex_images_use_the_saved_model_and_auth_independently_of_the_chat() {
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let result: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(result["provider"], "codex");
-    assert_eq!(result["model"], "catalog-model");
+    assert_eq!(result["model"], "gpt-image-2");
     assert_eq!(result["references_used"], 1);
     assert_eq!(images.last_references.lock().unwrap().len(), 1);
     assert_eq!(result["images"].as_array().unwrap().len(), 2);
