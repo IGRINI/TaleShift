@@ -64,7 +64,7 @@ impl SuperGrokConfig {
             model: DEFAULT_MODEL_ID.to_string(),
             compact_model: String::new(),
             prompt_cache_key: String::new(),
-            compact_input_chars: 12_000,
+            compact_input_chars: gml_config::DEFAULT_COMPACT_INPUT_CHARS as usize,
             stt_language: DEFAULT_STT_LANGUAGE.to_string(),
             stt_max_audio_bytes: DEFAULT_STT_MAX_AUDIO_BYTES,
             stt_timeout: Duration::from_secs(120),

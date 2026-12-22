@@ -322,7 +322,7 @@ pub fn npc_request_messages(
                 .unwrap_or_else(|error| panic!("failed to render NPC memory prompt: {error:#}")),
         }));
     }
-    messages.extend(history.iter().map(historical_npc_message));
+    messages.extend(crate::npc_history_projection(history).iter().map(historical_npc_message));
     let mut final_turn = user_message.clone();
     if !summary.trim().is_empty() || npc_messages_have_reply(history) {
         strip_npc_memory_recap(&mut final_turn);

@@ -178,14 +178,6 @@ impl SuperGrokClient {
         (payload, reasoning_scope)
     }
 
-    fn model_for_role(&self, reasoning_role: &str) -> String {
-        if reasoning_role == "compact" && !self.config.compact_model.trim().is_empty() {
-            self.config.compact_model.trim().to_string()
-        } else {
-            self.model.lock().expect("model lock").clone()
-        }
-    }
-
     pub(crate) async fn list_models_inner(&self) -> Result<Vec<Value>, BackendError> {
         let response = self.send_models_request().await?;
         let body: Value = response.json().await.map_err(BackendError::new)?;
@@ -482,6 +474,15 @@ impl Backend for SuperGrokClient {
 
     fn model(&self) -> String {
         self.model.lock().expect("model lock").clone()
+    }
+
+    fn model_for_role(&self, reasoning_role: &str) -> String {
+        let compact = self.config.compact_model.trim();
+        if reasoning_role == "compact" && !compact.is_empty() {
+            compact.to_owned()
+        } else {
+            self.model()
+        }
     }
 
     fn set_game_speed(&self, speed: gml_llm::GameSpeed) {

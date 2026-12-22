@@ -6,7 +6,7 @@ use gml_types::Role;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::compact::{estimate_tokens, reduce_history, summarize_gm, SummaryKind};
+use crate::compact::{estimate_tokens, gm_input, Progress, Summary};
 use crate::Session;
 
 pub type Search =
@@ -150,7 +150,7 @@ pub async fn prepare(
     language: &str,
     manual: bool,
 ) -> Result<Option<Handoff>, String> {
-    let limit = session.compaction.compact_input_chars.max(0) as usize;
+    let limit = session.compaction.batch_chars();
     if text.trim().is_empty() || limit == 0 {
         return Err("Missing playable history or invalid compression budget".into());
     }
@@ -169,7 +169,7 @@ pub async fn prepare(
             return Ok(None);
         }
     }
-    let visible = if text.chars().count() > limit {
+    let (earlier, recent, public_limit) = if text.chars().count() > limit {
         let tail = (limit / 4).min(2400);
         let cut = text
             .char_indices()
@@ -177,19 +177,47 @@ pub async fn prepare(
             .nth(tail.saturating_sub(1))
             .map_or(text.len(), |(i, _)| i);
         let (before, recent) = text.split_at(cut);
-        let summary = reduce_history(
-            client,
-            &session.world,
-            before.to_owned(),
-            limit.saturating_sub(tail + 1),
-            SummaryKind::Public,
-        )
-        .await?;
-        format!("{summary}\n{recent}")
+        (before, recent, limit.saturating_sub(tail + 1))
     } else {
-        text
+        ("", text.as_str(), limit)
     };
-    let value = ask(client, PromptId::ChapterRecap, language, &visible).await?;
+    let history = if session.gm_messages.is_empty() {
+        String::new()
+    } else {
+        gm_input(session, &session.gm_messages)
+    };
+    let names = session.world.proper_nouns();
+    let gm = Summary::Gm(&names);
+    let total = 1 + Summary::Public.planned(earlier, public_limit) + gm.planned(&history, limit);
+    let progress = Progress::new("chapter", total);
+    let recap = async {
+        let visible = if earlier.is_empty() {
+            recent.to_string()
+        } else {
+            let summary = Summary::Public
+                .reduce(client, earlier.to_owned(), public_limit, &progress)
+                .await?;
+            format!("{summary}\n{recent}")
+        };
+        progress
+            .run(async {
+                let value = ask(client, PromptId::ChapterRecap, language, &visible).await?;
+                parse_recap(value)
+            })
+            .await
+    };
+    let private = async {
+        if history.is_empty() {
+            Ok(session.gm_summary.clone())
+        } else {
+            gm.reduce(client, history, limit, &progress).await
+        }
+    };
+    let (story, memory) = tokio::try_join!(biased; recap, private)?;
+    Ok(Some(Handoff { story, memory }))
+}
+
+fn parse_recap(value: Value) -> Result<Recap, String> {
     let mut story: Recap = serde_json::from_value(value).map_err(|e| e.to_string())?;
     story.title = story.title.split_whitespace().collect::<Vec<_>>().join(" ");
     if [&story.title, &story.recap, &story.scene]
@@ -199,12 +227,7 @@ pub async fn prepare(
     {
         return Err("Invalid chapter recap".into());
     }
-    let memory = if session.gm_messages.is_empty() {
-        session.gm_summary.clone()
-    } else {
-        summarize_gm(session, client, &session.gm_messages).await?
-    };
-    Ok(Some(Handoff { story, memory }))
+    Ok(story)
 }
 
 impl Session {

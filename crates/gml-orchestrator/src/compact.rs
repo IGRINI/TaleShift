@@ -10,6 +10,10 @@ use gml_world::World;
 
 use crate::session::Session;
 
+mod batches;
+pub use batches::with_progress;
+pub(crate) use batches::{Progress, Summary};
+
 /// `config.CHARS_PER_TOKEN` default = 3. The orchestrator uses the configured
 /// value; the golden fixtures use the default (3).
 pub const CHARS_PER_TOKEN: i64 = 3;
@@ -66,6 +70,15 @@ pub fn msg_text_for_summary(m: &Value) -> String {
     if role == "user" {
         if content.starts_with(gml_agents::SNAPSHOT_PREFIX)
             || content.starts_with(gml_agents::OPTIONS_NOTICE_PREFIX)
+            || [
+                gml_agents::CONDITIONS,
+                "CURRENT PLAYER resources ",
+                "CURRENT PLAYER wallet ",
+                "CURRENT PLAYER skill_progress ",
+                "CURRENT ENCOUNTER at ",
+            ]
+            .iter()
+            .any(|prefix| content.starts_with(prefix))
         {
             return String::new();
         }
@@ -127,6 +140,12 @@ pub fn py_json_dumps_default(v: &Value) -> String {
 /// `_messages_tokens(messages)`.
 pub fn messages_tokens(messages: &[Value]) -> i64 {
     messages.iter().map(|m| estimate_tokens(&msg_text(m))).sum()
+}
+
+fn gm_history_tokens(messages: &[Value]) -> i64 {
+    gml_agents::gm_history_projection(messages)
+        .map(|message| estimate_tokens(&msg_text(&message)))
+        .sum()
 }
 
 /// `_world_context_tokens(world)`.
@@ -324,9 +343,8 @@ pub fn usage_from_payload(value: &Value) -> Map<String, Value> {
 /// Python reads at call time. Production defaults match `config`; tests lower
 /// them on the session exactly like the Python tests monkeypatch `config.*`.
 pub async fn maybe_compact(session: &mut Session, client: &dyn Backend) {
-    let gm_history_tokens = session.compaction.gm_history_tokens;
     let gm_keep_turns = session.compaction.gm_keep_turns.max(1);
-    if messages_tokens(&session.gm_messages) < gm_history_tokens {
+    if gm_history_tokens(&session.gm_messages) < session.compaction.gm_history_tokens {
         return;
     }
     let starts: Vec<usize> = session
@@ -426,19 +444,22 @@ pub(crate) async fn recover_window(session: &mut Session, error: &str) -> bool {
     true
 }
 
-/// `_maybe_compact_npc(session, npc, client)`.
+fn npc_limit(session: &Session) -> i64 {
+    let limits = &session.compaction;
+    limits
+        .model_window
+        .filter(|n| *n > 0)
+        .map_or(limits.npc_history_tokens, |window| {
+            limits.npc_history_tokens.min(window.saturating_mul(3) / 4)
+        })
+}
+
 pub async fn maybe_compact_npc(session: &mut Session, npc_id: &str, client: &dyn Backend) {
-    let npc_history_tokens = session.compaction.npc_history_tokens;
-    let keep = session.compaction.npc_keep_exchanges.max(0) as usize;
-    let msgs = session
-        .npc_messages
-        .get(npc_id)
-        .cloned()
-        .unwrap_or_default();
-    if messages_tokens(&msgs) < npc_history_tokens {
+    let Some(history) = session.npc_messages.get(npc_id) else {
         return;
-    }
-    let starts: Vec<usize> = msgs
+    };
+    let keep = session.compaction.npc_keep_exchanges.max(0) as usize;
+    let starts: Vec<usize> = history
         .iter()
         .enumerate()
         .filter(|(_, m)| m["role"] == "user" && !gml_agents::is_npc_card_message(m))
@@ -450,35 +471,45 @@ pub async fn maybe_compact_npc(session: &mut Session, npc_id: &str, client: &dyn
     let cut = starts
         .get(starts.len() - keep)
         .copied()
-        .unwrap_or(msgs.len());
-    let old: Vec<Value> = msgs[..cut].to_vec();
-    let recent: Vec<Value> = msgs[cut..].to_vec();
-    let old_text = old
+        .unwrap_or(history.len());
+    let projection = gml_agents::npc_history_projection(history);
+    if messages_tokens(&projection) < npc_limit(session) {
+        return;
+    }
+    let old_text = projection[..cut]
         .iter()
+        .filter(|m| !gml_agents::is_npc_card_message(m))
         .map(msg_text)
-        .filter(|t| !t.is_empty())
         .collect::<Vec<_>>()
         .join("\n");
-    let prev_summary = session
+    if old_text.is_empty() {
+        return;
+    }
+    let previous = session
         .npc_summaries
         .get(npc_id)
-        .cloned()
+        .map(String::as_str)
         .unwrap_or_default();
-    let base = format!("{prev_summary}\n{old_text}").trim().to_string();
-    let clip = session.compaction.compact_input_chars.max(0) as usize;
-    let Ok(summary) = reduce_history(client, &session.world, base, clip, SummaryKind::Npc).await
-    else {
+    let text = format!("{previous}\n{old_text}").trim().to_owned();
+    let limit = session.compaction.batch_chars();
+    let name = session
+        .world
+        .npcs
+        .get(npc_id)
+        .map(|npc| npc.name.as_str())
+        .unwrap_or_default();
+    let job = Summary::Npc(gml_prompts::render_npc_compact_system(name));
+    let progress = Progress::new("npc", job.planned(&text, limit));
+    let Ok(summary) = job.reduce(client, text, limit, &progress).await else {
         return;
     };
     session.npc_summaries.insert(npc_id.to_string(), summary);
-    session.npc_messages.insert(npc_id.to_string(), recent);
+    if let Some(messages) = session.npc_messages.get_mut(npc_id) {
+        messages.drain(..cut);
+    }
 }
 
-pub(crate) async fn summarize_gm(
-    session: &Session,
-    client: &dyn Backend,
-    messages: &[Value],
-) -> Result<String, String> {
+pub(crate) fn gm_input(session: &Session, messages: &[Value]) -> String {
     let mut text = session.gm_summary.clone();
     for msg in messages {
         let line = msg_text_for_summary(msg);
@@ -494,109 +525,20 @@ pub(crate) async fn summarize_gm(
             }
         }
     }
-    let limit = session.compaction.compact_input_chars.max(0) as usize;
-    reduce_history(
-        client,
-        &session.world,
-        text.trim().to_owned(),
-        limit,
-        SummaryKind::Gm,
-    )
-    .await
+    text.trim().to_owned()
 }
 
-pub(crate) fn chunks(text: &str, limit: usize) -> impl Iterator<Item = &str> {
-    let mut rest = text;
-    std::iter::from_fn(move || {
-        if rest.is_empty() || limit == 0 {
-            return None;
-        }
-        let cut = rest
-            .char_indices()
-            .nth(limit)
-            .map(|(i, _)| {
-                rest[..i]
-                    .rfind('\n')
-                    .filter(|n| *n >= i / 2)
-                    .map_or(i, |n| n + 1)
-            })
-            .unwrap_or(rest.len());
-        let (part, tail) = rest.split_at(cut);
-        rest = tail;
-        Some(part)
-    })
-}
-
-pub(crate) enum SummaryKind {
-    Gm,
-    Npc,
-    Public,
-}
-
-pub(crate) async fn reduce_history(
+async fn summarize_gm(
+    session: &Session,
     client: &dyn Backend,
-    world: &World,
-    mut text: String,
-    limit: usize,
-    kind: SummaryKind,
+    messages: &[Value],
 ) -> Result<String, String> {
-    if limit == 0 || text.trim().is_empty() {
-        return Err("No history to summarize or invalid summary budget".into());
-    }
-    let names = if matches!(kind, SummaryKind::Gm) {
-        world.proper_nouns()
-    } else {
-        Vec::new()
-    };
-    loop {
-        let mut parts = Vec::new();
-        for part in chunks(&text, limit) {
-            let summary = if matches!(kind, SummaryKind::Npc) {
-                summarize_npc_history(client, world, part).await
-            } else {
-                client
-                    .summarize(part, &names)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
-            if summary.trim().is_empty() || summary.chars().count() > limit {
-                return Err("Empty or oversized history summary".into());
-            }
-            parts.push(summary.trim().to_owned());
-        }
-        if parts.len() == 1 {
-            return Ok(parts.remove(0));
-        }
-        let reduced = parts.join("\n");
-        if matches!(kind, SummaryKind::Public) && reduced.chars().count() <= limit {
-            return Ok(reduced);
-        }
-        if reduced.chars().count() >= text.chars().count() {
-            return Err("Summary exceeds the compression budget".into());
-        }
-        text = reduced;
-    }
-}
-
-async fn summarize_npc_history(client: &dyn Backend, world: &World, text: &str) -> String {
-    let proper_nouns = world.proper_nouns().join(", ");
-    let system = gml_prompts::render_npc_compact_system(&proper_nouns);
-    let messages = json!([
-        {"role": "system", "content": system},
-        {"role": "user", "content": text},
-    ]);
-    match client
-        .chat(
-            &messages,
-            None,
-            Some(true),
-            gml_types::Role::Compact.as_str(),
-        )
-        .await
-    {
-        Ok(out) => out.content.trim().to_string(),
-        Err(_) => String::new(),
-    }
+    let text = gm_input(session, messages);
+    let limit = session.compaction.batch_chars();
+    let names = session.world.proper_nouns();
+    let job = Summary::Gm(&names);
+    let progress = Progress::new("gm", job.planned(&text, limit));
+    job.reduce(client, text, limit, &progress).await
 }
 
 // =========================================================================
@@ -606,13 +548,13 @@ async fn summarize_npc_history(client: &dyn Backend, world: &World, text: &str) 
 /// `context_usage(session)`.
 pub fn context_usage(session: &mut Session) -> Value {
     let world_tokens = world_context_tokens(&mut session.world);
-    let gm_history = messages_tokens(&session.gm_messages);
+    let gm_history = gm_history_tokens(&session.gm_messages);
     let gm_summary = estimate_tokens(&session.gm_summary);
     let gm_active = sys_est() + world_tokens + gm_summary + gm_history;
     let gm_limit = session.compaction.gm_history_tokens;
     let gm_remaining = (gm_limit - gm_history).max(0);
 
-    let npc_history_tokens = session.compaction.npc_history_tokens;
+    let npc_history_tokens = npc_limit(session);
 
     // Collect candidate npc ids.
     let mut npc_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -626,7 +568,7 @@ pub fn context_usage(session: &mut Session) -> Value {
         let messages = session
             .npc_messages
             .get(npc_id)
-            .cloned()
+            .map(|history| gml_agents::npc_history_projection(history))
             .unwrap_or_default();
         let npc = session.world.npcs.get(npc_id);
         let name = npc

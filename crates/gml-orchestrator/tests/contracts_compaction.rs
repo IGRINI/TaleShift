@@ -37,6 +37,7 @@ use gml_orchestrator::Session;
 struct MarkerCompactClient {
     summary: String,
     npc_summary: String,
+    npc_inputs: std::sync::Mutex<Vec<Value>>,
 }
 
 impl MarkerCompactClient {
@@ -44,6 +45,7 @@ impl MarkerCompactClient {
         MarkerCompactClient {
             summary: "compact summary".to_string(),
             npc_summary: "npc compact summary".to_string(),
+            npc_inputs: Default::default(),
         }
     }
 }
@@ -64,7 +66,7 @@ impl Backend for MarkerCompactClient {
         _think: Option<bool>,
         _reasoning_role: &str,
     ) -> Result<ChatOutput, BackendError> {
-        // `_summarize_npc_history` calls `client.chat(...)` and uses `.content`.
+        self.npc_inputs.lock().unwrap().push(_messages.clone());
         Ok(ChatOutput {
             thinking: String::new(),
             content: self.npc_summary.clone(),
@@ -343,6 +345,18 @@ fn summary_text_asymmetry_gm_strips_player_action_npc_does_not() {
     assert_eq!(msg_text_for_summary(&snapshot), "");
     let toggle = json!({"role": "user", "content": "PLAYER OPTION SUGGESTIONS: enabled"});
     assert_eq!(msg_text_for_summary(&toggle), "");
+    for prefix in [
+        gml_agents::CONDITIONS,
+        "CURRENT PLAYER resources ",
+        "CURRENT PLAYER wallet ",
+        "CURRENT PLAYER skill_progress ",
+        "CURRENT ENCOUNTER at ",
+    ] {
+        let body = format!("{prefix}large snapshot");
+        assert!(msg_text_for_summary(&umsg(&body)).is_empty());
+        assert!(msg_text_for_summary(&gml_agents::gm_user_message(&body)).contains(&body));
+        assert!(msg_text_for_summary(&amsg(&body)).contains(&body));
+    }
 }
 
 // =========================================================================
@@ -350,11 +364,29 @@ fn summary_text_asymmetry_gm_strips_player_action_npc_does_not() {
 // =========================================================================
 
 #[test]
+fn batch_size_obeys_the_compact_model_window_and_the_configured_cap() {
+    let mut limits = session().compaction;
+    assert_eq!(limits.batch_chars(), 96_000);
+    limits.model_window = Some(32_000);
+    assert_eq!(limits.batch_chars(), 48_000);
+    limits.compact_window = Some(2048);
+    assert_eq!(limits.batch_chars(), 2048);
+    limits.compact_window = Some(100_000);
+    assert_eq!(limits.batch_chars(), 96_000);
+    limits.compact_input_chars = 12_000;
+    assert_eq!(limits.batch_chars(), 12_000);
+    limits.compact_input_chars = 0;
+    assert_eq!(limits.batch_chars(), 0);
+}
+
+#[test]
 fn gm_compaction_passes_every_character_in_bounded_batches() {
     use std::sync::Mutex;
 
     struct LenRecorder {
         inputs: Mutex<Vec<String>>,
+        active: std::sync::atomic::AtomicUsize,
+        peak: std::sync::atomic::AtomicUsize,
     }
     #[async_trait]
     impl Backend for LenRecorder {
@@ -388,11 +420,29 @@ fn gm_compaction_passes_every_character_in_bounded_batches() {
             Ok(Map::new())
         }
         async fn summarize(&self, text: &str, _pn: &[String]) -> Result<String, BackendError> {
-            self.inputs.lock().unwrap().push(text.to_owned());
+            use std::sync::atomic::Ordering::SeqCst;
+            let index = {
+                let mut inputs = self.inputs.lock().unwrap();
+                inputs.push(text.to_owned());
+                inputs.len()
+            };
+            let active = self.active.fetch_add(1, SeqCst) + 1;
+            self.peak.fetch_max(active, SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(if index == 1 {
+                30
+            } else {
+                1
+            }))
+            .await;
+            self.active.fetch_sub(1, SeqCst);
             if text.contains("FAIL") {
                 return Err(BackendError::new("batch failed"));
             }
-            Ok("ok".to_string())
+            Ok(if text.starts_with("part") {
+                "ok".to_string()
+            } else {
+                format!("part{index}")
+            })
         }
         async fn chat_stream(
             &self,
@@ -427,6 +477,8 @@ fn gm_compaction_passes_every_character_in_bounded_batches() {
     let mut s = session();
     let recorder = Arc::new(LenRecorder {
         inputs: Mutex::default(),
+        active: Default::default(),
+        peak: Default::default(),
     });
     let client: Arc<dyn Backend> = recorder.clone();
     s.client = client.clone();
@@ -436,8 +488,23 @@ fn gm_compaction_passes_every_character_in_bounded_batches() {
 
     let old_user = "ё".repeat(400);
     s.gm_messages = vec![umsg(&old_user), amsg("a"), umsg("keep")];
-    tokio_block_on(maybe_compact(&mut s, client.as_ref()));
+    let updates = Arc::new(Mutex::new(Vec::new()));
+    let progress = updates.clone();
+    tokio_block_on(gml_orchestrator::compact::with_progress(
+        move |event| progress.lock().unwrap().push(event),
+        maybe_compact(&mut s, client.as_ref()),
+    ));
+    assert_eq!(recorder.peak.load(std::sync::atomic::Ordering::SeqCst), 3);
+    let updates = updates.lock().unwrap();
+    assert_eq!(updates[0]["total"], 6);
+    assert_eq!(updates[0]["scope"], "gm");
+    for (i, u) in updates[..7].iter().enumerate() {
+        assert_eq!(u["completed"], i);
+    }
+    assert!(updates[1]["eta_seconds"].as_u64().unwrap() > 0);
+    assert!(updates.last().unwrap().is_null());
     let seen = recorder.inputs.lock().unwrap().clone();
+    assert_eq!(seen.last().unwrap(), "part1\npart2\npart3\npart4\npart5");
     assert_eq!(seen[0].chars().count(), 100);
     assert!(seen.iter().all(|s| s.chars().count() <= 100));
     assert_eq!(
@@ -548,6 +615,77 @@ fn npc_compaction_folds_prior_npc_summary() {
     let kept = s.npc_messages.get("borin").cloned().unwrap();
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0]["content"].as_str().unwrap(), "keep u");
+}
+
+#[tokio::test]
+async fn npc_compact_skips_repeated_scenes_and_keeps_each_private_history_separate() {
+    let mut s = session();
+    let client = MarkerCompactClient::new();
+    s.compaction.npc_keep_exchanges = 1;
+    let shared = format!(
+        "You are in: Port\n{}\nEntity refs for visible text:\nLOOKUP\nNarrative: {}",
+        "x".repeat(5000),
+        json!({"known_facts":[{"key":"origin","subject":"a","text":"birthmark"}]})
+    );
+    let exchange = |situation: &str| {
+        gml_agents::npc_user_message(situation, "A knock", "", None, &[], &shared)
+    };
+    let kept = exchange("last exchange");
+    let history = vec![
+        umsg("CURRENT NPC CARD:\nCARD_SENTINEL"),
+        exchange("yesterday"),
+        amsg("I promised to return."),
+        exchange("today"),
+        amsg("My key"),
+        kept.clone(),
+        amsg("Later"),
+    ];
+    s.npc_messages.insert("a".into(), history.clone());
+    s.npc_summaries.insert("a".into(), "Private memory".into());
+    s.npc_messages
+        .insert("b".into(), vec![umsg("UNRELATED_SECRET")]);
+    s.npc_summaries
+        .insert("b".into(), "UNRELATED_SECRET".into());
+    s.compaction.npc_history_tokens = 4000;
+    maybe_compact_npc(&mut s, "a", &client).await;
+    assert_eq!(s.npc_messages["a"], history);
+    assert!(client.npc_inputs.lock().unwrap().is_empty());
+    s.compaction.npc_history_tokens = 1;
+    let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let capture = updates.clone();
+    gml_orchestrator::compact::with_progress(
+        move |v| capture.lock().unwrap().push(v),
+        maybe_compact_npc(&mut s, "a", &client),
+    )
+    .await;
+    let inputs = client.npc_inputs.lock().unwrap();
+    assert_eq!(inputs.len(), 1);
+    let prompt = inputs[0].to_string();
+    assert_eq!(prompt.matches("birthmark").count(), 1);
+    assert_eq!(prompt.matches("You are in: Port").count(), 1);
+    for hidden in [
+        "UNRELATED_SECRET",
+        "CARD_SENTINEL",
+        "last exchange",
+        "NPC PERCEPTION BRIEF RULES",
+        "LOOKUP",
+    ] {
+        assert!(!prompt.contains(hidden));
+    }
+    for fact in [
+        "A knock",
+        "yesterday",
+        "today",
+        "I promised to return.",
+        "Private memory",
+    ] {
+        assert!(prompt.contains(fact));
+    }
+    assert_eq!(s.npc_messages["a"], [kept, amsg("Later")]);
+    assert_eq!(s.npc_summaries["b"], "UNRELATED_SECRET");
+    let updates = updates.lock().unwrap();
+    assert_eq!(updates[0]["scope"], "npc");
+    assert!(!json!(&*updates).to_string().contains("Private memory"));
 }
 
 #[test]

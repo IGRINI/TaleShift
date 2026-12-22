@@ -8503,7 +8503,7 @@ fn decorate_scene_event_with_visual(
 }
 
 fn is_transient_turn_event(event: &gml_types::Event) -> bool {
-    event.kind == gml_types::event_kind::STATE_SYNC
+    matches!(event.kind.as_str(), gml_types::event_kind::STATE_SYNC | "compact_progress")
 }
 
 fn decorate_turn_scene_visuals(runtime: &mut DialogRuntime, turn_no: i64) {
@@ -8800,7 +8800,10 @@ async fn execute_turn(
             .remember_encounter_images(&art_scope, world)
             .map_err(|error| error.to_string())
     }));
-    let turn_handle = tokio::spawn(async move {
+    let progress_tx = ev_tx.clone();
+    let turn_handle = tokio::spawn(gml_orchestrator::compact::with_progress(move |data| {
+        let _ = progress_tx.send(gml_types::Event::new("compact_progress", None, data, None));
+    }, async move {
         let outcome = match player_event_index {
             Some(player_event_index) => {
                 resume_turn_into(
@@ -8815,7 +8818,7 @@ async fn execute_turn(
             None => run_turn_into(&mut session, &settings, &turn_text, ev_tx).await,
         };
         (session, outcome)
-    });
+    }));
     control.attach_model_task(turn_handle.abort_handle());
     // If `execute_turn` is cancelled because its SSE response was dropped,
     // abort the nested orchestrator task instead of detaching it.

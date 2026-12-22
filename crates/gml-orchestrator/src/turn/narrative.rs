@@ -19,7 +19,7 @@ pub(super) fn note_conditions(session: &mut Session) {
     });
     note_change(
         &mut session.gm_messages,
-        "CURRENT NARRATIVE CONDITIONS ",
+        gml_agents::CONDITIONS,
         current,
     );
     note_change(

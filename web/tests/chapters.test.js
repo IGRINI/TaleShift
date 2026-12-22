@@ -29,3 +29,23 @@ test("ending a chapter targets the selected chat and returns the complete new se
   });
   assert.deepEqual(await api.finishChapter("chat/one"), next);
 });
+
+test("manual progress goes to the dialog and an interrupted stream preserves an already delivered result", async t => {
+  const start = { scope: "chapter", completed: 0, total: 3, eta_seconds: null };
+  const second = { ...start, completed: 1, eta_seconds: 10 };
+  const bundle = { ok: true, chat: { id: "new" }, state: {}, transcript: { events: [] } };
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    assert.equal(url, "/chats/old/chapter");
+    assert.equal(init.headers.get("Accept"), "text/event-stream");
+    const frames = [start, second, null].map(data => ({ kind: "compact_progress", data }));
+    frames.push({ kind: "result", data: bundle });
+    const bytes = new TextEncoder().encode(frames.map(f => "data: " + JSON.stringify(f) + "\n\n").join(""));
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(bytes); },
+      pull(controller) { controller.error(new TypeError("disconnected")); },
+    }), { headers: { "content-type": "text/event-stream; charset=utf-8" } });
+  });
+  const updates = [];
+  assert.deepEqual(await api.finishChapter("old", data => updates.push(data)), bundle);
+  assert.deepEqual(updates, [start, second, null]);
+});

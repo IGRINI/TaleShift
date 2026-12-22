@@ -261,7 +261,28 @@ export const api = {
   activateChat: (chatId, { signal } = {}) => _post(`/chats/${encodeURIComponent(chatId)}/activate`, {}, { signal }),
 
   forkChat: (chatId, binding) => _post(`/chats/${encodeURIComponent(chatId)}/fork`, binding),
-  finishChapter: chatId => _post(`/chats/${encodeURIComponent(chatId)}/chapter`),
+  finishChapter: async (chatId, onProgress) => {
+    const url = `/chats/${encodeURIComponent(chatId)}/chapter`;
+    if (!onProgress) return _post(url);
+    const response = await uiFetch(url, {
+      method: "POST",
+      headers: { Accept: "text/event-stream", "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (!response.headers.get("content-type")?.startsWith("text/event-stream")) {
+      return sanitizeErrorEnvelope(await response.json(), response);
+    }
+    let result;
+    for await (const event of sseEvents(response)) {
+      if (event.kind === "compact_progress") onProgress(event.data);
+      if (event.kind === "result") {
+        result = event.data;
+        break;
+      }
+    }
+    if (!result) throw new Error("Missing chapter result");
+    return result;
+  },
 
   cancelTurn: (chatId, requestId, { signal } = {}) =>
     _post(

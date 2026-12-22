@@ -699,8 +699,8 @@ pub struct CompactionThresholds {
     pub npc_history_tokens: i64,
     /// `config.NPC_KEEP_EXCHANGES` (default 6).
     pub npc_keep_exchanges: i64,
-    /// `config.GM_COMPACT_INPUT_CHARS` (default 12000).
     pub compact_input_chars: i64,
+    pub compact_window: Option<i64>,
 }
 
 impl Default for CompactionThresholds {
@@ -712,12 +712,23 @@ impl Default for CompactionThresholds {
             gm_keep_turns: 3,
             npc_history_tokens: 64_000,
             npc_keep_exchanges: 6,
-            compact_input_chars: 12_000,
+            compact_input_chars: gml_config::DEFAULT_COMPACT_INPUT_CHARS,
+            compact_window: None,
         }
     }
 }
 
 impl CompactionThresholds {
+    pub fn batch_chars(&self) -> usize {
+        let configured = self.compact_input_chars.max(0);
+        let window = self.compact_window.filter(|n| *n > 0).or(self.model_window);
+        let cap = window.filter(|n| *n > 0).map(|tokens| {
+            let reserve = (tokens / 4).max(2048).min(tokens / 2);
+            (tokens - reserve).saturating_mul(2)
+        });
+        configured.min(cap.unwrap_or(configured)) as usize
+    }
+
     /// Build from the live [`gml_config::Config`] so env overrides
     /// (`GM_HISTORY_TOKENS`, `NPC_HISTORY_TOKENS`, `GM_KEEP_TURNS`,
     /// `NPC_KEEP_EXCHANGES`, `GM_COMPACT_INPUT_CHARS`) take effect in production —
@@ -732,6 +743,7 @@ impl CompactionThresholds {
             npc_history_tokens: cfg.npc_history_tokens,
             npc_keep_exchanges: cfg.npc_keep_exchanges,
             compact_input_chars: cfg.compact_input_chars,
+            compact_window: None,
         }
     }
 }
@@ -1503,6 +1515,7 @@ impl Session {
             .expect("a non-empty backend model must be a valid model id");
         self.client.set_model(model);
         self.compaction.model_window = None;
+        self.compaction.compact_window = None;
         self.client_session_id = self.client.session_id();
         self.client_thread_id = self.client.thread_id();
         for client in self.npc_clients.values() {

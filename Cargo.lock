@@ -1778,6 +1778,7 @@ name = "gml-orchestrator"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "futures-util",
  "gml-agents",
  "gml-config",
  "gml-llm",

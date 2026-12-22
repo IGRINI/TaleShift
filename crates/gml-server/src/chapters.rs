@@ -1,10 +1,11 @@
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::Response;
 use gml_orchestrator::chapters::{prepare, public_text, request_tokens};
-use gml_orchestrator::compact::estimate_tokens;
+use gml_orchestrator::compact::{estimate_tokens, with_progress};
 use gml_persistence::{ChapterCommit, ChapterSource, DialogRuntime, StoreError};
-use serde_json::json;
+use serde_json::{json, Value};
+use std::sync::Arc;
 
 use crate::{
     canonical_chat_bundle, chat_scope_id, history_mutation_error, json_response, ok_json, payload,
@@ -51,7 +52,7 @@ pub(super) async fn automatic(
     mut rt: DialogRuntime,
     source: ChapterSource,
     input: &str,
-    control: &TurnControl,
+    control: &Arc<TurnControl>,
 ) -> Result<(DialogRuntime, Option<ChapterCommit>), String> {
     if !playable(&rt) {
         return Ok((rt, None));
@@ -73,28 +74,34 @@ pub(super) async fn automatic(
     ));
     let language = state.settings.response_language(None);
     let store = state.store.clone();
-    let task = tokio::spawn(async move {
-        let visible = public_text(&payload::replay_events(&mut rt));
-        let result = prepare(&rt.session, visible, &language, false).await;
-        let commit = match result {
-            Ok(Some(handoff)) => Some(
-                store
-                    .stage_chapter(&mut rt, source, handoff)
-                    .map_err(|e| e.to_string())?,
-            ),
-            other => {
-                if usage >= 90 {
-                    rt.session.compact_scene(limit).await?;
-                    rt.session.chapter_pending_limit = Some(limit);
+    let feed = control.clone();
+    let task = tokio::spawn(with_progress(
+        move |data| {
+            feed.publish(gml_types::Event::new("compact_progress", None, data, None));
+        },
+        async move {
+            let visible = public_text(&payload::replay_events(&mut rt));
+            let result = prepare(&rt.session, visible, &language, false).await;
+            let commit = match result {
+                Ok(Some(handoff)) => Some(
+                    store
+                        .stage_chapter(&mut rt, source, handoff)
+                        .map_err(|e| e.to_string())?,
+                ),
+                other => {
+                    if usage >= 90 {
+                        rt.session.compact_scene(limit).await?;
+                        rt.session.chapter_pending_limit = Some(limit);
+                    }
+                    if let Err(error) = other {
+                        eprintln!("Chapter deferred: {error}");
+                    }
+                    None
                 }
-                if let Err(error) = other {
-                    eprintln!("Chapter deferred: {error}");
-                }
-                None
-            }
-        };
-        Ok((rt, commit))
-    });
+            };
+            Ok((rt, commit))
+        },
+    ));
     let _abort = AbortTaskOnDrop::new(&task);
     control.attach_model_task(task.abort_handle());
     let result = task.await;
@@ -102,7 +109,11 @@ pub(super) async fn automatic(
     result.map_err(|e| e.to_string())?
 }
 
-pub(super) async fn post(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+pub(super) async fn post(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
     let scope = chat_scope_id();
     let guard = state.chat_lock(&id).lock_owned().await;
     let store = state.store.clone();
@@ -125,33 +136,63 @@ pub(super) async fn post(State(state): State<AppState>, Path(id): Path<String>) 
             &json!({"ok":false,"code":"chapter_empty","error":"Finish a turn first."}),
         );
     }
-    let visible = public_text(&payload::replay_events(&mut rt));
-    let language = state.settings.response_language(None);
-    let Ok(Some(handoff)) = prepare(&rt.session, visible, &language, true).await else {
-        return json_response(
-            StatusCode::BAD_GATEWAY,
-            &json!({"ok":false,"code":"chapter_failed","error":"Could not summarize the chapter."}),
-        );
-    };
-    let app = state.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        let _guard = guard;
-        let commit = app.store.stage_chapter(&mut rt, source, handoff)?;
-        let destination = rt.chat_id.clone();
-        app.store.commit_chapter(rt, commit, None)?;
-        canonical_chat_bundle(&app.store, &scope, &destination, &app.config, &app.settings)
-    })
-    .await;
-    match result {
-        Ok(Ok(bundle)) => {
-            if bundle["state"]["visuals"]["pending"] == true {
-                if let Some(id) = bundle["chat"]["id"].as_str() {
-                    visuals::deferred::schedule(&state, id);
+    let work = async move {
+        let visible = public_text(&payload::replay_events(&mut rt));
+        let language = state.settings.response_language(None);
+        let Ok(Some(handoff)) = prepare(&rt.session, visible, &language, true).await else {
+            return Err(json_response(
+                StatusCode::BAD_GATEWAY,
+                &json!({"ok":false,"code":"chapter_failed","error":"Could not summarize the chapter."}),
+            ));
+        };
+        let app = state.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            let commit = app.store.stage_chapter(&mut rt, source, handoff)?;
+            let destination = rt.chat_id.clone();
+            app.store.commit_chapter(rt, commit, None)?;
+            canonical_chat_bundle(&app.store, &scope, &destination, &app.config, &app.settings)
+        })
+        .await;
+        match result {
+            Ok(Ok(bundle)) => {
+                if bundle["state"]["visuals"]["pending"] == true {
+                    if let Some(id) = bundle["chat"]["id"].as_str() {
+                        visuals::deferred::schedule(&state, id);
+                    }
                 }
+                Ok(bundle)
             }
-            ok_json(&bundle)
+            Ok(Err(error)) => Err(history_mutation_error(error)),
+            Err(error) => Err(history_mutation_error(StoreError::Other(error.to_string()))),
         }
-        Ok(Err(error)) => history_mutation_error(error),
-        Err(error) => history_mutation_error(StoreError::Other(error.to_string())),
+    };
+    if !headers
+        .get(header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|accept| {
+            accept
+                .split(',')
+                .any(|item| item.trim() == "text/event-stream")
+        })
+    {
+        return work
+            .await
+            .map(|bundle| ok_json(&bundle))
+            .unwrap_or_else(|response| response);
     }
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let progress = tx.clone();
+    tokio::spawn(async move {
+        let result = with_progress(
+            move |data| {
+                let _ = progress.send(json!({"kind":"compact_progress","data":data}));
+            },
+            work,
+        )
+        .await;
+        let data = result.unwrap_or_else(|_| json!({"ok":false,"code":"chapter_failed"}));
+        let _ = tx.send(json!({"kind":"result","data":data}));
+    });
+    crate::architect_feed_response(Arc::new(crate::ArchitectFeed::new()), "chapter", rx)
 }

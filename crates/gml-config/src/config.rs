@@ -275,7 +275,7 @@ pub struct Config {
     pub events_cap: i64,              // GM_EVENTS_CAP, 400
     pub rumors_cap: i64,              // GM_RUMORS_CAP, 80
     pub chars_per_token: i64,         // GM_CHARS_PER_TOKEN, 3
-    pub compact_input_chars: i64,     // GM_COMPACT_INPUT_CHARS, 12000
+    pub compact_input_chars: i64,
     pub prelude_callbrief_chars: i64, // GM_PRELUDE_CALLBRIEF_CHARS, 4000
 
     // --- RAG / embeddings ---
@@ -423,7 +423,7 @@ impl Config {
             events_cap: env_int_strict("GM_EVENTS_CAP", 400),
             rumors_cap: env_int_strict("GM_RUMORS_CAP", 80),
             chars_per_token: env_int_or("GM_CHARS_PER_TOKEN", 3),
-            compact_input_chars: env_int_or("GM_COMPACT_INPUT_CHARS", 12_000),
+            compact_input_chars: env_int_or("GM_COMPACT_INPUT_CHARS", crate::DEFAULT_COMPACT_INPUT_CHARS),
             prelude_callbrief_chars: env_int_or("GM_PRELUDE_CALLBRIEF_CHARS", 4_000),
 
             rag_openai: None,
@@ -720,7 +720,7 @@ EXPORTSPACED=export   spaced
             assert_eq!(c.events_cap, 400);
             assert_eq!(c.rumors_cap, 80);
             assert_eq!(c.chars_per_token, 3);
-            assert_eq!(c.compact_input_chars, 12_000);
+            assert_eq!(c.compact_input_chars, 96_000);
             assert_eq!(c.prelude_callbrief_chars, 4_000);
             assert_eq!(c.backend, "codex");
             assert!(c.gm_think);

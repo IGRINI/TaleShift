@@ -1,4 +1,12 @@
 {
+  "compaction": {
+    "chapter": "Summarizing chapter",
+    "gm": "Compressing GM history",
+    "npc": "Compressing NPC memory",
+    "eta": "≈ {{time}} left",
+    "estimating": "Estimating time…",
+    "finishing": "Finishing…"
+  },
   "chapters": {
     "finish": "End chapter",
     "confirm": "Start the next chapter?",

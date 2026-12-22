@@ -196,7 +196,7 @@ pub fn gm_request_messages(world: &World, gm_messages: &[Value], summary: &str) 
             "content": render(PromptId::GmStorySummary, json!({"summary": summary})),
         }));
     }
-    messages.extend(gm_messages.iter().cloned());
+    messages.extend(crate::gm_history_projection(gm_messages).map(|message| message.into_owned()));
     messages
 }
 

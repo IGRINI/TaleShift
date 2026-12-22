@@ -141,6 +141,10 @@ pub trait Backend: Send + Sync {
     /// The current model id (Python `@property model`).
     fn model(&self) -> String;
 
+    fn model_for_role(&self, _reasoning_role: &str) -> String {
+        self.model()
+    }
+
     /// Whether this backend supports native Responses API tool search with
     /// deferred tools loaded at the end of the context instead of mutating the
     /// top-level tool list between turns.

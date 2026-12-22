@@ -171,16 +171,6 @@ impl OpenAICompatClient {
         payload
     }
 
-    fn model_for_role(&self, reasoning_role: &str) -> String {
-        if reasoning_role == gml_config::Role::Compact.as_str() {
-            let compact_model = self.cfg.compact_model.trim();
-            if !compact_model.is_empty() {
-                return compact_model.to_string();
-            }
-        }
-        self.model.lock().expect("model lock").clone()
-    }
-
     /// `_remember(label, usage, timings, elapsed_ms)` — normalize stats, append a
     /// call-log row, return the stats.
     ///
@@ -563,6 +553,15 @@ impl Backend for OpenAICompatClient {
 
     fn model(&self) -> String {
         self.model.lock().expect("model lock").clone()
+    }
+
+    fn model_for_role(&self, reasoning_role: &str) -> String {
+        let compact = self.cfg.compact_model.trim();
+        if reasoning_role == gml_config::Role::Compact.as_str() && !compact.is_empty() {
+            compact.to_owned()
+        } else {
+            self.model()
+        }
     }
 
     fn set_game_speed(&self, speed: gml_llm::GameSpeed) {

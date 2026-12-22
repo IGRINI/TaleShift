@@ -606,6 +606,7 @@ async fn build_connectors(
             .join("auth.json"),
     );
     xai_config.apply_env();
+    xai_config.compact_input_chars = config.compact_input_chars.max(0) as usize;
     let xai = gml_supergrok::SuperGrokConnector::new(Arc::new(xai_config))
         .map_err(|error| format!("initialize SuperGrok connector: {error}"))?
         .with_runtime_settings(settings);

@@ -359,16 +359,6 @@ impl CodexClient {
         Value::Object(payload)
     }
 
-    fn model_for_role(&self, reasoning_role: &str) -> String {
-        if reasoning_role == Role::Compact.as_str() {
-            let compact_model = self.cfg.codex_compact_model.trim();
-            if !compact_model.is_empty() {
-                return compact_model.to_string();
-            }
-        }
-        self.model.lock().expect("model lock").clone()
-    }
-
     /// `_auth_headers(accept_sse)` — assemble the request headers, refreshing the
     /// OAuth credential first.
     async fn auth_headers(
@@ -567,6 +557,15 @@ impl Backend for CodexClient {
 
     fn model(&self) -> String {
         self.model.lock().expect("model lock").clone()
+    }
+
+    fn model_for_role(&self, reasoning_role: &str) -> String {
+        let compact = self.cfg.codex_compact_model.trim();
+        if reasoning_role == Role::Compact.as_str() && !compact.is_empty() {
+            compact.to_owned()
+        } else {
+            self.model()
+        }
     }
 
     fn supports_native_tool_search(&self) -> bool {

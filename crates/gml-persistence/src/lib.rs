@@ -1938,6 +1938,11 @@ impl DialogStore {
             .connector_registry
             .as_ref()
             .and_then(|registry| registry.context_window(session.model_binding()));
+        session.compaction.compact_window = self.connector_registry.as_ref().and_then(|registry| {
+            let model = session.client.model_for_role(gml_types::Role::Compact.as_str());
+            let binding = session.model_binding().with_model(model).ok()?;
+            registry.context_window(&binding)
+        });
     }
 
     fn new_chat_id(&self, guest_id: &str) -> Result<String, StoreError> {

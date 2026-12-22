@@ -116,6 +116,10 @@ impl Backend for ResponseLanguageBackend {
         self.inner.model()
     }
 
+    fn model_for_role(&self, reasoning_role: &str) -> String {
+        self.inner.model_for_role(reasoning_role)
+    }
+
     fn supports_native_tool_search(&self) -> bool {
         self.inner.supports_native_tool_search()
     }

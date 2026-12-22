@@ -1,6 +1,7 @@
 import Icon from "./Icon.jsx";
 import PlayerTextInput from "./PlayerTextInput.jsx";
 import { chapterBudget } from "../chapterBudget.js";
+import { CompactProgress } from "./Chapters.jsx";
 import { useRef, useState, useEffect, useCallback, useContext } from "react";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import { fmtK } from "../util.js";
@@ -281,6 +282,7 @@ export default function Composer({
   busy,
   generating = false,
   status,
+  compaction,
   playerOptions,
   runUsage,
   contextUsage,
@@ -672,7 +674,8 @@ export default function Composer({
         </div>
         {vis.tokenCards ? <RunUsage run={runUsage} /> : null}
       </div>
-      <div id="status">{status ? <><span className="pulse" />{status}</> : null}</div>
+      <div id="status">{compaction ? <CompactProgress value={compaction} /> :
+        status ? <><span className="pulse" />{status}</> : null}</div>
     </footer>
   );
 }

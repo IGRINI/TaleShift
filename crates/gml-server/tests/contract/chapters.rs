@@ -137,6 +137,17 @@ async fn automatic_chapter_is_atomic_with_the_action_and_replays_once() {
     let (_, bytes) = post(&state, "/turn", request.clone()).await;
     let frames = sse_payloads(&String::from_utf8(bytes).unwrap());
     assert_eq!(frames.first().unwrap()["kind"], "chapter_check");
+    let progress = frames
+        .iter()
+        .filter(|e| e["kind"] == "compact_progress")
+        .map(|e| &e["data"])
+        .collect::<Vec<_>>();
+    assert_eq!(progress.first().unwrap()["scope"], "chapter");
+    assert_eq!(progress.first().unwrap()["total"], 6);
+    assert_eq!(progress.first().unwrap()["completed"], 0);
+    assert_eq!(progress[6]["completed"], 6);
+    assert!(progress[1]["eta_seconds"].is_number());
+    assert!(progress.last().unwrap().is_null());
     assert_eq!(frames.last().unwrap()["ok"], false);
     assert_eq!(state.store.get_active("shared").unwrap(), source);
     assert_eq!(state.store.list_chats("shared").unwrap().len(), 1);
@@ -151,6 +162,7 @@ async fn automatic_chapter_is_atomic_with_the_action_and_replays_once() {
     assert_eq!(state.store.get_active("shared").unwrap(), id);
     let next = state.store.load_chat("shared", id).unwrap();
     assert_eq!(next.session.chapters.len(), 1);
+    assert!(!next.payload_json().contains("compact_progress"));
     assert_eq!(next.rewindable_turns, vec![2]);
     let (_, bytes) = get(&state, "/state").await;
     let current: Value = serde_json::from_slice(&bytes).unwrap();
@@ -176,6 +188,42 @@ async fn automatic_chapter_is_atomic_with_the_action_and_replays_once() {
     let old = state.store.load_chat("shared", &source).unwrap();
     assert_eq!(old.turn_count, 1);
     assert!(old.payload_json().contains("private notes"));
+}
+
+#[tokio::test]
+async fn manual_chapter_streams_counts_and_returns_the_committed_bundle() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = mock_state(&dir);
+    let source = played(&state, false);
+    let response = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/chats/{source}/chapter"))
+                .header("accept", "text/event-stream")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        response.headers()["content-type"],
+        "text/event-stream; charset=utf-8"
+    );
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let frames = sse_payloads(std::str::from_utf8(&bytes).unwrap());
+    assert_eq!(frames[0]["kind"], "compact_progress");
+    assert_eq!(frames[0]["data"]["total"], 2);
+    assert_eq!(frames[2]["data"]["completed"], 2);
+    assert_eq!(frames.last().unwrap()["kind"], "done");
+    let result = frames.iter().find(|f| f["kind"] == "result").unwrap();
+    assert_eq!(result["data"]["ok"], true);
+    let current = state.store.get_active("shared").unwrap();
+    assert_ne!(source, current);
+    assert_eq!(result["data"]["active_chat_id"], current);
+    assert!(!result["data"]["transcript"]
+        .to_string()
+        .contains("compact_progress"));
 }
 
 #[tokio::test]

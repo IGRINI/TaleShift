@@ -346,6 +346,7 @@ export default function App() {
   const connectorAuthOperationsRef = useRef(new Map());
   const [sidecarStatus, setSidecarStatus] = useState(EMPTY_SIDECAR_STATUS);
   const [status, setStatus] = useState("");
+  const [compaction, setCompaction] = useState(null);
   const [busy, setBusy] = useState(false);
   const [turnGenerating, setTurnGenerating] = useState(false);
   const [failedTurn, setFailedTurn] = useState(null);
@@ -945,6 +946,10 @@ export default function App() {
       controller.signal.addEventListener("abort", () => activeTurn.speech?.cancel(), { once: true });
       const handleTurnEvent = (ev) => {
         if (controller.signal.aborted || activeTurn.canonicalRestored) return;
+        if (ev.kind === "compact_progress") {
+          if (!activeTurn.cancelling) setCompaction(ev.data);
+          return;
+        }
         if (ev.kind === "chapter_check") {
           setStatus(i18n.t("game:chapters.preparing"));
           return;
@@ -1052,6 +1057,7 @@ export default function App() {
               activeTurn.stateSyncSequences.clear();
               store.rollbackTurn();
               store.beginTurn();
+              setCompaction(null);
               setStatus(appText("status.turnReconnecting"));
               await waitForAbortable(
                 TURN_RECONNECT_DELAY_MS * (attempt + 1),
@@ -1245,6 +1251,7 @@ export default function App() {
         if (turnAbortRef.current === controller) turnAbortRef.current = null;
         if (activeTurnRef.current === activeTurn) activeTurnRef.current = null;
         turnInFlightRef.current = false;
+        setCompaction(null);
         setTurnGenerating(false);
         setBusy(false);
         setStatus("");
@@ -1274,6 +1281,7 @@ export default function App() {
       activeTurn.controller.signal.aborted
     ) return;
     activeTurn.cancelling = true;
+    setCompaction(null);
     activeTurn.speech?.skip();
     ttsAutoReset();
     setStatus(appText("status.stopping"));
@@ -1855,12 +1863,12 @@ export default function App() {
 
   const onGenerateImage = useCallback((body) => api.generateImage(body), []);
 
-  const finishChapter = useCallback(async () => {
+  const finishChapter = useCallback(async (onProgress) => {
     if (busy || chatActionBusy || !activeChatId) return false;
     setChatActionBusy(true);
     setStatus(i18n.t("game:chapters.preparing"));
     try {
-      const data = await api.finishChapter(activeChatId);
+      const data = await api.finishChapter(activeChatId, onProgress);
       if (!data.ok) {
         notify(i18n.t(data.code === "chapter_empty" ? "game:chapters.empty" : "game:chapters.failed"));
         return false;
@@ -2918,6 +2926,7 @@ export default function App() {
                 busy={interactionBusy || !!initialGameError}
                 generating={turnGenerating}
                 status={initialStateLoading ? t("status.openingGame") : status}
+                compaction={compaction}
                 playerOptions={playerOptions}
                 runUsage={runUsage}
                 contextUsage={contextUsage}
