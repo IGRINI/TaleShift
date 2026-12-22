@@ -6,15 +6,29 @@ function Test-GmlSha256([string]$Value) {
     return -not [string]::IsNullOrWhiteSpace($Value) -and $Value -match '^[0-9a-fA-F]{64}$'
 }
 
-function Get-GmlReleaseExecutablePath([string]$RepoRoot) {
-    $executableName = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { "gml-app.exe" } else { "gml-app" }
-    return Join-Path $RepoRoot "target\release\$executableName"
+function Get-GmlBuildState([string]$RepoRoot) {
+    try {
+        return Get-Content -LiteralPath (Join-Path $RepoRoot "target\taleshift-build.json") -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        return $null
+    }
 }
 
-function Assert-GmlLaunchable([string]$RepoRoot) {
-    $executable = Get-GmlReleaseExecutablePath $RepoRoot
-    if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
-        throw "The TaleShift build is missing. Run .\setup.cmd -BuildOnly."
+function Get-GmlActiveProfile($State) {
+    if ($State -and $State.PSObject.Properties["build_profile"] -and $State.build_profile -ceq "fast") {
+        return "fast"
+    }
+    return "release"
+}
+
+function Get-GmlExecutablePath([string]$RepoRoot, [ValidateSet("fast", "release")][string]$BuildProfile) {
+    $executableName = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { "gml-app.exe" } else { "gml-app" }
+    return Join-Path $RepoRoot "target\$BuildProfile\$executableName"
+}
+
+function Assert-GmlLaunchable([string]$Executable) {
+    if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) {
+        throw "The TaleShift build is missing at $Executable. Run .\setup.cmd -BuildOnly."
     }
 }
 
@@ -66,24 +80,22 @@ function Get-GmlFileSetFingerprint([string]$RepoRoot, [object[]]$Files) {
     }
 }
 
-function Get-GmlSourceFingerprint([string]$RepoRoot) {
+function Get-GmlSourceFingerprint([string]$RepoRoot, [switch]$WebOnly) {
     $files = New-Object System.Collections.Generic.List[object]
     $tauriGenerated = (Join-Path $RepoRoot "crates\gml-app\gen") + [IO.Path]::DirectorySeparatorChar
-    foreach ($relative in @(
-            "Cargo.toml",
-            "Cargo.lock",
-            "rust-toolchain.toml",
-            "web\index.html",
-            "web\package.json",
-            "web\package-lock.json",
-            "web\vite.config.js"
-        )) {
+    $inputs = @("web\index.html", "web\package.json", "web\package-lock.json", "web\vite.config.js")
+    $directories = @("web\src", "web\public")
+    if (-not $WebOnly) {
+        $inputs += @("Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
+        $directories += "crates"
+    }
+    foreach ($relative in $inputs) {
         $candidate = Join-Path $RepoRoot $relative
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
             $files.Add((Get-Item -LiteralPath $candidate))
         }
     }
-    foreach ($relative in @("crates", "web\src", "web\public")) {
+    foreach ($relative in $directories) {
         $directory = Join-Path $RepoRoot $relative
         if (Test-Path -LiteralPath $directory -PathType Container) {
             foreach ($file in Get-ChildItem -LiteralPath $directory -File -Recurse) {
@@ -103,21 +115,20 @@ function Get-GmlTreeFingerprint([string]$RepoRoot, [string]$Path) {
     return Get-GmlFileSetFingerprint $RepoRoot @(Get-ChildItem -LiteralPath $Path -File -Recurse)
 }
 
-function Assert-GmlReleaseState(
+function Assert-GmlBuildState(
     [string]$RepoRoot,
-    [string]$StatePath
+    [string]$BuildProfile,
+    $State
 ) {
-    Assert-GmlLaunchable $RepoRoot
+    $executable = Get-GmlExecutablePath $RepoRoot $BuildProfile
+    Assert-GmlLaunchable $executable
     $webDist = Join-Path $RepoRoot "web\dist"
     if (-not (Test-Path -LiteralPath (Join-Path $webDist "index.html") -PathType Leaf)) {
         throw "The TaleShift web build is missing. Run .\setup.cmd -BuildOnly."
     }
-    try {
-        $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
-    } catch {
-        throw "The build record is missing or invalid. Run .\setup.cmd -BuildOnly."
+    if (-not $State -or (Get-GmlActiveProfile $State) -ne $BuildProfile) {
+        throw "No active $BuildProfile build. Run .\setup.cmd -BuildOnly -BuildProfile $BuildProfile."
     }
-    $executable = Get-GmlReleaseExecutablePath $RepoRoot
     $expectedSource = [string]$state.source_fingerprint
     $expectedExecutable = [string]$state.executable_sha256
     $expectedWebDist = [string]$state.web_dist_fingerprint
@@ -128,7 +139,7 @@ function Assert-GmlReleaseState(
         $expectedSource -ne (Get-GmlSourceFingerprint $RepoRoot) -or
         $expectedExecutable -ne (Get-GmlFileSha256 $executable) -or
         $expectedWebDist -ne (Get-GmlTreeFingerprint $RepoRoot $webDist)) {
-        throw "The release build does not match the current source tree. Run .\setup.cmd -BuildOnly."
+        throw "The $BuildProfile build does not match the current source tree. Run .\setup.cmd -BuildOnly -BuildProfile $BuildProfile."
     }
     return $state
 }

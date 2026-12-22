@@ -7,8 +7,8 @@ TaleShift is a local-first AI game master (Windows-first, Rust 1.92 pinned in `r
 ## Commands
 
 ```powershell
-.\setup.cmd [-Profile Minimal|Rag|Voice|Images|Full] [-BuildOnly|-SkipBuild|-VerifyOnly|-NonInteractive]
-.\run.cmd                      # desktop app (uses existing target\release\gml-app.exe)
+.\setup.cmd [-Profile Minimal|Rag|Voice|Images|Full] [-BuildProfile fast|release] [-BuildOnly|-SkipBuild|-VerifyOnly|-NonInteractive]
+.\run.cmd                      # desktop app (uses the active setup build)
 .\server.cmd start|status|restart|stop   # headless server, loopback by default
 
 cargo run -p gml-app                # dev desktop
@@ -28,9 +28,9 @@ cd sidecar
 python -m unittest discover tests   # sidecar tests (unittest, no pytest)
 ```
 
-`run.cmd` / `server.cmd` do not rebuild: after backend or `web/` changes run `.\setup.cmd -BuildOnly` (or `npm run build` + `cargo build -p gml-app --release --locked`). The server serves `web/dist/index.html` and the Tauri shell embeds `web/dist` (`crates/gml-app/tauri.conf.json`), so build the web app before building/running `gml-app`.
+`run.cmd` and `server.cmd` use the last successful setup build recorded in `target/taleshift-build.json`. After backend or `web/` changes run `.\setup.cmd -BuildOnly` for the incremental `fast` profile. Full setup defaults to `release`. Use `.\setup.cmd -BuildOnly -BuildProfile release` for distribution. The server serves `web/dist/index.html` and the Tauri shell embeds `web/dist` (`crates/gml-app/tauri.conf.json`), so build the web app before building/running `gml-app`.
 
-Agents may rebuild the application and restart the local TaleShift server as needed for verification without asking for confirmation. Use the standard release build for routine checks. If the server is running and a rebuild is needed, run `.\server.cmd stop`, then `.\setup.cmd -BuildOnly`, then `.\server.cmd start` after the build succeeds. Use `.\server.cmd restart` when only a restart is needed. Use a separate build or server instance only when the check requires isolation.
+Agents may rebuild the application and restart the local TaleShift server as needed for verification without asking for confirmation. Use the fast build for routine checks. If the server is running and a rebuild is needed, run `.\server.cmd stop`, then `.\setup.cmd -BuildOnly`, then `.\server.cmd start` after the build succeeds. Use `.\server.cmd restart` when only a restart is needed. Use a separate build or server instance only when the check requires isolation.
 
 On Windows, start and restart the persistent server in the user's session outside the agent sandbox. A service session can serve HTTP while both VoiceStudio and Whisper fail to start. Preserve LAN mode with `.\server.cmd start -Lan` or `.\server.cmd restart -Lan` when it was enabled. Check `.\server.cmd status` and `/sidecar/status` after restarting.
 

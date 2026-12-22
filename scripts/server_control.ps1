@@ -13,7 +13,8 @@ if ($Lan -and $Action -notin @("Start", "Restart")) {
 }
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $RepoRoot "scripts\install_state.ps1")
-$Executable = Get-GmlReleaseExecutablePath $RepoRoot
+$Executable = Get-GmlExecutablePath $RepoRoot (Get-GmlActiveProfile (Get-GmlBuildState $RepoRoot))
+$ServerPaths = @("fast", "release") | ForEach-Object { Get-GmlExecutablePath $RepoRoot $_ }
 $ControlDir = Join-Path $RepoRoot "target\server"
 $OutputLog = Join-Path $ControlDir "stdout.log"
 $ErrorLog = Join-Path $ControlDir "stderr.log"
@@ -22,7 +23,7 @@ $ProcessFile = Join-Path $ControlDir "process.json"
 $RepoKey = [System.IO.Path]::GetFullPath($RepoRoot).ToLowerInvariant()
 
 function Test-RestrictedServer($Process, $Record) {
-    if ($Process.ProcessName -ne 'gml-app' -or ($Process.Path -and $Process.Path -ne $Executable)) {
+    if ($Process.ProcessName -ne 'gml-app' -or ($Process.Path -and $Process.Path -notin $ServerPaths)) {
         return $false
     }
     try {
@@ -46,7 +47,7 @@ function Get-TaleShiftServer {
             $record = Get-Content -LiteralPath $ProcessFile -Raw | ConvertFrom-Json
             $process = Get-Process -Id $record.pid -ErrorAction Stop
             if ($process.Path -and $process.StartTime) {
-                if ($process.Path -eq $Executable -and $process.StartTime.ToFileTimeUtc() -eq $record.started) {
+                if ($process.Path -in $ServerPaths -and $process.StartTime.ToFileTimeUtc() -eq $record.started) {
                     return $process
                 }
             } elseif (Test-RestrictedServer $process $record) {
@@ -58,12 +59,12 @@ function Get-TaleShiftServer {
     try {
         $legacy = Get-CimInstance Win32_Process -Filter "Name='gml-app.exe'" -ErrorAction Stop |
             Where-Object {
-                $_.ExecutablePath -eq $Executable -and
+                $_.ExecutablePath -in $ServerPaths -and
                 $_.CommandLine -match '(?:^|\s)"?(?:--server|--headless|serve)"?(?:\s|$)'
             }
         foreach ($server in $legacy) {
             $process = Get-Process -Id $server.ProcessId -ErrorAction SilentlyContinue
-            if ($process -and $process.Path -eq $Executable -and
+            if ($process -and $process.Path -eq $server.ExecutablePath -and
                 [Math]::Abs(($process.StartTime - $server.CreationDate).TotalMilliseconds) -lt 1) {
                 $process
             }
@@ -197,7 +198,7 @@ try {
     }
     if (-not $locked) { throw "Another TaleShift server command is still running." }
     if ($Action -in @("Start", "Restart")) {
-        Assert-GmlLaunchable $RepoRoot
+        Assert-GmlLaunchable $Executable
     }
     if ($Lan) {
         $helpText = & $Executable --help

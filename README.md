@@ -182,6 +182,7 @@ Before downloading private or restricted models, you must separately accept thei
 | `-ComfyUrl <URL>` | Connect an existing ComfyUI instance |
 | `-InstallComfyUI` | Request the managed ComfyUI and FLUX.2 Klein NVFP4 installation |
 | `-BuildOnly` | Build the application without provisioning local models |
+| `-BuildProfile fast` or `-BuildProfile release` | Select the Cargo profile. Build-only defaults to `fast`, full setup to `release`. Verification defaults to the active build |
 | `-SkipBuild` | Configure local components without rebuilding the application |
 | `-VerifyOnly` | Check selected environments, managed models, external ComfyUI and build freshness without downloading. Combine with `-SkipBuild` to skip the build check |
 | `-NonInteractive` | Use the supplied or saved profile, or `Minimal` on a new installation |
@@ -195,7 +196,7 @@ Example: install models on another drive:
 
 By default, local inference is stored in `%LOCALAPPDATA%\gm-lab\inference` and is not added to Git. The internal directory name `gm-lab` is preserved for compatibility with existing installations.
 
-`run.cmd` and `server.cmd start` use the existing `target\release\gml-app.exe`. Run `.\setup.cmd -BuildOnly` to create or update the build.
+`run.cmd` and `server.cmd start` use the last successful setup build in `target\fast` or `target\release`. Older installations default to `release`. Close the app or run `.\server.cmd stop` before rebuilding.
 
 ## First run
 
@@ -281,12 +282,14 @@ Advanced configuration is available through `.env`; supported options and safe e
 
 ```powershell
 git pull
-.\setup.cmd -BuildOnly
+.\setup.cmd -BuildOnly -BuildProfile release
 ```
 
 Run `.\setup.cmd` to update the selected local components as well. It uses the saved profile and checks the existing files.
 
 ## Development
+
+Run `.\setup.cmd -BuildOnly` for incremental development builds. The first build populates a separate Cargo cache. Later builds reuse unchanged web assets and skip `npm ci` when the installed dependencies match the package files. Use `.\setup.cmd -BuildOnly -VerifyOnly` to check the active build. For distribution, run `.\setup.cmd -BuildOnly -BuildProfile release` to enable full optimization and ThinLTO.
 
 After running `setup.ps1`, you can start the project directly:
 

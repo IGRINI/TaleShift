@@ -6,6 +6,8 @@ param(
     [string]$ComfyUrl,
     [switch]$InstallComfyUI,
     [switch]$BuildOnly,
+    [ValidateSet("fast", "release")]
+    [string]$BuildProfile,
     [switch]$SkipBuild,
     [switch]$VerifyOnly,
     [switch]$NonInteractive,
@@ -547,19 +549,32 @@ function Set-ManagedEnv([string]$InferenceRoot, $Plan) {
     Write-Utf8FileAtomically $envPath ($body + "`r`n")
 }
 
-function Build-Application([string]$Npm, [string]$Cargo) {
+function Build-WebInterface([string]$WebFingerprint) {
+    $dist = Join-Path $RepoRoot "web\dist"
+    if ($BuildProfile -eq "fast" -and $BuildState -and
+        $BuildState.PSObject.Properties["web_source_fingerprint"] -and
+        $BuildState.web_source_fingerprint -eq $WebFingerprint -and
+        (Test-Path -LiteralPath (Join-Path $dist "index.html") -PathType Leaf) -and
+        $BuildState.web_dist_fingerprint -eq (Get-GmlTreeFingerprint $RepoRoot $dist)) {
+        Write-Host "Reusing the web interface."
+        return
+    }
     Write-Step "Building the web interface"
+    $node = Get-RequiredCommand "node" "Install Node.js 20 LTS or 22+."
+    Assert-Node $node
+    $npm = Get-RequiredCommand "npm" "Install Node.js with npm."
     Push-Location (Join-Path $RepoRoot "web")
     try {
-        Invoke-Checked $Npm @("ci")
-        Invoke-Checked $Npm @("run", "build")
-    } finally {
-        Pop-Location
-    }
-    Write-Step "Building TaleShift"
-    Push-Location $RepoRoot
-    try {
-        Invoke-Checked $Cargo @("build", "-p", "gml-app", "--release", "--locked")
+        $stamp = Join-Path $RepoRoot "web\node_modules\.taleshift-install"
+        $packages = Get-GmlFileSetFingerprint $RepoRoot @(Get-Item -LiteralPath "package.json", "package-lock.json")
+        if ($BuildProfile -eq "release" -or
+            -not (Test-Path -LiteralPath "node_modules\.bin\vite.cmd" -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $stamp -PathType Leaf) -or
+            [IO.File]::ReadAllText($stamp) -ne $packages) {
+            Invoke-Checked $npm @("ci")
+            Write-Utf8FileAtomically $stamp $packages
+        }
+        Invoke-Checked $npm @("run", "build")
     } finally {
         Pop-Location
     }
@@ -567,20 +582,18 @@ function Build-Application([string]$Npm, [string]$Cargo) {
 
 function Ensure-ApplicationBuild {
     try {
-        [void](Assert-GmlReleaseState $RepoRoot $BuildStatePath)
-        Write-Host "Reusing the TaleShift build."
+        [void](Assert-GmlBuildState $RepoRoot $BuildProfile $BuildState)
+        Write-Host "Reusing the TaleShift $BuildProfile build."
         return
     } catch {
     }
-    $executable = Get-GmlReleaseExecutablePath $RepoRoot
-    $running = Get-Process -Name "gml-app" -ErrorAction SilentlyContinue | Where-Object Path -eq $executable
+    $paths = @("fast", "release") | ForEach-Object { Get-GmlExecutablePath $RepoRoot $_ }
+    $running = Get-Process -Name "gml-app" -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $paths }
     if ($running) { throw "TaleShift is running. Close the desktop window or run .\server.cmd stop before rebuilding." }
-    $node = Get-RequiredCommand "node" "Install Node.js 20 LTS or 22+."
-    Assert-Node $node
-    $npm = Get-RequiredCommand "npm" "Install Node.js with npm."
     Assert-WindowsBuildPrerequisites
     $previousToolchain = $env:RUSTUP_TOOLCHAIN
     $sourceFingerprint = Get-GmlSourceFingerprint $RepoRoot
+    $webFingerprint = Get-GmlSourceFingerprint $RepoRoot -WebOnly
     Push-Location $RepoRoot
     try {
         if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
@@ -588,19 +601,23 @@ function Ensure-ApplicationBuild {
         }
         $cargo = Get-RequiredCommand "cargo" "Install Rust through rustup."
         Assert-Rust $cargo
-        Build-Application $npm $cargo
+        Build-WebInterface $webFingerprint
+        Write-Step "Building TaleShift ($BuildProfile)"
+        Invoke-Checked $cargo @("build", "-p", "gml-app", "--profile", $BuildProfile, "--locked")
     } finally {
         $env:RUSTUP_TOOLCHAIN = $previousToolchain
         Pop-Location
     }
-    Assert-GmlLaunchable $RepoRoot
+    Assert-GmlLaunchable $Executable
     if ($sourceFingerprint -ne (Get-GmlSourceFingerprint $RepoRoot)) {
         throw "TaleShift sources changed during the build. Run .\setup.cmd -BuildOnly again."
     }
     $build = [ordered]@{
         schema_version = 1
+        build_profile = $BuildProfile
         source_fingerprint = $sourceFingerprint
-        executable_sha256 = Get-GmlFileSha256 (Get-GmlReleaseExecutablePath $RepoRoot)
+        web_source_fingerprint = $webFingerprint
+        executable_sha256 = Get-GmlFileSha256 $Executable
         web_dist_fingerprint = Get-GmlTreeFingerprint $RepoRoot (Join-Path $RepoRoot "web\dist")
     } | ConvertTo-Json
     Write-Utf8FileAtomically $BuildStatePath ($build + "`n")
@@ -617,14 +634,25 @@ function Update-SetupEnvironment([string]$Uv, [string]$Version, [string]$Venv, [
 }
 
 $BuildStatePath = Join-Path $RepoRoot "target\taleshift-build.json"
+$BuildState = Get-GmlBuildState $RepoRoot
+if ($BuildProfile) {
+    $BuildProfile = $BuildProfile.ToLowerInvariant()
+} elseif ($VerifyOnly -or $SkipBuild) {
+    $BuildProfile = Get-GmlActiveProfile $BuildState
+} elseif ($BuildOnly) {
+    $BuildProfile = "fast"
+} else {
+    $BuildProfile = "release"
+}
+$Executable = Get-GmlExecutablePath $RepoRoot $BuildProfile
 if ($BuildOnly) {
-    if ($VerifyOnly) { [void](Assert-GmlReleaseState $RepoRoot $BuildStatePath) } else { Ensure-ApplicationBuild }
+    if ($VerifyOnly) { [void](Assert-GmlBuildState $RepoRoot $BuildProfile $BuildState) } else { Ensure-ApplicationBuild }
     return
 }
 if ($ComfyUrl -and $InstallComfyUI) { throw "Choose -ComfyUrl or -InstallComfyUI." }
 
 $envFile = Join-Path $RepoRoot ".env"
-$ExecutableEnv = Read-SetupEnvFile (Join-Path (Split-Path (Get-GmlReleaseExecutablePath $RepoRoot) -Parent) ".env")
+$ExecutableEnv = Read-SetupEnvFile (Join-Path (Split-Path $Executable -Parent) ".env")
 $SetupEnv = Read-SetupEnvFile $envFile
 $UserEnv = Read-SetupEnvFile $envFile -UserOnly
 $InferenceRoot = Resolve-InferenceRoot
@@ -680,7 +708,7 @@ try {
     if ($managedImages) { $git = Get-RequiredCommand "git" "Install Git for Windows." }
 
     if ($VerifyOnly) {
-        if (-not $SkipBuild) { [void](Assert-GmlReleaseState $RepoRoot $BuildStatePath) }
+        if (-not $SkipBuild) { [void](Assert-GmlBuildState $RepoRoot $BuildProfile $BuildState) }
     } else {
         Confirm-RestrictedLicenses $Plan $acceptedModels
         Assert-FreeSpace $InferenceRoot $Plan
@@ -736,7 +764,7 @@ try {
     Write-Host "`nDone." -ForegroundColor Green
     if ($VerifyOnly) {
         Write-Host "Profile $SelectedProfile passed verification."
-    } elseif ($SkipBuild -and -not (Test-Path -LiteralPath (Get-GmlReleaseExecutablePath $RepoRoot) -PathType Leaf)) {
+    } elseif ($SkipBuild -and -not (Test-Path -LiteralPath $Executable -PathType Leaf)) {
         Write-Host "Build the application with .\setup.cmd -BuildOnly."
     } else {
         Write-Host "Start with .\run.cmd or .\server.cmd start."
