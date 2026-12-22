@@ -5,19 +5,14 @@
 .dbg-modal.wd-modal.wd-sheet {
   --profile-width: 241px;
   --page-gutter: 26px;
-  position: relative;
   width: min(884px, 100%);
   max-height: calc(100dvh - 36px);
   background: var(--surface-1);
   border-radius: var(--r-xl);
 }
 .wd-modal.wd-sheet .dbg-modal-head {
-  position: absolute;
-  inset: 0 0 auto var(--profile-width);
-  z-index: 1;
-  border: 0;
-  background: var(--surface-1);
-  padding: 16px 21px 10px var(--page-gutter);
+  border-bottom: 1px solid var(--border-1);
+  padding: 10px 21px 10px var(--page-gutter);
 }
 .wd-modal.wd-sheet .dbg-modal-title h3 {
   color: var(--brand-text);
@@ -25,7 +20,7 @@
 }
 .wd-sheet .dbg-modal-head .icon-btn { background: transparent; border: 0; }
 .wd-sheet .dbg-modal-head .icon-btn:hover { background: var(--surface-2); }
-.wd-modal.wd-sheet .dbg-modal-body { padding: 0; scroll-padding-block: 66px 16px; }
+.wd-modal.wd-sheet .dbg-modal-body { padding: 0; scroll-padding-block: 10px; }
 .wd-char {
   display: grid;
   grid-template-columns: var(--profile-width) minmax(0, 1fr);
@@ -86,8 +81,16 @@
 .sheet-condition b, .sheet-condition .ico { color: #f3bf88; }
 .sheet-profile .portrait-reference-actions { flex-direction: column; align-items: stretch; }
 .sheet-profile .portrait-reference-actions .btn { white-space: normal; height: auto; }
-.sheet-page { padding: 65px var(--page-gutter) 23px; font-size: 12.5px; }
+.sheet-page { padding: 22px var(--page-gutter) 23px; font-size: 12.5px; }
 .sheet-page > * + * { margin-top: 19px; }
+.sheet-sections {
+  grid-column: 1 / -1;
+  padding: 0 var(--page-gutter) 20px;
+  border-top: 1px solid var(--border-1);
+  font-size: 12.5px;
+}
+.sheet-sections:empty { display: none; }
+.sheet-sections > .sheet-fold:first-child { border-top: 0; }
 .sheet-vitals { display: flex; flex-wrap: wrap; gap: 7px 17px; }
 .sheet-vitals > div { display: flex; gap: 5px; align-items: baseline; font-size: 12px; }
 .sheet-vitals dt { color: var(--text-3); }
@@ -116,8 +119,8 @@
 }
 .sheet-extra:empty, .sheet-columns:not(:has(section)) { display: none; }
 .sheet-page .sheet-empty { color: var(--text-3); margin: 0; }
-.sheet-page:has(section, details, dl) .sheet-empty { display: none; }
-.wd-modal.wd-sheet:not(:has(.sheet-page :is(section, details, dl))) { width: min(595px, 100%); }
+.wd-char:has(.sheet-page :is(section, details, dl), .sheet-sections > details) .sheet-empty { display: none; }
+.wd-modal.wd-sheet:not(:has(.sheet-page :is(section, details, dl), .sheet-sections > details)) { width: min(595px, 100%); }
 .sheet-extra section + section { margin-top: 17px; }
 .sheet-extra section > div + div { margin-top: 10px; }
 .sheet-ratings > div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; }
@@ -142,6 +145,16 @@
 .sheet-fold > :not(summary) { margin-top: 10px; }
 .sheet-fold h4 { margin-bottom: 4px; color: #c1b4a7; }
 .sheet-fold + .sheet-fold { margin-top: 13px; }
+@media (min-width: 760px) {
+  .sheet-skills:has(+ .sheet-extra:empty):has(.sheet-skill + .sheet-skill) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 26px;
+    align-items: start;
+  }
+  .sheet-skills h4 { grid-column: 1 / -1; }
+  .sheet-skills:has(+ .sheet-extra:empty) .sheet-skill:nth-of-type(2) { border-top: 0; }
+}
 @media (max-width: 880px) {
   .dbg-modal.wd-modal.wd-sheet { --profile-width: 205px; --page-gutter: 19px; }
   .sheet-profile { padding: 17px; }
@@ -151,14 +164,14 @@
 @media (max-width: 660px) {
   .dbg-backdrop:has(> .wd-sheet) { padding: 8px; }
   .dbg-modal.wd-modal.wd-sheet { max-height: calc(100dvh - 16px); }
-  .wd-modal.wd-sheet .dbg-modal-head { position: static; background: var(--surface-0); padding: 8px 10px 0 15px; }
-  .wd-modal.wd-sheet .dbg-modal-body { scroll-padding-block: 10px; }
+  .wd-modal.wd-sheet .dbg-modal-head { background: var(--surface-0); border: 0; padding: 8px 10px 0 15px; }
   .wd-char { display: block; }
   .sheet-profile { padding: 12px 15px 15px; gap: 12px; border: 0; }
   .sheet-identity { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
   .sheet-identity h2 { font-size: 20px; }
   .sheet-photo { width: 84px; }
   .sheet-page { padding: 17px 15px; }
+  .sheet-sections { padding: 0 15px 17px; }
   .sheet-page > * + * { margin-top: 14px; }
   .sheet-score b { font-size: 17px; }
   .sheet-profile .portrait-reference-actions { flex-direction: row; }

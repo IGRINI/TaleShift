@@ -66,15 +66,24 @@ test("the wallet is the first row inside the inventory below the quest journal",
 
 test("the narrative sheet shows specialties and techniques but hides facts for other readers", () => {
   const html = render(Sheet, {
-    pc: { name: "Courier", inventory: ["Letter"], equipment: ["Coat"] },
+    pc: { name: "Courier", inventory: ["Letter"], equipment: ["Coat"], background: "Island courier" },
     narrativeSheet: {
       skills: { sail: 4 }, specialties: { sail: "Navigation" },
       techniques: [{ name: "Tide reading", effect: "Spot safe passages" }],
       facts: [{ text: "Knows the coast" }, { text: "Hidden reef", readers: ["gm"] }],
     },
   });
-  assert.match(html, /Coat.*Navigation.*Tide reading.*Spot safe passages.*Knows the coast.*Letter/);
+  assert.match(html, /Coat.*Navigation.*Tide reading.*Spot safe passages/);
+  assert.match(html, /sheet-sections.*Inventory.*Letter.*Biography.*Island courier.*Established facts.*Knows the coast/);
   assert.doesNotMatch(html, /Hidden reef/);
+});
+
+test("the sheet skips absent sections and facts for other readers", () => {
+  const html = render(Sheet, {
+    narrativeSheet: { name: "Courier", inventory: ["Letter"], facts: [{ text: "Hidden reef", readers: ["gm"] }] },
+  });
+  assert.match(html, /sheet-sections.*Inventory.*Letter/);
+  assert.doesNotMatch(html, /Biography|Established facts|Hidden reef/);
 });
 
 test("the DnD sheet preserves zero HP, signed bonuses and spell details", () => {

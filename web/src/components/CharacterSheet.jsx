@@ -176,32 +176,33 @@ function Spells({ pc }) {
   );
 }
 
-function NarrativeNotes({ sheet }) {
+function NarrativeTechniques({ sheet }) {
   const { t } = useTranslation("narrative");
   const techniques = arr(sheet.techniques).filter(technique =>
     txt(technique?.name) && (technique.unique || !Object.hasOwn(sheet.skills || {}, technique.school)));
-  const facts = arr(sheet.facts).filter(fact => playerCanReadFact(fact, true) && txt(fact.text));
+  if (!techniques.length) return null;
   return (
-    <>
-      {techniques.length > 0 && (
-        <section>
-          <h4>{t("techniques")}</h4>
-          {techniques.map((technique, i) => (
-            <div key={i}>
-              <b>{txt(technique.name)}</b>
-              {txt(technique.school) && <span> · {txt(technique.school)}</span>}
-              {txt(technique.effect) && <p>{txt(technique.effect)}</p>}
-            </div>
-          ))}
-        </section>
-      )}
-      {facts.length > 0 && (
-        <section>
-          <h4>{t("facts")}</h4>
-          {facts.map((fact, i) => <p key={i}>{txt(fact.text)}</p>)}
-        </section>
-      )}
-    </>
+    <section>
+      <h4>{t("techniques")}</h4>
+      {techniques.map((technique, i) => (
+        <div key={i}>
+          <b>{txt(technique.name)}</b>
+          {txt(technique.school) && <span> · {txt(technique.school)}</span>}
+          {txt(technique.effect) && <p>{txt(technique.effect)}</p>}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function NarrativeFacts({ sheet }) {
+  const { t } = useTranslation("narrative");
+  const facts = arr(sheet.facts).filter(fact => playerCanReadFact(fact, true) && txt(fact.text));
+  if (!facts.length) return null;
+  return (
+    <Fold title={t("facts")} open>
+      {facts.map((fact, i) => <p key={i}>{txt(fact.text)}</p>)}
+    </Fold>
   );
 }
 
@@ -340,7 +341,7 @@ export default function CharacterSheet({ pc, narrativeSheet, onRegenerate, baseP
           {narrativeSheet ? <NarrativeSkills sheet={narrativeSheet} />
             : <Ratings title={t("worldDetail.character.skills")} rows={skills} />}
           <div className="sheet-extra">
-            {narrativeSheet && <NarrativeNotes sheet={narrativeSheet} />}
+            {narrativeSheet && <NarrativeTechniques sheet={narrativeSheet} />}
             <Ratings title={t("worldDetail.character.savingThrows")} rows={saves} />
             <Spells pc={hero} />
           </div>
@@ -350,13 +351,16 @@ export default function CharacterSheet({ pc, narrativeSheet, onRegenerate, baseP
             {features.map((line, i) => <p key={i}>{line}</p>)}
           </Fold>
         )}
-        <Biography pc={hero} />
+        <p className="sheet-empty">{t("worldDetail.character.empty")}</p>
+      </div>
+      <div className="sheet-sections">
         {inventory.length > 0 && (
           <Fold title={t("worldDetail.character.inventory")}>
             <ul className="wd-list">{inventory.map((line, i) => <li key={i}>{line}</li>)}</ul>
           </Fold>
         )}
-        <p className="sheet-empty">{t("worldDetail.character.empty")}</p>
+        <Biography pc={hero} />
+        {narrativeSheet && <NarrativeFacts sheet={narrativeSheet} />}
       </div>
     </div>
   );
