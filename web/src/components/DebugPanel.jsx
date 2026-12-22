@@ -1,5 +1,5 @@
 import { NARRATIVE } from "./RulesetPicker.jsx";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
 import ImageDebugLog from "./ImageDebugLog.jsx";
@@ -1207,21 +1207,25 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
   const [error, setError] = useState("");
   const [stack, setStack] = useState([]);
   const [tab, setTab] = useState("overview");
+  const latestLoad = useRef(0);
 
   const load = useCallback(async () => {
+    const request = ++latestLoad.current;
     setLoading(true);
     setError("");
     try {
       const payload = await api.debug();
+      if (request !== latestLoad.current) return;
       if (!payload.ok) {
         setError(localizeServerMessage(payload, t, { fallbackText: t("debug.errors.load") }));
         return;
       }
       setData(payload);
     } catch (e) {
+      if (request !== latestLoad.current) return;
       setError(localizeServerMessage(e, t, { fallbackText: t("debug.errors.load") }));
     } finally {
-      setLoading(false);
+      if (request === latestLoad.current) setLoading(false);
     }
   }, [t]);
 

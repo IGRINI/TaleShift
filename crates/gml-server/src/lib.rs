@@ -1809,9 +1809,17 @@ where
     T: Send + 'static,
     F: FnOnce(&mut DialogRuntime) -> T + Send + 'static,
 {
-    let scope = chat_scope_id();
     let lock = state.chat_lock(&chat_id);
     let _guard = lock.lock().await;
+    with_cached_chat(state, chat_id, f).await
+}
+
+async fn with_cached_chat<T, F>(state: &AppState, chat_id: String, f: F) -> Result<T, Response>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut DialogRuntime) -> T + Send + 'static,
+{
+    let scope = chat_scope_id();
     let store = state.store.clone();
     let res = tokio::task::spawn_blocking(move || store.with_runtime(&scope, &chat_id, f))
         .await
@@ -1963,7 +1971,7 @@ async fn state_value(state: &AppState) -> Result<Value, Response> {
 async fn state_value_for_chat(state: &AppState, chat_id: String) -> Result<Value, Response> {
     let cfg = state.config.clone();
     let settings = state.settings.clone();
-    let (value, pending) = with_chat(state, chat_id.clone(), move |rt| {
+    let (value, pending) = with_cached_chat(state, chat_id.clone(), move |rt| {
         (
             payload::state(rt, &cfg, &settings),
             !rt.visual_assets.pending.is_empty(),
@@ -1976,20 +1984,19 @@ async fn state_value_for_chat(state: &AppState, chat_id: String) -> Result<Value
     Ok(value)
 }
 
-async fn get_debug(State(state): State<AppState>) -> Response {
+async fn get_debug(State(state): State<AppState>) -> Result<Response, Response> {
     let cfg = state.config.clone();
     let settings = state.settings.clone();
-    match with_active(&state, move |rt| payload::debug_data(rt, &cfg, &settings)).await {
-        Ok(v) => ok_json(&v),
-        Err(resp) => resp,
-    }
+    let value = with_cached_chat(&state, active_chat(&state)?, move |rt| {
+        payload::debug_data(rt, &cfg, &settings)
+    })
+    .await?;
+    Ok(ok_json(&value))
 }
 
-async fn get_transcript(State(state): State<AppState>) -> Response {
-    match with_active(&state, payload::replay_events).await {
-        Ok(events) => ok_json(&json!({"events": events})),
-        Err(resp) => resp,
-    }
+async fn get_transcript(State(state): State<AppState>) -> Result<Response, Response> {
+    let events = with_cached_chat(&state, active_chat(&state)?, payload::replay_events).await?;
+    Ok(ok_json(&json!({"events": events})))
 }
 
 async fn get_stories(

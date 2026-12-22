@@ -2205,6 +2205,58 @@ async fn duplicate_turn_post_attaches_to_live_feed() {
 }
 
 #[tokio::test]
+async fn history_and_debug_show_the_last_commit_while_the_gm_is_answering() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, gate) = gated_turn_state(&tmp);
+    let chat_id = state.store.get_active("shared").unwrap();
+    gate.gate.store(false, Ordering::SeqCst);
+    let (_, first) = post_turn_request(&state, "Look around.", Some("first-turn")).await;
+    assert_successful_done(&first);
+    gate.gate.store(true, Ordering::SeqCst);
+
+    let response = start_turn_response(&state, &chat_id, "Wait.", "second-turn").await;
+    let mut body = response.into_body();
+    read_player_frame(&mut body).await;
+    tokio::time::timeout(std::time::Duration::from_secs(2), gate.started.notified())
+        .await
+        .expect("model call did not start");
+
+    async fn read(state: &AppState, path: &str) -> Value {
+        let (status, body) =
+            tokio::time::timeout(std::time::Duration::from_secs(2), get(state, path))
+                .await
+                .unwrap_or_else(|_| panic!("{path} blocked on the GM turn"));
+        assert_eq!(status, StatusCode::OK);
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    async fn assert_snapshot(state: &AppState, expected: &[&str]) {
+        let transcript = read(state, "/transcript").await;
+        let players: Vec<_> = transcript["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["kind"] == "player")
+            .map(|event| event["request_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(players, expected);
+        let turns = expected.len();
+        assert_eq!(read(state, "/debug").await["meta"]["turns"], turns);
+        assert_eq!(read(state, "/state").await["run_usage"]["turns"], turns);
+    }
+
+    assert_snapshot(&state, &["first-turn"]).await;
+    gate.release.notify_one();
+    let bytes = tokio::time::timeout(std::time::Duration::from_secs(5), body.collect())
+        .await
+        .expect("turn stream did not finish")
+        .unwrap()
+        .to_bytes();
+    assert_successful_done(std::str::from_utf8(&bytes).unwrap());
+    assert_snapshot(&state, &["first-turn", "second-turn"]).await;
+}
+
+#[tokio::test]
 async fn active_turn_reports_live_request_and_clears_after_commit() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, gate) = gated_turn_state(&tmp);

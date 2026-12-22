@@ -3008,7 +3008,7 @@ export default function App() {
           open={debugOpen}
           basePortraitActions={basePortraitActions}
           onOpenChange={setDebugOpen}
-          refreshKey={`${activeChatId}:${runUsage.turns}:${srv.model}:${srv.scene?.scene_id || ""}`}
+          refreshKey={turnGenerating ? "generating" : `${activeChatId}:${runUsage.turns}:${srv.model}:${srv.scene?.scene_id || ""}`}
         />
       )}
     </div>
