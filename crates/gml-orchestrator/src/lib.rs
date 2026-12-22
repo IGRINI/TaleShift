@@ -20,6 +20,7 @@
 //! - [`rag`] — the `gml-world` -> `gml-rag` retrieval seam.
 
 mod appearance;
+pub mod chapters;
 pub mod compact;
 mod connector_copy;
 mod encounter_history;

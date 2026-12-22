@@ -66,7 +66,11 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
     let model = resolve_model(&runtime.session, cfg);
     let settings_map = settings.get();
     let stream_gm_content = settings.stream_gm_content_enabled(Some(&settings_map));
-    let context = context_usage(&mut runtime.session);
+    let mut context = context_usage(&mut runtime.session);
+    if !runtime.session.gm_messages.is_empty() {
+        context["gm"]["request"] = json!(crate::chapters::estimate(runtime, settings));
+        context["gm"]["chapter_pending"] = json!(runtime.session.chapter_pending);
+    }
     let run_usage = Value::Object(runtime.session.run_usage.clone());
     let model_binding = runtime.session.model_binding().clone();
     let game_speed = runtime.session.game_speed();
@@ -120,6 +124,9 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
     );
     data.insert("run_usage".to_string(), run_usage);
     data.insert("context_usage".to_string(), context);
+    if !session.chapters.is_empty() {
+        data.insert("chapters".into(), json!(&session.chapters));
+    }
     data.insert("story_id".to_string(), Value::String(story_id));
     data.insert(
         "story_title".to_string(),
@@ -376,7 +383,7 @@ pub fn export_data(runtime: &mut DialogRuntime, cfg: &Config) -> Value {
     let rumors: Vec<Value> = w.rumors.iter().map(rumor_to_export_value).collect();
     let events: Vec<Value> = session.events.iter().map(event_to_export_value).collect();
 
-    json!({
+    let mut export = json!({
         "meta": {
             "model": model,
             "backend": session.model_binding().connector_id().as_str(),
@@ -407,7 +414,11 @@ pub fn export_data(runtime: &mut DialogRuntime, cfg: &Config) -> Value {
         },
         "transcript": transcript,
         "gm_messages": gm_messages,
-    })
+    });
+    if !session.chapters.is_empty() {
+        export["chapters"] = json!(&session.chapters);
+    }
+    export
 }
 
 fn rumor_to_export_value(r: &gml_world::Rumor) -> Value {

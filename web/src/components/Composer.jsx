@@ -1,5 +1,6 @@
 import Icon from "./Icon.jsx";
 import PlayerTextInput from "./PlayerTextInput.jsx";
+import { chapterBudget } from "../chapterBudget.js";
 import { useRef, useState, useEffect, useCallback, useContext } from "react";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import { fmtK } from "../util.js";
@@ -107,9 +108,9 @@ function ContextDetails({ context, modelWindow }) {
   const data = context || {};
   const gm = data.gm || {};
   const npcs = (data.npcs && data.npcs.length ? data.npcs : data.npc?.name ? [data.npc] : []);
-  const gmContextPct = percent(gm.active, gm.limit);
-  const gmCompactPct = percent(gm.history, gm.limit);
-  const gmLimit = gm.limit || 0;
+  const { active, limit: gmLimit, untilCheck } = chapterBudget(context, modelWindow);
+  const gmContextPct = percent(active, gmLimit);
+  const gmCompactPct = percent(gm.history, gmLimit);
 
   return (
     <div className="context-tip-panel">
@@ -124,12 +125,12 @@ function ContextDetails({ context, modelWindow }) {
       <div className="context-detail-card">
         <div className="context-detail-title">
           <b style={{ color: "var(--gm)" }}>{t("usage.gm")}</b>
-          <span>{fmtK(gm.active || 0)} / {gmLimit ? fmtK(gmLimit) : "?"}</span>
+          <span>{fmtK(active)} / {gmLimit ? fmtK(gmLimit) : "?"}</span>
         </div>
         <Meter value={gmContextPct} />
-        <DetailRow label={t("usage.active")} value={`${fmtK(gm.active || 0)} / ${gmLimit ? fmtK(gmLimit) : "?"}`} pct={gmContextPct} />
-        <DetailRow label={t("usage.history")} value={`${fmtK(gm.history || 0)} / ${fmtK(gm.limit || 0)}`} pct={gmCompactPct} />
-        <DetailRow label={t("usage.untilCompact")} value={t("usage.tokenCountShort", { count: fmtK(gm.remaining || 0) })} />
+        <DetailRow label={t("usage.active")} value={`${fmtK(active)} / ${gmLimit ? fmtK(gmLimit) : "?"}`} pct={gmContextPct} />
+        <DetailRow label={t("usage.history")} value={`${fmtK(gm.history || 0)} / ${fmtK(gmLimit)}`} pct={gmCompactPct} />
+        <DetailRow label={t("usage.untilChapterCheck")} value={t("usage.tokenCountShort", { count: fmtK(untilCheck) })} />
         <DetailRow label={t("usage.summary")} value={t("usage.tokenCountShort", { count: fmtK(gm.summary || 0) })} />
       </div>
 
@@ -171,9 +172,9 @@ function ContextUsage({ context, modelWindow }) {
   const { t } = useTranslation("game");
   const data = context || {};
   const gm = data.gm || {};
-  const gmActive = gm.active || data.current || 0;
-  const contextPct = percent(gmActive, gm.limit);
-  const compactPct = percent(gm.history, gm.limit);
+  const { active: gmActive, limit, untilCheck } = chapterBudget(context, modelWindow);
+  const contextPct = percent(gmActive, limit);
+  const compactPct = percent(gm.history, limit);
   return (
     <Tooltip
       as="aside"
@@ -185,16 +186,16 @@ function ContextUsage({ context, modelWindow }) {
       <div className="context-usage-main">
         <b>{fmtK(gmActive)}</b>
         <span>{t("usage.tokens")}</span>
-        {gm.limit ? <em>{contextPct}%</em> : null}
+        {limit ? <em>{contextPct}%</em> : null}
       </div>
       <div className="context-meter" aria-hidden="true">
         <span style={{ width: `${contextPct}%` }} />
       </div>
       <div className="context-usage-grid">
         <span>{t("usage.historyTitle")}</span>
-        <b>{fmtK(gm.history || 0)} / {fmtK(gm.limit || 0)} · {compactPct}%</b>
-        <span>{t("usage.untilCompactTitle")}</span>
-        <b>{fmtK(gm.remaining || 0)}</b>
+        <b>{fmtK(gm.history || 0)} / {fmtK(limit)} · {compactPct}%</b>
+        <span>{t("usage.untilChapterCheck")}</span>
+        <b>{fmtK(untilCheck)}</b>
       </div>
     </Tooltip>
   );

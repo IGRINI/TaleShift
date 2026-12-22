@@ -333,6 +333,8 @@ pub enum ConnectorAuthStart {
 pub struct ModelDescriptor {
     pub id: String,
     pub display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<i64>,
     #[serde(default = "default_true")]
     pub selectable: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -353,6 +355,7 @@ impl ModelDescriptor {
         Ok(Self {
             id: validate_model_id(id.into())?,
             display_name: validate_label(display_name.into(), "model display name")?,
+            context_window: None,
             selectable: true,
             configured_fallback: false,
             supported_reasoning_efforts: None,
@@ -567,6 +570,7 @@ struct RegisteredConnector {
 #[derive(Default)]
 pub struct ConnectorRegistry {
     connectors: RwLock<HashMap<ConnectorId, RegisteredConnector>>,
+    windows: RwLock<HashMap<ConnectorId, HashMap<String, i64>>>,
     response_settings: Option<Arc<dyn ResponseSettingsSource>>,
 }
 
@@ -599,6 +603,7 @@ impl ConnectorRegistry {
     {
         Self {
             connectors: RwLock::new(HashMap::new()),
+            windows: RwLock::default(),
             response_settings: Some(Arc::new(source)),
         }
     }
@@ -752,7 +757,24 @@ impl ConnectorRegistry {
         let connector = self.require_connector(id)?;
         let models = connector.list_models().await?;
         validate_model_catalog(id, &models)?;
+        let windows = models
+            .iter()
+            .filter_map(|m| m.context_window.filter(|n| *n > 0).map(|n| (m.id.clone(), n)))
+            .collect();
+        self.windows
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.clone(), windows);
         Ok(models)
+    }
+
+    pub fn context_window(&self, binding: &ModelBinding) -> Option<i64> {
+        self.windows
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(binding.connector_id())?
+            .get(binding.model_id())
+            .copied()
     }
 
     /// Route speech-to-text through the connector assigned to the current

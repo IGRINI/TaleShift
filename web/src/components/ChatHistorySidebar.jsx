@@ -14,7 +14,11 @@ import { useTranslation } from "react-i18next";
 // lists the saved games and lets the player open or delete one.
 
 function chatTitle(chat, t) {
-  return chat?.title?.trim() || t("history.untitled");
+  const title = chat?.title?.trim() || t("history.untitled");
+  const chapter = title.match(/^(?:(Autosave|Автосохранение) · )?(?:Chapter|Глава) (\d+) · (.+)$/u);
+  if (!chapter) return title;
+  const [, saved, number, name] = chapter;
+  return t(saved ? "chapters.autosave" : "chapters.number", { number }) + " · " + name;
 }
 
 function chatPreview(chat, t) {

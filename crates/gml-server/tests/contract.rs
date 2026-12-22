@@ -27,6 +27,8 @@ mod rag_api;
 mod tts_api;
 #[path = "contract/model_fork.rs"]
 mod model_fork;
+#[path = "contract/chapters.rs"]
+mod chapters;
 #[path = "contract/atlas_edits.rs"]
 mod atlas_edits;
 #[path = "contract/deferred_visuals.rs"]

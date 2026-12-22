@@ -325,7 +325,7 @@ pub fn usage_from_payload(value: &Value) -> Map<String, Value> {
 /// them on the session exactly like the Python tests monkeypatch `config.*`.
 pub async fn maybe_compact(session: &mut Session, client: &dyn Backend) {
     let gm_history_tokens = session.compaction.gm_history_tokens;
-    let gm_keep_turns = session.compaction.gm_keep_turns;
+    let gm_keep_turns = session.compaction.gm_keep_turns.max(1);
     if messages_tokens(&session.gm_messages) < gm_history_tokens {
         return;
     }
@@ -341,24 +341,17 @@ pub async fn maybe_compact(session: &mut Session, client: &dyn Backend) {
     }
     // Python: `cut = starts[-config.GM_KEEP_TURNS]`.
     let cut = starts[starts.len() - gm_keep_turns.max(0) as usize];
-    let old: Vec<Value> = session.gm_messages[..cut].to_vec();
-    let recent: Vec<Value> = session.gm_messages[cut..].to_vec();
-    let old_text = old
-        .iter()
-        .map(msg_text_for_summary)
-        .filter(|t| !t.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let base = format!("{}\n{}", session.gm_summary, old_text)
-        .trim()
-        .to_string();
-    let proper_nouns = session.world.proper_nouns();
-    let clip = session.compaction.compact_input_chars.max(0) as usize;
-    let clipped: String = base.chars().take(clip).collect();
-    let summary = client
-        .summarize(&clipped, &proper_nouns)
-        .await
-        .unwrap_or_default();
+    let _ = compact_prefix(session, client, cut, gm_keep_turns).await;
+}
+
+pub(crate) async fn compact_prefix(
+    session: &mut Session,
+    client: &dyn Backend,
+    cut: usize,
+    gm_keep_turns: i64,
+) -> Result<(), String> {
+    let summary = summarize_gm(session, client, &session.gm_messages[..cut]).await?;
+    let recent = session.gm_messages.split_off(cut);
     session.gm_summary = summary;
     // Snapshot-once (GM_CONTEXT_TZ §2): the retained history must START with a
     // FRESH snapshot, replacing any prior snapshot that got compacted away.
@@ -386,6 +379,51 @@ pub async fn maybe_compact(session: &mut Session, client: &dyn Backend) {
     // first retained turn is stale. The INITIAL set is untouched.
     let oldest_retained_turn = (session.turn - gm_keep_turns.max(0) + 1).max(0);
     session.prune_stale_loaded_tools(oldest_retained_turn);
+    Ok(())
+}
+
+pub(crate) fn player_action(message: &Value) -> bool {
+    message["role"] == "user"
+        && message["content"]
+            .as_str()
+            .is_some_and(|s| s.starts_with(gml_agents::PLAYER_ACTION_HEADER))
+}
+
+pub(crate) async fn recover_window(session: &mut Session, error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    if ![
+        "context_length_exceeded",
+        "maximum context length",
+        "context window exceeded",
+        "exceeds the context window",
+        "input exceeds the context window",
+        "context_length_error",
+        "prompt is too long",
+        "input is too long",
+    ]
+    .iter()
+    .any(|marker| error.contains(marker))
+    {
+        return false;
+    }
+    let Some(action) = session.gm_messages.iter().rposition(player_action) else {
+        return false;
+    };
+    let Some(previous) = session.gm_messages[..action]
+        .iter()
+        .rposition(|msg| msg["role"] != "user")
+    else {
+        return false;
+    };
+    let client = session.client.clone();
+    if compact_prefix(session, client.as_ref(), previous + 1, 1)
+        .await
+        .is_err()
+    {
+        return false;
+    }
+    session.chapter_pending = true;
+    true
 }
 
 /// `_maybe_compact_npc(session, npc, client)`.
@@ -428,27 +466,124 @@ pub async fn maybe_compact_npc(session: &mut Session, npc_id: &str, client: &dyn
         .unwrap_or_default();
     let base = format!("{prev_summary}\n{old_text}").trim().to_string();
     let clip = session.compaction.compact_input_chars.max(0) as usize;
-    let summary = summarize_npc_history(client, &session.world, &base, clip).await;
-    if summary.is_empty() {
+    let Ok(summary) = reduce_history(client, &session.world, base, clip, SummaryKind::Npc).await
+    else {
         return;
-    }
+    };
     session.npc_summaries.insert(npc_id.to_string(), summary);
     session.npc_messages.insert(npc_id.to_string(), recent);
 }
 
-/// `_summarize_npc_history(client, npc, world, text)`.
-async fn summarize_npc_history(
+pub(crate) async fn summarize_gm(
+    session: &Session,
+    client: &dyn Backend,
+    messages: &[Value],
+) -> Result<String, String> {
+    let mut text = session.gm_summary.clone();
+    for msg in messages {
+        let line = msg_text_for_summary(msg);
+        if !line.is_empty() {
+            text.push('\n');
+            text.push_str(&line);
+            if let Some(calls) = msg["tool_calls"].as_array() {
+                for call in calls {
+                    if let Some(function) = call.get("function") {
+                        text.push_str(&function.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let limit = session.compaction.compact_input_chars.max(0) as usize;
+    reduce_history(
+        client,
+        &session.world,
+        text.trim().to_owned(),
+        limit,
+        SummaryKind::Gm,
+    )
+    .await
+}
+
+pub(crate) fn chunks(text: &str, limit: usize) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        if rest.is_empty() || limit == 0 {
+            return None;
+        }
+        let cut = rest
+            .char_indices()
+            .nth(limit)
+            .map(|(i, _)| {
+                rest[..i]
+                    .rfind('\n')
+                    .filter(|n| *n >= i / 2)
+                    .map_or(i, |n| n + 1)
+            })
+            .unwrap_or(rest.len());
+        let (part, tail) = rest.split_at(cut);
+        rest = tail;
+        Some(part)
+    })
+}
+
+pub(crate) enum SummaryKind {
+    Gm,
+    Npc,
+    Public,
+}
+
+pub(crate) async fn reduce_history(
     client: &dyn Backend,
     world: &World,
-    text: &str,
-    clip_chars: usize,
-) -> String {
+    mut text: String,
+    limit: usize,
+    kind: SummaryKind,
+) -> Result<String, String> {
+    if limit == 0 || text.trim().is_empty() {
+        return Err("No history to summarize or invalid summary budget".into());
+    }
+    let names = if matches!(kind, SummaryKind::Gm) {
+        world.proper_nouns()
+    } else {
+        Vec::new()
+    };
+    loop {
+        let mut parts = Vec::new();
+        for part in chunks(&text, limit) {
+            let summary = if matches!(kind, SummaryKind::Npc) {
+                summarize_npc_history(client, world, part).await
+            } else {
+                client
+                    .summarize(part, &names)
+                    .await
+                    .map_err(|e| e.to_string())?
+            };
+            if summary.trim().is_empty() || summary.chars().count() > limit {
+                return Err("Empty or oversized history summary".into());
+            }
+            parts.push(summary.trim().to_owned());
+        }
+        if parts.len() == 1 {
+            return Ok(parts.remove(0));
+        }
+        let reduced = parts.join("\n");
+        if matches!(kind, SummaryKind::Public) && reduced.chars().count() <= limit {
+            return Ok(reduced);
+        }
+        if reduced.chars().count() >= text.chars().count() {
+            return Err("Summary exceeds the compression budget".into());
+        }
+        text = reduced;
+    }
+}
+
+async fn summarize_npc_history(client: &dyn Backend, world: &World, text: &str) -> String {
     let proper_nouns = world.proper_nouns().join(", ");
     let system = gml_prompts::render_npc_compact_system(&proper_nouns);
-    let clipped: String = text.chars().take(clip_chars).collect();
     let messages = json!([
         {"role": "system", "content": system},
-        {"role": "user", "content": clipped},
+        {"role": "user", "content": text},
     ]);
     match client
         .chat(
@@ -613,6 +748,46 @@ pub fn context_usage(session: &mut Session) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn overflow_recovery_keeps_the_current_action_and_tool_exchange_once() {
+        let mut session = Session::new(std::sync::Arc::new(gml_mock::MockClient::new()));
+        let action = gml_agents::gm_user_message("Open the door");
+        let exchange = vec![
+            action.clone(),
+            json!({"role":"assistant","tool_calls":[{"id":"call","function":{"name":"read_state"}}]}),
+            json!({"role":"tool","tool_call_id":"call","content":"locked"}),
+        ];
+        session
+            .gm_messages
+            .push(gml_agents::gm_user_message("Knock"));
+        session
+            .gm_messages
+            .push(json!({"role":"assistant","content":"Silence"}));
+        session.gm_messages.extend(exchange.clone());
+        assert!(!recover_window(&mut session, "connection reset").await);
+        assert!(recover_window(&mut session, "context_length_exceeded").await);
+        assert!(session.chapter_pending);
+        assert!(gml_agents::is_snapshot_message(&session.gm_messages[0]));
+        assert_eq!(session.gm_messages[1..], exchange);
+        assert!(!recover_window(&mut session, "context_length_exceeded").await);
+    }
+
+    #[tokio::test]
+    async fn technical_compaction_keeps_the_latest_scene_without_starting_a_chapter() {
+        let mut session = Session::new(std::sync::Arc::new(gml_mock::MockClient::new()));
+        session.gm_messages = vec![
+            gml_agents::gm_user_message("Leave"),
+            json!({"role":"assistant","content":"history ".repeat(1200)}),
+            gml_agents::gm_user_message("Parry"),
+            json!({"role":"assistant","content":"The blade turns aside."}),
+        ];
+        let tail = session.gm_messages[2..].to_vec();
+        session.compact_scene(8000).await.unwrap();
+        assert_eq!(session.gm_messages[1..], tail);
+        assert!(session.chapters.is_empty());
+        assert!(!session.gm_summary.is_empty());
+    }
 
     #[test]
     fn sys_est_uses_override_then_falls_back_to_estimate() {

@@ -26,6 +26,10 @@ In any ruleset, ask an adventurers’ guild about work or speak to an NPC who ne
 
 Use the button to the left of the story title to collapse or expand the game list. TaleShift remembers this choice on desktop. On mobile, use the button in the top bar to open the menu with games and sections.
 
+In long campaigns the GM looks for a natural chapter break. On your next action it prepares a recap, and a new chat opens once that turn succeeds. The world, character, quests, NPC memories and turn count carry over. The previous chat stays in the game list as an **Autosave** with its full transcript. Use **⋯ → End chapter** after any completed turn to switch manually. **⋯ → Campaign chronicle** lists chapter recaps, consequences, unfinished business and links to available saves. Deleting an autosave keeps its recap but removes its dialogue from the GM's search.
+
+Before each turn TaleShift estimates the request size including instructions and tools. The budget is capped by `GM_HISTORY_TOKENS` (default 100,000) and the model window when known. At 75% the GM starts checking for a scene break. If the action is ongoing at 90%, TaleShift compresses history in the same chat and defers the chapter break. Long histories are processed in batches of up to `GM_COMPACT_INPUT_CHARS` characters (default 12,000). Preparing a chapter can take several model requests.
+
 In **Settings → Game → Narration style**, choose a conversational or atmospheric preset, or enter your own prompt. It applies to new GM narration and player-visible NPC speech and actions in both rulesets. Each NPC keeps the manner of speech on their card. With **No style instructions**, the model uses its own phrasing. Architects, card generators and saved story openings are independent of this setting.
 
 Use **Interface & sound** to change the interface language, scene background and speech playback. The interface language, background and visibility switches under **Developer** take effect immediately in this browser. Choose **Save** for game, model, speech and image settings. You can switch sections without losing pending changes.

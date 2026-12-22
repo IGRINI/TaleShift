@@ -168,6 +168,29 @@ pub async fn gm_turn_stream(
     policy: GmRequestPolicy,
     sink: &mut (dyn DeltaSink + Send),
 ) -> Result<ChatStreamOutput, BackendError> {
+    let (messages, tools) = gm_stream_request(
+        client,
+        world,
+        gm_messages,
+        summary,
+        loaded_tool_names,
+        include_player_options_tool,
+        policy,
+    );
+    client
+        .chat_stream(&messages, Some(&tools), Some(true), Role::Gm.as_str(), sink)
+        .await
+}
+
+pub fn gm_stream_request(
+    client: &dyn Backend,
+    world: &World,
+    gm_messages: &[Value],
+    summary: &str,
+    loaded_tool_names: Option<&std::collections::BTreeSet<String>>,
+    include_player_options_tool: bool,
+    policy: GmRequestPolicy,
+) -> (Value, Value) {
     let messages = gm::gm_policy_request_messages(world, gm_messages, summary, policy);
     let mut tools = rules::tools(
         world.ruleset(),
@@ -180,14 +203,22 @@ pub async fn gm_turn_stream(
     if policy.bestiary {
         tools.push(bestiary_tools::schema(Some(world.ruleset())));
     }
+    if policy.chapters > 0 {
+        tools.push(json!({"type":"function","function":{
+            "name":"recall_chapter",
+            "description":format!("Look up events, consequences or promises in completed chapters 1 through {} by number or keyword. NPCs do not automatically know these events.", policy.chapters),
+            "parameters":{"type":"object","additionalProperties":false,"properties":{
+                "number":{"type":"integer","minimum":1},
+                "query":{"type":"string"}
+            }}
+        }}));
+    }
     if world.world_canon.atlas.is_some() {
         tools.push(atlas_tools::schema());
     }
     let tools = Value::Array(tools);
     let messages = client.narrative_messages(messages);
-    client
-        .chat_stream(&messages, Some(&tools), Some(true), Role::Gm.as_str(), sink)
-        .await
+    (messages, tools)
 }
 
 /// `gm_prelude_stream(client, world, player_text, calls)` — player-facing setup

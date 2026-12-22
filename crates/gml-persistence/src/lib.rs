@@ -25,6 +25,8 @@ use gml_orchestrator::{ClientFactory, CompactionThresholds, Session};
 use gml_types::ContentLocale;
 
 pub mod bestiary;
+mod chapters;
+pub use chapters::{ChapterCommit, ChapterSource};
 mod encounter_art;
 pub mod character_store;
 pub mod chat_search;
@@ -185,6 +187,7 @@ pub enum HistoryTurnKind {
 pub enum HistoryTurnReceiptKind {
     Edit,
     Branch,
+    Chapter,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1006,6 +1009,14 @@ impl DialogStore {
     /// Load a chat into a fresh [`DialogRuntime`] (rebuilds the live client).
     /// Mirrors `_runtime_from_payload`; callers own the result.
     pub fn load_chat(&self, guest_id: &str, chat_id: &str) -> Result<DialogRuntime, StoreError> {
+        self.load_chapter_source(guest_id, chat_id).map(|(rt, _)| rt)
+    }
+
+    pub fn load_chapter_source(
+        &self,
+        guest_id: &str,
+        chat_id: &str,
+    ) -> Result<(DialogRuntime, ChapterSource), StoreError> {
         let con = self.connect()?;
         // The sqlite row is a wide column tuple; a type alias would not improve
         // readability of this single decode site.
@@ -1050,7 +1061,7 @@ impl DialogStore {
         encounter_art::remember(&con, guest_id, &runtime.session.world)?;
         runtime.rewindable_turns = checkpoint_turns(&con, guest_id, chat_id)?;
         self.resolve_first_portraits(&mut runtime)?;
-        Ok(runtime)
+        Ok((runtime, ChapterSource(payload)))
     }
 
     /// Resolve a previously committed staged edit/branch request. Receipts are
@@ -1076,6 +1087,7 @@ impl DialogStore {
             let kind = match kind.as_str() {
                 "edit" => HistoryTurnReceiptKind::Edit,
                 "branch" => HistoryTurnReceiptKind::Branch,
+                "chapter" => HistoryTurnReceiptKind::Chapter,
                 other => {
                     return Err(StoreError::Payload(format!(
                         "invalid history receipt kind: {other}"
@@ -2281,6 +2293,9 @@ fn derive_missing_title(runtime: &DialogRuntime) -> String {
 }
 
 fn derive_preview(runtime: &DialogRuntime) -> String {
+    if let Some(chapter) = runtime.session.chapters.last().filter(|c| c.end_turn == runtime.turn_count) {
+        return clean_metadata_text(&chapter.story.scene, 180);
+    }
     let last_event = last_transcript_text(&runtime.transcript);
     if !last_event.is_empty() {
         return clean_metadata_text(&last_event, 180);

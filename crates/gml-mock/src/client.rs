@@ -182,6 +182,18 @@ impl MockClient {
     fn chat_json_impl(&self, messages: &Value) -> Map<String, Value> {
         self.remember("chat_json");
         let system_text = primary_system_prompt(messages);
+        if system_text.contains("the TaleShift chapter boundary editor") {
+            return obj([("close", Value::Bool(true))]);
+        }
+        if system_text.contains("the TaleShift chapter chronicler") {
+            return obj([
+                ("title", Value::String("The crossroads".into())),
+                ("recap", Value::String("The travelers have reached a crossroads.".into())),
+                ("scene", Value::String("The party waits by the signpost.".into())),
+                ("consequences", Value::Array(Vec::new())),
+                ("threads", Value::Array(Vec::new())),
+            ]);
+        }
         if let Some(output) = narrative::json_reply(system_text) {
             return output;
         }

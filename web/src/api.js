@@ -261,6 +261,7 @@ export const api = {
   activateChat: (chatId, { signal } = {}) => _post(`/chats/${encodeURIComponent(chatId)}/activate`, {}, { signal }),
 
   forkChat: (chatId, binding) => _post(`/chats/${encodeURIComponent(chatId)}/fork`, binding),
+  finishChapter: chatId => _post(`/chats/${encodeURIComponent(chatId)}/chapter`),
 
   cancelTurn: (chatId, requestId, { signal } = {}) =>
     _post(

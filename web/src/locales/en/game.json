@@ -1,4 +1,22 @@
 {
+  "chapters": {
+    "finish": "End chapter",
+    "confirm": "Start the next chapter?",
+    "note": "The GM will recap events and open a new chat for this campaign. This chat will stay in your games as an autosave.",
+    "preparing": "The GM is reviewing the chapter…",
+    "opened": "New chapter opened. Your previous chat was saved.",
+    "empty": "Finish at least one turn in this chapter first.",
+    "failed": "The new chapter could not be prepared. Your current chat is saved.",
+    "interrupted": "Connection interrupted. Check which chapter is open.",
+    "number": "Chapter {{number}}",
+    "autosave": "Autosave {{number}}",
+    "previously": "Previously in “{{title}}”",
+    "chronicle": "Campaign chronicle",
+    "consequences": "What changed",
+    "threads": "Unfinished business",
+    "scene": "Where we left off",
+    "openSave": "Open autosave"
+  },
   "goods": {
     "catalog": "Material catalog",
     "price": "Value",
@@ -377,7 +395,7 @@
     "history": "history",
     "historyTitle": "History",
     "untilCompact": "until compact",
-    "untilCompactTitle": "Until compact",
+    "untilChapterCheck": "Until chapter check",
     "summary": "summary",
     "tokenCountShort": "{{count}} tok",
     "characterSessions": "Character sessions",
@@ -400,7 +418,7 @@
     },
     "context": {
       "modelContext": "Model context",
-      "compact": "compact {{value}}",
+      "compact": "limit {{value}}",
       "window": "window {{value}}",
       "gmContext": "GM context"
     }

@@ -1,0 +1,25 @@
+.chapter-dialog {
+  width: min(540px, calc(100vw - 28px));
+  max-height: 85dvh;
+  padding: 0;
+  color: var(--text-1);
+  border: 1px solid var(--border-1);
+  border-radius: var(--r-xl);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-2);
+}
+.chapter-dialog::backdrop { background: rgb(0 0 0 / 52%); }
+.chapter-dialog .dbg-modal-head { position: sticky; top: 0; background: var(--surface-1); }
+.chapter-dialog .dbg-modal-foot { flex-wrap: wrap; }
+.chapter-note, .chapter-list { margin: 0; padding: 16px 20px; }
+.chapter-list, .chapter-note, .chapter-recap {
+  line-height: 1.6; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere;
+}
+.chapter-list details + details { border-top: 1px solid var(--border-1); margin-top: 14px; padding-top: 14px; }
+.chapter-intro { overflow-wrap: anywhere; }
+.chapter-intro summary, .chapter-list summary {
+  cursor: pointer; font-size: 13px; font-weight: 600; color: var(--brand-text);
+}
+.chapter-list h4, .chapter-recap h4 { color: var(--text-1); margin: 12px 0 4px; font-size: 13px; }
+.chapter-recap ul { margin: 0; padding-left: 20px; }
+.chapter-list p, .chapter-recap p { margin: 8px 0 12px; white-space: pre-line; }

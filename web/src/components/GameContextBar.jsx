@@ -1,6 +1,7 @@
 import Icon from "./Icon.jsx";
 import { useEffect, useRef, useState } from "react";
 import Modal from "./Modal.jsx";
+import { ChapterDialog } from "./Chapters.jsx";
 import WorldDetailModal from "./WorldDetailModal.jsx";
 import { useTranslation } from "react-i18next";
 
@@ -133,6 +134,11 @@ export default function GameContextBar({
   mapAvailable = false,
   onOpenMap,
   onExportJson,
+  chapters = [],
+  chats = [],
+  canFinishChapter,
+  onFinishChapter,
+  onOpenSave,
   onReset,
   onRegenerate,
   basePortraitActions,
@@ -260,6 +266,18 @@ export default function GameContextBar({
           </button>
           {menuOpen && (
             <div className="game-context-dropdown" role="menu">
+              <button type="button" className="game-context-item" role="menuitem"
+                disabled={locked || !canFinishChapter}
+                title={!canFinishChapter ? t("chapters.empty") : undefined}
+                onClick={() => { setMenuOpen(false); setDetail("finish"); }}>
+                {t("chapters.finish")}
+              </button>
+              {chapters.length > 0 && (
+                <button type="button" className="game-context-item" role="menuitem"
+                  onClick={() => { setMenuOpen(false); setDetail("chronicle"); }}>
+                  {t("chapters.chronicle")}
+                </button>
+              )}
               <button
                 type="button"
                 className="game-context-item"
@@ -288,6 +306,11 @@ export default function GameContextBar({
         </div>
       </div>
 
+      {(detail === "finish" || detail === "chronicle") && (
+        <ChapterDialog finishing={detail === "finish"} chapters={chapters} chats={chats}
+          locked={locked} onFinish={onFinishChapter} onOpenSave={onOpenSave}
+          onClose={() => setDetail(null)} />
+      )}
       {detail === "story" && (
         <InfoModal
           title={storyTitle}

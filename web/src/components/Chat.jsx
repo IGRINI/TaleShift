@@ -3,6 +3,7 @@ import { useRef, useState, useEffect, useCallback, forwardRef, useMemo } from "r
 import { Virtuoso } from "react-virtuoso";
 import Message from "./Message.jsx";
 import Scene from "./Scene.jsx";
+import { ChapterIntro } from "./Chapters.jsx";
 import WorldDetailModal from "./WorldDetailModal.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import { ChatScrollContext } from "../chatScrollContext.js";
@@ -18,7 +19,8 @@ const List = forwardRef(function List({ className, ...props }, ref) {
 
 const Header = ({ context }) => (
   <div className="chat-inner">
-    <Scene storyBrief={context.storyBrief} scene={context.scene} npcs={context.npcs} />
+    {context.lastChapter ? <ChapterIntro chapter={context.lastChapter} /> :
+      <Scene storyBrief={context.storyBrief} scene={context.scene} npcs={context.npcs} />}
   </div>
 );
 
@@ -29,6 +31,7 @@ const VComponents = { List, Header, Footer };
 export default function Chat({
   messages,
   storyBrief,
+  lastChapter,
   scene,
   npcs,
   entities,
@@ -129,7 +132,7 @@ export default function Chat({
     }
   }, []);
 
-  const context = useMemo(() => ({ storyBrief, scene, npcs }), [storyBrief, scene, npcs]);
+  const context = useMemo(() => ({ storyBrief, scene, npcs, lastChapter }), [storyBrief, scene, npcs, lastChapter]);
   const visualActions = useMemo(
     () => ({ regenerate: typeof onRegenerateVisual === "function" ? onRegenerateVisual : null }),
     [onRegenerateVisual]

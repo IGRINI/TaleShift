@@ -139,6 +139,7 @@ const EMPTY_SRV = {
   storyId: "",
   storyTitle: "",
   storyBrief: null,
+  chapters: [],
   scene: "",
   time: null,
   playerCharacter: null,
@@ -505,6 +506,7 @@ export default function App() {
       storyId: s.story_id || "",
       storyTitle: s.story_title || "",
       storyBrief: s.story_brief || null,
+      chapters: Array.isArray(s.chapters) ? s.chapters : [],
       scene: s.scene || s.public,
       time: s.time || null,
       playerCharacter: s.player_character || null,
@@ -943,6 +945,10 @@ export default function App() {
       controller.signal.addEventListener("abort", () => activeTurn.speech?.cancel(), { once: true });
       const handleTurnEvent = (ev) => {
         if (controller.signal.aborted || activeTurn.canonicalRestored) return;
+        if (ev.kind === "chapter_check") {
+          setStatus(i18n.t("game:chapters.preparing"));
+          return;
+        }
         const provider = speechRef.current.roleProvider;
         if (provider && attemptChatId && !activeTurn.speech && !activeTurn.cancelling) {
           activeTurn.speech = startSpeech(provider);
@@ -992,6 +998,7 @@ export default function App() {
           }
         }
         if (ev.kind === "player") {
+          setStatus(appText("status.gmThinking"));
           playerEventSeen = true;
           if (!failedAttempt.text) failedAttempt.text = textValue(ev.data);
           setPlayerOptions(null);
@@ -1169,6 +1176,9 @@ export default function App() {
         const committedChatId = textValue(terminal.chat_id) || attemptChatId;
         if (!sameChatId(committedChatId, activeChatId)) {
           setActiveChatId(committedChatId);
+          if (!historyMutation && !history && activeChatId) {
+            notify(i18n.t("game:chapters.opened"), { kind: "success" });
+          }
         }
 
         if (terminal.replayed || legacyResume) {
@@ -1844,6 +1854,29 @@ export default function App() {
   );
 
   const onGenerateImage = useCallback((body) => api.generateImage(body), []);
+
+  const finishChapter = useCallback(async () => {
+    if (busy || chatActionBusy || !activeChatId) return false;
+    setChatActionBusy(true);
+    setStatus(i18n.t("game:chapters.preparing"));
+    try {
+      const data = await api.finishChapter(activeChatId);
+      if (!data.ok) {
+        notify(i18n.t(data.code === "chapter_empty" ? "game:chapters.empty" : "game:chapters.failed"));
+        return false;
+      }
+      restoreChatSession(data);
+      notify(i18n.t("game:chapters.opened"), { kind: "success" });
+      return true;
+    } catch {
+      await openInitialGame();
+      notify(i18n.t("game:chapters.interrupted"), { kind: "info" });
+      return true;
+    } finally {
+      setChatActionBusy(false);
+      setStatus("");
+    }
+  }, [activeChatId, busy, chatActionBusy, notify, openInitialGame, restoreChatSession]);
 
   const onActivateChat = useCallback(
     async (chatId) => {
@@ -2815,6 +2848,11 @@ export default function App() {
                 mapAvailable={locationMapAvailable}
                 onOpenMap={openLocationMap}
                 onExportJson={onExportJson}
+                chapters={srv.chapters}
+                canFinishChapter={mapChat?.turn_count > (srv.chapters.at(-1)?.end_turn || 0)}
+                onFinishChapter={finishChapter}
+                onOpenSave={onActivateChat}
+                chats={chats}
                 onReset={onReset}
                 onRegenerate={canRegenerateVisuals ? onRegenerateVisual : undefined}
                 basePortraitActions={basePortraitActions}
@@ -2858,6 +2896,7 @@ export default function App() {
                   key={`chat-timeline-${activeChatId}`}
                   messages={visibleMessages}
                   storyBrief={srv.storyBrief}
+                  lastChapter={srv.chapters.at(-1)}
                   scene={srv.scene}
                   npcs={srv.npcs}
                   entities={srv.entities}

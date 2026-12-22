@@ -325,6 +325,7 @@ async fn drive(
     let stream_gm_content = settings.stream_gm_content_enabled(None) && session.world.narrative.is_none();
     let gm_content_rating = settings.gm_content_rating(None);
     let gm_policy = gml_agents::GmRequestPolicy {
+        chapters: session.chapters.len(),
         bestiary: session.bestiary.is_some(),
         content_rating: gm_content_rating,
         creative_mode: settings.creative_mode_enabled(None),
@@ -392,6 +393,7 @@ async fn drive(
     let mut fell_through = true;
     let max_tool_hops = settings.max_tool_hops(None);
     let mut tool_hops = 0_i64;
+    let mut recovered_window = false;
     let mut player_options_shown = false;
     let mut turn_tool_state = journal_turn_state.unwrap_or_else(|| TurnToolState::new(session));
 
@@ -430,6 +432,14 @@ async fn drive(
         } = match stream_result {
             Ok(out) => out,
             Err(e) => {
+                if !recovered_window
+                    && matches!(entry, TurnEntry::Fresh)
+                    && crate::compact::recover_window(session, &e.0).await
+                {
+                    recovered_window = true;
+                    tool_hops -= 1;
+                    continue;
+                }
                 let message = format!(
                     "{}: {e}",
                     content_text(
@@ -1042,7 +1052,7 @@ fn private_catalog_call(session: &Session, call: &ParsedCall) -> bool {
     if call_targets_tool(call, "generate_location") {
         return session.world.world_canon.atlas.is_some();
     }
-    ["bestiary", "quest", "world_atlas", "economy"]
+    ["bestiary", "quest", "world_atlas", "economy", "recall_chapter"]
         .iter()
         .any(|name| call_targets_tool(call, name))
 }
@@ -1165,6 +1175,10 @@ async fn run_executable_tool(
         "bestiary" => bestiary::execute(session,args).await,
         "economy" => economy::execute(session,args,sink),
         "world_atlas" => atlas::execute(&mut session.world, args),
+        "recall_chapter" => {
+            let chapters = crate::chapters::lookup(session, args).await;
+            tool_result(&json_compact(&chapters), None, None, false)
+        }
         "quest" => quests::execute(&mut session.world, args),
         "narrative_action" => narrative::execute(session, &args, sink),
         "tool_search" => run_tool_search(session, args, sink),

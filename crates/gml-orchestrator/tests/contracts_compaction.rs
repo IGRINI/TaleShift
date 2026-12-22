@@ -5,7 +5,7 @@
 //!     asymmetry (Python `_msg_text_for_summary` usage ≈ 337-341),
 //!   - the trigger conditions (token gate AND boundary gate) for both GM and NPC,
 //!   - keep-last-N verbatim + old/prior-summary summarized,
-//!   - COMPACT_INPUT_CHARS clip BY CHARS,
+//!   - COMPACT_INPUT_CHARS batch sizes in Unicode scalars,
 //!   - reset_world_query_cache fires AFTER GM compaction only (not NPC).
 //!
 //! The project owner explicitly requires that compaction/compression never break,
@@ -346,17 +346,15 @@ fn summary_text_asymmetry_gm_strips_player_action_npc_does_not() {
 }
 
 // =========================================================================
-// COMPACT_INPUT_CHARS clip is BY CHARS (Unicode scalars), not bytes
+// COMPACT_INPUT_CHARS limits each batch without dropping the rest.
 // =========================================================================
 
 #[test]
-fn gm_compaction_clips_summarize_input_by_chars() {
+fn gm_compaction_passes_every_character_in_bounded_batches() {
     use std::sync::Mutex;
 
-    // A client that records the exact char length of the text it was asked to
-    // summarize, so we can assert the clip is by CHARS.
     struct LenRecorder {
-        seen_chars: Mutex<usize>,
+        inputs: Mutex<Vec<String>>,
     }
     #[async_trait]
     impl Backend for LenRecorder {
@@ -390,7 +388,10 @@ fn gm_compaction_clips_summarize_input_by_chars() {
             Ok(Map::new())
         }
         async fn summarize(&self, text: &str, _pn: &[String]) -> Result<String, BackendError> {
-            *self.seen_chars.lock().unwrap() = text.chars().count();
+            self.inputs.lock().unwrap().push(text.to_owned());
+            if text.contains("FAIL") {
+                return Err(BackendError::new("batch failed"));
+            }
             Ok("ok".to_string())
         }
         async fn chat_stream(
@@ -425,24 +426,37 @@ fn gm_compaction_clips_summarize_input_by_chars() {
 
     let mut s = session();
     let recorder = Arc::new(LenRecorder {
-        seen_chars: Mutex::new(0),
+        inputs: Mutex::default(),
     });
     let client: Arc<dyn Backend> = recorder.clone();
     s.client = client.clone();
     s.compaction.gm_history_tokens = 1;
     s.compaction.gm_keep_turns = 1;
-    s.compaction.compact_input_chars = 100; // clip to 100 CHARS
+    s.compaction.compact_input_chars = 100;
 
-    // Old content uses multi-byte Cyrillic: 400 chars = 800 bytes. If the clip
-    // were by bytes the recorder would see <100 chars; it must see exactly 100.
-    let old_user = "ё".repeat(400); // 400 chars, 800 bytes
+    let old_user = "ё".repeat(400);
     s.gm_messages = vec![umsg(&old_user), amsg("a"), umsg("keep")];
     tokio_block_on(maybe_compact(&mut s, client.as_ref()));
-    let seen = *recorder.seen_chars.lock().unwrap();
+    let seen = recorder.inputs.lock().unwrap().clone();
+    assert_eq!(seen[0].chars().count(), 100);
+    assert!(seen.iter().all(|s| s.chars().count() <= 100));
     assert_eq!(
-        seen, 100,
-        "summarize input must be clipped to 100 CHARS, saw {seen}"
+        seen[..seen.len() - 1].concat(),
+        format!("user: {old_user}\nassistant: a")
     );
+    assert_eq!(s.gm_summary, "ok");
+    s.compaction.gm_keep_turns = 0;
+    s.gm_messages = vec![umsg(&old_user), amsg("FAIL"), umsg("keep")];
+    let before = s.gm_messages.clone();
+    s.gm_summary = "previous".into();
+    tokio_block_on(maybe_compact(&mut s, client.as_ref()));
+    assert_eq!(s.gm_messages, before);
+    assert_eq!(s.gm_summary, "previous");
+    let mut empty = MarkerCompactClient::new();
+    empty.summary = "  ".into();
+    tokio_block_on(maybe_compact(&mut s, &empty));
+    assert_eq!(s.gm_messages, before);
+    assert_eq!(s.gm_summary, "previous");
 }
 
 // =========================================================================

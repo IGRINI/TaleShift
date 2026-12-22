@@ -17,6 +17,7 @@ mod background;
 mod bestiary;
 pub use bestiary::activity::BestiaryGenerations;
 mod campaign_restart;
+mod chapters;
 mod connector_endpoint;
 mod economy;
 mod image_content;
@@ -815,6 +816,7 @@ pub fn build_router(state: AppState) -> Router {
         // POST
         .route("/chats/{id}/activate", post(post_activate_chat))
         .route("/chats/{id}/fork", post(model_fork::post))
+        .route("/chats/{id}/chapter", post(chapters::post))
         .route("/chats/{id}/delete", post(post_delete_chat))
         .route("/chats/{id}/save-character", post(post_save_character))
         .route("/economy/catalog", get(economy::catalog))
@@ -8604,7 +8606,7 @@ async fn execute_turn(
                     }
                     return store
                         .load_chat(&scope, &receipt.destination_chat_id)
-                        .map(|runtime| (runtime, None, history_text));
+                        .map(|runtime| (runtime, None, history_text, None));
                 }
                 let source = store.load_chat(&scope, &chat_id)?;
                 if committed_turn_for_request(&source.transcript, &history_request_id).is_some() {
@@ -8625,25 +8627,35 @@ async fn execute_turn(
                 } else {
                     history_text
                 };
-                Ok((prepared.runtime, Some(prepared.commit), execution_text))
+                Ok((prepared.runtime, Some(prepared.commit), execution_text, None))
             }
             None => {
-                if store
-                    .history_turn_receipt(&scope, &chat_id, &history_request_id)?
-                    .is_some()
+                if let Some(receipt) =
+                    store.history_turn_receipt(&scope, &chat_id, &history_request_id)?
                 {
+                    if receipt.kind == HistoryTurnReceiptKind::Chapter
+                        && receipt.player_text == history_text
+                        && !legacy_resume
+                    {
+                        let destination = store.load_chat(&scope, &receipt.destination_chat_id)?;
+                        if committed_turn_for_request(&destination.transcript, &history_request_id)
+                            .is_some()
+                        {
+                            return Ok((destination, None, history_text, None));
+                        }
+                    }
                     return Err(gml_persistence::StoreError::Other(
                         "request_id has already been used for a history turn".to_string(),
                     ));
                 }
                 store
-                    .load_chat(&scope, &chat_id)
-                    .map(|runtime| (runtime, None, history_text))
+                    .load_chapter_source(&scope, &chat_id)
+                    .map(|(runtime, source)| (runtime, None, history_text, Some(source)))
             }
         })
         .await
     };
-    let (mut rt, prepared_history, turn_text) = match loaded {
+    let (mut rt, prepared_history, turn_text, chapter_source) = match loaded {
         Ok(Ok(runtime)) => runtime,
         Ok(Err(error)) => {
             send_turn_error(&control, error.to_string());
@@ -8654,13 +8666,10 @@ async fn execute_turn(
             return TurnDone::failed(request_id, true);
         }
     };
-    let destination_chat_id = rt.chat_id.clone();
-    control.set_commit_target(&destination_chat_id);
-
     match saved_turn_request(&rt.transcript, &request_id, &text) {
         SavedTurnRequest::SameText(turn) => {
             let rewindable = rt.rewindable_turns.contains(&turn);
-            return TurnDone::completed(request_id, destination_chat_id, true, turn, rewindable);
+            return TurnDone::completed(request_id, rt.chat_id, true, turn, rewindable);
         }
         SavedTurnRequest::DifferentText => {
             send_turn_error(
@@ -8671,6 +8680,27 @@ async fn execute_turn(
         }
         SavedTurnRequest::NotFound => {}
     }
+
+    let chapter = if let Some(source) = chapter_source.filter(|_| !legacy_resume) {
+        let result = chapters::automatic(&state, rt, source, &text, &control).await;
+        if control.cancellation_requested() {
+            return TurnDone::cancelled(request_id);
+        }
+        match result {
+            Ok((runtime, commit)) => {
+                rt = runtime;
+                commit
+            }
+            Err(error) => {
+                send_turn_error(&control, error);
+                return TurnDone::failed(request_id, true);
+            }
+        }
+    } else {
+        None
+    };
+    let destination_chat_id = rt.chat_id.clone();
+    control.set_commit_target(&destination_chat_id);
 
     // Capture before *any* turn mutation. The snapshot is written only in the
     // same transaction as a fully completed turn, so cancellation/failure never
@@ -8739,6 +8769,13 @@ async fn execute_turn(
     let mut session = std::mem::replace(&mut rt.session, placeholder);
     session.bestiary = Some(bestiary::portraits::author_catalog(&state, &fallback_binding));
     session.trophy_model = economy::model(&state, &fallback_binding);
+    if !session.chapters.is_empty() {
+        let store = state.store.clone();
+        let guest = scope.clone();
+        session.chapter_search = Some(Arc::new(move |sources, query| {
+            store.chapter_snippets(&guest, sources, query).unwrap_or_default()
+        }));
+    }
     let art_store = state.store.clone();
     let art_scope = scope.clone();
     session.publish_encounter_art = Some(Arc::new(move |world| {
@@ -8833,6 +8870,7 @@ async fn execute_turn(
     rt.session = session;
     rt.session.bestiary = None;
     rt.session.trophy_model = None;
+    rt.session.chapter_search = None;
     rt.session.publish_encounter_art = None;
     visuals::moment::retain_current(&mut rt);
 
@@ -8846,15 +8884,16 @@ async fn execute_turn(
     let store = state.store.clone();
     let save_control = control.clone();
     match tokio::task::spawn_blocking(move || {
-        save_control.commit(|| match (prepared_history, turn_checkpoint) {
-            (Some(prepared), Some(checkpoint)) => {
+        save_control.commit(|| match (chapter, prepared_history, turn_checkpoint) {
+            (Some(commit), _, checkpoint) => store.commit_chapter(rt, commit, checkpoint),
+            (None, Some(prepared), Some(checkpoint)) => {
                 store.commit_prepared_history_turn(rt, checkpoint, prepared)
             }
-            (Some(_), None) => Err(gml_persistence::StoreError::Other(
+            (None, Some(_), None) => Err(gml_persistence::StoreError::Other(
                 "history turns require a pre-turn checkpoint".to_string(),
             )),
-            (None, Some(checkpoint)) => store.save_owned_with_checkpoint(rt, checkpoint),
-            (None, None) => store.save_owned(rt),
+            (None, None, Some(checkpoint)) => store.save_owned_with_checkpoint(rt, checkpoint),
+            (None, None, None) => store.save_owned(rt),
         })
     })
     .await

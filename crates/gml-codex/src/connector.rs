@@ -144,6 +144,7 @@ impl ModelConnector for CodexConnector {
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
             if let Ok(mut model) = ModelDescriptor::new(id, display_name) {
+                model.context_window = value["context_window"].as_i64();
                 model.supported_speeds = gml_llm::GameSpeed::advertised(&value);
                 model.supported_reasoning_efforts =
                     Some(gml_config::supported_reasoning_efforts(value.as_object()));

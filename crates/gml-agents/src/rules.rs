@@ -32,6 +32,7 @@ const SHARED_TOOLS: &[&str] = &[
     "update_character",
     "quest",
     "world_atlas",
+    "recall_chapter",
 ];
 
 pub fn permits(ruleset: Ruleset, name: &str) -> bool {

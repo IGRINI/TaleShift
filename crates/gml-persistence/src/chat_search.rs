@@ -811,6 +811,36 @@ fn fts_expression(tokens: &[String], scope: ChatSearchScope) -> Option<String> {
     )
 }
 
+impl crate::DialogStore {
+    pub fn chapter_snippets(
+        &self,
+        guest: &str,
+        sources: &[(usize, String, i64)],
+        query: &str,
+    ) -> Result<Vec<(usize, String)>, StoreError> {
+        let query = query.chars().take(MAX_QUERY_CHARS).collect::<String>();
+        let Some(expression) = fts_expression(&search_tokens(&query), ChatSearchScope::Messages) else {
+            return Ok(Vec::new());
+        };
+        let con = self.connect()?;
+        let mut stmt = con.prepare(
+            "SELECT json_extract(s.value, '$[0]'),
+                    snippet(dialog_chat_search_fts, 4, '', '', '…', 56)
+             FROM dialog_chat_search_fts
+             JOIN dialog_chat_search_docs d ON d.id = dialog_chat_search_fts.rowid
+             JOIN json_each(?1) s ON d.chat_id = json_extract(s.value, '$[1]')
+                                AND d.turn_count = json_extract(s.value, '$[2]')
+             WHERE d.guest_id = ?2 AND dialog_chat_search_fts MATCH ?3
+             ORDER BY rank LIMIT 3",
+        )?;
+        let rows = stmt.query_map(
+            params![serde_json::json!(sources).to_string(), guest, expression],
+            |row| Ok((row.get(0)?, truncate_chars(&row.get::<_, String>(1)?, 900))),
+        )?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
 fn field_matches_any(text: &str, tokens: &[String]) -> bool {
     let words = search_tokens(text);
     tokens

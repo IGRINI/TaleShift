@@ -19,6 +19,12 @@ pub(crate) fn model_rows(data: &Value) -> Vec<Value> {
                 .filter(|name| !name.is_empty())
                 .unwrap_or(id);
             let mut row = json!({"id": id, "name": name, "supported": true});
+            if let Some(window) = ["context_window", "max_context_window", "context_length"]
+                .iter()
+                .find_map(|key| raw[*key].as_i64().filter(|n| *n > 0))
+            {
+                row["context_window"] = json!(window);
+            }
             if let Some(efforts) = gml_config::advertised_reasoning_efforts(obj) {
                 row["supported_reasoning_efforts"] = json!(efforts);
             }
@@ -33,6 +39,7 @@ pub(crate) fn descriptors(rows: &[Value], llama_kwargs: bool) -> Vec<ModelDescri
         .filter_map(|row| {
             let id = row["id"].as_str()?;
             let mut model = ModelDescriptor::new(id, row["name"].as_str().unwrap_or(id)).ok()?;
+            model.context_window = row["context_window"].as_i64();
             model.supported_reasoning_efforts = row
                 .as_object()
                 .and_then(gml_config::advertised_reasoning_efforts)
@@ -47,6 +54,19 @@ pub(crate) fn descriptors(rows: &[Value], llama_kwargs: bool) -> Vec<ModelDescri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn carries_advertised_windows_through_the_model_catalog() {
+        let rows = model_rows(&json!({"data":[
+            {"id":"a","context_length":32768},
+            {"id":"b","max_context_window":65536},
+            {"id":"c","context_window":-1}
+        ]}));
+        let models = descriptors(&rows, false);
+        assert_eq!(models[0].context_window, Some(32768));
+        assert_eq!(models[1].context_window, Some(65536));
+        assert_eq!(models[2].context_window, None);
+    }
 
     #[test]
     fn template_fallback_only_applies_when_the_provider_omits_levels() {

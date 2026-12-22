@@ -382,6 +382,7 @@ fn descriptors(values: Vec<Value>) -> Vec<ModelDescriptor> {
             .and_then(Value::as_bool)
             .unwrap_or(true);
         if let Ok(mut model) = ModelDescriptor::new(id, display_name) {
+            model.context_window = value["context_window"].as_i64();
             model.supported_reasoning_efforts =
                 Some(gml_config::supported_reasoning_efforts(value.as_object()));
             model.supports_reasoning_summaries = Some(false);
