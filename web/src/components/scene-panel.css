@@ -31,23 +31,13 @@
   position: absolute; inset: 0; width: 100%; height: 100%;
 }
 .scene-hero-portrait { display: block; border: 0; background: transparent; }
-.scene-hero-portrait img { object-fit: cover; object-position: center 19%; }
+.scene-hero-portrait img { object-fit: cover; object-position: center 30%; }
 .scene-hero-portrait::after {
   content: ""; background: linear-gradient(transparent 8%, rgb(10 11 15 / 20%) 37%, rgb(10 11 15 / 92%));
 }
 .scene-hero-host .regen-btn--corner { top: 8px; right: 8px; width: 26px; height: 26px; }
 .scene-hero-host:has(.scene-initial) .regen-btn--corner { top: 3px; right: 3px; }
 .scene-cover:has(.scene-initial):has(.regen-btn) { padding-right: 32px; }
-.scene-cover .scene-wallet {
-  position: absolute; top: 9px; left: 10px;
-  display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 55px);
-  border-radius: 7px; padding: 5px 8px; background: rgb(17 18 21 / 80%);
-  color: #ffda92; font: 550 12px/1.35 var(--font-ui); font-variant-numeric: tabular-nums;
-}
-.scene-wallet .ico { flex: none; }
-.scene-balance { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.scene-cover:has(.scene-initial) { padding-top: 42px; }
-.scene-cover:has(.scene-initial) .scene-wallet { background: var(--surface-2); }
 .scene-identity { position: relative; flex: 1; min-width: 0; pointer-events: none; }
 .scene-identity .scene-link {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
@@ -121,7 +111,13 @@
 .scene-inventory > summary span {
   font-size: 11px; color: var(--text-3); background: var(--surface-2); border-radius: 5px; padding: 1px 5px;
 }
-.scene-inventory ul { list-style: none; padding: 0; margin: 4px 0 0; }
+.scene-wallet {
+  display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 6px 0;
+  color: #ffda92; font: 550 12.5px/1.45 var(--font-ui); font-variant-numeric: tabular-nums;
+}
+.scene-wallet .ico { flex: none; }
+.scene-balance { overflow-wrap: anywhere; }
+.scene-inventory ul { list-style: none; padding: 0; margin: 0; }
 .scene-inventory li {
   display: grid; align-items: baseline; grid-template-columns: 15px minmax(0, 1fr);
   gap: 8px; padding: 6px 0; color: var(--text-2); font: 450 12.5px/1.45 var(--font-ui);

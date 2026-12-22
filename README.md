@@ -130,7 +130,7 @@ For existing RAG models, set `GM_RAG_EMBEDDINGS_MODEL` and `GM_RAG_RERANK_MODEL`
 
 Open the **Character sheet** at the top of the right panel to check your character’s abilities, skills and inventory. On a narrow screen, expand the location bar first.
 
-Expand **Inventory** below the quests to read item descriptions. The hero card totals entries such as “12 silver coins” separately for each recognized currency. Select the coin icon to see all amounts. A dash means no amount could be determined. The character sheet keeps the original entries.
+Expand **Inventory** below the quests to see your money above the item list. Entries such as “12 silver coins” are totaled separately for each recognized currency. A dash means no amount could be determined. The character sheet keeps the original entries.
 
 Once the location art is ready, select **Illustrate this moment** next to the location name. TaleShift uses the location art and available portraits to illustrate the latest turn. Select the location name to switch between **Moment** and the original **Location**. Turn on **Current scene background** to show the blurred illustration behind the chat.
 

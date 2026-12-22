@@ -58,8 +58,9 @@ function Wallet({ money }) {
   );
 }
 
-function Inventory({ items }) {
+function Inventory({ inventory }) {
   const { t } = useTranslation("game");
+  const { items, money } = sceneInventory(inventory);
   return (
     <details className="scene-inventory" open>
       <summary>
@@ -68,6 +69,7 @@ function Inventory({ items }) {
         <span>{items.length}</span>
         <Icon name="chevron-down" size={14} />
       </summary>
+      <Wallet money={money} />
       {items.length ? (
         <ul>
           {items.map(({ name, description }, index) => (
@@ -86,7 +88,7 @@ function Inventory({ items }) {
   );
 }
 
-function HeroCard({ character, name, hpText, money, onOpen, saveCharacterControl, onRegenerate }) {
+function HeroCard({ character, name, hpText, onOpen, saveCharacterControl, onRegenerate }) {
   const { t } = useTranslation("game");
   const hp = character?.hp;
   const role = [
@@ -100,7 +102,6 @@ function HeroCard({ character, name, hpText, money, onOpen, saveCharacterControl
       <div className="scene-cover">
         <Portrait hero src={txt(character?.portrait_url)} name={name}
           regenerate={onRegenerate && (() => onRegenerate({ kind: "portrait", key: "player" }))} />
-        <Wallet money={money} />
         <div className="scene-identity">
           <button type="button" className="scene-link" onClick={onOpen} title={name}>{name}</button>
           <div className="scene-meta">
@@ -188,7 +189,6 @@ export default function ScenePanel({
   const date = [txt(time?.calendar_name), dateLabel, timeOfDay].filter(Boolean).join(" · ");
   const sceneTitle = txt(scene?.title);
   const pcName = txt(playerCharacter?.name);
-  const { items, money } = sceneInventory(playerCharacter?.inventory ?? narrativeSheet?.inventory);
   const sceneFacts = narrativeFacts.filter(f => f.subject !== "player");
   const presentIds = new Set(arr(scene?.present_npcs).map(String));
   const present = arr(npcs).filter(n => n && presentIds.has(String(n.id)));
@@ -212,7 +212,7 @@ export default function ScenePanel({
         </button>
         <div className="scene-content">
           {(pcName || saveCharacterControl) && (
-            <HeroCard character={playerCharacter} name={pcName || t("scene.characterFallback")} hpText={hpText} money={money}
+            <HeroCard character={playerCharacter} name={pcName || t("scene.characterFallback")} hpText={hpText}
               onOpen={() => setDetail("character")} onRegenerate={onRegenerate} saveCharacterControl={saveCharacterControl} />
           )}
           {(sceneClickable || date) && (
@@ -242,7 +242,7 @@ export default function ScenePanel({
           {(children || playerCharacter) && (
             <div className="scene-log">
               {children}
-              {playerCharacter && <Inventory items={items} />}
+              {playerCharacter && <Inventory inventory={playerCharacter.inventory ?? narrativeSheet?.inventory} />}
             </div>
           )}
         </div>
