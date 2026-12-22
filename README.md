@@ -99,11 +99,13 @@ Setup honors explicit `.env` and process settings. For example, `GM_RAG_RERANK_E
 
 ### Local character voices with VoiceStudio
 
-Install [VoiceStudio](https://github.com/debpalash/voicestudio) and download the PyTorch OmniVoice model with its audio tokenizer. Select **Settings → Interface and sound → Read dialogue aloud → Local · VoiceStudio (OmniVoice)**. TaleShift starts the installed worker on demand, keeps it warm for ten minutes after use and stores voice samples in `connectors/voicestudio/voices` beside the settings file. The GM reads actions. Each NPC keeps a voice within the chat. The speaker beside the input stops generation and playback.
+Install [VoiceStudio](https://github.com/debpalash/voicestudio) and use its catalogue to install OmniVoice (PyTorch, including the audio tokenizer) or VoxCPM2 (engine and weights). In **Settings → Interface & sound → Read dialogue aloud**, choose **Local · VoiceStudio**, then select **OmniVoice** (default) or **VoxCPM2**. TaleShift checks the installation periodically. Switching models unloads the previous worker. It starts the selected worker on demand and releases it after ten idle minutes.
+
+The GM reads actions. Each NPC keeps a voice within the chat. Each model has its own voice samples and clip cache. Switching back restores the original voices. Existing OmniVoice samples remain in `connectors/voicestudio/voices` beside the settings file. VoxCPM2 uses the `voxcpm2` subfolder and accepts a natural-language GM voice description. The speaker beside the input stops generation and playback.
 
 Use **VoiceStudio runtime folder** on the server computer (localhost) to set the folder containing `project/.venv` or the `project` folder itself. The desktop app may be installed elsewhere. Leave the field blank for automatic discovery. Save changes, then use **Start and test** to synthesize a fresh sample in the GM voice. The test also works over LAN. TaleShift restarts a disconnected worker and retries the line once. The status shows when the engine is idle, busy, ready, missing or failed.
 
-On Windows TaleShift reads VoiceStudio's runtime location and checks local model caches. To override discovery, set `GM_VOICESTUDIO_RUNTIME` to the absolute runtime directory containing `project/.venv` and `GM_VOICESTUDIO_MODEL` to the absolute checkpoint directory containing `model.safetensors` and `audio_tokenizer/`. VoiceStudio 0.6.1 was tested.
+On Windows TaleShift reads VoiceStudio's runtime location and checks local model caches. To override discovery, set `GM_VOICESTUDIO_RUNTIME` to the absolute runtime directory containing `project/.venv` and set `GM_VOICESTUDIO_MODEL` (OmniVoice) or `GM_VOICESTUDIO_VOXCPM2_MODEL` (VoxCPM2) to the absolute checkpoint directory. VoiceStudio 0.6.1 was tested.
 
 ### Search world facts and memory with OpenAI
 

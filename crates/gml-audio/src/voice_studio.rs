@@ -18,7 +18,68 @@ use tokio::{
 
 use crate::{proc, tts};
 
-const ENGINE: &str = "backend/engines/omnivoice_subprocess/main.py";
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Model {
+    #[default]
+    OmniVoice,
+    VoxCpm2,
+}
+
+impl Model {
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "omnivoice" => Some(Self::OmniVoice),
+            "voxcpm2" => Some(Self::VoxCpm2),
+            _ => None,
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::OmniVoice => "omnivoice",
+            Self::VoxCpm2 => "voxcpm2",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OmniVoice => "OmniVoice",
+            Self::VoxCpm2 => "VoxCPM2",
+        }
+    }
+
+    fn script(self) -> &'static str {
+        match self {
+            Self::OmniVoice => "backend/engines/omnivoice_subprocess/main.py",
+            Self::VoxCpm2 => "backend/engines/voxcpm2_subprocess/main.py",
+        }
+    }
+
+    fn engine(self) -> &'static str {
+        match self {
+            Self::OmniVoice => "omnivoice-subprocess",
+            Self::VoxCpm2 => "voxcpm2",
+        }
+    }
+
+    fn rate(self) -> u32 {
+        match self {
+            Self::OmniVoice => 24000,
+            Self::VoxCpm2 => 48000,
+        }
+    }
+
+    pub fn project(self, runtime: &str) -> Option<PathBuf> {
+        Installation::discover(runtime, self).map(|i| i.project)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Target<'a> {
+    pub runtime: &'a str,
+    pub model: Model,
+}
+
 const IDLE: Duration = Duration::from_secs(600);
 const MAX_FRAME: usize = 64 * 1024 * 1024;
 
@@ -30,7 +91,9 @@ struct RuntimeLocation {
 #[derive(Clone, PartialEq, Eq)]
 struct Installation {
     project: PathBuf,
-    model: PathBuf,
+    model: Model,
+    weights: PathBuf,
+    environment: PathBuf,
 }
 
 fn python(project: &Path) -> PathBuf {
@@ -41,13 +104,22 @@ fn python(project: &Path) -> PathBuf {
     })
 }
 
-fn runtime_project(root: &Path) -> Option<PathBuf> {
+fn runtime_project(root: &Path, model: Model) -> Option<PathBuf> {
     [root.join("project"), root.to_path_buf()]
         .into_iter()
-        .find(|path| path.is_absolute() && python(path).is_file() && path.join(ENGINE).is_file())
+        .find(|path| {
+            path.is_absolute() && python(path).is_file() && path.join(model.script()).is_file()
+        })
 }
 
-fn complete_model(path: &Path) -> bool {
+fn complete_model(path: &Path, model: Model) -> bool {
+    if model == Model::VoxCpm2 {
+        let has = |name| path.join(name).is_file();
+        return has("config.json")
+            && (has("tokenizer.json") || has("tokenizer.model"))
+            && (has("model.safetensors") || has("pytorch_model.bin"))
+            && (has("audiovae.safetensors") || has("audiovae.pth"));
+    }
     [
         "config.json",
         "model.safetensors",
@@ -59,15 +131,18 @@ fn complete_model(path: &Path) -> bool {
     .all(|file| path.join(file).is_file())
 }
 
-fn cached_model(cache: &Path) -> Option<PathBuf> {
-    let repo = cache.join("models--k2-fsa--OmniVoice");
+fn cached_model(cache: &Path, model: Model) -> Option<PathBuf> {
+    let repo = cache.join(match model {
+        Model::OmniVoice => "models--k2-fsa--OmniVoice",
+        Model::VoxCpm2 => "models--openbmb--VoxCPM2",
+    });
     let snapshots = repo.join("snapshots");
     let preferred = fs::read_to_string(repo.join("refs/main")).unwrap_or_default();
     let mut candidates: Vec<_> = fs::read_dir(snapshots)
         .ok()?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| complete_model(p))
+        .filter(|p| complete_model(p, model))
         .collect();
     candidates.sort();
     candidates
@@ -84,29 +159,58 @@ fn path_from_env(name: &str) -> Option<PathBuf> {
 }
 
 impl Installation {
-    fn discover(runtime: &str) -> Option<Self> {
+    fn discover(runtime: &str, model: Model) -> Option<Self> {
         let local = path_from_env("LOCALAPPDATA");
         let project = if !runtime.trim().is_empty() {
             let root = Path::new(runtime.trim());
             if !root.is_absolute() || runtime.trim().replace('\\', "/").starts_with("//") {
                 return None;
             }
-            runtime_project(root)?
+            runtime_project(root, model)?
         } else if let Some(root) = path_from_env("GM_VOICESTUDIO_RUNTIME") {
-            runtime_project(&root)?
+            runtime_project(&root, model)?
         } else {
             let config = path_from_env("APPDATA")?.join("VoiceStudio");
             let location = fs::read(config.join("runtime-location.json"))
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<RuntimeLocation>(&bytes).ok());
             location
-                .and_then(|loc| runtime_project(&loc.root))
-                .or_else(|| runtime_project(&config.join("runtime")))?
+                .and_then(|loc| runtime_project(&loc.root, model))
+                .or_else(|| runtime_project(&config.join("runtime"), model))?
         };
-        let model = if let Some(model) = path_from_env("GM_VOICESTUDIO_MODEL") {
-            (model.is_absolute() && complete_model(&model)).then_some(model)?
+        let runtime = project.parent()?;
+        let environment = match model {
+            Model::OmniVoice => project.clone(),
+            Model::VoxCpm2 => {
+                let env = path_from_env("OMNIVOICE_VOXCPM2_DIR")
+                    .unwrap_or_else(|| runtime.join("data/engines/voxcpm2/voxcpm2"));
+                if env.is_absolute()
+                    && python(&env).is_file()
+                    && env.join(".voicestudio_install_complete").is_file()
+                {
+                    env
+                } else if project
+                    .join(".venv/Lib/site-packages/voxcpm/__init__.py")
+                    .is_file()
+                    || fs::read_dir(project.join(".venv/lib"))
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .any(|p| p.path().join("site-packages/voxcpm/__init__.py").is_file())
+                {
+                    project.clone()
+                } else {
+                    return None;
+                }
+            }
+        };
+        let override_path = match model {
+            Model::OmniVoice => "GM_VOICESTUDIO_MODEL",
+            Model::VoxCpm2 => "GM_VOICESTUDIO_VOXCPM2_MODEL",
+        };
+        let weights = if let Some(path) = path_from_env(override_path) {
+            (path.is_absolute() && complete_model(&path, model)).then_some(path)?
         } else {
-            let runtime = project.parent()?;
             [
                 Some(runtime.join("models")),
                 Some(runtime.join("models/hub")),
@@ -120,9 +224,14 @@ impl Installation {
             .into_iter()
             .flatten()
             .filter(|p| p.is_absolute())
-            .find_map(|p| cached_model(&p))?
+            .find_map(|p| cached_model(&p, model))?
         };
-        Some(Self { project, model })
+        Some(Self {
+            project,
+            model,
+            environment,
+            weights,
+        })
     }
 }
 
@@ -163,16 +272,22 @@ impl Worker {
         let project = &installation.project;
         let data = tts::cache_dir().join("voicestudio-worker");
         fs::create_dir_all(&data)?;
-        let mut cmd = interpreter(project, fallback);
+        let mut cmd = interpreter(&installation.environment, fallback);
+        match installation.model {
+            Model::OmniVoice => cmd
+                .env("OMNIVOICE_MODEL", &installation.weights)
+                .env("PYTHONPATH", project),
+            Model::VoxCpm2 => cmd
+                .env("OMNIVOICE_VOXCPM_MODEL", &installation.weights)
+                .env_remove("PYTHONPATH"),
+        };
         cmd.current_dir(project)
             .args(["-s", "-u"])
             .env_remove("PYTHONHOME")
             .env_remove("PYTHONEXECUTABLE")
-            .arg(project.join(ENGINE))
-            .env("OMNIVOICE_MODEL", &installation.model)
+            .arg(project.join(installation.model.script()))
             .env("OMNIVOICE_DATA_DIR", data.canonicalize()?)
             .env("OMNIVOICE_PRELOAD_TTS_ASR", "0")
-            .env("PYTHONPATH", project)
             .env("PYTHONUTF8", "1")
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .env("HF_HUB_OFFLINE", "1")
@@ -220,7 +335,7 @@ impl Worker {
             .read_frame()
             .await
             .map_err(|e| io::Error::new(e.kind(), format!("VoiceStudio startup: {e}")))?;
-        if ready["op"] != "ready" || ready["engine"] != "omnivoice-subprocess" {
+        if ready["op"] != "ready" || ready["engine"] != installation.model.engine() {
             return Err(io::Error::other("Unexpected VoiceStudio worker"));
         }
         Ok(worker)
@@ -259,7 +374,7 @@ impl Worker {
             let frame = self.read_frame().await?;
             match frame["op"].as_str() {
                 Some("progress") => continue,
-                Some("audio") => return decode_audio(&frame),
+                Some("audio") => return decode_audio(&frame, self.installation.model),
                 Some("error") => {
                     let category = frame["message"]
                         .as_str()
@@ -286,19 +401,38 @@ impl Worker {
     }
 }
 
-fn decode_audio(frame: &Value) -> io::Result<Vec<u8>> {
+fn decode_audio(frame: &Value, model: Model) -> io::Result<Vec<u8>> {
     let pcm = STANDARD
         .decode(frame["audio_pcm_b64"].as_str().unwrap_or_default())
         .map_err(io::Error::other)?;
     if frame["audio_format"] != "s16le"
-        || frame["sample_rate"] != 24000
+        || frame["sample_rate"] != model.rate()
         || pcm.is_empty()
         || pcm.len() % 2 != 0
         || frame["n_samples"].as_u64() != Some((pcm.len() / 2) as u64)
     {
         return Err(io::Error::other("Invalid VoiceStudio audio"));
     }
-    Ok(tts::pcm_to_wav(&pcm, 24000))
+    let samples = if model == Model::VoxCpm2 {
+        trim_silence(&pcm, model.rate())
+    } else {
+        &pcm
+    };
+    Ok(tts::pcm_to_wav(samples, model.rate()))
+}
+
+fn trim_silence(pcm: &[u8], rate: u32) -> &[u8] {
+    let levels = pcm
+        .chunks_exact(2)
+        .map(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs());
+    let peak = levels.clone().max().unwrap_or_default();
+    if peak < 104 {
+        return pcm;
+    }
+    let floor = (peak as f32 * 0.00562).clamp(10.0, 58.0) as u16;
+    let end = levels.rev().take_while(|v| *v <= floor).count();
+    let trim = end.saturating_sub(rate as usize * 3 / 10);
+    &pcm[..pcm.len() - trim * 2]
 }
 
 #[derive(Default)]
@@ -329,11 +463,32 @@ pub enum Voice<'a> {
     Reference { wav: &'a Path, transcript: &'a str },
 }
 
-impl VoiceStudio {
-    pub fn project(runtime: &str) -> Option<PathBuf> {
-        Installation::discover(runtime).map(|i| i.project)
+impl Voice<'_> {
+    fn request(self, model: Model, text: &str, language: &str, seed: u32) -> Value {
+        let mut request = json!({"op":"synthesize", "text":text, "seed":seed});
+        if model == Model::OmniVoice {
+            request["num_step"] = json!(16);
+            request["language"] = json!(language);
+        }
+        match self {
+            Self::Design(description) => {
+                let field = if model == Model::VoxCpm2 {
+                    "description"
+                } else {
+                    "instruct"
+                };
+                request[field] = json!(description);
+            }
+            Self::Reference { wav, transcript } => {
+                request["ref_audio"] = json!(wav);
+                request["ref_text"] = json!(transcript);
+            }
+        }
+        request
     }
+}
 
+impl VoiceStudio {
     pub fn status(&self) -> &'static str {
         let Ok(mut slot) = self.worker.try_lock() else {
             return "busy";
@@ -377,25 +532,16 @@ impl VoiceStudio {
 
     pub async fn synthesize(
         &self,
-        runtime: &str,
+        target: Target<'_>,
         text: &str,
         language: &str,
         seed: u32,
         voice: Voice<'_>,
         probe: bool,
     ) -> io::Result<Vec<u8>> {
-        let installation = Installation::discover(runtime)
+        let installation = Installation::discover(target.runtime, target.model)
             .ok_or_else(|| io::Error::other("VoiceStudio is not installed"))?;
-        let mut request = json!({
-            "op":"synthesize", "language":language, "text":text, "seed":seed, "num_step":16
-        });
-        match voice {
-            Voice::Design(tags) => request["instruct"] = json!(tags),
-            Voice::Reference { wav, transcript } => {
-                request["ref_audio"] = json!(wav);
-                request["ref_text"] = json!(transcript);
-            }
-        }
+        let request = voice.request(target.model, text, language, seed);
         let mut slot = self.worker.lock().await;
         slot.check();
         if !probe
@@ -467,19 +613,85 @@ mod tests {
         let project = tmp.path().join("project");
         fs::create_dir_all(python(&project).parent().unwrap()).unwrap();
         fs::write(python(&project), "").unwrap();
-        assert!(runtime_project(tmp.path()).is_none());
-        fs::create_dir_all(project.join(ENGINE).parent().unwrap()).unwrap();
-        fs::write(project.join(ENGINE), "").unwrap();
-        assert_eq!(runtime_project(tmp.path()), Some(project.clone()));
-        assert_eq!(runtime_project(&project), Some(project.clone()));
+        assert!(runtime_project(tmp.path(), Model::OmniVoice).is_none());
+        fs::create_dir_all(project.join(Model::OmniVoice.script()).parent().unwrap()).unwrap();
+        fs::write(project.join(Model::OmniVoice.script()), "").unwrap();
+        assert_eq!(
+            runtime_project(tmp.path(), Model::OmniVoice),
+            Some(project.clone())
+        );
+        assert_eq!(
+            runtime_project(&project, Model::OmniVoice),
+            Some(project.clone())
+        );
+    }
+
+    #[test]
+    fn voxcpm2_uses_description_and_reference_modes_at_48khz() {
+        let model = Model::VoxCpm2;
+        let design = Voice::Design("Warm baritone").request(model, "Hello", "en", 3);
+        assert_eq!(design["description"], "Warm baritone");
+        assert!(design.get("instruct").is_none());
+        let reference = Voice::Reference {
+            wav: Path::new("reference.wav"),
+            transcript: "Hello",
+        }
+        .request(model, "Good morning", "en", 4);
+        assert_eq!(reference["ref_text"], "Hello");
+        assert_eq!(reference["ref_audio"], "reference.wav");
+        assert!(reference.get("description").is_none());
+        let frame = json!({"audio_pcm_b64":"AAE=", "sample_rate":48000, "audio_format":"s16le", "n_samples":1});
+        let wav = decode_audio(&frame, model).unwrap();
+        assert_eq!(wav[24..28], 48000_u32.to_le_bytes());
+        assert!(decode_audio(&frame, Model::OmniVoice).is_err());
+    }
+
+    #[test]
+    fn vox_requires_its_own_complete_installation_and_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let project = root.join("project");
+        let model = Model::VoxCpm2;
+        let script = project.join(model.script());
+        let checkpoint = root.join("models/models--openbmb--VoxCPM2/snapshots/test");
+        let env = root.join("data/engines/voxcpm2/voxcpm2");
+        for file in [script, python(&project), python(&env)] {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
+        }
+        fs::create_dir_all(&checkpoint).unwrap();
+        for file in [
+            "config.json",
+            "audiovae.pth",
+            "tokenizer.json",
+            "model.safetensors.part",
+        ] {
+            fs::write(checkpoint.join(file), "").unwrap();
+        }
+        assert!(!complete_model(&checkpoint, model));
+        fs::write(checkpoint.join("model.safetensors"), "").unwrap();
+        assert!(complete_model(&checkpoint, model));
+        assert!(!complete_model(&checkpoint, Model::OmniVoice));
+        if path_from_env("OMNIVOICE_VOXCPM2_DIR").is_none()
+            && path_from_env("GM_VOICESTUDIO_VOXCPM2_MODEL").is_none()
+        {
+            assert!(Installation::discover(root.to_str().unwrap(), model).is_none());
+            fs::write(env.join(".voicestudio_install_complete"), "").unwrap();
+            let installed = Installation::discover(root.to_str().unwrap(), model).unwrap();
+            assert_eq!(installed.environment, env);
+            assert_eq!(installed.weights, checkpoint);
+        }
     }
 
     #[test]
     fn rejects_truncated_audio_before_caching() {
         let mut audio = json!({"audio_pcm_b64":"AAE=", "sample_rate":24000, "audio_format":"s16le", "n_samples":2});
-        assert!(decode_audio(&audio).is_err());
+        assert!(decode_audio(&audio, Model::OmniVoice).is_err());
         audio["n_samples"] = json!(1);
-        assert_eq!(&decode_audio(&audio).unwrap()[44..], &[0, 1]);
+        assert_eq!(
+            &decode_audio(&audio, Model::OmniVoice).unwrap()[44..],
+            &[0, 1]
+        );
     }
 
     #[test]
@@ -501,6 +713,6 @@ mod tests {
         }
         fs::create_dir_all(repo.join("snapshots/partial")).unwrap();
         fs::write(repo.join("snapshots/partial/model.safetensors"), "").unwrap();
-        assert_eq!(cached_model(tmp.path()), Some(good));
+        assert_eq!(cached_model(tmp.path(), Model::OmniVoice), Some(good));
     }
 }

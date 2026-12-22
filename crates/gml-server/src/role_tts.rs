@@ -8,7 +8,7 @@ pub(crate) fn availability(state: &AppState, settings: &SettingsMap) -> Result<(
     match settings["tts_provider"].as_str() {
         Some("openai") if !openai_tts::available(state) => Err("OpenAI TTS API key required"),
         Some("voicestudio") if voice_studio::project(settings).is_none() => {
-            Err("VoiceStudio runtime or OmniVoice weights unavailable")
+            Err("VoiceStudio runtime or selected model unavailable")
         }
         Some("local") if !local_tts_available(state) => {
             Err("Local TTS is not installed. Run setup.cmd with the Voice or Full profile.")
@@ -22,15 +22,25 @@ pub(crate) fn validate(state: &AppState, patch: &Map<String, Value>) -> Result<(
     if !patch.contains_key("tts_enabled")
         && !patch.contains_key("tts_provider")
         && !patch.contains_key("voicestudio_runtime")
+        && !patch.contains_key("voicestudio_model")
     {
         return Ok(());
+    }
+    if let Some(value) = patch.get("voicestudio_model") {
+        if value
+            .as_str()
+            .and_then(gml_audio::voice_studio::Model::from_id)
+            .is_none()
+        {
+            return Err("Unsupported VoiceStudio model");
+        }
     }
     let mut next = state.settings.get();
     next.extend(patch.clone());
     if let Some(value) = patch.get("voicestudio_runtime") {
         let path = value.as_str().ok_or("Invalid VoiceStudio path")?;
         if !path.trim().is_empty() && voice_studio::project(&next).is_none() {
-            return Err("VoiceStudio runtime or OmniVoice weights unavailable");
+            return Err("VoiceStudio runtime or selected model unavailable");
         }
     }
     match next["tts_provider"].as_str() {

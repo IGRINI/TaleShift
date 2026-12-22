@@ -7,7 +7,7 @@ use std::{
 use axum::{body::Bytes, extract::State, http::StatusCode, response::Response};
 use gml_audio::{
     tts,
-    voice_studio::{Voice, VoiceStudio},
+    voice_studio::{Model, Target, Voice},
 };
 use gml_config::SettingsMap;
 use serde_json::{json, Map, Value};
@@ -24,8 +24,36 @@ pub(crate) fn runtime(settings: &SettingsMap) -> &str {
     settings["voicestudio_runtime"].as_str().unwrap_or_default()
 }
 
+pub(crate) fn model(settings: &SettingsMap) -> Model {
+    settings["voicestudio_model"]
+        .as_str()
+        .and_then(Model::from_id)
+        .unwrap_or_default()
+}
+
+fn target(settings: &SettingsMap) -> Target<'_> {
+    Target {
+        runtime: runtime(settings),
+        model: model(settings),
+    }
+}
+
 pub(crate) fn project(settings: &SettingsMap) -> Option<PathBuf> {
-    VoiceStudio::project(runtime(settings))
+    model(settings).project(runtime(settings))
+}
+
+pub(crate) fn models(settings: &SettingsMap) -> Value {
+    Value::Array([Model::OmniVoice, Model::VoxCpm2].into_iter().map(|m| json!({
+        "id": m.id(), "name": m.name(), "available": m.project(runtime(settings)).is_some()
+    })).collect())
+}
+
+fn voice_dir(root: PathBuf, model: Model) -> PathBuf {
+    let dir = root.join("voicestudio/voices");
+    match model {
+        Model::OmniVoice => dir,
+        Model::VoxCpm2 => dir.join(model.id()),
+    }
 }
 
 pub(crate) fn local_editor(
@@ -171,24 +199,24 @@ fn seed(key: &str) -> u32 {
 
 async fn profile(
     state: &AppState,
+    settings: &SettingsMap,
     data: &Map<String, Value>,
     language: &str,
     probe: bool,
 ) -> io::Result<Profile> {
-    let settings = state.settings.get();
-    if settings["tts_provider"] != "voicestudio" || !state.settings.tts_enabled(Some(&settings)) {
+    if settings["tts_provider"] != "voicestudio" || !state.settings.tts_enabled(Some(settings)) {
         return Err(io::Error::other("VoiceStudio disabled"));
     }
     let role_tts::Speaker {
         id, description, ..
-    } = role_tts::identity(data, &settings)
+    } = role_tts::identity(data, settings)
         .ok_or_else(|| io::Error::other("Missing speaker identity"))?;
-    let dir = state
-        .settings
-        .settings_path()
-        .with_file_name("connectors")
-        .join("voicestudio/voices");
-    let lock = state.resource_lock(format!("voicestudio:{id}"));
+    let model = model(settings);
+    let dir = voice_dir(
+        state.settings.settings_path().with_file_name("connectors"),
+        model,
+    );
+    let lock = state.resource_lock(format!("voicestudio:{}:{id}", model.id()));
     let _guard = lock.lock().await;
     let (sample_language, transcript) = SAMPLES
         .iter()
@@ -209,11 +237,15 @@ async fn profile(
             } else {
                 body_str(data, "pronouns")
             };
-            let tags = design_tags(&pronouns, &description);
+            let tags = if model == Model::VoxCpm2 && role_tts::narrator(data) {
+                description
+            } else {
+                design_tags(&pronouns, &description)
+            };
             let audio = state
                 .voice_studio
                 .synthesize(
-                    runtime(&settings),
+                    target(settings),
                     transcript,
                     sample_language,
                     seed(&id),
@@ -255,7 +287,15 @@ fn unavailable(error: io::Error) -> Response {
 }
 
 pub(crate) async fn prepare(State(state): State<AppState>, body: Bytes) -> Response {
-    match profile(&state, &parse_body(&body), &language(&state), false).await {
+    match profile(
+        &state,
+        &state.settings.get(),
+        &parse_body(&body),
+        &language(&state),
+        false,
+    )
+    .await
+    {
         Ok(_) => ok_json(&json!({"ok":true})),
         Err(error) => unavailable(error),
     }
@@ -282,11 +322,17 @@ async fn synthesize(
     probe: bool,
 ) -> Response {
     let language = language(state);
-    let profile = match profile(state, data, &language, probe).await {
+    let settings = state.settings.get();
+    let target = target(&settings);
+    let profile = match profile(state, &settings, data, &language, probe).await {
         Ok(profile) => profile,
         Err(error) => return unavailable(error),
     };
-    let cache_id = format!("voicestudio:omnivoice:{}:{language}", profile.fingerprint);
+    let cache_id = format!(
+        "voicestudio:{}:{}:{language}",
+        target.model.id(),
+        profile.fingerprint
+    );
     let key = tts::cache_key(&cache_id, &text);
     let lock = state.resource_lock(format!("tts-clip:{key}"));
     let _guard = lock.lock().await;
@@ -306,14 +352,7 @@ async fn synthesize(
             };
             let wav = match state
                 .voice_studio
-                .synthesize(
-                    runtime(&state.settings.get()),
-                    &text,
-                    &language,
-                    seed(&key),
-                    voice,
-                    probe,
-                )
+                .synthesize(target, &text, &language, seed(&key), voice, probe)
                 .await
             {
                 Ok(wav) => wav,

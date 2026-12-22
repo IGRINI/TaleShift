@@ -181,7 +181,7 @@ function sidecarUiStatus(status, t) {
   const parts = [];
   if (hasRag) parts.push(c.embedder?.provider === "openai" ? "RAG · OpenAI" : "RAG");
   if (hasTts) {
-    const source = { openai: "OpenAI", voicestudio: "VoiceStudio" }[c.tts.provider];
+    const source = { openai: "OpenAI", voicestudio: c.tts.model || "VoiceStudio" }[c.tts.provider];
     parts.push(source ? `TTS · ${source}` : "TTS");
   }
   if (hasImage) parts.push(t("settings:sidecar.image"));

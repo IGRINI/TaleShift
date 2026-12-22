@@ -101,6 +101,9 @@ function VoiceStudioSettings({ draft, set, studio, saved }) {
   const local = ["127.0.0.1", "localhost", "[::1]"].includes(globalThis.location?.hostname);
   const state = studio?.voicestudio_state;
   const path = draft.voicestudio_runtime || "";
+  const model = draft.voicestudio_model || "omnivoice";
+  const models = studio?.voicestudio_models ?? [{ id: "omnivoice", name: "OmniVoice" }, { id: "voxcpm2", name: "VoxCPM2" }];
+  const selected = models.find(m => m.id === model);
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => () => { if (clip) URL.revokeObjectURL(clip); }, [clip]);
   async function check() {
@@ -122,6 +125,16 @@ function VoiceStudioSettings({ draft, set, studio, saved }) {
   }
   return (
     <>
+      <Field label={t("speech.studioModel")} hint={t("speech.studioProfiles")}>
+        <select value={model} disabled={testing} onChange={event => set({ voicestudio_model: event.target.value })}>
+          {models.map(m => <option key={m.id} value={m.id}>
+            {m.available === false ? t("speech.studioNotInstalled", { model: m.name }) : m.name}
+          </option>)}
+        </select>
+      </Field>
+      {selected?.available === false && (
+        <p className="settings-note" role="alert">{t("speech.studioInstall", { model: selected.name })}</p>
+      )}
       <label className="field speech-prompt">
         <span className="toggle-label">{t("speech.studioPath")}
           <small>{t(local ? "speech.studioHint" : "speech.studioLocal")}</small>
@@ -177,12 +190,12 @@ function InterfaceSettings({ draft, set, ttsKey, studio, studioSaved }) {
           </>
         )}
         {provider === "voicestudio" && (
-          <VoiceStudioSettings draft={draft} set={set} studio={studio} saved={studioSaved} />
+          <VoiceStudioSettings key={draft.voicestudio_model} draft={draft} set={set} studio={studio} saved={studioSaved} />
         )}
         {(provider === "openai" || provider === "voicestudio") && (
           <label className="field speech-prompt">
             <span className="toggle-label">{t("speech.narrator")}
-              <small>{t(provider === "voicestudio" ? "speech.studioCasting" : "speech.casting")}</small>
+              <small>{t(provider !== "voicestudio" ? "speech.casting" : draft.voicestudio_model === "voxcpm2" ? "speech.voxCasting" : "speech.studioCasting")}</small>
             </span>
             <textarea rows={4} maxLength={2000} value={draft.tts_gm_prompt || ""}
               onChange={event => set({ tts_gm_prompt: event.target.value })} />
@@ -571,7 +584,7 @@ export default function SettingsModal({
             {active.id === "game" && <GameSettings draft={draft} set={set} settingsOptions={settingsOptions} />}
             {active.id === "view" && <InterfaceSettings draft={draft} set={set} ttsKey={ttsKey}
               studio={sidecarStatus?.components?.tts}
-              studioSaved={!["tts_enabled", "tts_provider", "tts_gm_prompt", "voicestudio_runtime"].some(k => k in patch)} />}
+              studioSaved={!["tts_enabled", "tts_provider", "tts_gm_prompt", "voicestudio_runtime", "voicestudio_model"].some(k => k in patch)} />}
             {active.id === "images" && (
               <ImageSettings draft={draft} set={set} settingsOptions={settingsOptions} imageKey={imageKey} onPortEdit={setPortEdited}
                 sidecarStatus={sidecarStatus} binding={binding} picker={picker} connectorCard={connectorCard} />

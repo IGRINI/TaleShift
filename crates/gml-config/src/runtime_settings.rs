@@ -838,6 +838,11 @@ impl RuntimeSettings {
         {
             out.insert("tts_provider".into(), Value::from(provider));
         }
+        if let Some(model @ ("omnivoice" | "voxcpm2")) =
+            data.get("voicestudio_model").and_then(Value::as_str)
+        {
+            out.insert("voicestudio_model".into(), Value::from(model));
+        }
         if let Some(path) = data.get("voicestudio_runtime").and_then(Value::as_str) {
             out.insert("voicestudio_runtime".into(), Value::from(path.trim()));
         }
@@ -1239,6 +1244,7 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     );
     defaults.insert("tts_provider".into(), Value::from("local"));
     defaults.insert("voicestudio_runtime".into(), Value::from(""));
+    defaults.insert("voicestudio_model".into(), Value::from("omnivoice"));
     defaults.insert(
         "tts_gm_prompt".into(),
         Value::from(

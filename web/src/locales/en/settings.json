@@ -23,7 +23,12 @@
   "speech": {
     "off": "Off",
     "local": "Local · Qwen3-TTS",
-    "voicestudio": "Local · VoiceStudio (OmniVoice)",
+    "voicestudio": "Local · VoiceStudio",
+    "studioModel": "VoiceStudio model",
+    "studioProfiles": "Each model keeps its own GM and NPC voices. Switch back to restore the previous voices.",
+    "studioNotInstalled": "{{model}} · not installed",
+    "studioInstall": "Finish installing {{model}} in VoiceStudio. Availability updates automatically.",
+    "voxCasting": "Describe tone, pace and delivery, for example “Mature male baritone, calm delivery with a hint of gravel”.",
     "studioPath": "VoiceStudio runtime folder",
     "studioHint": "Enter the folder containing project/.venv or the project folder itself. Leave blank for automatic discovery. TaleShift starts the engine before speech playback.",
     "studioLocal": "TaleShift starts the engine automatically. To change the path, open 127.0.0.1 in a browser on the server.",
@@ -36,7 +41,7 @@
       "busy": "VoiceStudio is loading the model or generating speech.",
       "ready": "VoiceStudio is ready.",
       "failed": "VoiceStudio failed. Check the runtime path and free GPU memory. TaleShift will try again on the next request.",
-      "missing": "Check the runtime folder containing project/.venv and install OmniVoice with its audio tokenizer."
+      "missing": "Check the runtime folder containing project/.venv and the selected model installation in VoiceStudio."
     },
     "studioCasting": "Describe gender, age and pitch, for example “Mature male voice, low baritone”. Add “whisper” for a whispered delivery.",
     "openai": "OpenAI · GPT-Live 1.2 (experimental)",

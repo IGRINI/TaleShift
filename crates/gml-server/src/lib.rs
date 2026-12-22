@@ -6025,7 +6025,7 @@ fn sidecar_components(
     let tts_available = tts_status.is_ok();
     let tts_model = match settings["tts_provider"].as_str() {
         Some("openai") => Some(gml_audio::live::MODEL),
-        Some("voicestudio") => Some("OmniVoice"),
+        Some("voicestudio") => Some(voice_studio::model(&settings).name()),
         _ => None,
     };
     let embedder = if settings["rag_provider"] == "openai" {
@@ -6073,6 +6073,7 @@ fn sidecar_components(
             "provider": settings["tts_provider"],
             "voicestudio_available": studio_project.is_some(),
             "voicestudio_project": studio_project,
+            "voicestudio_models": voice_studio::models(&settings),
             "voicestudio_state": studio_status,
             "enabled": tts_enabled,
             "available": tts_available,
@@ -7702,7 +7703,7 @@ async fn post_settings(
         state.settings.local_tts_enabled(Some(&settings_map)) && local_tts_available(&state);
     if update
         .as_ref()
-        .is_some_and(|p| p.contains_key("voicestudio_runtime"))
+        .is_some_and(|p| p.contains_key("voicestudio_runtime") || p.contains_key("voicestudio_model"))
         || settings_map["tts_provider"] != "voicestudio"
         || !state.settings.tts_enabled(Some(&settings_map))
     {
