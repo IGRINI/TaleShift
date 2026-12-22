@@ -48,8 +48,6 @@
 .header-right > .tooltip-wrap > .icon-btn,
 .header-actions .icon-btn,
 .game-context-bar .icon-btn { background: transparent; border-color: transparent; }
-.header-right > .tooltip-wrap:has(.model-select) { min-width: 0; }
-.header-right .model-select { min-width: 0; width: 100%; text-overflow: ellipsis; }
 .header-right > .tooltip-wrap:has(.icon-btn) { flex: none; }
 
 .menu-item.is-current { background: var(--active-pill); color: var(--active-ink); font-weight: 600; }
@@ -68,17 +66,6 @@
 .chat-toggle .btn-label { display: none; }
 .chat-toggle.is-active { color: var(--brand-text); border-color: var(--brand-line); background: var(--brand-tint); }
 
-.game-speed-select, .model-select {
-  max-width: 220px; min-height: 34px;
-  background: var(--surface-1); color: var(--text-2);
-  border: 1px solid var(--border-1); border-radius: var(--r-sm);
-  padding: 6px 11px; font: 500 12.5px/1.2 var(--font-ui); outline: none; cursor: pointer;
-  transition: border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
-}
-.game-speed-select { width: 100%; padding-inline: 8px; }
-.header-right > .game-speed { flex: 0 0 100px; }
-.game-speed-select:hover, .model-select:hover { border-color: var(--border-2); color: var(--text-1); }
-.game-speed-select:focus, .model-select:focus { border-color: var(--brand-line); }
 .auth-ok { border-color: var(--ok-line); color: var(--ok); }
 
 /* ---- connection status dot + chips ---- */
@@ -1891,7 +1878,6 @@
 
 @media (max-width: 520px) {
   .chat-pane-body > footer { padding: 10px; }
-  .model-select { max-width: 100%; flex: 1 1 150px; }
   .field { grid-template-columns: 1fr; gap: 6px; }
   .debug-tab { top: auto; right: 10px; bottom: 88px; transform: none; border: 1px solid var(--code-line); border-radius: 10px; }
   .debug-drawer { width: 100vw; }
@@ -1903,7 +1889,6 @@
 @media (max-width: 1280px) {
   .app > header { gap: 15px; padding: 0 14px; }
   .chip-conn-label, .chip-sidecar-label { display: none; }
-  .model-select { max-width: 190px; }
 }
 
 /* Mobile / compact layout — последним, чтобы победить широкие брейкпоинты. */
@@ -1940,8 +1925,7 @@
   .chip-conn-label { display: none; }
   .chip.chip-sidecar { display: inline-flex; order: 1; padding: 4px 7px; }
   .chip-sidecar-label { display: none; }
-  .header-right > .tooltip-wrap { order: 2; flex: 1 1 140px; min-width: 0; }
-  .model-select { width: 100%; min-height: 36px; }
+  .header-right > .tooltip-wrap { order: 2; }
   /* разделы на телефоне живут в левом дровере (секция .sidebar-nav) */
   .sidebar-nav { display: grid; gap: 2px; padding: 12px 14px 4px; }
   .header-actions { order: 3; }
@@ -1993,8 +1977,6 @@
   .app > header { flex-wrap: nowrap; gap: 6px; }
   .app > header h1 { font-size: 13px; }
   .chip.chip-conn, .chip.chip-sidecar { display: none; }
-  .header-right > .tooltip-wrap { flex: 1 1 100px; min-width: 0; }
-  .model-select { min-width: 0; }
   .header-actions { flex: none; gap: 5px; }
   .context-usage-main b, .run-usage-main b { font-size: 15px; }
   .chat-inner { padding: 0 12px; }

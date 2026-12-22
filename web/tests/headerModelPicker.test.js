@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
+
+const vite = await createServer({
+  root: fileURLToPath(new URL("../", import.meta.url)),
+  configFile: false,
+  server: { middlewareMode: true, hmr: false, watch: null },
+  optimizeDeps: { noDiscovery: true },
+});
+const [{ default: Picker }, { setUiLanguage }] = await Promise.all([
+  vite.ssrLoadModule("/src/components/HeaderModelPicker.jsx"),
+  vite.ssrLoadModule("/src/i18n/index.js"),
+]).finally(() => vite.close());
+await setUiLanguage("ru");
+
+function render(speeds, props = {}) {
+  return renderToStaticMarkup(createElement(Picker, {
+    binding: { connector_id: "codex", model_id: "gpt-6.2-sol" },
+    connectors: [{ id: "codex", name: "Codex" }],
+    models: [{ id: "gpt-6.2-sol", connector_id: "codex", supported_speeds: speeds }],
+    loadingIds: [],
+    speed: "ultrafast",
+    ...props,
+  }));
+}
+
+test("the speed control sits inside the model picker and marks the active tier", () => {
+  const html = render(["fast", "ultrafast"]);
+  assert.match(html, /class="header-model-picker"><button[^>]*class="model-speed ultrafast"/);
+  assert.match(html, /aria-label="Скорость игровой модели · Ultrafast"[^>]*><svg/);
+  assert.equal(html.match(/<select/g).length, 1);
+  assert.match(html, /class="model-select".*GPT-6.2 Sol/);
+  assert.equal(html.match(/role="menuitemradio"/g).length, 3);
+  assert.match(html, /aria-checked="true"[^>]*><span>Ultrafast/);
+});
+
+test("models only offer supported speeds and fall back to Standard after a refresh", () => {
+  assert.doesNotMatch(render([]), /model-speed|menuitemradio/);
+  const html = render(["fast"]);
+  assert.match(html, /aria-checked="true"[^>]*><span>Standard/);
+  assert.equal(html.match(/role="menuitemradio"/g).length, 2);
+  for (const props of [{ busy: true }, { loadingIds: ["codex"] }]) {
+    assert.match(render(["fast"], props), /class="model-speed standard"[^>]*disabled/);
+  }
+});

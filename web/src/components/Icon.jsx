@@ -9,6 +9,7 @@ const P = {
   sliders: <><path d="M4 8h4.6M12.4 8H20M4 16h8.6M16.4 16H20" /><circle cx="10.5" cy="8" r="1.9" /><circle cx="14.5" cy="16" r="1.9" /></>,
   x: <path d="M6.2 6.2l11.6 11.6M17.8 6.2L6.2 17.8" />,
   check: <path d="M5 13l4.5 4.5L19 7" />,
+  bolt: <path d="M13.5 2 4 14h7l-1 8L20 9h-7.5z" />,
   plus: <path d="M12 5.5v13M5.5 12h13" />,
   minus: <path d="M5.5 12h13" />,
   "chevron-down": <path d="M6.5 9.5l5.5 5.5 5.5-5.5" />,

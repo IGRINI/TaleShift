@@ -21,8 +21,12 @@
   },
   "model": {
     "speed": "Game model speed",
-    "speedHint": "Applies to this game. Changing the model resets speed to Standard.",
-    "speedUsage": "Fast and Ultrafast can use more of your allowance or credits. Availability depends on your model and account.",
+    "speedHint": "Fast and Ultrafast may use more of your allowance or credits. Changing the model resets speed to Standard.",
+    "speedDescription": {
+      "standard": "Default response speed",
+      "fast": "Faster responses",
+      "ultrafast": "Fastest available responses"
+    },
     "label": "Model",
     "tooltip": "The model that will handle the next turn.",
     "changeNote": "Choosing another provider continues the game in a copy of this chat.",
