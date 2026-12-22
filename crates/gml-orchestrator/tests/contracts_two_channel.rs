@@ -126,6 +126,25 @@ fn legacy_world_state_tools_are_not_raw_dispatchable() {
 }
 
 #[test]
+fn recalled_appointments_keep_the_recording_day_on_a_custom_calendar() {
+    let mut s = session();
+    s.world.time.minutes_per_hour = 50;
+    s.world.time.hours_per_day = 20;
+    s.world.time.absolute_minutes = 34_755;
+    s.world.world_canon.clock_minutes = 34_755;
+    let note = note_memory(&mut s, &json!({
+        "owner_scope":"gm", "summary":"Lesson tomorrow at 10", "topic_tags":["lesson"]
+    }));
+    assert_eq!(note["ok"], true, "{note}");
+    s.world.advance_time(&json!(2000), "skip").unwrap();
+    let (_, recall) = tokio_block_on(run_tool_collect(
+        &mut s, "get_memory", &json!({"scope":"gm","query":"lesson"}),
+    ));
+    assert!(recall.model.contains("day 35 15:05"), "{}", recall.model);
+    assert!(!recall.model.contains("day 37"));
+}
+
+#[test]
 fn scoped_memory_tools_two_channel_do_not_leak_foreign_memory() {
     let mut s = session();
     let (_events, borin_note) = tokio_block_on(run_tool_collect(

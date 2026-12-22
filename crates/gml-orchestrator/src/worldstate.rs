@@ -2016,6 +2016,26 @@ fn memory_access_payload(
     }
 }
 
+fn date_memory_rows(world: &gml_world::World, rows: &mut [Value]) {
+    let hour = world.time.minutes_per_hour.max(1);
+    let day = hour.saturating_mul(world.time.hours_per_day.max(1));
+    let stamp = |minutes: i64| {
+        let t = minutes.max(0);
+        format!("day {} {:02}:{:02}", t / day + 1, t % day / hour, t % hour)
+    };
+    for row in rows {
+        let Some(unit) = row["memory_id"].as_str().and_then(|id| world.world_canon.memory.get(id)) else {
+            continue;
+        };
+        let mut recorded = stamp(unit.time_start);
+        if unit.time_end > unit.time_start {
+            recorded.push_str(" to ");
+            recorded.push_str(&stamp(unit.time_end));
+        }
+        row["recorded"] = json!(recorded);
+    }
+}
+
 /// `get_memory(query, scope, ...)` — scoped memory lookup with access gate
 /// before ranking.
 pub fn get_memory(session: &mut Session, args: &Value) -> Value {
@@ -2039,11 +2059,12 @@ pub fn get_memory(session: &mut Session, args: &Value) -> Value {
         include_details,
     );
     let retrieval_status = retrieval_report.status;
-    let rows = retrieval_report.rows.unwrap_or_else(|| {
+    let mut rows = retrieval_report.rows.unwrap_or_else(|| {
         session
             .world
             .memory_rows_for_access(&access, &query, limit, include_cold, include_details)
     });
+    date_memory_rows(&session.world, &mut rows);
     let status = if rows.is_empty() { "unknown" } else { "known" };
     drop_empty(&json!({
         "scope": scope_label,
