@@ -40,7 +40,7 @@
   background: var(--surface-1);
   color: var(--text-1);
 }
-.quest-journal::backdrop { background: rgb(0 0 0 / 48%); }
+.quest-journal::backdrop, .quest-confirm::backdrop { background: rgb(0 0 0 / 48%); }
 .quest-page { display: flex; flex-direction: column; height: 100%; }
 .quest-page header, .quest-page footer { padding: 14px 18px; }
 .quest-page header {
@@ -93,5 +93,6 @@
   width: 14px; height: 14px; margin-top: 3px; border: 1px solid var(--border-2); border-radius: 50%;
 }
 .quest-mark.is-done { border-color: var(--ok-line); background: var(--ok-tint); color: var(--ok); }
-.quest-entry-body > button { justify-self: start; }
+.quest-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.quest-confirm .confirm-actions { flex-wrap: wrap; }
 .quest-archive > summary { padding: 7px 0; cursor: pointer; color: var(--text-2); }

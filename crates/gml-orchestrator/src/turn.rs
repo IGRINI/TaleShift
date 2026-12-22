@@ -371,7 +371,7 @@ async fn drive(
             narrative::note_conditions(session);
             session.gm_messages.push(gml_agents::gm_user_message(player_text));
             if let Some((_, result)) = &decision {
-                session.gm_messages.push(json!({"role":"user","content":format!("Accepted quest: {result}")}));
+                session.gm_messages.push(json!({"role":"user","content":result}));
             }
             sink.emit(ev(
                 event_kind::PLAYER,

@@ -54,17 +54,21 @@ struct JournalAction {
     label: Option<String>,
 }
 
-pub(super) fn player_input(world: &mut World, raw: &str) -> Result<(String, Value), String> {
+pub(super) fn player_input(world: &mut World, raw: &str) -> Result<(String, String), String> {
     let action: JournalAction = serde_json::from_str(raw).map_err(|_| "Invalid quest selection")?;
-    if action.op != "accept" {
-        return Err("The player can only accept an offered quest from the journal".into());
-    }
-    let quest = world.accept_quest(&action.id)?;
+    let (decision, quest) = match action.op.as_str() {
+        "accept" => ("Accepted", world.accept_quest(&action.id)?),
+        "abandon" => ("Abandoned", world.abandon_quest(&action.id)?),
+        _ => return Err("The player can only accept or abandon quests from the journal".into()),
+    };
     let label = action
         .label
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| quest["title"].as_str().unwrap_or(&action.id));
-    Ok((label.chars().take(250).collect(), quest))
+    Ok((
+        label.chars().take(250).collect(),
+        format!("{decision} quest: {quest}"),
+    ))
 }

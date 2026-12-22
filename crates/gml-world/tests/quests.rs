@@ -140,6 +140,7 @@ fn newly_generated_destination_requires_actual_arrival_and_pays_once_in_each_rul
         }
         let done = update(&mut world, "complete", json!({})).unwrap();
         assert_eq!(done["status"], "completed");
+        assert!(world.abandon_quest("beacon").is_err());
         let snapshot = json!(world.quests);
         world.restore_quests(&snapshot).unwrap();
         assert_eq!(update(&mut world, "complete", json!({})).unwrap(), done);
@@ -158,6 +159,29 @@ fn newly_generated_destination_requires_actual_arrival_and_pays_once_in_each_rul
                 character["inventory"]
             );
         }
+    }
+}
+
+#[test]
+fn abandoning_an_offer_or_active_quest_preserves_progress_without_payment() {
+    for active in [false, true] {
+        let mut world = world();
+        world.offer_quest(&offer()).unwrap();
+        if active {
+            world.accept_quest("beacon").unwrap();
+            update(&mut world, "advance", json!({"objective_index":0})).unwrap();
+        }
+        let abandoned = world.abandon_quest("beacon").unwrap();
+        assert_eq!(abandoned["status"], "abandoned");
+        assert_eq!(abandoned["objectives"][0]["done"], active);
+        assert!(abandoned.get("acceptance_place_id").is_none());
+        world.restore_quests(&json!(world.quests)).unwrap();
+        assert_eq!(world.abandon_quest("beacon").unwrap(), abandoned);
+        assert!(world.accept_quest("beacon").is_err());
+        assert!(update(&mut world, "advance", json!({"objective_index":1})).is_err());
+        assert!(update(&mut world, "complete", json!({})).is_err());
+        assert!(world.player_character.wallet.is_empty());
+        assert_eq!(world.player_character.card_revision, 0);
     }
 }
 
@@ -184,6 +208,7 @@ fn malformed_offers_conflicting_retries_and_invalid_snapshots_are_atomic() {
     assert!(update(&mut world, "fail", json!({"reason":" "})).is_err());
     let failed = update(&mut world, "fail", json!({"reason":"Ship left"})).unwrap();
     assert_eq!(failed["reason"], "Ship left");
+    assert!(world.abandon_quest("beacon").is_err());
     assert_eq!(
         update(&mut world, "fail", json!({"reason":"Ship left"})).unwrap(),
         failed

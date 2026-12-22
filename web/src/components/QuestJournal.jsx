@@ -4,8 +4,11 @@ import CoinBalance from "./CoinBalance.jsx";
 import Icon from "./Icon.jsx";
 import "./quest-journal.css";
 
-function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, onAccept, onTravel }) {
+function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, onDecision, onTravel }) {
   const { t } = useTranslation("game", { keyPrefix: "questJournal" });
+  const confirmation = useRef(null);
+  const questionId = useId();
+  const noteId = useId();
   const active = quest.status === "active";
   const offered = quest.status === "offered";
   const canTravel = active && !quest.arrived && quest.destination &&
@@ -42,11 +45,30 @@ function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, on
           </ul>
         </div>
         {quest.reason && <p>{quest.reason}</p>}
-        {offered && <button className="btn primary" type="button" disabled={actionsDisabled}
-          onClick={() => onAccept(quest)}>{t("accept")}</button>}
-        {canTravel && <button className="btn" type="button" disabled={actionsDisabled}
-          onClick={() => onTravel(quest)}><Icon name="walk" size={15} />{t("travel")}</button>}
+        {(offered || active) && <div className="quest-actions">
+          {offered && <button className="btn primary" type="button" disabled={actionsDisabled}
+            onClick={() => onDecision(quest, "accept")}>{t("accept")}</button>}
+          {canTravel && <button className="btn" type="button" disabled={actionsDisabled}
+            onClick={() => onTravel(quest)}><Icon name="walk" size={15} />{t("travel")}</button>}
+          <button className="btn danger" type="button" disabled={actionsDisabled} aria-haspopup="dialog"
+            onClick={() => confirmation.current.showModal()}>{t("abandon")}</button>
+        </div>}
       </div>
+      {(offered || active) && <dialog ref={confirmation} className="confirm-card quest-confirm"
+        aria-labelledby={questionId} aria-describedby={noteId}>
+        <h3 id={questionId}>{t("abandonQuestion", { title: quest.title })}</h3>
+        <p id={noteId} className="confirm-note">{t("abandonNote")}</p>
+        <div className="confirm-actions">
+          <button type="button" className="btn" onClick={() => confirmation.current.close()}>
+            {t("actions.cancel", { keyPrefix: "" })}
+          </button>
+          <button type="button" className="btn confirm-danger" disabled={actionsDisabled}
+            onClick={() => {
+              confirmation.current.close();
+              onDecision(quest, "abandon");
+            }}>{t("abandon")}</button>
+        </div>
+      </dialog>}
     </details>
   );
 }
@@ -57,7 +79,7 @@ export default function QuestJournal({ quests, busy, currentLocation, onTurn, on
   const titleId = useId();
   const active = quests.filter((quest) => quest.status === "active");
   const offered = quests.filter((quest) => quest.status === "offered");
-  const archive = quests.filter((quest) => quest.status === "completed" || quest.status === "failed");
+  const archive = quests.filter((quest) => ["completed", "failed", "abandoned"].includes(quest.status));
   const openQuests = [...active, ...offered];
   const current = active[0];
   const objective = current?.objectives?.find(item => !item.done);
@@ -67,9 +89,9 @@ export default function QuestJournal({ quests, busy, currentLocation, onTurn, on
     onTurn(text);
   }
 
-  function accept(quest) {
-    const label = t("acceptIntent", { title: quest.title });
-    send("/quest " + JSON.stringify({ op: "accept", id: quest.id, label }));
+  function decide(quest, op) {
+    const label = t(op === "accept" ? "acceptIntent" : "abandonIntent", { title: quest.title });
+    send("/quest " + JSON.stringify({ op, id: quest.id, label }));
   }
 
   function travel(quest) {
@@ -79,7 +101,7 @@ export default function QuestJournal({ quests, busy, currentLocation, onTurn, on
 
   function entry(quest, initiallyOpen = false) {
     return <QuestEntry key={quest.id} quest={quest} initiallyOpen={initiallyOpen}
-      actionsDisabled={busy} currentLocation={currentLocation} onAccept={accept} onTravel={travel} />;
+      actionsDisabled={busy} currentLocation={currentLocation} onDecision={decide} onTravel={travel} />;
   }
 
   return (

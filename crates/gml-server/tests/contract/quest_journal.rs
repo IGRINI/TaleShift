@@ -55,6 +55,48 @@ async fn a_failed_acceptance_can_be_retried_without_changing_the_offer() {
 }
 
 #[tokio::test]
+async fn journal_abandonment_is_saved_and_replayed_as_a_player_decision() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    let spy = install_identity_spy(&mut state);
+    queue_quest(
+        &spy,
+        json!({
+            "op":"offer","id":"parcel","title":"Lost parcel","giver":"Courier",
+            "description":"Recover the parcel from the old mill.",
+            "destination":"Old mill","difficulty":"easy","reward":"2 silver coins",
+            "objectives":["Recover the parcel."]
+        }),
+    );
+    let (_, offered) = post_turn_request(&state, "Any work?", Some("ask")).await;
+    assert_successful_done(&offered);
+    let command = r#"/quest {"op":"abandon","id":"parcel","label":"I decline the job."}"#;
+    let (_, response) = post_turn_request(&state, command, Some("decline")).await;
+    assert_successful_done(&response);
+    let frames = sse_payloads(&response);
+    assert!(frames
+        .iter()
+        .any(|e| e["kind"] == "player" && e["data"] == "I decline the job."));
+    assert!(frames.iter().any(|e| e["kind"] == "state_sync"
+        && e.pointer("/data/state/quests/0/status") == Some(&json!("abandoned"))));
+    let (_, replay) = post_turn_request(&state, command, Some("decline")).await;
+    assert_eq!(sse_payloads(&replay).last().unwrap()["replayed"], true);
+    let chat = state.store.get_active("shared").unwrap();
+    let saved = state.store.load_chat("shared", &chat).unwrap();
+    assert_eq!(
+        saved.session.world.player_quests()[0]["status"],
+        "abandoned"
+    );
+    assert!(saved
+        .session
+        .gm_messages
+        .iter()
+        .any(|message| message["content"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Abandoned quest: "))));
+}
+
+#[tokio::test]
 async fn offered_jobs_can_be_accepted_and_paid_once_in_each_ruleset() {
     for (ruleset, story, giver) in [
         ("dnd_legacy", "turnvale-murder", "Adventurers’ Guild"),

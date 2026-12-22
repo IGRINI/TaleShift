@@ -300,6 +300,10 @@
     "pending": "Pending",
     "accept": "Accept quest",
     "acceptIntent": "I accept the quest “{{title}}”.",
+    "abandon": "Abandon",
+    "abandonIntent": "I abandon the quest “{{title}}”.",
+    "abandonQuestion": "Abandon the quest “{{title}}”?",
+    "abandonNote": "The quest will close without a reward. You won’t be able to take it again.",
     "travel": "Go to destination",
     "ask": "Ask about work",
     "askIntent": "I look for local job postings or ask someone nearby about work.",
@@ -307,6 +311,7 @@
     "status": {
       "offered": "Available",
       "active": "In progress",
+      "abandoned": "Abandoned",
       "completed": "Completed",
       "failed": "Failed"
     },

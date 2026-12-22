@@ -19,6 +19,7 @@ pub enum QuestDifficulty {
 pub enum QuestStatus {
     Offered,
     Active,
+    Abandoned,
     Completed,
     Failed,
 }
@@ -72,6 +73,7 @@ pub struct Quest {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Update {
     Accept { id: String },
+    Abandon { id: String },
     Arrive { id: String, destination_id: String },
     Advance { id: String, objective_index: usize },
     Complete { id: String },
@@ -142,7 +144,7 @@ impl Quest {
         }
         let valid_status = match self.status {
             QuestStatus::Offered => !self.arrived && self.objectives.iter().all(|o| !o.done),
-            QuestStatus::Active | QuestStatus::Failed => true,
+            QuestStatus::Active | QuestStatus::Abandoned | QuestStatus::Failed => true,
             QuestStatus::Completed => self.arrived && self.objectives.iter().all(|o| o.done),
         };
         let valid_reason = match &self.reason {
@@ -343,6 +345,10 @@ impl World {
         self.apply_quest_update(Update::Accept { id: id.into() })
     }
 
+    pub fn abandon_quest(&mut self, id: &str) -> Result<Value, String> {
+        self.apply_quest_update(Update::Abandon { id: id.into() })
+    }
+
     pub fn update_quest(&mut self, args: &Value) -> Result<Value, String> {
         let update = serde_json::from_value(args.clone())
             .map_err(|e| format!("Invalid quest update: {e}"))?;
@@ -352,6 +358,7 @@ impl World {
     fn apply_quest_update(&mut self, update: Update) -> Result<Value, String> {
         let id = match &update {
             Update::Accept { id }
+            | Update::Abandon { id }
             | Update::Arrive { id, .. }
             | Update::Advance { id, .. }
             | Update::Complete { id }
@@ -376,6 +383,11 @@ impl World {
                 &self.scene.title,
                 self.world_canon.place(&current).map(|p| p.name.as_str()),
             )?,
+            Update::Abandon { .. } => match quest.status {
+                QuestStatus::Offered | QuestStatus::Active => quest.status = QuestStatus::Abandoned,
+                QuestStatus::Abandoned => {}
+                _ => return Err("Quest is already closed".into()),
+            },
             Update::Arrive { destination_id, .. } => quest.arrive(&current, &destination_id)?,
             Update::Advance {
                 objective_index, ..
