@@ -677,7 +677,7 @@ fn build_gm_tools_for_ruleset(ruleset: Ruleset) -> Vec<Value> {
                                   "description": "Name of the spell the character is currently concentrating on; send \"\" to drop concentration without a new cast. Normally set by cast_spell."},
                 "wallet_change": {
                     "type":"object","additionalProperties":false,"minProperties":1,"maxProperties":1,
-                    "description":"Player payment or income. Use exactly one of spend or receive with a positive amount. The wallet makes change automatically. Include purchased items in the same patch. Quest completion already pays the player.",
+                    "description":"Player payment or income. Use exactly one of spend or receive with a positive amount. The wallet makes change automatically. For catalog goods use economy, which charges and grants the item together. Quest completion already pays the player.",
                     "properties":{"spend":crate::rules::coin_schema(),"receive":crate::rules::coin_schema()}
                 },
                 "inventory_add": {"type": "array", "items": {"type": "string"},

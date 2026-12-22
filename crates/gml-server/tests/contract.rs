@@ -33,6 +33,8 @@ mod atlas_edits;
 mod deferred_visuals;
 #[path = "contract/bestiary_encounters.rs"]
 mod bestiary_encounters;
+#[path = "contract/economy.rs"]
+mod economy;
 #[path = "contract/visual_artist.rs"]
 mod visual_artist;
 #[path = "contract/bestiary_library.rs"]
@@ -65,6 +67,9 @@ use gml_server::{build_router, AppState, TurnRegistry};
 
 #[derive(Default)]
 struct IdentitySpyState {
+    loot_requests: Vec<Value>,
+    loot_reply: Option<Map<String, Value>>,
+    effort: String,
     scripted_calls: std::collections::VecDeque<gml_types::ParsedCall>,
     pause_before_reply: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
     session_id: String,
@@ -84,6 +89,10 @@ impl Backend for IdentitySpyBackend {
     }
 
     fn set_model(&self, _model: &str) {}
+
+    fn set_reasoning_effort(&self, effort: &str) {
+        self.state.lock().unwrap().effort = effort.into();
+    }
 
     fn set_session_identity(&self, session_id: Option<&str>, thread_id: Option<&str>) {
         let mut state = self.state.lock().expect("identity spy lock");
@@ -141,10 +150,15 @@ impl Backend for IdentitySpyBackend {
 
     async fn chat_json(
         &self,
-        _messages: &Value,
+        messages: &Value,
         _think: Option<bool>,
         _reasoning_role: &str,
     ) -> Result<Map<String, Value>, BackendError> {
+        let mut state = self.state.lock().unwrap();
+        if messages.to_string().contains("reusable salvage options") {
+            state.loot_requests.push(messages.clone());
+            return Ok(state.loot_reply.clone().unwrap_or_default());
+        }
         Ok(Map::new())
     }
 

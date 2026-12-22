@@ -516,6 +516,7 @@ pub struct World {
     /// entities in this phase (§0): this is a legacy-scene-side store, distinct
     /// from the canon place graph.
     pub place_items: BTreeMap<String, Vec<SceneItem>>,
+    pub economy: crate::economy::Economy,
 
     /// Per-place storage for live scene fields that are intentionally outside
     /// the canon graph. Without this store, constraints and tension from the
@@ -617,6 +618,7 @@ impl World {
             world_ref_authored_version: None,
             char_ref: None,
             place_items: BTreeMap::new(),
+            economy: Default::default(),
             place_scene_contexts: BTreeMap::new(),
         }
     }
@@ -4048,11 +4050,12 @@ impl World {
         }
 
         // --- upsert the destination Place ---------------------------------
-        let coerced_items = coerce_scene_items(
+        let mut coerced_items = coerce_scene_items(
             Some(items),
             localized_text(locale, "в сцене", "in the scene"),
             locale,
         );
+        self.preserve_goods(&dest_id, &mut coerced_items);
         let item_ids: Vec<String> = coerced_items.iter().map(|i| i.item_id.clone()).collect();
         match self.world_canon.places.get_mut(&dest_id) {
             Some(p) => {
@@ -5459,6 +5462,35 @@ impl World {
                 unsupported.join(", ")
             ));
         }
+        for (field, entries) in [
+            ("inventory", &self.player_character.inventory),
+            ("equipment", &self.player_character.equipment),
+        ] {
+            if self.economy.held().next().is_none() {
+                break;
+            }
+            let mut next = map
+                .get(field)
+                .cloned()
+                .map(value_as_str_vec)
+                .unwrap_or_else(|| entries.clone());
+            Self::apply_list_delta(
+                &mut next,
+                &fields[format!("{field}_add")],
+                &fields[format!("{field}_remove")],
+            );
+            for (_, good) in self.economy.held() {
+                let matches = |list: &Vec<String>| {
+                    list.iter()
+                        .filter(|v| item_head(v).to_lowercase() == good.name.to_lowercase())
+                        .cloned()
+                        .collect::<Vec<_>>()
+                };
+                if matches(&next) != matches(entries) {
+                    return Err("Use economy for registered goods (sell, consume, equip or unequip), or drop_item to leave one on the scene.".into());
+                }
+            }
+        }
         let mut payload = self.apply_player_character_patch(fields, reason)?;
         if let Value::Object(map) = &mut payload {
             map.insert("target".to_string(), Value::String("player".to_string()));
@@ -5531,6 +5563,7 @@ impl World {
         if !changed.is_empty() {
             self.player_character.card_revision += 1;
         }
+        self.reconcile_goods();
         let changed_sorted: Vec<String> = changed.into_iter().collect();
         let player_character = self.player_character_export(true);
         let public_updated = changed_sorted
@@ -5680,7 +5713,27 @@ impl World {
                 .receive(amount)
                 .map_err(|error| json!({"code":"wallet_overflow","error":error}))?;
         }
+        let registered =
+            self.economy.items.get(&item.item_id).is_some_and(|g| {
+                g.location == crate::economy::Location::Scene && item.name == g.name
+            });
+        if registered
+            && self
+                .player_character
+                .inventory
+                .iter()
+                .chain(&self.player_character.equipment)
+                .any(|e| item_head(e).to_lowercase() == item.name.to_lowercase())
+        {
+            return Err(
+                json!({"code":"ambiguous_item","error":"A carried item already has this name."}),
+            );
+        }
         let item = self.scene.items.remove(idx);
+        if registered {
+            self.economy.items.get_mut(&item.item_id).unwrap().location =
+                crate::economy::Location::Inventory;
+        }
         // Dedup by head like apply_list_delta (trim + lowercase — the one §И1
         // matching rule): skip when an inventory entry already has the same
         // head; still a success (idempotent re-take).
@@ -5775,12 +5828,21 @@ impl World {
         };
         // Generate a scene-unique item_id from the head (mirrors coerce items:
         // `safe_id(name, "item_N")`), suffixing on collision with a live id.
-        let base = safe_id(&head, &format!("item_{}", self.scene.items.len() + 1));
+        let owned = self.economy.owned_id(&head).map(str::to_owned);
+        let base = owned
+            .clone()
+            .unwrap_or_else(|| safe_id(&head, &format!("item_{}", self.scene.items.len() + 1)));
         let mut item_id = base.clone();
         let mut n = 2;
         while self.scene.items.iter().any(|it| it.item_id == item_id) {
             item_id = format!("{base}_{n}");
             n += 1;
+        }
+        if let Some(id) = owned {
+            if let Some(mut g) = self.economy.items.remove(&id) {
+                g.location = crate::economy::Location::Scene;
+                self.economy.items.insert(item_id.clone(), g);
+            }
         }
         let scene_item = SceneItem {
             item_id: item_id.clone(),
@@ -6023,7 +6085,9 @@ impl World {
         if !public {
             m.insert("gm_notes".to_string(), json!(pc.gm_notes));
         }
-        Value::Object(m)
+        let mut sheet = Value::Object(m);
+        self.economy.project(&mut sheet);
+        sheet
     }
 
     pub fn player_character_context(&self) -> String {
@@ -6085,6 +6149,10 @@ impl World {
             ));
         }
         lines.push(format!("Wallet: {}", json!(pc.wallet)));
+        let goods = self.economy_summary();
+        if !goods.is_empty() {
+            lines.push(goods);
+        }
         for (label, items) in [
             ("Inventory", &pc.inventory),
             ("Equipment", &pc.equipment),

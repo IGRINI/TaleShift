@@ -1,4 +1,11 @@
 {
+  "loot": {
+    "title": "Loot planner",
+    "enabled": "Suggest trophies for new species",
+    "hint": "Uses a separate request per species and reuses the result in this campaign. Models come from the current connector.",
+    "model": "Loot model",
+    "inherit": "Use the GM model"
+  },
   "title": "Settings",
   "sectionsAria": "Settings sections",
   "tabs": {

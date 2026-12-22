@@ -29,6 +29,7 @@ pub mod architect_runner;
 pub mod bestiary_generator;
 pub mod bestiary_revision;
 pub mod bestiary_tools;
+mod economy;
 pub mod atlas_tools;
 mod quests;
 pub mod narrative_architect;
@@ -144,6 +145,7 @@ pub async fn gm_turn(
         include_player_options_tool,
         false,
     );
+    tools.push(economy::schema());
     if world.world_canon.atlas.is_some() {
         tools.push(atlas_tools::schema());
     }
@@ -174,6 +176,7 @@ pub async fn gm_turn_stream(
         include_player_options_tool,
         policy.pictures,
     );
+    tools.push(economy::schema());
     if policy.bestiary {
         tools.push(bestiary_tools::schema(Some(world.ruleset())));
     }

@@ -12,6 +12,8 @@ pub(super) struct DefeatLoot {
     species_chance: u8,
     world_chance: u8,
     items: Vec<SceneItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    materials: Vec<Value>,
 }
 
 #[derive(Default, Deserialize)]
@@ -43,6 +45,9 @@ struct DropItem {
     quantity: Option<u16>,
     hide: Option<bool>,
     quality: Option<LootQuality>,
+    material: Option<String>,
+    #[serde(default)]
+    wear: crate::economy::Wear,
 }
 
 fn validate_items(items: &[DropItem], natural_trophies: bool) -> Result<(), String> {
@@ -52,9 +57,21 @@ fn validate_items(items: &[DropItem], natural_trophies: bool) -> Result<(), Stri
         );
     }
     let mut names = BTreeSet::new();
+    let mut materials = BTreeSet::new();
     let mut has_hide = false;
     for item in items {
         let qty = item.quantity.unwrap_or(1);
+        if let Some(code) = &item.material {
+            let material = crate::economy::material(code)?;
+            if !materials.insert(code)
+                || (code == "hide") != (item.hide == Some(true))
+                || (matches!(code.as_str(), "magic_core" | "gland") && qty > 1)
+                || (material.unit == "piece" && qty > 128)
+                || crate::wallet::Wallet::parse(&item.name).is_some()
+            {
+                return Err("Supply one distinct material lot per part, one hide, gland or core, no currency".into());
+            }
+        }
         if natural_trophies && item.hide.is_none() {
             return Err(
                 "For natural trophies set hide to true for a whole hide or false for other parts"
@@ -153,6 +170,14 @@ fn size_label(size: CreatureSize, locale: ContentLocale) -> &'static str {
 impl LootProposal {
     fn chances(&self, card: &CreatureTemplate, quality: LootQuality) -> Result<(u8, u8), String> {
         validate_items(&self.items, card.loot_type == Some(LootType::NaturalTrophy))?;
+        for item in &self.items {
+            if let Some(code) = &item.material {
+                let m = crate::economy::material(code)?;
+                if item.quantity.unwrap_or(1) > super::trophy::limit(code, &m.unit, card.size) {
+                    return Err("Trophy exceeds the source size or anatomical limit".into());
+                }
+            }
+        }
         let mut species_chance = species_drop_chance(card, quality);
         let mut world_chance = 0;
         if let Some(drop) = &self.world_drop {
@@ -232,6 +257,13 @@ impl World {
             .flat_map(|loot| &loot.items)
             .chain(&self.scene.items)
             .map(|item| item.name.to_lowercase())
+            .chain(self.economy.items.values().map(|g| g.name.to_lowercase()))
+            .chain(
+                self.player_character
+                    .equipment
+                    .iter()
+                    .map(|n| item_head(n).to_lowercase()),
+            )
             .chain(
                 self.player_character
                     .inventory
@@ -240,6 +272,8 @@ impl World {
             )
             .collect();
         let mut ids: BTreeSet<_> = self.scene.items.iter().map(|i| i.item_id.clone()).collect();
+        ids.extend(self.economy.items.keys().cloned());
+        let mut goods = vec![];
         let mut items = Vec::new();
         let locale = self.world_canon.content_locale;
         let world_hides = world_hit
@@ -286,6 +320,23 @@ impl World {
                 ContentLocale::Russian => format!("{details} Количество: {amount}. Качество: {grade}. Размер существа: {size}, сила: {strength}/10."),
                 ContentLocale::English => format!("{details} Quantity: {amount}. Quality: {grade}. Creature size: {size}, strength: {strength}/10."),
             };
+            if let Some(code) = &item.material {
+                let source = crate::economy::Source {
+                    species_id: card.id.clone(),
+                    creature_id: id.into(),
+                    size: card.size,
+                    part: base.to_owned(),
+                };
+                let good = crate::economy::Good::trophy(
+                    name.clone(),
+                    code,
+                    u64::from(amount),
+                    item_quality,
+                    source,
+                    item.wear,
+                )?;
+                goods.push((item_id.clone(), good));
+            }
             items.push(SceneItem {
                 item_id,
                 name,
@@ -296,7 +347,13 @@ impl World {
                 details,
             });
         }
+        let materials = goods
+            .iter()
+            .map(|(id, g)| g.view(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.economy.items.extend(goods);
         let result = DefeatLoot {
+            materials,
             species_chance,
             world_chance,
             items,

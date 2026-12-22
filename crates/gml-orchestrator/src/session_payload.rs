@@ -779,6 +779,9 @@ fn world_to_payload(world: &World) -> Value {
     if !world.quests.is_empty() {
         m.insert("quests".into(), json!(world.quests));
     }
+    if !world.economy.is_empty() {
+        m.insert("economy".into(), json!(world.economy));
+    }
     if !world.creatures.is_empty() {
         m.insert("encounter_creatures".into(), world.saved_creatures());
     }
@@ -1145,6 +1148,9 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
 
     if let Some(creatures) = data.get("encounter_creatures") {
         world.restore_creatures(creatures)?;
+    }
+    if let Some(economy) = data.get("economy") {
+        world.restore_economy(economy)?;
     }
     if let Some(quests) = data.get("quests") {
         world.restore_quests(quests)?;

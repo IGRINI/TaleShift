@@ -10,6 +10,8 @@ mod dnd;
 mod narrative;
 mod air_routes;
 mod bestiary;
+mod trophies;
+mod economy;
 mod atlas;
 mod quests;
 
@@ -1040,7 +1042,9 @@ fn private_catalog_call(session: &Session, call: &ParsedCall) -> bool {
     if call_targets_tool(call, "generate_location") {
         return session.world.world_canon.atlas.is_some();
     }
-    ["bestiary", "quest", "world_atlas"].iter().any(|name| call_targets_tool(call, name))
+    ["bestiary", "quest", "world_atlas", "economy"]
+        .iter()
+        .any(|name| call_targets_tool(call, name))
 }
 
 fn movement_blocked_by_travel_to(
@@ -1159,6 +1163,7 @@ async fn run_executable_tool(
     }
     match name {
         "bestiary" => bestiary::execute(session,args).await,
+        "economy" => economy::execute(session,args,sink),
         "world_atlas" => atlas::execute(&mut session.world, args),
         "quest" => quests::execute(&mut session.world, args),
         "narrative_action" => narrative::execute(session, &args, sink),

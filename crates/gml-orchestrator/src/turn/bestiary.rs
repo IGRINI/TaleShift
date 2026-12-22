@@ -1,4 +1,4 @@
-use super::{tool_error, tool_result, Session, ToolExecutionResult};
+use super::{tool_error, tool_result, trophies::defeat, Session, ToolExecutionResult};
 use serde_json::{json, Value};
 
 pub(super) async fn execute(session: &mut Session, args: &Value) -> ToolExecutionResult {
@@ -17,9 +17,7 @@ async fn perform(session: &mut Session, args: &Value) -> Result<Value, String> {
     match args["op"].as_str() {
         Some("defeat") => {
             let id = args["id"].as_str().ok_or("Missing defeated creature id")?;
-            session
-                .world
-                .defeat_creature(id, args.get("loot").unwrap_or(&json!({})))
+            defeat(session, id, args).await
         }
         Some("encounter") => {
             if let Some(id) = args.get("id").and_then(Value::as_str) {

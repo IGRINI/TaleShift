@@ -11,6 +11,7 @@ import ImageStyleField from "./ImageStyleField.jsx";
 import OpenAIKeyFields, { useOpenAIKey } from "./OpenAIKeyFields.jsx";
 import ImageModelFields from "./ImageModelFields.jsx";
 import ImagePromptFields from "./ImagePromptFields.jsx";
+import LootSettings from "./LootSettings.jsx";
 import NarrationStyleField from "./NarrationStyleField.jsx";
 import TokenCounter from "./TokenCounter.jsx";
 import "./settings.css";
@@ -257,6 +258,7 @@ function ModelSettings({ draft, set, settingsOptions, binding, models, ragKey })
           ))}
         </div>
       </section>
+      <LootSettings draft={draft} set={set} binding={binding} models={models} />
       <section className="settings-section">
         <h3>{t("rag.title")}</h3>
         <label className="field">

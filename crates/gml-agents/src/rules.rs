@@ -35,7 +35,9 @@ const SHARED_TOOLS: &[&str] = &[
 ];
 
 pub fn permits(ruleset: Ruleset, name: &str) -> bool {
-    if name == "bestiary" { return true; }
+    if matches!(name, "bestiary" | "economy") {
+        return true;
+    }
     match ruleset {
         Ruleset::DndLegacy => name != "narrative_action",
         Ruleset::Narrative => name == "narrative_action" || SHARED_TOOLS.contains(&name),

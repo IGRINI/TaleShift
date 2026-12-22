@@ -18,6 +18,7 @@ mod bestiary;
 pub use bestiary::activity::BestiaryGenerations;
 mod campaign_restart;
 mod connector_endpoint;
+mod economy;
 mod image_content;
 mod image_debug;
 mod model_fork;
@@ -816,6 +817,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/chats/{id}/fork", post(model_fork::post))
         .route("/chats/{id}/delete", post(post_delete_chat))
         .route("/chats/{id}/save-character", post(post_save_character))
+        .route("/economy/catalog", get(economy::catalog))
+        .route("/economy/quote", post(economy::estimate))
+        .route("/chats/{id}/economy/register", post(economy::register))
         .route("/stories/{id}", post(post_update_story))
         .route("/characters/{id}", post(post_update_character))
         .route("/characters/{id}/draft", post(post_character_draft))
@@ -7678,6 +7682,17 @@ async fn post_settings(
         }
     }
     if let Some(patch) = &update {
+        if let Some(value) = patch.get("loot_binding").filter(|v| !v.is_null()) {
+            let Ok(binding) = serde_json::from_value::<ModelBinding>(value.clone()) else {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    &json!({"ok":false,"error":"Invalid loot binding"}),
+                );
+            };
+            if let Err(why) = validate_binding_for_use(&state, &binding).await {
+                return json_response(StatusCode::BAD_REQUEST, &json!({"ok":false,"error":why}));
+            }
+        }
         if patch.contains_key("voicestudio_runtime")
             && !voice_studio::local_editor(peer.map(|axum::Extension(info)| info.0), &headers)
         {
@@ -8722,6 +8737,7 @@ async fn execute_turn(
     let placeholder = placeholder_session(&fallback_factory, &fallback_binding, placeholder_locale);
     let mut session = std::mem::replace(&mut rt.session, placeholder);
     session.bestiary = Some(bestiary::portraits::author_catalog(&state, &fallback_binding));
+    session.trophy_model = economy::model(&state, &fallback_binding);
     let art_store = state.store.clone();
     let art_scope = scope.clone();
     session.publish_encounter_art = Some(Arc::new(move |world| {
@@ -8815,6 +8831,7 @@ async fn execute_turn(
     }
     rt.session = session;
     rt.session.bestiary = None;
+    rt.session.trophy_model = None;
     rt.session.publish_encounter_art = None;
     visuals::moment::retain_current(&mut rt);
 

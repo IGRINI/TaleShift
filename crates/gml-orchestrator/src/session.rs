@@ -811,6 +811,7 @@ pub struct AppearanceMark {
 /// `class Session`.
 pub struct Session {
     pub bestiary: Option<Arc<dyn gml_world::bestiary::BestiaryCatalog>>,
+    pub trophy_model: Option<(String, String)>,
     pub publish_encounter_art: Option<EncounterArtPublisher>,
     pub client: Arc<dyn Backend>,
     /// Factory for per-NPC clients (Python `make_client`). Not persisted.
@@ -969,6 +970,7 @@ impl Session {
     ) -> Self {
         Session {
             bestiary: None,
+            trophy_model: None,
             publish_encounter_art: None,
             client,
             npc_client_factory,

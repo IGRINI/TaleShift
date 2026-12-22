@@ -18,6 +18,7 @@ pub mod canon;
 pub mod dice;
 pub mod dnd;
 pub mod helpers;
+pub mod economy;
 pub mod encounters;
 pub mod legacy_fate;
 pub mod model;

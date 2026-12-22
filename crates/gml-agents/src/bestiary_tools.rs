@@ -42,6 +42,7 @@ pub fn schema(campaign: Option<gml_types::Ruleset>) -> Value {
     } else {
         ops.extend(["spawn", "encounter", "update", "defeat"]);
         fields["loot"] = defeat_loot_schema();
+        fields["lost_materials"]=json!({"type":"array","items":{"type":"string"},"description":"On defeat, exclude destroyed parts by material code, e.g. hide. For natural_trophy and material normally omit loot.items to use the automatic per-species trophy planner. Keep world_drop if applicable."});
         fields["instances"] = instances_schema();
         let (properties, required, instructions) = if campaign == Some(gml_types::Ruleset::Narrative) {
             (json!({"id":text,"transition":{"type":"string","enum":["hide","reveal","withdraw","return","taken_out"]}}),
@@ -65,6 +66,8 @@ fn defeat_loot_schema() -> Value {
         "name":{"type":"string","description":"An item or bundle name in the campaign language."},
         "details":{"type":"string","description":"Describe the actual size, material and usefulness. Scale yields to the animal's size and anatomy: one larger hide, only its own claws, teeth or characteristic organs. Humanoids can leave the equipment they carried; powerful ancient creatures can leave artifacts of their stated quality."},
         "quantity":{"type":"integer","minimum":1,"maximum":65535},
+        "material":{"type":"string","description":"Economy material code for a salvageable part, e.g. hide, claw, scale. Use its physical unit. Omit for complete objects."},
+        "wear":{"type":"string","enum":["new","worn","damaged"]},
         "hide":{"type":"boolean","description":"Required on natural trophies. Always set true for a whole skin, pelt or hide, including one granted by a world law; only one per body. Set false for other parts."},
         "quality":{"type":"string","enum":["junk","common","uncommon","rare","epic","legendary","divine"],"description":"For a world-granted item only, when the law specifies a different quality."}
     }});

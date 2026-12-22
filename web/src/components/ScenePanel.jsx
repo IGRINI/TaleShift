@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { sceneVisualKey } from "../sceneVisualKey.js";
 import { sceneInventory } from "../sceneInventory.js";
 import CoinBalance from "./CoinBalance.jsx";
+import { GoodDetails, MaterialCatalog } from "./Goods.jsx";
 import Icon from "./Icon.jsx";
 import { ZoomableImage } from "./ImagePreview.jsx";
 import NpcTooltip from "./NpcTooltip.jsx";
@@ -60,9 +61,10 @@ function Wallet({ wallet, money }) {
   );
 }
 
-function Inventory({ inventory, wallet }) {
+function Inventory({ inventory, wallet, goods }) {
   const { t } = useTranslation("game");
   const { items, money } = sceneInventory(inventory, wallet);
+  const known = new Map((goods || []).map(good => [good.name, good]));
   return (
     <details className="scene-inventory" open>
       <summary>
@@ -72,20 +74,27 @@ function Inventory({ inventory, wallet }) {
         <Icon name="chevron-down" size={14} />
       </summary>
       <Wallet wallet={wallet} money={money} />
+      <MaterialCatalog />
       {items.length ? (
         <ul>
           {items.map(({ name, description }, index) => (
             <li key={name + index}>
-              {description ? (
+              {description || known.has(name) ? (
                 <details>
                   <summary>{name}<Icon name="chevron-down" size={13} /></summary>
-                  <p>{description}</p>
+                  {description && <p>{description}</p>}
+                  <GoodDetails good={known.get(name)} />
                 </details>
               ) : name}
             </li>
           ))}
         </ul>
       ) : <p>{t("scenePanel.noItems")}</p>}
+      {goods?.filter(g => g.location === "equipment").map(g =>
+        <details key={g.id} className="material-list">
+          <summary>{t("goods.equipped")} · {g.name}<Icon name="chevron-down" size={13} /></summary>
+          <GoodDetails good={g} />
+        </details>)}
     </details>
   );
 }
@@ -244,7 +253,7 @@ export default function ScenePanel({
           {(children || playerCharacter) && (
             <div className="scene-log">
               {children}
-              {playerCharacter && <Inventory inventory={playerCharacter.inventory ?? narrativeSheet?.inventory} wallet={playerCharacter.wallet ?? narrativeSheet?.wallet} />}
+              {playerCharacter && <Inventory inventory={playerCharacter.inventory ?? narrativeSheet?.inventory} goods={playerCharacter.goods} wallet={playerCharacter.wallet ?? narrativeSheet?.wallet} />}
             </div>
           )}
         </div>

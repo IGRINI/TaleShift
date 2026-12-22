@@ -785,6 +785,28 @@ impl RuntimeSettings {
         let mut out: SettingsMap = BTreeMap::new();
         crate::comfy::clean(data, base, &mut out);
         narration_style::clean(data, &mut out);
+        if let Some(Value::Bool(v)) = data.get("loot_enabled") {
+            out.insert("loot_enabled".into(), Value::Bool(*v));
+        }
+        if let Some(level) = data
+            .get("loot_reasoning_effort")
+            .and_then(Value::as_str)
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 32
+                    && s.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            })
+        {
+            out.insert("loot_reasoning_effort".into(), Value::from(level));
+        }
+        if let Some(value) = data.get("loot_binding") {
+            if let Ok(binding) =
+                serde_json::from_value::<Option<gml_llm::ModelBinding>>(value.clone())
+            {
+                out.insert("loot_binding".into(), serde_json::json!(binding));
+            }
+        }
         if let Some(value) = data.get("image_prompt_binding") {
             if let Ok(binding) =
                 serde_json::from_value::<Option<gml_llm::ModelBinding>>(value.clone())
@@ -1281,6 +1303,9 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
         Value::from(OPENAI_IMAGE_MODELS[0]),
     );
     defaults.insert("image_prompt_binding".into(), Value::Null);
+    defaults.insert("loot_binding".into(), Value::Null);
+    defaults.insert("loot_reasoning_effort".into(), Value::from("default"));
+    defaults.insert("loot_enabled".into(), Value::Bool(true));
     defaults.insert(IMAGE_STEPS.into(), Value::from(DEFAULT_IMAGE_STEPS));
     defaults.insert(
         IMAGE_SELF_CHECKS.into(),

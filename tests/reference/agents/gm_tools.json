@@ -556,7 +556,7 @@
                 "additionalProperties": false,
                 "minProperties": 1,
                 "maxProperties": 1,
-                "description": "Player payment or income. Use exactly one of spend or receive with a positive amount. The wallet makes change automatically. Include purchased items in the same patch. Quest completion already pays the player.",
+                "description": "Player payment or income. Use exactly one of spend or receive with a positive amount. The wallet makes change automatically. For catalog goods use economy, which charges and grants the item together. Quest completion already pays the player.",
                 "properties": {
                   "spend": {
                     "type": "object",
@@ -837,7 +837,7 @@
                     "additionalProperties": false,
                     "minProperties": 1,
                     "maxProperties": 1,
-                    "description": "Player payment or income. Use exactly one of spend or receive with a positive amount. The wallet makes change automatically. Include purchased items in the same patch. Quest completion already pays the player.",
+                    "description": "Player payment or income. Use exactly one of spend or receive with a positive amount. The wallet makes change automatically. For catalog goods use economy, which charges and grants the item together. Quest completion already pays the player.",
                     "properties": {
                       "spend": {
                         "type": "object",

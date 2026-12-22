@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 mod loot;
+mod trophy;
 use loot::DefeatLoot;
 
 fn image_digest(template: &CreatureTemplate) -> Result<Arc<str>, String> {

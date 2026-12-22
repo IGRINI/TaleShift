@@ -14,6 +14,10 @@
 - Reset keeps the binding but starts fresh connector-owned cache identities.
 - Child model clients (NPC, character and location generation) are created by
   the history's connector and inherit its current model.
+- The optional loot planner runs once per species profile on a fresh child
+  of the history's connector. It may use a separate model on that connector
+  and a separate reasoning effort. A preference for another connector is
+  ignored. The planner receives species evidence and world rules only.
 
 ## Responsibility boundaries
 

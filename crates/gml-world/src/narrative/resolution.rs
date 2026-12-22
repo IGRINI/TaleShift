@@ -190,7 +190,7 @@ impl NarrativeState {
         let ability_score = sheet.abilities[&ability];
         let kind = skill.as_ref().and_then(|key| sheet.skill_types.get(key));
         let scopes = world.narrative_scopes();
-        let factors: Vec<_> = self
+        let mut factors: Vec<_> = self
             .facts
             .values()
             .filter(|f| {
@@ -217,6 +217,23 @@ impl NarrativeState {
             })
             .cloned()
             .collect();
+        if actor == "player" {
+            for (id, text, edge) in world.economy.bonuses(&ability, skill.as_deref()) {
+                factors.push(Fact {
+                    subject: "player".into(),
+                    key: format!("gear.{id}"),
+                    text,
+                    edge,
+                    readers: BTreeSet::from(["player".to_owned()]),
+                    applies_to: BTreeSet::from([ability.clone()]),
+                    recovery: String::new(),
+                    portable: None,
+                    xp_multiplier: None,
+                    mana: None,
+                    stamina: None,
+                });
+            }
+        }
         let edge: i64 = factors.iter().map(|f| i64::from(f.edge)).sum();
         let score = (i64::from(ability_score) - 10).div_euclid(2) + i64::from(training) + edge;
         Ok(Side {

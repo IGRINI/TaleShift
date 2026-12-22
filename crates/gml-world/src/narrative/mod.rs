@@ -227,6 +227,10 @@ impl NarrativeState {
         let mut hero = self.sheet_view(&self.actors["player"], "player", "gm");
         hero["wallet"] = json!(world.player_character.wallet);
         hero["inventory"] = json!(world.player_character.inventory);
+        let goods = world.economy_summary();
+        if !goods.is_empty() {
+            hero["goods"] = json!(goods);
+        }
         self.show_resources(world, "gm", &mut hero);
         if let Some(site) = world.hero_origin_site() {
             hero["origin"] = json!({"place_id":site.place_id, "name":site.name});
@@ -492,6 +496,7 @@ impl World {
         };
         let mut sheet = state.character_package();
         state.show_resources(self, "player", &mut sheet);
+        self.economy.project(&mut sheet);
         let identity = self.character_identity();
         sheet
             .as_object_mut()
