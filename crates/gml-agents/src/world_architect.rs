@@ -592,7 +592,7 @@ fn world_architect_tool_schema(options: WorldArchitectOptions) -> Value {
     properties.insert("history".to_string(), lore_list("Layered history — ancient origin, major breaks, recent causes. Avoid a one-cause history."));
     properties.insert(
         "economy".to_string(),
-        lore_list("Scarcity, trade, resources, money, production, transport and debt."),
+        lore_list("Scarcity, trade, resources, production, transport and debt. Every world uses bronze coins, silver coins, gold coins and platinum coins in the content language. 20 bronze coins = 1 silver coin, 50 silver coins = 1 gold coin, 100 gold coins = 1 platinum coin. Keep these names and rates."),
     );
     properties.insert(
         "daily_life".to_string(),

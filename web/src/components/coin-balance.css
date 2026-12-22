@@ -1,0 +1,28 @@
+.coin-balance {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  max-width: 100%;
+}
+
+.scene-wallet.coin-balance {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px 6px;
+  color: var(--text-1);
+}
+
+.coin-amount {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.coin-icon {
+  flex: none;
+  vertical-align: middle;
+}

@@ -199,6 +199,8 @@ function characterReady(sheet) {
   return !!textValue(sheet.name);
 }
 
+import { Coin } from "./CoinBalance.jsx";
+import { coinTiers } from "../sceneInventory.js";
 import { NarrativeEditor } from "./NarrativeSheet.jsx";
 import { NARRATIVE } from "./RulesetPicker.jsx";
 
@@ -1184,6 +1186,29 @@ export default function CharacterArchitectPanel({
               </div>
             </div>
             </>}
+            <div className="world-bible">
+              <div className="world-bible-fields">
+                <p className="world-bible-hint">{t("game:scenePanel.money")}</p>
+                <div className="world-field-grid">
+                  {coinTiers.map(tier => (
+                    <label className="world-field" key={tier}>
+                      <span><Coin tier={tier} /> {t(`game:scenePanel.coins.${tier}`)}</span>
+                      <input type="number" min="0" step="1" placeholder="0" disabled={editDisabled}
+                        value={sheet.wallet?.[tier] ?? ""}
+                        onChange={event => {
+                          const amount = event.target.valueAsNumber;
+                          const wallet = { ...sheet.wallet };
+                          if (event.target.value === "") delete wallet[tier];
+                          else if (Number.isSafeInteger(amount) && amount >= 0) wallet[tier] = amount;
+                          else return;
+                          updateField("wallet", wallet);
+                        }} />
+                    </label>
+                  ))}
+                </div>
+                <p className="world-bible-hint">{t("game:scenePanel.exchange")}</p>
+              </div>
+            </div>
           </div>
 
           <div className="world-inspector-foot">

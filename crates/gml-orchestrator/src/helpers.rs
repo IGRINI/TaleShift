@@ -269,7 +269,7 @@ pub fn model_error_text(payload: &Map<String, Value>) -> String {
         kv("code", payload.get("code").unwrap_or(&Value::Null)),
         kv("message", payload.get("error").unwrap_or(&Value::Null)),
     ];
-    for key in ["npc_id", "npc_label", "whereabouts"] {
+    for key in ["npc_id", "npc_label", "whereabouts", "inventory"] {
         let line = kv(key, payload.get(key).unwrap_or(&Value::Null));
         if !line.is_empty() {
             lines.push(line);

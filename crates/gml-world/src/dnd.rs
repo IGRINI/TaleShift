@@ -52,6 +52,8 @@ pub struct PlayerCharacter {
     pub speed: String,
     pub senses: String,
     pub languages: String,
+    #[serde(default)]
+    pub wallet: crate::wallet::Wallet,
     pub inventory: Vec<String>,
     #[serde(default)]
     pub equipment: Vec<String>,
@@ -143,6 +145,7 @@ impl PlayerCharacter {
             speed: "30 ft".to_string(),
             senses: senses.to_string(),
             languages: languages.to_string(),
+            wallet: Default::default(),
             inventory: inventory.into_iter().map(str::to_string).collect(),
             equipment: Vec::new(),
             features: Vec::new(),

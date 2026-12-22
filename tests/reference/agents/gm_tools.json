@@ -551,6 +551,63 @@
                 "type": "string",
                 "description": "Name of the spell the character is currently concentrating on; send \"\" to drop concentration without a new cast. Normally set by cast_spell."
               },
+              "wallet_change": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "maxProperties": 1,
+                "description": "Player payment or income. Use exactly one of spend or receive with a positive amount. The wallet makes change automatically. Include purchased items in the same patch. Quest completion already pays the player.",
+                "properties": {
+                  "spend": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Whole coins only. 20 bronze coins = 1 silver coin, 50 silver coins = 1 gold coin, 100 gold coins = 1 platinum coin. Keep money out of inventory.",
+                    "properties": {
+                      "bronze": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "silver": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "gold": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "platinum": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "receive": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Whole coins only. 20 bronze coins = 1 silver coin, 50 silver coins = 1 gold coin, 100 gold coins = 1 platinum coin. Keep money out of inventory.",
+                    "properties": {
+                      "bronze": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "silver": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "gold": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "platinum": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
+              },
               "inventory_add": {
                 "type": "array",
                 "items": {
@@ -774,6 +831,63 @@
                   "concentration": {
                     "type": "string",
                     "description": "Name of the spell the character is currently concentrating on; send \"\" to drop concentration without a new cast. Normally set by cast_spell."
+                  },
+                  "wallet_change": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "maxProperties": 1,
+                    "description": "Player payment or income. Use exactly one of spend or receive with a positive amount. The wallet makes change automatically. Include purchased items in the same patch. Quest completion already pays the player.",
+                    "properties": {
+                      "spend": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "minProperties": 1,
+                        "description": "Whole coins only. 20 bronze coins = 1 silver coin, 50 silver coins = 1 gold coin, 100 gold coins = 1 platinum coin. Keep money out of inventory.",
+                        "properties": {
+                          "bronze": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "silver": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "gold": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "platinum": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "receive": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "minProperties": 1,
+                        "description": "Whole coins only. 20 bronze coins = 1 silver coin, 50 silver coins = 1 gold coin, 100 gold coins = 1 platinum coin. Keep money out of inventory.",
+                        "properties": {
+                          "bronze": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "silver": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "gold": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "platinum": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      }
+                    }
                   },
                   "inventory_add": {
                     "type": "array",

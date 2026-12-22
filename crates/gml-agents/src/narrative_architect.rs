@@ -29,18 +29,20 @@ fn fields(kind: NativeStudio) -> Value {
     let facts = json!({"type":"array","items":fact});
     let technique = json!({"type":"object","properties":{"name":text,"school":text,"effect":text,"aliases":strings,
         "spell_power":crate::rules::power_schema(),"exertion":crate::rules::power_schema(),"unique":{"type":"boolean","const":true,"description":"An exceptional capability with an independent effect."}},"required":["name","school","effect","unique"]});
-    let sheet = json!({"name":text,"pronouns":text,"background":text,"origin_site_id":crate::architect_map::origin_schema(),"age":text,"physical_type":text,
+    let mut sheet = json!({"name":text,"pronouns":text,"background":text,"origin_site_id":crate::architect_map::origin_schema(),"age":text,"physical_type":text,
         "current_appearance":text,"distinctive_features":text,"personality":text,"values":text,"equipment":strings,"inventory":strings,
         "abilities":{"type":"object","properties":{"str":ability,"dex":ability,"con":ability,"int":ability,"wis":ability,"cha":ability},"additionalProperties":false},
         "skill_types":{"type":"object","additionalProperties":crate::rules::skill_type_schema()},
         "skills":{"type":"object","additionalProperties":{"type":"integer","minimum":0,"maximum":70}},
         "facts":facts,"techniques":{"type":"array","items":technique}
     });
+    sheet["wallet"] = crate::rules::coin_schema();
     if matches!(kind, NativeStudio::Character) {
         return sheet;
     }
     let scene = crate::story_architect::opening_scene_schema();
     let mut npc = sheet.clone();
+    npc.as_object_mut().unwrap().remove("wallet");
     for key in [
         "id",
         "role",

@@ -108,6 +108,7 @@ impl World {
             personality: text("personality"),
             values: text("values"),
             gm_notes: text("gm_notes"),
+            wallet: Default::default(),
             inventory: list("inventory"),
             equipment: list("equipment"),
             card_revision: sheet["card_revision"].as_i64().unwrap_or(0).max(0),
@@ -128,6 +129,7 @@ impl World {
             spell_slots_max: Default::default(),
             concentration: String::new(),
         };
+        self.player_character.restore_wallet(sheet.get("wallet"));
     }
 
     pub fn character_identity(&self) -> Value {
@@ -138,7 +140,7 @@ impl World {
             "distinctive_features": pc.distinctive_features, "current_appearance": pc.current_appearance,
             "life_status": pc.life_status, "life_status_note": pc.life_status_note,
             "condition": pc.condition, "personality": pc.personality, "values": pc.values,
-            "inventory": pc.inventory, "equipment": pc.equipment, "card_revision": pc.card_revision
+            "wallet": pc.wallet, "inventory": pc.inventory, "equipment": pc.equipment, "card_revision": pc.card_revision
         });
         if let Some(id) = &pc.origin_site_id {
             identity["origin_site_id"] = json!(id);

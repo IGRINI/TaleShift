@@ -5441,6 +5441,7 @@ impl World {
             .filter(|key| {
                 !allowed.contains(key.as_str())
                     && ![
+                        "wallet_change",
                         "inventory_add",
                         "inventory_remove",
                         "equipment_add",
@@ -5476,12 +5477,18 @@ impl World {
         reason: &str,
     ) -> Result<Value, String> {
         let before = self.player_character_export(true);
+        let wallet = self.player_character.wallet;
+        let new_wallet = wallet.validated_patch(fields)?;
         self.update_native_identity("player", fields)?;
         let map = match fields {
             Value::Object(m) => m.clone(),
             _ => Map::new(),
         };
         let mut changed = Self::apply_player_character_fields(&mut self.player_character, &map);
+        if new_wallet != wallet {
+            self.player_character.wallet = new_wallet;
+            changed.insert("wallet".into());
+        }
         // K2.2: fold inventory/equipment deltas onto the just-rewritten arrays.
         // Order per spec: full rewrite (above) → remove → add. Each family's
         // resulting vec is compared to its post-rewrite value, so the change
@@ -5665,8 +5672,15 @@ impl World {
         }
 
         let before = self.player_character_export(true);
-        let item = self.scene.items.remove(idx);
+        let item = &self.scene.items[idx];
         let entry = item_entry_string(&item.name, &item.details);
+        let coins = crate::wallet::Wallet::parse(&entry);
+        if let Some(amount) = coins {
+            self.player_character.wallet = self.player_character.wallet
+                .receive(amount)
+                .map_err(|error| json!({"code":"wallet_overflow","error":error}))?;
+        }
+        let item = self.scene.items.remove(idx);
         // Dedup by head like apply_list_delta (trim + lowercase — the one §И1
         // matching rule): skip when an inventory entry already has the same
         // head; still a success (idempotent re-take).
@@ -5676,13 +5690,13 @@ impl World {
             .inventory
             .iter()
             .any(|e| item_head(e).to_lowercase() == head);
-        if !already {
+        if !already && coins.is_none() {
             self.player_character.inventory.push(entry.clone());
         }
         self.player_character.card_revision += 1;
         let player_character = self.player_character_export(true);
-        let changes =
-            Self::player_character_changes(&before, &player_character, &["inventory".to_string()]);
+        let field = if coins.is_some() { "wallet" } else { "inventory" };
+        let changes = Self::player_character_changes(&before, &player_character, &[field.to_string()]);
         let updated = Self::player_character_change_fields(&changes);
         Ok(json!({
             "ok": true,
@@ -5986,6 +6000,7 @@ impl World {
         m.insert("speed".to_string(), json!(pc.speed));
         m.insert("senses".to_string(), json!(pc.senses));
         m.insert("languages".to_string(), json!(pc.languages));
+        m.insert("wallet".to_string(), json!(pc.wallet));
         m.insert("inventory".to_string(), json!(pc.inventory));
         m.insert("equipment".to_string(), json!(pc.equipment));
         m.insert("features".to_string(), json!(pc.features));
@@ -6069,6 +6084,7 @@ impl World {
                 state_record::canonical_json(&Value::Object(obj))
             ));
         }
+        lines.push(format!("Wallet: {}", json!(pc.wallet)));
         for (label, items) in [
             ("Inventory", &pc.inventory),
             ("Equipment", &pc.equipment),
@@ -6978,6 +6994,7 @@ fn seed_player_character_for_locale(raw: Option<&Value>, locale: ContentLocale) 
     let mut pc = PlayerCharacter::for_locale(locale);
     pc.origin_site_id = m.get("origin_site_id").and_then(Value::as_str).map(str::to_owned);
     World::apply_player_character_fields(&mut pc, &m);
+    pc.restore_wallet(m.get("wallet"));
     pc.card_revision = std::cmp::max(
         0,
         as_int_or_none(m.get("card_revision").unwrap_or(&Value::Null)).unwrap_or(0),

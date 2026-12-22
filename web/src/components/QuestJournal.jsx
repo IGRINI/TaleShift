@@ -1,5 +1,6 @@
 import { useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import CoinBalance from "./CoinBalance.jsx";
 import Icon from "./Icon.jsx";
 import "./quest-journal.css";
 
@@ -24,7 +25,7 @@ function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, on
             {quest.arrived && <span className="quest-arrived"><Icon name="check" size={13} />{t("visited")}</span>}
           </dd></div>
           <div><dt>{t("difficulty")}</dt><dd>{t("difficulties." + quest.difficulty)}</dd></div>
-          <div><dt>{t("reward")}</dt><dd>{quest.reward}</dd></div>
+          <div><dt>{t("reward")}</dt><dd>{quest.reward_coins ? <CoinBalance wallet={quest.reward_coins} /> : quest.reward}</dd></div>
         </dl>
         <div>
           <h3>{t("objectives")}</h3>

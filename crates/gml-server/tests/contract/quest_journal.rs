@@ -99,7 +99,7 @@ async fn offered_jobs_can_be_accepted_and_paid_once_in_each_ruleset() {
         );
         let public = get_json(&state, "/state").await;
         assert_eq!(public["quests"][0]["giver"], giver);
-        assert_eq!(public["quests"][0]["reward"], reward);
+        assert_eq!(public["quests"][0]["reward_coins"]["silver"], 12);
 
         let accept =
             r#"/quest {"op":"accept","id":"delivery","label":"I accept the dispatch job."}"#;
@@ -135,17 +135,7 @@ async fn offered_jobs_can_be_accepted_and_paid_once_in_each_ruleset() {
         assert_eq!(public["quests"][0]["objectives"][0]["done"], true);
         let saved = state.store.load_chat("shared", chat).unwrap();
         assert_eq!(saved.session.world.player_quests(), public["quests"]);
-        assert_eq!(
-            saved
-                .session
-                .world
-                .player_character
-                .inventory
-                .iter()
-                .filter(|item| item.as_str() == reward)
-                .count(),
-            1
-        );
+        assert_eq!(json!(saved.session.world.player_character.wallet)["silver"], 12);
         assert_eq!(
             get_json(&state, "/export").await["world"]["quests"],
             public["quests"]
@@ -170,13 +160,7 @@ async fn offered_jobs_can_be_accepted_and_paid_once_in_each_ruleset() {
             alternate.session.world.player_quests()[0]["status"],
             "active"
         );
-        assert!(!alternate
-            .session
-            .world
-            .player_character
-            .inventory
-            .iter()
-            .any(|i| i == reward));
+        assert!(alternate.session.world.player_character.wallet.is_empty());
 
         let retake_input = json!({
             "chat_id":chat, "text":"I accept the dispatch job.", "request_id":"retake",

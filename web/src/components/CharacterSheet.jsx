@@ -1,3 +1,4 @@
+import CoinBalance from "./CoinBalance.jsx";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { playerCanReadFact } from "../narrativeVisibility.js";
@@ -354,6 +355,11 @@ export default function CharacterSheet({ pc, narrativeSheet, onRegenerate, baseP
         <p className="sheet-empty">{t("worldDetail.character.empty")}</p>
       </div>
       <div className="sheet-sections">
+        {hero.wallet && (
+          <Fold title={t("game:scenePanel.money")}>
+            <CoinBalance wallet={hero.wallet} showAll />
+          </Fold>
+        )}
         {inventory.length > 0 && (
           <Fold title={t("worldDetail.character.inventory")}>
             <ul className="wd-list">{inventory.map((line, i) => <li key={i}>{line}</li>)}</ul>

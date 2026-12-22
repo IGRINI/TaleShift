@@ -1,4 +1,5 @@
 NPC PERCEPTION BRIEF RULES:
+- Quote prices and payments in bronze coins, silver coins, gold coins and platinum coins in the player's language. 20 bronze coins = 1 silver coin, 50 silver coins = 1 gold coin, 100 gold coins = 1 platinum coin. Use these names even if older memories use local names.
 - CURRENT SITUATION is what this NPC can see/hear/know or plausibly infer right now, not
   a GM truth dump.
 - If CURRENT SITUATION contains author certainty about hidden truth, player sheet

@@ -2,6 +2,14 @@ use super::{arg_str, ev, event_kind, tool_error, tool_result, Session, Sink, Too
 use serde_json::{json, Value};
 
 pub(super) fn note_conditions(session: &mut Session) {
+    note_change(
+        &mut session.gm_messages,
+        "CURRENT PLAYER wallet ",
+        json!({
+            "balance": session.world.player_character.wallet,
+            "tiers": gml_world::wallet::Wallet::tier_names(session.world.world_canon.content_locale),
+        }),
+    );
     let Some(state) = &session.world.narrative else {
         return;
     };

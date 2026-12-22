@@ -583,6 +583,9 @@ fn compact_obj(v: &Value) -> Map<String, Value> {
 
 pub fn compact_player_character_update_payload(payload: &Value) -> Value {
     let mut out = Map::new();
+    if let Some(wallet) = payload.pointer("/player_character/wallet") {
+        out.insert("wallet".into(), wallet.clone());
+    }
     out.insert("ok".to_string(), get(payload, "ok").clone());
     out.insert("updated".to_string(), get(payload, "updated").clone());
     out.insert(
@@ -604,6 +607,7 @@ pub fn model_player_character_update_text(payload: &Value) -> String {
         &[
             kv("ok", get(&compact, "ok")),
             kv("updated", get(&compact, "updated")),
+            kv("wallet", get(&compact, "wallet")),
             kv("revision", get(&compact, "card_revision")),
             kv("error", get(&compact, "error")),
         ],
@@ -631,6 +635,7 @@ pub fn model_character_update_text(payload: &Value) -> String {
             kv("npc_id", get(&compact, "npc_id")),
             kv("label", get(&compact, "label")),
             kv("updated", get(&compact, "updated")),
+            kv("wallet", get(&compact, "wallet")),
             kv("revision", get(&compact, "card_revision")),
             kv("error", get(&compact, "error")),
         ],

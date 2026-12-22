@@ -279,6 +279,8 @@
     "hp": "HP",
     "characterSheet": "Character sheet",
     "money": "Money",
+    "coins": { "bronze": "Bronze coin", "silver": "Silver coin", "gold": "Gold coin", "platinum": "Platinum coin" },
+    "exchange": "1 silver coin = 20 bronze coins · 1 gold coin = 50 silver coins · 1 platinum coin = 100 gold coins",
     "noAmount": "No exact amount recorded in the inventory.",
     "noItems": "No items",
     "overwriteTitle": "Overwrite package “{{title}}” with the current state",

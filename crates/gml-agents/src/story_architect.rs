@@ -221,6 +221,7 @@ fn draft_story_plot_schema() -> Value {
             "age": {"type":"string","description":"Apparent age or age range."},
             "physical_type": {"type":"string","description":"Sex, visible race or species, height and build of the ordinary form."},
             "current_appearance": {"type": "string", "description": "Complete current visual snapshot: body presentation, hairstyle, ordinary clothing, grooming, and visible condition. This is not an inventory; exclude discrete possessions and usable gear, and never duplicate inventory/equipment entries here."},
+            "wallet": crate::rules::coin_schema(),
             "inventory": str_arr("Discrete possessions carried or stowed but not worn, wielded, or readied as gear."),
             "equipment": str_arr("Weapons, armor, shields, tools, and other gear currently worn, wielded, or readied.")
         }

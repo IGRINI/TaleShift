@@ -188,6 +188,7 @@
     },
     "changeValues": { "yes": "да", "no": "нет" },
     "changeFields": {
+      "wallet": "Кошелёк",
       "name": "Имя",
       "pronouns": "Местоимения",
       "class_role": "Класс / роль",

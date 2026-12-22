@@ -3613,6 +3613,13 @@ fn run_drop_item(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecut
     let reason = arg_str(args, "reason");
     match session.world.drop_item(name, location, reason) {
         Ok(payload) => item_move_success(session, "drop_item", payload, sink),
+        Err(rejection) if gml_world::wallet::Wallet::parse(name).is_some() => {
+            let result = item_move_rejection("drop_item", &rejection, sink);
+            with_model_reminder(result, &format!(
+                "For a payment use update_character target=player fields.wallet_change.spend. Current wallet: {}",
+                json!(session.world.player_character.wallet)
+            ))
+        }
         Err(rejection) => item_move_rejection("drop_item", &rejection, sink),
     }
 }

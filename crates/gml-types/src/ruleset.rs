@@ -58,6 +58,7 @@ impl Ruleset {
             | "gm_notes"
             | "inventory"
             | "equipment"
+            | "wallet_change"
             | "inventory_add"
             | "inventory_remove"
             | "equipment_add"

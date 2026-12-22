@@ -188,6 +188,7 @@
     },
     "changeValues": { "yes": "yes", "no": "no" },
     "changeFields": {
+      "wallet": "Wallet",
       "name": "Name",
       "pronouns": "Pronouns",
       "class_role": "Class / role",

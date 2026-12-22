@@ -1,3 +1,4 @@
+import CoinBalance from "./CoinBalance.jsx";
 import Icon from "./Icon.jsx";
 import { useContext } from "react";
 import { useTranslation } from "react-i18next";
@@ -795,6 +796,9 @@ function PlayerChangeList({ payload, t, allowUpdatedFallback = true }) {
   return changes.length > 0 ? (
     <span className="play-change-list">
       {changes.map((change, changeIndex) => {
+        const renderValue = value => change.field === "wallet" && value
+          ? <CoinBalance wallet={value} />
+          : formatCharacterChangeValue(value, t);
         const added = change.added.map((value) => formatCharacterChangeValue(value, t));
         const removed = change.removed.map((value) => formatCharacterChangeValue(value, t));
         const hasListDelta = added.length > 0 || removed.length > 0;
@@ -815,9 +819,9 @@ function PlayerChangeList({ payload, t, allowUpdatedFallback = true }) {
             ))}
             {!hasListDelta && (
               <span className="play-change-value is-changed">
-                <span>{formatCharacterChangeValue(change.before, t)}</span>
+                <span>{renderValue(change.before)}</span>
                 <span className="play-change-arrow" aria-hidden="true">→</span>
-                <span>{formatCharacterChangeValue(change.after, t)}</span>
+                <span>{renderValue(change.after)}</span>
               </span>
             )}
           </span>

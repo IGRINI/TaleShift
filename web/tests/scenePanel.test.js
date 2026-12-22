@@ -80,6 +80,16 @@ test("the character and nearby cast remain readable before any pictures arrive",
   assert.doesNotMatch(html, /Offscreen|<img|Illustrate this moment/);
 });
 
+test("wallet balances use the engine's denominations on the scene and hero sheet", () => {
+  const pc = { name: "Courier", wallet: { platinum: 0, gold: 0, silver: 1, bronze: 1 }, inventory: ["Letter"] };
+  for (const html of [render(Panel, { playerCharacter: pc }), render(Sheet, { pc })]) {
+    assert.match(html, /aria-label="Platinum coin: 0".*Gold coin: 0.*Silver coin: 1.*Bronze coin: 1/);
+    assert.equal(html.match(/class="coin-icon"/g).length, 4);
+    assert.match(html, />1<svg class="coin-icon"/);
+    assert.doesNotMatch(html, />Silver coin</);
+  }
+});
+
 test("the wallet is the first row inside the inventory below the quest journal", () => {
   const html = render(Panel, {
     playerCharacter: { name: "Courier", inventory: ["3 gp", "Letter — sealed", "5 gp"] },

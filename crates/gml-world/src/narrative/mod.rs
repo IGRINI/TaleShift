@@ -211,6 +211,7 @@ impl NarrativeState {
             .take(32)
             .collect();
         let mut player = self.character_package();
+        player["wallet"] = json!(world.player_character.wallet);
         self.show_resources(world, "player", &mut player);
         json!({"revision":self.revision,"player_character":player,"facts":self.scene_facts(world,"player"),
             "history":history.into_iter().rev().collect::<Vec<_>>()})
@@ -224,6 +225,8 @@ impl NarrativeState {
             .filter_map(|id| self.sheet(world, id).ok().map(|s| (id, s)))
             .collect();
         let mut hero = self.sheet_view(&self.actors["player"], "player", "gm");
+        hero["wallet"] = json!(world.player_character.wallet);
+        hero["inventory"] = json!(world.player_character.inventory);
         self.show_resources(world, "gm", &mut hero);
         if let Some(site) = world.hero_origin_site() {
             hero["origin"] = json!({"place_id":site.place_id, "name":site.name});

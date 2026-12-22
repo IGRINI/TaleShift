@@ -343,6 +343,7 @@ fn draft_player_character_schema() -> Value {
         "background".into(),
         json!({"type": "string", "description": "One-to-two-line background."}),
     );
+    properties.insert("wallet".into(), crate::rules::coin_schema());
     properties.insert("origin_site_id".into(), crate::architect_map::origin_schema());
     properties.insert(
         "age".into(),
@@ -914,6 +915,7 @@ fn read_player_character_result(args: &Map<String, Value>, working_draft: &Value
             "ac",
             "hp",
             "passive_perception",
+            "wallet",
             "inventory",
             "equipment",
             "features",

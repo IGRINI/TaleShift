@@ -84,6 +84,15 @@ pub fn tools(
     list
 }
 
+pub(crate) fn coin_schema() -> Value {
+    let count = json!({"type":"integer","minimum":0});
+    json!({
+        "type":"object","additionalProperties":false,"minProperties":1,
+        "description":"Whole coins only. 20 bronze coins = 1 silver coin, 50 silver coins = 1 gold coin, 100 gold coins = 1 platinum coin. Keep money out of inventory.",
+        "properties":{"bronze":count,"silver":count,"gold":count,"platinum":count}
+    })
+}
+
 pub(crate) fn skill_type_schema() -> Value {
     json!({"type":"string","enum":["physical","magical","hybrid","intellectual","social"]})
 }

@@ -36,7 +36,11 @@ fn perform(world: &mut World, args: &Value) -> Result<Value, String> {
         Some("offer") => world.offer_quest(&Value::Object(fields)),
         Some("accept" | "advance" | "arrive" | "complete" | "fail") => {
             fields.insert("action".into(), op);
-            world.update_quest(&Value::Object(fields))
+            let mut result = world.update_quest(&Value::Object(fields))?;
+            if result["reward_coins"].is_object() && result["status"] == "completed" {
+                result["wallet"] = json!(world.player_character.wallet);
+            }
+            Ok(result)
         }
         _ => Err("Unknown quest operation".into()),
     }

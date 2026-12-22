@@ -1,3 +1,5 @@
+export const coinTiers = ["platinum", "gold", "silver", "bronze"];
+
 const currencies = new Map();
 const plurals = new Intl.PluralRules("ru");
 
@@ -51,7 +53,7 @@ function moneyIn(name, description) {
   return parts.every(Boolean) ? parts : [];
 }
 
-export function sceneInventory(inventory) {
+export function sceneInventory(inventory, wallet) {
   const items = [];
   const balances = new Map();
   for (const entry of Array.isArray(inventory) ? inventory : []) {
@@ -60,7 +62,7 @@ export function sceneInventory(inventory) {
     const split = text.indexOf(" — ");
     const name = split < 0 ? text : text.slice(0, split).trim();
     const description = split < 0 ? "" : text.slice(split + 3).trim();
-    const sums = moneyIn(name, description);
+    const sums = wallet ? [] : moneyIn(name, description);
     if (!sums.length) items.push({ name, description });
     for (const { unit, amount } of sums) {
       balances.set(unit, (balances.get(unit) || 0) + amount);

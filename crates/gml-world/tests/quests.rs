@@ -146,15 +146,12 @@ fn newly_generated_destination_requires_actual_arrival_and_pays_once_in_each_rul
         assert_eq!(world.offer_quest(&offered).unwrap(), done);
         assert_eq!(world.player_character.card_revision, start + 1);
         let character = world.player_character_export(true);
-        assert_eq!(
-            character["inventory"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|v| **v == "12 silver coins")
-                .count(),
-            1
-        );
+        assert_eq!(character["wallet"]["silver"], 12);
+        assert!(character["inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v != "12 silver coins"));
         if mode == "narrative" {
             assert_eq!(
                 world.narrative_character_package()["inventory"],

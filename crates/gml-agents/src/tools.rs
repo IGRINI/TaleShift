@@ -675,6 +675,11 @@ fn build_gm_tools_for_ruleset(ruleset: Ruleset) -> Vec<Value> {
                                     "description": "FLAT map «level → max slots» the character has when fully rested. Author from the 5e slot table for the class/level (e.g. a level-1 full caster has {\"1\": 2}; level-3 has {\"1\": 4, \"2\": 2})."},
                 "concentration": {"type": "string",
                                   "description": "Name of the spell the character is currently concentrating on; send \"\" to drop concentration without a new cast. Normally set by cast_spell."},
+                "wallet_change": {
+                    "type":"object","additionalProperties":false,"minProperties":1,"maxProperties":1,
+                    "description":"Player payment or income. Use exactly one of spend or receive with a positive amount. The wallet makes change automatically. Include purchased items in the same patch. Quest completion already pays the player.",
+                    "properties":{"spend":crate::rules::coin_schema(),"receive":crate::rules::coin_schema()}
+                },
                 "inventory_add": {"type": "array", "items": {"type": "string"},
                                   "description": "Inventory entries to append. Use INSTEAD of the full inventory array for small pickups. If you also send the full inventory it is applied first and these deltas run on top; do not mix them in the same call. Duplicates already present are skipped."},
                 "inventory_remove": {"type": "array", "items": {"type": "string"},
@@ -757,6 +762,7 @@ fn build_gm_tools_for_ruleset(ruleset: Ruleset) -> Vec<Value> {
         "spell_slots",
         "spell_slots_max",
         "concentration",
+        "wallet_change",
         "inventory_add",
         "inventory_remove",
         "equipment_add",
@@ -1083,7 +1089,7 @@ pub fn build_canon_gm_tools() -> Vec<Value> {
     let drop_item = json!({"type": "function", "function": {
         "name": "drop_item",
         "description":
-            "Put an item DOWN from the player's inventory into the CURRENT scene, so the same \
+            "For payments use update_character fields.wallet_change.spend. Put an item DOWN from the player's inventory into the CURRENT scene, so the same \
     object with its details becomes a scene item others can see and pick up. WHEN TO CALL: \
     the player drops, sets down, leaves, plants, or hands off an item onto the current \
     place. Match the inventory entry by its NAME (the part before \" — \"), matched \

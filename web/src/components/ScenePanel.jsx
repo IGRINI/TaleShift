@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sceneVisualKey } from "../sceneVisualKey.js";
 import { sceneInventory } from "../sceneInventory.js";
+import CoinBalance from "./CoinBalance.jsx";
 import Icon from "./Icon.jsx";
 import { ZoomableImage } from "./ImagePreview.jsx";
 import NpcTooltip from "./NpcTooltip.jsx";
@@ -43,9 +44,10 @@ function Portrait({ src, name, hero, creature, regenerate }) {
   );
 }
 
-function Wallet({ money }) {
+function Wallet({ wallet, money }) {
   const { t } = useTranslation("game");
   const title = t("scenePanel.money");
+  if (wallet) return <CoinBalance className="scene-wallet" wallet={wallet} showAll />;
   return (
     <Tooltip pinnable className="scene-wallet" tipClassName="ui-tip-wrap" content={
       <TipContent title={title} subtitle={money.join(" · ") || t("scenePanel.noAmount")} />
@@ -58,9 +60,9 @@ function Wallet({ money }) {
   );
 }
 
-function Inventory({ inventory }) {
+function Inventory({ inventory, wallet }) {
   const { t } = useTranslation("game");
-  const { items, money } = sceneInventory(inventory);
+  const { items, money } = sceneInventory(inventory, wallet);
   return (
     <details className="scene-inventory" open>
       <summary>
@@ -69,7 +71,7 @@ function Inventory({ inventory }) {
         <span>{items.length}</span>
         <Icon name="chevron-down" size={14} />
       </summary>
-      <Wallet money={money} />
+      <Wallet wallet={wallet} money={money} />
       {items.length ? (
         <ul>
           {items.map(({ name, description }, index) => (
@@ -242,7 +244,7 @@ export default function ScenePanel({
           {(children || playerCharacter) && (
             <div className="scene-log">
               {children}
-              {playerCharacter && <Inventory inventory={playerCharacter.inventory ?? narrativeSheet?.inventory} />}
+              {playerCharacter && <Inventory inventory={playerCharacter.inventory ?? narrativeSheet?.inventory} wallet={playerCharacter.wallet ?? narrativeSheet?.wallet} />}
             </div>
           )}
         </div>

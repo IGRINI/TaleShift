@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::World;
+use crate::{wallet::Wallet, World};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,7 +33,10 @@ pub struct QuestTerms {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination_id: Option<String>,
     pub difficulty: QuestDifficulty,
+    #[serde(default)]
     pub reward: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reward_coins: Option<Wallet>,
 }
 
 #[derive(Deserialize)]
@@ -77,6 +80,22 @@ enum Update {
 
 fn valid_text(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && !value.contains('\0') && value.chars().count() <= max
+}
+
+impl QuestTerms {
+    fn normalize_reward(&mut self, locale: gml_types::ContentLocale) -> Result<(), String> {
+        if let Some(amount) = self.reward_coins.or_else(|| Wallet::parse(&self.reward)) {
+            if amount.is_empty() {
+                if self.reward_coins.is_none() {
+                    return Ok(());
+                }
+                return Err("A monetary reward must be positive".into());
+            }
+            self.reward_coins = Some(amount);
+            self.reward = amount.label(locale);
+        }
+        Ok(())
+    }
 }
 
 impl Quest {
@@ -212,10 +231,11 @@ impl Quest {
 
 impl World {
     pub fn restore_quests(&mut self, snapshot: &Value) -> Result<(), String> {
-        let quests: Vec<Quest> =
+        let mut quests: Vec<Quest> =
             serde_json::from_value(snapshot.clone()).map_err(|e| format!("Invalid quests: {e}"))?;
         let mut ids = BTreeSet::new();
-        for quest in &quests {
+        for quest in &mut quests {
+            quest.terms.normalize_reward(self.world_canon.content_locale)?;
             quest.validate()?;
             if !ids.insert(&quest.terms.id) {
                 return Err("Duplicate quest id in snapshot".into());
@@ -251,8 +271,12 @@ impl World {
     }
 
     pub fn offer_quest(&mut self, args: &Value) -> Result<Value, String> {
-        let offer: Offer = serde_json::from_value(args.clone())
+        let mut offer: Offer = serde_json::from_value(args.clone())
             .map_err(|e| format!("Invalid quest offer: {e}"))?;
+        if offer.terms.reward_coins.is_some() && !offer.terms.reward.is_empty() {
+            return Err("Use either reward_coins or an item reward".into());
+        }
+        offer.terms.normalize_reward(self.world_canon.content_locale)?;
         let quest = Quest {
             terms: offer.terms,
             objectives: offer
@@ -369,9 +393,11 @@ impl World {
                     if !quest.arrived || quest.objectives.iter().any(|o| !o.done) {
                         return Err("Reach the destination and finish every objective before completing the quest".into());
                     }
-                    self.player_character
-                        .inventory
-                        .push(quest.terms.reward.clone());
+                    if let Some(amount) = quest.terms.reward_coins {
+                        self.player_character.wallet = self.player_character.wallet.receive(amount)?;
+                    } else {
+                        self.player_character.inventory.push(quest.terms.reward.clone());
+                    }
                     self.player_character.card_revision += 1;
                     quest.status = QuestStatus::Completed;
                 }

@@ -50,6 +50,7 @@ fn character_schemas_expose_only_supported_fields_for_each_target() {
             assert_eq!(fields.contains_key("public_label"), npc);
             assert_eq!(fields.contains_key("pressure_response"), npc);
             assert_eq!(fields.contains_key("boundaries"), npc);
+            assert_eq!(fields.contains_key("wallet_change"), !npc);
             assert_eq!(fields.contains_key("inventory_remove"), !npc);
             assert_eq!(fields.contains_key("equipment_add"), !npc);
             assert_eq!(fields.contains_key("condition"), mode == Ruleset::DndLegacy);
@@ -295,4 +296,43 @@ fn legacy_snapshot_refreshes_the_gm_context_and_keeps_chat_history() {
     assert!(next["world"].get("fate").is_none());
     let again = Session::from_payload(&next, client(), Arc::new(client)).unwrap();
     assert_eq!(again.gm_messages, restored.gm_messages);
+}
+
+#[tokio::test]
+async fn legacy_money_migrates_once_and_purchases_make_change_in_both_rulesets() {
+    for mode in [Ruleset::Narrative, Ruleset::DndLegacy] {
+        let mut snapshot = campaign(mode).to_payload();
+        let card = &mut snapshot["world"]["player_character"];
+        card.as_object_mut().unwrap().remove("wallet");
+        card["inventory"] = json!(["17 медных грошей", "4 медных гроша", "Compass — 3 gp"]);
+        let mut session = Session::from_payload(&snapshot, client(), Arc::new(client)).unwrap();
+        let hero = session.world.player_character_export(true);
+        assert_eq!(hero["inventory"], json!(["Compass — 3 gp"]));
+        assert_eq!(hero["wallet"], json!({"bronze":1,"silver":1,"gold":0,"platinum":0}));
+        assert!(session.world.player_character_context().contains("silver"));
+        let (_, wrong_tool) = run_tool_collect(
+            &mut session,
+            "drop_item",
+            &json!({"name":"20 медных грошей"}),
+        )
+        .await;
+        assert!(wrong_tool.model.contains("wallet_change.spend"));
+        assert!(wrong_tool.model.contains("Compass"));
+        let buy = json!({"target":"player","fields":{
+            "wallet_change":{"spend":{"bronze":20}},"inventory_add":["Ticket"]
+        }});
+        let (events, result) = run_tool_collect(&mut session, "update_character", &buy).await;
+        assert!(result.model.contains("wallet"), "{}", result.model);
+        assert_eq!(events[0].data["player_character"]["wallet"]["bronze"], 1);
+        assert_eq!(events[0].data["player_character"]["wallet"]["silver"], 0);
+        let saved = session.to_payload();
+        let mut restored = Session::from_payload(&saved, client(), Arc::new(client)).unwrap();
+        assert_eq!(restored.world.player_character.inventory, ["Compass — 3 gp", "Ticket"]);
+        let denied = json!({"target":"player","fields":{
+            "wallet_change":{"spend":{"bronze":2}},"inventory_add":["Free sword"],"name":"Changed"
+        }});
+        let (_, error) = run_tool_collect(&mut restored, "update_character", &denied).await;
+        assert!(error.model.contains("Insufficient funds"), "{}", error.model);
+        assert_eq!(restored.to_payload()["world"], saved["world"]);
+    }
 }

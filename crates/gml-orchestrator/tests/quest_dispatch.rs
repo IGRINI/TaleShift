@@ -34,7 +34,7 @@ async fn offer(session: &mut Session) -> Value {
     let place_id = session.world.encounter_place_id().to_owned();
     quest(session, json!({
         "op":"offer","id":"lost_letter","title":"Lost letter","description":"Recover the letter dropped here.",
-        "giver":"Courier guild","reward":"8 silver coins","difficulty":"easy",
+        "giver":"Courier guild","reward_coins":{"silver":8},"difficulty":"easy",
         "destination":destination,"destination_id":place_id,"objectives":["Recover the letter"]
     })).await
 }
@@ -76,14 +76,7 @@ async fn guild_contracts_work_through_the_gm_tools_in_each_ruleset() {
             quest(&mut s, json!({"op":"complete","id":"lost_letter"})).await["status"],
             "completed"
         );
-        let inventory = &s.world.player_character.inventory;
-        assert_eq!(
-            inventory
-                .iter()
-                .filter(|item| item.as_str() == "8 silver coins")
-                .count(),
-            1
-        );
+        assert_eq!(json!(s.world.player_character.wallet)["silver"], 8);
         let read = quest(&mut s, json!({"op":"list","id":"lost_letter"})).await;
         assert_eq!(read["giver"], "Courier guild");
     }

@@ -1,3 +1,4 @@
+import { coinTiers } from "./sceneInventory.js";
 const profileFields = [
   "name", "background", "origin_site_id", "pronouns", "age", "physical_type", "distinctive_features",
   "current_appearance", "life_status", "life_status_note", "condition", "personality",
@@ -35,6 +36,11 @@ function publicFact(fact) {
 
 export function narrativePlayerSheet(sheet = {}) {
   const result = textFields(sheet, profileFields);
+  if (sheet.wallet && typeof sheet.wallet === "object") {
+    result.wallet = Object.fromEntries(coinTiers
+      .filter(tier => Number.isSafeInteger(sheet.wallet[tier]) && sheet.wallet[tier] >= 0)
+      .map(tier => [tier, sheet.wallet[tier]]));
+  }
   for (const key of ["inventory", "equipment"]) {
     if (Array.isArray(sheet[key])) result[key] = strings(sheet[key]);
   }

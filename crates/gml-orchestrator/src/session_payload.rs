@@ -1017,6 +1017,10 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
     }
     world.canon = s(&data, "canon");
     world.time = time_from_payload(data.get("time"), content_locale);
+    if let Some(wallet) = data.get("player_character").and_then(|card| card.get("wallet")) {
+        serde_json::from_value::<gml_world::wallet::Wallet>(wallet.clone())
+            .map_err(|e| format!("Invalid saved wallet: {e}"))?;
+    }
     world.player_character =
         player_character_from_payload_for_locale(data.get("player_character"), content_locale);
     world.extra_proper_nouns = str_list(data.get("extra_proper_nouns"));
@@ -1369,6 +1373,7 @@ fn player_character_to_payload(pc: &PlayerCharacter) -> Value {
         "speed": pc.speed,
         "senses": pc.senses,
         "languages": pc.languages,
+        "wallet": pc.wallet,
         "inventory": pc.inventory,
         "equipment": pc.equipment,
         "features": pc.features,
@@ -1399,7 +1404,7 @@ fn player_character_from_payload_for_locale(
         Some(Value::Object(m)) => m.clone(),
         _ => return PlayerCharacter::for_locale(content_locale),
     };
-    PlayerCharacter {
+    let mut pc = PlayerCharacter {
         name: nonempty(
             s(&m, "name"),
             content_text(content_locale, "Искатель", "Seeker"),
@@ -1428,6 +1433,7 @@ fn player_character_from_payload_for_locale(
         speed: s(&m, "speed"),
         senses: s(&m, "senses"),
         languages: s(&m, "languages"),
+        wallet: Default::default(),
         inventory: str_list(m.get("inventory")),
         equipment: str_list(m.get("equipment")),
         features: str_list(m.get("features")),
@@ -1440,7 +1446,9 @@ fn player_character_from_payload_for_locale(
         spell_slots_max: json_dict(m.get("spell_slots_max")),
         concentration: s(&m, "concentration"),
         card_revision: card_revision(&m),
-    }
+    };
+    pc.restore_wallet(m.get("wallet"));
+    pc
 }
 
 /// Фаза С §С1: coerce a payload `spells` value into `Vec<SpellEntry>`. Non-array
