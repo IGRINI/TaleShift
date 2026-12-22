@@ -14,7 +14,7 @@ fn train(world: &mut World, turn: u64, skill: &str, focus: &str) -> Value {
         .narrative_action(
             "practice",
             &format!("{turn}-{skill}-{focus}"),
-            &json!({"skill":skill,"focus":focus,"reason":"Completed an exercise"}),
+            &json!({"skill":skill,"focus":focus,"training_minutes":10,"reason":"Completed an exercise"}),
             turn,
         )
         .unwrap()
@@ -33,6 +33,7 @@ fn drills_and_checks_advance_one_school_from_zero_and_retries_do_not_repeat_cred
         .narrative_action("resolve", "routine", &check_wind, 1)
         .unwrap();
     assert!(routine.get("practice").is_none());
+    check_wind["training_minutes"] = json!(10);
     check_wind["focus"] = json!("Направление");
     let first = world
         .narrative_action("resolve", "start", &check_wind, 2)
@@ -44,21 +45,20 @@ fn drills_and_checks_advance_one_school_from_zero_and_retries_do_not_repeat_cred
     );
     assert_eq!(
         train(&mut world, 3, "магия воздуха", " направление ")["practice"]["counted"],
-        false
+        true
     );
-    train(&mut world, 4, "Магия воздуха", "Точность");
     world.narrative = Some(NarrativeState::from_payload(json!(world.narrative)).unwrap());
-    let gain = train(&mut world, 5, "Магия воздуха", "Дальность");
+    let gain = train(&mut world, 4, "Магия воздуха", "Дальность");
     assert_eq!(gain["skill_gain"]["rank"], 1);
-    assert_eq!(gain["skill_gain"]["turn"], 5);
+    assert_eq!(gain["skill_gain"]["turn"], 4);
     assert_eq!(gain["skill_gain"]["day"], world.time_export()["day_number"]);
     assert_eq!(
         gain["skill_gain"]["time"],
         world.time_export()["time_of_day"]
     );
-    assert_eq!(gain, train(&mut world, 5, "Магия воздуха", "Дальность"));
+    assert_eq!(gain, train(&mut world, 4, "Магия воздуха", "Дальность"));
     assert_eq!(
-        train(&mut world, 5, "магия воздуха", "Подъём")["practice"]["counted"],
+        train(&mut world, 4, "магия воздуха", "Подъём")["practice"]["counted"],
         false
     );
     let sheet = world.narrative_character_export();
@@ -125,12 +125,13 @@ fn a_unique_effect_and_legacy_drills_share_the_rating_of_their_school() {
 }
 
 #[test]
-fn mastery_at_ten_keeps_the_key_and_training_across_saves_and_hero_transfer() {
+fn second_stage_at_ten_keeps_the_key_and_training_across_saves_and_hero_transfer() {
     let mut world = game(json!({"name":"Sky","skills":{"fencing":9}}));
     for (i, focus) in ["distance", "parry"].iter().enumerate() {
         train(&mut world, i as u64 + 1, "fencing", focus);
     }
     let mut strike = check("fencing");
+    strike["training_minutes"] = json!(10);
     strike["focus"] = json!("riposte");
     let result = world
         .narrative_action("resolve", "duel", &strike, 3)
@@ -140,7 +141,7 @@ fn mastery_at_ten_keeps_the_key_and_training_across_saves_and_hero_transfer() {
     assert_eq!(result["skill_gain"]["rank"], 10);
     assert_eq!(
         train(&mut world, 4, "fencing", "footwork")["practice"]["counted"],
-        false
+        true
     );
     assert_eq!(
         world.narrative_character_export()["skill_progress"]["fencing"]["last_gain"]["turn"],
@@ -149,7 +150,7 @@ fn mastery_at_ten_keeps_the_key_and_training_across_saves_and_hero_transfer() {
     let mut resumed = game(world.narrative_character_package());
     let sheet = resumed.narrative_character_export();
     assert_eq!(sheet["skills"], json!({"fencing":10}));
-    assert_eq!(sheet["skill_progress"]["fencing"]["stage"], "advanced");
+    assert_eq!(sheet["skill_progress"]["fencing"]["stage"], "standard");
     assert!(sheet["skill_progress"]["fencing"]
         .get("last_gain")
         .is_none());
@@ -203,10 +204,12 @@ fn training_rejects_artificial_ranks_and_unearned_changes_atomically() {
     let mut world = game(json!({"name":"Sky"}));
     let before = json!(world.narrative);
     for args in [
-        json!({"skill":"wind","reason":"study","focus":"aim","rank":9}),
-        json!({"skill":"wind","reason":"study","focus":"aim","actor":"teacher"}),
-        json!({"skill":"wind","reason":"study","focus":" "}),
-        json!({"skill":"wind","reason":" ","focus":"aim"}),
+        json!({"skill":"wind","training_minutes":0,"reason":"study","focus":"aim"}),
+        json!({"skill":"wind","training_minutes":-1,"reason":"study","focus":"aim"}),
+        json!({"skill":"wind","training_minutes":10,"reason":"study","focus":"aim","rank":9}),
+        json!({"skill":"wind","training_minutes":10,"reason":"study","focus":"aim","actor":"teacher"}),
+        json!({"skill":"wind","training_minutes":10,"reason":"study","focus":" "}),
+        json!({"skill":"wind","training_minutes":10,"reason":" ","focus":"aim"}),
     ] {
         assert!(world
             .narrative_action("practice", "rejected", &args, 1)
@@ -241,4 +244,65 @@ fn ten_levels_of_check_based_learning_produce_one_evolution_and_no_extra_skills(
         sheet["skill_progress"]["water magic"]["last_gain"]["turn"],
         30
     );
+}
+
+fn drill(world: &mut World, turn: u64, minutes: u32) -> Value {
+    world
+        .narrative_action(
+            "practice",
+            &format!("lesson-{turn}-{minutes}"),
+            &json!({"skill":"study","focus":"repeat","training_minutes":minutes,"reason":"Drill"}),
+            turn,
+        )
+        .unwrap()
+}
+
+#[test]
+fn minutes_accumulate_across_prompts_saves_and_changing_stage_costs() {
+    let mut long = game(json!({"name":"A","skills":{"study":4}}));
+    let mut split = game(json!({"name":"A","skills":{"study":4}}));
+    let lesson = drill(&mut long, 1, 50);
+    assert_eq!(lesson["skill_gain"]["rank"], 5);
+    assert_eq!(lesson["practice"]["progress"]["practice_turns"], 2);
+    for (i, time) in [3, 7, 10, 10, 10, 10].into_iter().enumerate() {
+        drill(&mut split, i as u64 + 1, time);
+        split.narrative = Some(NarrativeState::from_payload(json!(split.narrative)).unwrap());
+    }
+    assert_eq!(
+        split.narrative_character_export()["skill_progress"]["study"]["xp"],
+        20.0
+    );
+    assert_eq!(
+        split.narrative_character_export()["skills"],
+        long.narrative_character_export()["skills"]
+    );
+    assert_eq!(drill(&mut long, 1, 55)["practice"]["xp_earned"], 5.0);
+    let mut legacy = json!(long.narrative);
+    legacy["practice"]["study"] = json!({"turns":[2,3],"situations":["old","old2"]});
+    long.narrative = Some(NarrativeState::from_payload(legacy).unwrap());
+    assert_eq!(drill(&mut long, 4, 10)["skill_gain"]["rank"], 6);
+    let mut gift = game(
+        json!({"name":"B","skills":{"study":4},"facts":[{"key":"learn","text":"Quick learner","xp_multiplier":2}]}),
+    );
+    let result = drill(&mut gift, 1, 50);
+    assert_eq!(result["skill_gain"]["previous_rank"], 4);
+    assert_eq!(result["skill_gain"]["rank"], 7);
+    assert_eq!(result["practice"]["progress"]["practice_turns"], 1);
+    let mut stages = game(json!({"name":"C","skills":{"study":9}}));
+    let result = drill(&mut stages, 1, 30 + 90 + 7);
+    assert_eq!(result["skill_gain"]["rank"], 11);
+    assert_eq!(result["practice"]["progress"]["xp"], 7.0);
+    assert_eq!(result["practice"]["progress"]["xp_per_level"], 90);
+    for i in 0..7 {
+        let rank = i * 10;
+        let mut world = game(json!({"name":"C","skills":{"study":rank}}));
+        let cost = 30 * 3u32.pow(i);
+        assert_eq!(
+            drill(&mut world, 1, cost - 1)["practice"]["progress"]["rank"],
+            rank
+        );
+        assert_eq!(drill(&mut world, 2, 1)["skill_gain"]["rank"], rank + 1);
+    }
+    assert_eq!(drill(&mut stages, 2, u32::MAX)["skill_gain"]["rank"], 70);
+    assert_eq!(drill(&mut stages, 3, 50)["practice"]["counted"], false);
 }

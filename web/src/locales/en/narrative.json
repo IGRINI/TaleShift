@@ -9,8 +9,8 @@
   "remove": "Remove",
   "addFact": "Add fact",
   "factMechanics": "Effect on actions",
-  "edge": "Advantage or hindrance (−2 to +2)",
-  "appliesTo": "Relevant abilities or skills, comma-separated",
+  "edge": "Check modifier",
+  "appliesTo": "Skills, attributes or types separated by commas (e.g. type:physical)",
   "recovery": "When this condition ends",
   "name": "Name",
   "background": "Background",
@@ -57,5 +57,33 @@
     "stalemate": "Stalemate",
     "setback": "Setback",
     "failure": "Failure"
-  }
+  },
+  "xp": "{{xp}}/{{total}} XP",
+  "xpRate": "XP ×{{factor}}",
+  "skillType": "Skill type",
+  "untyped": "Unspecified",
+  "types": {
+    "physical": "Physical",
+    "magical": "Magical",
+    "hybrid": "Hybrid",
+    "intellectual": "Intellectual",
+    "social": "Social"
+  },
+  "stages": {
+    "basic": "Basic",
+    "standard": "Standard",
+    "advanced": "Advanced",
+    "expert": "Expert",
+    "master": "Master",
+    "archmage": "Archmage",
+    "divine": "Divine"
+  },
+  "grandmaster": "Grandmaster",
+  "mana": "Mana",
+  "stamina": "Stamina",
+  "regen": "Recovery · {{rate}} per hour",
+  "xp_multiplier": "XP multiplier",
+  "capacity_multiplier": "Base capacity ×",
+  "growth_multiplier": "Capacity growth ×",
+  "recovery_multiplier": "Recovery ×"
 }

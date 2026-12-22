@@ -33,6 +33,10 @@ pub struct Technique {
     pub name: String,
     pub school: String,
     pub effect: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spell_power: Option<super::Power>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exertion: Option<super::Power>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unique: bool,
     #[serde(default)]
@@ -45,7 +49,8 @@ impl Technique {
             .chain(&self.aliases)
             .map(|name| normalized(name))
             .collect();
-        if !token(&self.name)
+        if (self.spell_power.is_some() || self.exertion.is_some()) && !self.unique
+            || !token(&self.name)
             || !token(&self.school)
             || !prose(&self.effect)
             || self.aliases.len() > 32
@@ -66,6 +71,28 @@ impl Technique {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum SkillType {
+    Physical,
+    Magical,
+    Hybrid,
+    Intellectual,
+    Social,
+}
+
+impl SkillType {
+    pub(super) fn target(self) -> &'static str {
+        match self {
+            Self::Physical => "type:physical",
+            Self::Hybrid => "type:hybrid",
+            Self::Magical => "type:magical",
+            Self::Intellectual => "type:intellectual",
+            Self::Social => "type:social",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Sheet {
     pub name: String,
@@ -73,6 +100,8 @@ pub(super) struct Sheet {
     pub abilities: BTreeMap<String, u8>,
     #[serde(default)]
     pub skills: BTreeMap<String, u8>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skill_types: BTreeMap<String, SkillType>,
     #[serde(default)]
     pub specialties: BTreeMap<String, String>,
     #[serde(default)]
@@ -116,6 +145,12 @@ impl Sheet {
         }
         sheet.abilities = ratings(sheet.abilities, true)?;
         sheet.skills = ratings(sheet.skills, false)?;
+        for (name, kind) in std::mem::take(&mut sheet.skill_types) {
+            let key = normalized(&name);
+            if !sheet.skills.contains_key(&key) || sheet.skill_types.insert(key, kind).is_some() {
+                return Err("skill_types must reference distinct skills on this sheet".into());
+            }
+        }
         for key in ABILITIES {
             sheet.abilities.entry(key.to_string()).or_insert(10);
         }
@@ -162,6 +197,11 @@ impl Sheet {
         }
         if let Some(index) = existing {
             let mut current = self.techniques[index].clone();
+            if new.spell_power.is_some() && current.spell_power != new.spell_power
+                || new.exertion.is_some() && current.exertion != new.exertion
+            {
+                return Err("a technique alias cannot change its resource cost".into());
+            }
             current.unique |= new.unique;
             new.aliases.insert(new.name);
             for alias in new.aliases {
@@ -197,7 +237,11 @@ fn ratings(input: BTreeMap<String, u8>, abilities: bool) -> Result<BTreeMap<Stri
         if !abilities && !skill_name(&name) {
             return Err(format!("Invalid skill name {name:?}."));
         }
-        let range = if abilities { 1..=30 } else { 0..=10 };
+        let range = if abilities {
+            1..=30
+        } else {
+            0..=super::progression::MAX_RANK
+        };
         if !range.contains(&value) {
             return Err(format!(
                 "{field}.{name} = {value}. Expected {}–{}.",

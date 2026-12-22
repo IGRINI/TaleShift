@@ -39,3 +39,12 @@ test("only personal facts default to the owner, and malformed audience values st
     assert.equal(playerCanReadFact({ ...fact, readers }, true), false);
   }
 });
+
+test("editing a typed skill preserves resource effects and fixed technique costs", () => {
+  const hero = {
+    name: "Reed", skills: { ward: 23 }, skill_types: { ward: "hybrid" },
+    facts: [{ key: "gift", text: "Gift", xp_multiplier: 2, mana: { growth_multiplier: 100 }, stamina: { recovery_multiplier: 2 } }],
+    techniques: [{ name: "Guard", school: "ward", effect: "Shield", unique: true, spell_power: "minor", exertion: "simple" }],
+  };
+  assert.deepEqual(narrativePlayerSheet(hero), hero);
+});

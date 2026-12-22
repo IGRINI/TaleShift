@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -30,7 +31,7 @@ enum Difficulty {
 }
 
 impl Difficulty {
-    fn score(self) -> i16 {
+    fn score(self) -> i64 {
         match self {
             Self::Routine => -2,
             Self::Tricky => 1,
@@ -51,6 +52,7 @@ struct Check {
     ability: String,
     skill: Option<String>,
     focus: Option<String>,
+    training_minutes: Option<NonZeroU32>,
     technique: Option<String>,
     requires: Option<String>,
     opponent: Option<String>,
@@ -73,7 +75,7 @@ struct Side {
     ability_score: u8,
     skill: Option<String>,
     training: u8,
-    score: i16,
+    score: i64,
     factors: Vec<Fact>,
 }
 
@@ -88,33 +90,13 @@ pub(super) struct Decision {
     actor: Side,
     opponent: Option<Side>,
     obstacle: Option<String>,
-    resistance: i16,
+    resistance: i64,
     outcome: Outcome,
     pub(super) consequences: Vec<Fact>,
     visible: bool,
 }
 
 impl Decision {
-    fn practice_signature(&self) -> String {
-        let factors = |s: &Side| {
-            s.factors
-                .iter()
-                .map(|f| json!([f.subject, f.key, f.edge]))
-                .collect::<Vec<_>>()
-        };
-        json!([
-            self.place,
-            self.actor.ability,
-            self.resistance,
-            self.opponent
-                .as_ref()
-                .map(|s| (&s.actor, &s.ability, &s.skill)),
-            factors(&self.actor),
-            self.opponent.as_ref().map(factors).unwrap_or_default()
-        ])
-        .to_string()
-    }
-
     pub(super) fn player_practice_turn(&self, skill: &str) -> Option<u64> {
         (self.visible && self.actor.actor == "player" && self.actor.skill.as_deref() == Some(skill))
             .then_some(self.turn)
@@ -172,6 +154,7 @@ impl NarrativeState {
                     .iter()
                     .map(|(key, value)| (normalized(key), *value))
                     .collect(),
+                skill_types: BTreeMap::new(),
                 specialties: BTreeMap::new(),
                 techniques: Vec::new(),
             });
@@ -205,6 +188,7 @@ impl NarrativeState {
             .copied()
             .unwrap_or(0);
         let ability_score = sheet.abilities[&ability];
+        let kind = skill.as_ref().and_then(|key| sheet.skill_types.get(key));
         let scopes = world.narrative_scopes();
         let factors: Vec<_> = self
             .facts
@@ -215,7 +199,13 @@ impl NarrativeState {
                 }
                 let applies = f.applies_to.iter().any(|tag| {
                     let tag = normalized(tag);
-                    tag == ability || skill.as_ref().is_some_and(|s| *s == sheet.skill_key(&tag))
+                    tag == ability
+                        || kind.is_some_and(|k| {
+                            tag == k.target()
+                                || *k == super::sheet::SkillType::Hybrid
+                                    && matches!(tag.as_str(), "type:physical" | "type:magical")
+                        })
+                        || skill.as_ref().is_some_and(|s| *s == sheet.skill_key(&tag))
                 });
                 if !applies || f.subject == actor {
                     return applies;
@@ -227,10 +217,8 @@ impl NarrativeState {
             })
             .cloned()
             .collect();
-        let edge: i32 = factors.iter().map(|f| i32::from(f.edge)).sum();
-        let score = (i16::from(ability_score) - 10).div_euclid(2)
-            + i16::from(training)
-            + edge.clamp(-4, 4) as i16;
+        let edge: i64 = factors.iter().map(|f| i64::from(f.edge)).sum();
+        let score = (i64::from(ability_score) - 10).div_euclid(2) + i64::from(training) + edge;
         Ok(Side {
             actor: actor.into(),
             ability,
@@ -248,6 +236,7 @@ impl NarrativeState {
         id: &str,
         args: Value,
         turn: u64,
+        spent: u64,
     ) -> Result<Value> {
         let mut c: Check = serde_json::from_value(args).map_err(|e| e.to_string())?;
         if !prose(&c.intent) || !prose(&c.approach) {
@@ -273,6 +262,9 @@ impl NarrativeState {
                 return Err("technique must use its recorded school".into());
             }
             c.skill = Some(school);
+        }
+        if c.focus.is_some() != c.training_minutes.is_some() {
+            return Err("training requires both focus and training_minutes".into());
         }
         if c.focus
             .as_deref()
@@ -364,15 +356,16 @@ impl NarrativeState {
         };
         let mut view = decision.project("gm").unwrap();
         if let Some(skill) = &decision.actor.skill {
-            if visible
+            let challenge = visible
                 && decision.actor.actor == "player"
-                && (c.focus.is_some() || decision.opponent.is_some() || resistance >= 1)
-            {
-                let signature = c
-                    .focus
-                    .as_deref()
-                    .map_or_else(|| decision.practice_signature(), Self::drill);
-                self.credit(world, skill, turn, signature, c.focus.is_some(), &mut view);
+                && (decision.opponent.is_some() || resistance >= 1);
+            if spent > 0 || challenge || visible && c.focus.is_some() {
+                let activity = super::progression::Activity {
+                    minutes: c.training_minutes,
+                    challenge,
+                    spent,
+                };
+                self.credit(world, skill, turn, activity, &mut view);
             }
         }
         self.history.push(decision);

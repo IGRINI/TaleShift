@@ -16,6 +16,11 @@ pub(super) fn note_conditions(session: &mut Session) {
     );
     note_change(
         &mut session.gm_messages,
+        "CURRENT PLAYER resources ",
+        state.resource_view(&session.world, "gm"),
+    );
+    note_change(
+        &mut session.gm_messages,
         "CURRENT PLAYER skill_progress ",
         state.skill_progress(),
     );
@@ -55,6 +60,27 @@ pub(super) fn execute(session: &mut Session, args: &Value, sink: &Sink) -> ToolE
         return error("request_id required");
     }
     let id = format!("gm:{}:{}", session.turn, request_id.unwrap_or("inspect"));
+    if let (Some(state), Some(minutes), Some(skill)) = (
+        &session.world.narrative,
+        input["training_minutes"].as_u64(),
+        input["skill"]
+            .as_str()
+            .or_else(|| input["technique"].as_str()),
+    ) {
+        if !state.classified_skill(skill) {
+            return error("Use classify_skill first with skill and skill_type. Then retry training without advancing time again.");
+        }
+        let elapsed = session
+            .turn_time_advances
+            .iter()
+            .filter_map(|advance| advance["minutes"].as_u64())
+            .sum();
+        let available =
+            state.available_training_minutes(session.turn.max(0) as u64, skill, elapsed);
+        if minutes > available {
+            return error(&format!("Only {available} minutes are available for this skill this turn. Advance the clock for any unrecorded training time first. Exclude breaks and time spent on other skills."));
+        }
+    }
     let revision = session.world.narrative.as_ref().map_or(0, |s| s.revision());
     match session
         .world

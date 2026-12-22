@@ -2,6 +2,7 @@ mod facts;
 mod geography;
 mod progression;
 mod resolution;
+mod resources;
 mod sheet;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,6 +15,7 @@ pub use facts::Fact;
 use progression::Practice;
 use resolution::Decision;
 pub use resolution::Outcome;
+pub use resources::{Power, ResourceGift};
 use sheet::{prose, sheet_facts, token, Sheet};
 pub use sheet::{validate_sheet, Technique, ABILITIES};
 
@@ -37,6 +39,8 @@ pub struct NarrativeState {
     history: Vec<Decision>,
     practice: BTreeMap<String, Practice>,
     receipts: BTreeMap<String, Receipt>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    reserves: BTreeMap<resources::Resource, resources::Reserve>,
 }
 
 fn place(world: &World) -> &str {
@@ -76,6 +80,7 @@ impl NarrativeState {
             history: Vec::new(),
             practice: BTreeMap::new(),
             receipts: BTreeMap::new(),
+            reserves: BTreeMap::new(),
         };
         state.add_actor("player", hero)?;
         let npcs = seed.get("npcs").or_else(|| native.get("npcs"));
@@ -166,7 +171,7 @@ impl NarrativeState {
     fn sheet_view(&self, sheet: &Sheet, subject: &str, reader: &str) -> Value {
         let mut view = json!(sheet);
         if subject == "player" {
-            view["skill_progress"] = self.skill_progress();
+            view["skill_progress"] = self.progress_for(reader);
         }
         view["facts"] = json!(self
             .facts
@@ -205,7 +210,9 @@ impl NarrativeState {
             .filter_map(|d| d.project("player"))
             .take(32)
             .collect();
-        json!({"revision":self.revision,"player_character":self.character_package(),"facts":self.scene_facts(world,"player"),
+        let mut player = self.character_package();
+        self.show_resources(world, "player", &mut player);
+        json!({"revision":self.revision,"player_character":player,"facts":self.scene_facts(world,"player"),
             "history":history.into_iter().rev().collect::<Vec<_>>()})
     }
 
@@ -217,6 +224,7 @@ impl NarrativeState {
             .filter_map(|id| self.sheet(world, id).ok().map(|s| (id, s)))
             .collect();
         let mut hero = self.sheet_view(&self.actors["player"], "player", "gm");
+        self.show_resources(world, "gm", &mut hero);
         if let Some(site) = world.hero_origin_site() {
             hero["origin"] = json!({"place_id":site.place_id, "name":site.name});
         }
@@ -259,8 +267,11 @@ impl NarrativeState {
             "abilities" => self.actors.get(id).map(|s| json!(s.abilities)),
             "skills" => self.actors.get(id).map(|s| json!(s.skills)),
             "current_appearance" => self.appearance(id).map(Value::from),
-            "condition" => self.facts.get(&format!("{id}/condition"))
-                .filter(|f| f.visible("player")).map(|f| json!(f.text)),
+            "condition" => self
+                .facts
+                .get(&format!("{id}/condition"))
+                .filter(|f| f.visible("player"))
+                .map(|f| json!(f.text)),
             _ => None,
         }
     }
@@ -316,6 +327,9 @@ impl NarrativeState {
             .collect();
         if let Ok(sheet) = self.sheet(world, subject) {
             let mut view = self.sheet_view(&sheet, subject, "gm");
+            if subject == "player" {
+                self.show_resources(world, "gm", &mut view);
+            }
             if let Some(creature) = world.present_creature(subject) {
                 view["size"] = json!(creature.template.size);
             }
@@ -331,10 +345,40 @@ impl NarrativeState {
         id: &str,
         args: &Value,
         turn: u64,
+        spent: u64,
     ) -> Result<Value> {
         match op {
-            "resolve" => self.resolve(world, id, args.clone(), turn),
-            "practice" => self.train(world, args.clone(), turn),
+            "resolve" => self.resolve(world, id, args.clone(), turn, spent),
+            "practice" => self.train(world, args.clone(), turn, spent),
+            "use_skill" => {
+                text(args, "reason")?;
+                let skill = self.actors["player"].skill_key(text(args, "skill")?);
+                let mut result = json!({});
+                let activity = progression::Activity {
+                    minutes: None,
+                    challenge: false,
+                    spent,
+                };
+                self.credit(world, &skill, turn, activity, &mut result);
+                Ok(result)
+            }
+            "classify_skill" => {
+                let actor = args
+                    .get("actor")
+                    .and_then(Value::as_str)
+                    .unwrap_or("player");
+                let sheet = self.actors.get_mut(actor).ok_or("unknown character")?;
+                let name = text(args, "skill")?;
+                if !sheet::skill_name(name) {
+                    return Err("invalid skill name".into());
+                }
+                let key = sheet.skill_key(name);
+                let kind: sheet::SkillType = serde_json::from_value(args["skill_type"].clone())
+                    .map_err(|e| e.to_string())?;
+                sheet.skills.entry(key.clone()).or_default();
+                sheet.skill_types.insert(key.clone(), kind);
+                Ok(json!({"skill":key,"skill_type":kind}))
+            }
             "record_fact" => {
                 let mut fact: Fact =
                     serde_json::from_value(args.get("fact").cloned().ok_or("fact required")?)
@@ -434,6 +478,7 @@ impl World {
         if let Some(story) = &self.story_ref {
             self.story_id.clone_from(&story.id);
         }
+        state.sync_resources(self);
         self.narrative = Some(state);
         Ok(())
     }
@@ -443,6 +488,7 @@ impl World {
             return Value::Null;
         };
         let mut sheet = state.character_package();
+        state.show_resources(self, "player", &mut sheet);
         let identity = self.character_identity();
         sheet
             .as_object_mut()
@@ -496,14 +542,21 @@ impl World {
             return Err("request id reused with different arguments".into());
         }
         let revision = state.revision.checked_add(1).ok_or("revision overflow")?;
+        let mut action = args.clone();
+        let charge = state.prepare_costs(self, op, &mut action, turn)?;
         let mut next = self.narrative.take().unwrap();
-        let mut result = match next.enact(self, op, id, args, turn) {
+        let previous_reserves = next.reserves.clone();
+        next.sync_resources(self);
+        let spent = charge.spent();
+        let mut result = match next.enact(self, op, id, &action, turn, spent) {
             Ok(result) => result,
             Err(error) => {
+                next.reserves = previous_reserves;
                 self.narrative = Some(next);
                 return Err(error);
             }
         };
+        next.apply_costs(self, charge, &mut result);
         next.revision = revision;
         result["revision"] = json!(next.revision);
         next.receipts.insert(

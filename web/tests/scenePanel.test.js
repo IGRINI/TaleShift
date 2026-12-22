@@ -101,9 +101,9 @@ test("the DnD sheet preserves zero HP, signed bonuses and spell details", () => 
 });
 
 test("school progress keeps the skill name, nests exercises and announces mastery with the exact turn", () => {
-  const gain = { skill: "air magic", previous_rank: 9, rank: 10, evolved: true, turn: 32, day: 2, time: "15:10" };
+  const gain = { skill: "air magic", previous_rank: 19, rank: 20, evolved: true, max_rank: 70, stage: "advanced", turn: 32, day: 2, time: "15:10" };
   const html = render(Sheet, { narrativeSheet: {
-    skills: { "air magic": 10, fencing: 4 },
+    skills: { "air magic": 20, fencing: 4 },
     skill_progress: { "air magic": { last_gain: gain }, fencing: { practice_turns: 2, needed: 3 } },
     specialties: { fencing: "Distance control" },
     techniques: [
@@ -111,19 +111,29 @@ test("school progress keeps the skill name, nests exercises and announces master
       { name: "Wind letter", school: "air magic", effect: "Carry a message", unique: true },
     ],
   } });
-  assert.match(html, /Advanced air magic.*Skill evolved 9 → 10 · Turn 32 · Day 2, 15:10/);
+  assert.match(html, /Advanced air magic.*Skill evolved 19 → 20 · Turn 32 · Day 2, 15:10/);
   assert.match(html, /<details><summary>Applications · 1.*Gust.*<\/details>.*Fencing.*2 of 3.*Distance control/);
   assert.match(html, /Techniques.*Wind letter.*Carry a message/);
   assert.equal(html.match(/Gust/g).length, 1);
-  assert.match(render(SkillGain, { gain }), /Skill evolved.*Advanced air magic.*Turn 32 · Day 2, 15:10.*9 → 10\/10/);
+  assert.match(render(SkillGain, { gain }), /Skill evolved.*Advanced air magic.*Turn 32 · Day 2, 15:10.*19 → 20\/70/);
 });
 
 test("Russian magic titles and gain history follow the same discipline", () => {
   const russian = i18n.cloneInstance({ lng: "ru" });
   const renderRu = (component, props) => renderToStaticMarkup(createElement(I18nextProvider, { i18n: russian }, createElement(component, props)));
   const sheet = { skills: { "огненные чары": 1, "магия воздуха": 10 },
-    skill_progress: { "огненные чары": { discipline: "магия огня", practice_turns: 1, needed: 3 } } };
-  assert.match(renderRu(NarrativeSkills, { sheet }), /Основы магии огня.*1 из 3.*Продвинутая магия воздуха/);
+    skill_progress: { "огненные чары": { discipline: "магия огня", practice_turns: 1, needed: 3, xp: 17.5, xp_per_level: 30, xp_multiplier: 2 } } };
+  assert.match(renderRu(NarrativeSkills, { sheet }), /Основы магии огня.*1 из 3 · 17.5\/30 опыта · Опыт ×2.*Магия воздуха/);
   const gain = { skill: "магия воздуха", previous_rank: 0, rank: 1, turn: 7, day: 1, time: "21:15" };
   assert.match(renderRu(SkillGain, { gain }), /Навык повышен.*Основы магии воздуха.*Ход 7 · День 1, 21:15.*0 → 1\/10/);
+});
+
+test("resource recovery and divine mastery have distinct displays", () => {
+  const html = render(NarrativeSkills, { sheet: {
+    skills: { ward: 70 }, skill_types: { ward: "hybrid" },
+    resources: { mana: { current: 0, maximum: 101, recovery_per_hour: 12.625 } },
+    skill_progress: { ward: { stage: "divine", stage_level: 10 } },
+  } });
+  assert.match(html, /Mana.*0.*101.*Recovery.*12.63.*Ward · Divine.*10.*Hybrid/);
+  assert.doesNotMatch(html, /Practice toward/);
 });

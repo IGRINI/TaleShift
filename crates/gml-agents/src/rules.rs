@@ -84,28 +84,51 @@ pub fn tools(
     list
 }
 
+pub(crate) fn skill_type_schema() -> Value {
+    json!({"type":"string","enum":["physical","magical","hybrid","intellectual","social"]})
+}
+
+pub(crate) fn power_schema() -> Value {
+    json!({"type":"string","enum":["minor","simple","standard","major","master","archmage","divine"],
+        "description":"Spell strength or physical intensity per use. Resource costs in order: 1, 3, 10, 30, 100, 300, 1000. Required on player magic or physical effort unless recorded on the technique."})
+}
+
+pub(crate) fn resource_schema() -> Value {
+    let factor = json!({"type":"integer","minimum":1});
+    json!({"type":"object","additionalProperties":false,"minProperties":1,
+        "description":"Active player gift or equipment. Independent multipliers for base capacity, growth from spending and passive recovery.",
+        "properties":{"capacity_multiplier":factor,"growth_multiplier":factor,"recovery_multiplier":factor}})
+}
+
 fn narrative_tool() -> Value {
     let text = json!({"type":"string"});
     let strings = json!({"type":"array","items":text});
     let ability = json!({"type":"string","enum":["str","dex","con","int","wis","cha"]});
     let fact = json!({"type":"object","required":["subject","key","text","readers"],"additionalProperties":false,
         "properties":{"subject":text,"key":text,"text":text,"readers":strings,"applies_to":strings,
-            "edge":{"type":"integer","minimum":-2,"maximum":2},"recovery":text,
+            "edge":{"type":"integer","description":"Signed check modifier. Target skills, abilities or type:physical, type:magical, type:hybrid, type:intellectual, type:social using applies_to."},
+            "xp_multiplier":{"type":"integer","minimum":1,"description":"Player learning gift only. Multiplies all skill XP."},
+            "mana":resource_schema(),"stamina":resource_schema(),"recovery":text,
             "portable":{"type":"boolean","description":"Allow an enduring personal fact to travel when saving the hero. Temporary conditions stay in the campaign."}}});
     let consequences = json!({"type":"array","maxItems":3,"items":fact});
     json!({"type":"function","function":{"name":"narrative_action","strict":false,
         "description":"Inspect narrative facts, resolve a diceless exchange against stored comparable stats, or persist established changes. Supply request_id per change for retries. For record_fact send args.fact and args.reason describing what established the fact. Read actual ids with inspect.",
         "parameters":{"type":"object","additionalProperties":false,"required":["op","args"],"properties":{
-            "op":{"type":"string","enum":["inspect","resolve","practice","record_fact","close_fact","learn_technique"]},
+            "op":{"type":"string","enum":["inspect","resolve","practice","use_skill","classify_skill","record_fact","close_fact","learn_technique"]},
             "args":{"type":"object","additionalProperties":false,"properties":{
                 "request_id":text,"actor":text,"subject":text,"intent":text,"approach":text,"ability":ability,
                 "skill":{"type":"string","description":"Use the main discipline key from skill_progress. Reuse the same school for all its spells and exercises. For a new discipline use a broad name such as air magic or fencing."},
-                "focus":{"type":"string","description":"Short, stable exercise goal, e.g. range or precision. Required for practice (deliberate training without a check). Include on resolve for a training challenge instead of calling practice again."},
+                "skill_type":skill_type_schema(),
+                "spell_power":power_schema(),"exertion":power_schema(),
+                "repetitions":{"type":"integer","minimum":1,"description":"Number of physical efforts in this action."},
+                "casts":{"type":"integer","minimum":1,"description":"Number of new casts covered by this action. Include each repetition during training."},
+                "focus":{"type":"string","description":"Exercise goal for practice or a training resolve. Repeating the same exercise earns full credit. Pair with training_minutes."},
+                "training_minutes":{"type":"integer","minimum":1,"description":"Total active minutes already spent training this skill this turn, including repetitions. Advance time first. Exclude breaks and other activities. Use on practice or a focused resolve."},
                 "opponent":text,"opposition_ability":ability,"opposition_skill":text,"obstacle":text,
                 "difficulty":{"type":"string","enum":["routine","tricky","demanding","formidable","legendary"]},
                 "requires":{"type":"string","description":"Optional exact capability fact key required on the actor."},
                 "technique":{"anyOf":[text,{"type":"object","required":["name","school","effect","unique"],"properties":{
-                        "name":text,"school":text,"effect":text,"aliases":strings,
+                        "name":text,"school":text,"effect":text,"aliases":strings,"spell_power":power_schema(),"exertion":power_schema(),
                         "unique":{"type":"boolean","const":true,"description":"Only for a distinct, exceptional capability with an independent effect. Training variations use the main skill."}}}]},
                 "stakes":{"type":"object","properties":{"success":consequences,"partial":consequences,
                         "stalemate":consequences,"setback":consequences,"failure":consequences},"additionalProperties":false},
@@ -113,11 +136,14 @@ fn narrative_tool() -> Value {
                 "key":text,"reason":{"type":"string","minLength":1,"description":"State what happened. For practice describe the completed work. For learn_technique explain which independent capability was gained."}
             }}
         },"allOf":[{
-            "if":{"properties":{"op":{"enum":["record_fact","close_fact","learn_technique","practice"]}}},
+            "if":{"properties":{"op":{"enum":["record_fact","close_fact","learn_technique","practice","use_skill"]}}},
             "then":{"properties":{"args":{"required":["reason"]}}}
         },{
+            "if":{"properties":{"op":{"const":"classify_skill"}}},
+            "then":{"properties":{"args":{"required":["skill","skill_type"]}}}
+        },{
             "if":{"properties":{"op":{"const":"practice"}}},
-            "then":{"properties":{"args":{"required":["skill","focus"]}}}
+            "then":{"properties":{"args":{"required":["skill","focus","training_minutes"]}}}
         }]}
     }})
 }

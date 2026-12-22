@@ -23,16 +23,17 @@ fn fields(kind: NativeStudio) -> Value {
     let ability = json!({"type":"integer","minimum":1,"maximum":30});
     let fact = json!({"type":"object","required":["key","text"],"additionalProperties":false,"properties":{
         "subject":text,"key":text,"text":text,"readers":strings,"applies_to":strings,
-        "edge":{"type":"integer","minimum":-2,"maximum":2},
+        "edge":{"type":"integer"},"xp_multiplier":{"type":"integer","minimum":1},"mana":crate::rules::resource_schema(),"stamina":crate::rules::resource_schema(),
         "recovery":{"type":"string","description":"How an established condition ends. Required for a magic_fatigue fact. Omit for a lasting gift or skill."},"portable":{"type":"boolean"}
     }});
     let facts = json!({"type":"array","items":fact});
     let technique = json!({"type":"object","properties":{"name":text,"school":text,"effect":text,"aliases":strings,
-        "unique":{"type":"boolean","const":true,"description":"An exceptional capability with an independent effect."}},"required":["name","school","effect","unique"]});
+        "spell_power":crate::rules::power_schema(),"exertion":crate::rules::power_schema(),"unique":{"type":"boolean","const":true,"description":"An exceptional capability with an independent effect."}},"required":["name","school","effect","unique"]});
     let sheet = json!({"name":text,"pronouns":text,"background":text,"origin_site_id":crate::architect_map::origin_schema(),"age":text,"physical_type":text,
         "current_appearance":text,"distinctive_features":text,"personality":text,"values":text,"equipment":strings,"inventory":strings,
         "abilities":{"type":"object","properties":{"str":ability,"dex":ability,"con":ability,"int":ability,"wis":ability,"cha":ability},"additionalProperties":false},
-        "skills":{"type":"object","additionalProperties":{"type":"integer","minimum":0,"maximum":10}},
+        "skill_types":{"type":"object","additionalProperties":crate::rules::skill_type_schema()},
+        "skills":{"type":"object","additionalProperties":{"type":"integer","minimum":0,"maximum":70}},
         "facts":facts,"techniques":{"type":"array","items":technique}
     });
     if matches!(kind, NativeStudio::Character) {

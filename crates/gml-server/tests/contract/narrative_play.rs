@@ -47,11 +47,11 @@ async fn character_architect_reports_the_invalid_draft_field() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);
     let (_, bytes) = post(&state, "/character-architect/chat",
-        json!({"ruleset_id":MODE,"message":"Edit","draft":{"skills":{"archery":12}}})).await;
+        json!({"ruleset_id":MODE,"message":"Edit","draft":{"skills":{"archery":71}}})).await;
     let event = architect_result(&bytes);
     assert_eq!(event["code"], "architect_character_save_failed");
     assert_eq!(event["status"], 400);
-    assert_eq!(event["reason"], "skills.archery = 12. Expected 0–10.");
+    assert_eq!(event["reason"], "skills.archery = 71. Expected 0–70.");
 }
 
 #[tokio::test]
@@ -59,14 +59,14 @@ async fn character_architect_reports_an_uncorrected_model_edit() {
     let tmp = tempfile::tempdir().unwrap();
     let mut state = mock_state(&tmp);
     let spy = install_identity_spy(&mut state);
-    let invalid = json!({"name":"Aron","skills":{"archery":12}});
+    let invalid = json!({"name":"Aron","skills":{"archery":71}});
     spy.lock().unwrap().scripted_calls.push_back(ParsedCall::new(
         "edit_narrative_draft", invalid.as_object().unwrap().clone(), "invalid",
     ));
     let (_, bytes) = post(&state, "/character-architect/chat", json!({"ruleset_id":MODE,"message":"Create Aron"})).await;
     let event = architect_result(&bytes);
     assert_eq!(event["kind"], "architect_error");
-    assert!(event["data"].as_str().unwrap().contains("skills.archery = 12"));
+    assert!(event["data"].as_str().unwrap().contains("skills.archery = 71"));
     assert_eq!(event["character"]["payload"]["player_character"], json!({}));
 }
 
@@ -124,9 +124,18 @@ async fn narrative_training_announces_a_gain_once_and_saves_it_in_the_chat() {
     let spy = install_identity_spy(&mut state);
     let start = request(&state, "/chats", json!({"story_id":"narrative-ferry","activate":true})).await;
     let chat = start["chat"]["id"].as_str().unwrap();
-    for (i, focus) in ["direction", "precision", "range"].iter().enumerate() {
+    let classify = json!({"op":"classify_skill","args":{"skill":"air magic","skill_type":"magical","request_id":"school"}});
+    spy.lock().unwrap().scripted_calls.push_back(ParsedCall::new(
+        "narrative_action", classify.as_object().unwrap().clone(), "classify",
+    ));
+    for (i, minutes) in [5, 5, 50].into_iter().enumerate() {
+        let focus = "balance";
+        let time = json!({"minutes":minutes,"reason":"Training"});
+        spy.lock().unwrap().scripted_calls.push_back(ParsedCall::new(
+            "advance_time", time.as_object().unwrap().clone(), "clock",
+        ));
         let args = json!({"op":"practice","args":{
-            "request_id":"wind", "skill":"air magic", "focus":focus, "reason":"GM-only training detail"
+            "request_id":"wind", "training_minutes":minutes, "spell_power":"minor", "casts":minutes, "skill":"air magic", "focus":focus, "reason":"GM-only training detail"
         }});
         let call = || ParsedCall::new("narrative_action", args.as_object().unwrap().clone(), "train");
         spy.lock().unwrap().scripted_calls.push_back(call());
@@ -140,16 +149,17 @@ async fn narrative_training_announces_a_gain_once_and_saves_it_in_the_chat() {
         assert_eq!(gains.len(), usize::from(i == 2), "{events:?}");
         if let Some(event) = gains.first() {
             assert_eq!(event["data"]["previous_rank"], 0);
-            assert_eq!(event["data"]["rank"], 1);
+            assert_eq!(event["data"]["rank"], 2);
             assert_eq!(event["data"]["turn"], 3);
             assert!(!event.to_string().contains("GM-only"));
         }
     }
-    let (_, turn) = post_turn_request(&state, "range", Some("lesson-2")).await;
+    let (_, turn) = post_turn_request(&state, "balance", Some("lesson-2")).await;
     assert_eq!(sse_payloads(&turn).last().unwrap()["replayed"], true);
     let restored = state.store.load_chat("shared", chat).unwrap();
     let sheet = restored.session.world.narrative_character_export();
-    assert_eq!(sheet["skills"]["air magic"], 1);
+    assert_eq!(sheet["skills"]["air magic"], 2);
+    assert_eq!(sheet["skill_progress"]["air magic"]["xp"], 6.0);
     assert_eq!(sheet["skill_progress"]["air magic"]["last_gain"]["turn"], 3);
     let (_, bytes) = get(&state, "/transcript").await;
     let transcript = String::from_utf8(bytes).unwrap();

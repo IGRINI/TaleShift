@@ -102,10 +102,15 @@ async fn opposed_checks_use_local_signed_sheets_and_persist_without_randomness()
 fn generated_npc_fact_accepts_skill_targets_and_saves_the_canonical_key() {
     let mut session = session();
     let state = session.world.narrative.as_mut().unwrap();
-    state.add_npc("guide", &json!({"name":"Guide","facts":[{
-        "key":"steady_hands","text":"Sure grip","readers":["public"],
-        "edge":1,"applies_to_skills":["climbing"]
-    }]})).unwrap();
+    state
+        .add_npc(
+            "guide",
+            &json!({"name":"Guide","facts":[{
+                "key":"steady_hands","text":"Sure grip","readers":["public"],
+                "edge":1,"applies_to_skills":["climbing"]
+            }]}),
+        )
+        .unwrap();
     let saved = session.to_payload();
     let fact = &saved["world"]["narrative"]["facts"]["guide/steady_hands"];
     assert_eq!(fact["applies_to"], json!(["climbing"]));
@@ -148,7 +153,7 @@ fn scoped_facts_and_conditions_change_a_repeatable_exchange_and_hide_private_sou
 }
 
 #[test]
-fn narrative_school_advances_after_distinct_turns_and_synonyms_share_a_technique() {
+fn narrative_school_advances_on_repeated_checks_and_synonyms_share_a_technique() {
     let mut s = session();
     let w = &mut s.world;
     let c = json!({"intent":"Cross against the current","approach":"Use ferrying expertise","skill":"ferrying","ability":"dex","obstacle":"Turbulent river","difficulty":"demanding"});
@@ -160,19 +165,12 @@ fn narrative_school_advances_after_distinct_turns_and_synonyms_share_a_technique
         w.narrative_character_export()["skill_progress"]["ferrying"]["practice_turns"],
         1
     );
-    for i in 2..4 {
-        w.narrative_action("resolve", &format!("advance{i}"), &c, i)
-            .unwrap();
-    }
-    assert_eq!(w.narrative_character_export()["skills"]["ferrying"], 6);
-    for (turn, difficulty) in [(4, "formidable"), (5, "legendary")] {
-        let mut fresh = c.clone();
-        fresh["difficulty"] = json!(difficulty);
+    for turn in 2..=3 {
         let result = w
-            .narrative_action("resolve", &format!("new{turn}"), &fresh, turn)
+            .narrative_action("resolve", &format!("advance{turn}"), &c, turn)
             .unwrap();
         assert_eq!(result["assessment"]["actor"]["training"], 6);
-        assert_eq!(result.get("skill_gain").is_some(), turn == 5);
+        assert_eq!(result.get("skill_gain").is_some(), turn == 3);
     }
     for name in ["Eddy turn", "Water hook"] {
         w.narrative_action(
@@ -188,7 +186,7 @@ fn narrative_school_advances_after_distinct_turns_and_synonyms_share_a_technique
     assert_eq!(hero["techniques"].as_array().unwrap().len(), 1);
     assert_eq!(hero["techniques"][0]["aliases"][0], "Water hook");
     assert_eq!(hero["skills"]["ferrying"], 7);
-    assert_eq!(hero["skill_progress"]["ferrying"]["last_gain"]["turn"], 5);
+    assert_eq!(hero["skill_progress"]["ferrying"]["last_gain"]["turn"], 3);
     assert!(hero["specialties"].get("ferrying").is_none());
     assert!(hero.get("hp").is_none() && hero.get("aspects").is_none());
 }
@@ -224,10 +222,7 @@ fn flight_and_location_changes_use_current_facts_and_recovery() {
         )
         .unwrap();
     }
-    assert_eq!(
-        w.flight_access(&route, None).unwrap().unwrap().0,
-        "wings"
-    );
+    assert_eq!(w.flight_access(&route, None).unwrap().unwrap().0, "wings");
     let old = w.narrative_character_export()["current_appearance"].clone();
     assert!(old.as_str().unwrap_or("").is_empty());
     w.narrative_action("record_fact","wet-wings",&json!({"reason":"Soaked wings",

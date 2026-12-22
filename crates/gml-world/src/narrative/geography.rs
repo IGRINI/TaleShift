@@ -17,6 +17,9 @@ impl NarrativeState {
                 edge: 0,
                 recovery: String::new(),
                 portable: None,
+                xp_multiplier: None,
+                mana: None,
+                stamina: None,
             };
             self.facts.insert(fact.id(), fact);
         }

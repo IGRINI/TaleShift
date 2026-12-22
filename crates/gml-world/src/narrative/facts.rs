@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
@@ -18,11 +19,17 @@ pub struct Fact {
     #[serde(default, alias = "applies_to_skills")]
     pub applies_to: BTreeSet<String>,
     #[serde(default)]
-    pub edge: i8,
+    pub edge: i16,
     #[serde(default)]
     pub recovery: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portable: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xp_multiplier: Option<NonZeroU32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana: Option<super::ResourceGift>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamina: Option<super::ResourceGift>,
 }
 
 impl Fact {
@@ -32,8 +39,18 @@ impl Fact {
             || !prose(&self.text)
             || self.subject.contains('/')
             || self.key.contains('/')
-            || !(-2..=2).contains(&self.edge)
-            || self.applies_to.iter().any(|tag| !token(tag))
+            || self.applies_to.iter().any(|tag| {
+                !token(tag)
+                    || tag.starts_with("type:")
+                        && !matches!(
+                            tag.as_str(),
+                            "type:hybrid"
+                                | "type:physical"
+                                | "type:magical"
+                                | "type:intellectual"
+                                | "type:social"
+                        )
+            })
             || self.readers.iter().any(|r| !token(r))
             || self.edge != 0 && self.applies_to.is_empty()
             || self.recovery.len() > 2400
@@ -42,6 +59,14 @@ impl Fact {
                 "invalid narrative fact: a mechanical edge needs relevant abilities or skills"
                     .into(),
             );
+        }
+        if (self.xp_multiplier.is_some() || self.mana.is_some() || self.stamina.is_some())
+            && self.subject != "player"
+        {
+            return Err("growth and resource gifts require a player fact".into());
+        }
+        for gift in [&self.mana, &self.stamina].into_iter().flatten() {
+            gift.validate()?;
         }
         if self.key == "magic_fatigue" && (self.recovery.trim().is_empty() || self.edge > 0) {
             return Err("magic_fatigue requires a fictional recovery condition".into());
@@ -59,9 +84,9 @@ impl Fact {
         if !self.recovery.trim().is_empty()
             || matches!(
                 self.key.as_str(),
-                "magic_fatigue" | "taken_out" | "condition" | "injury"
+                "magic_fatigue" | "taken_out" | "condition"
             )
-            || ["condition.", "injury.", "restriction."]
+            || ["condition.", "restriction."]
                 .iter()
                 .any(|prefix| self.key.starts_with(prefix))
         {
