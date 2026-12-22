@@ -66,10 +66,11 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
     let model = resolve_model(&runtime.session, cfg);
     let settings_map = settings.get();
     let stream_gm_content = settings.stream_gm_content_enabled(Some(&settings_map));
+    runtime.session.set_context_budget(settings.gm_context_tokens(Some(&settings_map)));
     let mut context = context_usage(&mut runtime.session);
     if !runtime.session.gm_messages.is_empty() {
         context["gm"]["request"] = json!(crate::chapters::estimate(runtime, settings));
-        context["gm"]["chapter_pending"] = json!(runtime.session.chapter_pending);
+        context["gm"]["chapter_pending"] = json!(runtime.session.chapter_pending_limit.is_some());
     }
     let run_usage = Value::Object(runtime.session.run_usage.clone());
     let model_binding = runtime.session.model_binding().clone();
@@ -548,9 +549,10 @@ fn presence_value(p: &gml_world::Presence) -> Value {
 /// `debug_data(dialog)` — the full debug-panel state dump.
 pub fn debug_data(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettings) -> Value {
     let model = resolve_model(&runtime.session, cfg);
-    let context = context_usage(&mut runtime.session);
     let turn_count = runtime.turn_count;
     let settings_map = settings.get();
+    runtime.session.set_context_budget(settings.gm_context_tokens(Some(&settings_map)));
+    let context = context_usage(&mut runtime.session);
     let state_records = debug_state_records(&mut runtime.session);
 
     let session = &mut runtime.session;

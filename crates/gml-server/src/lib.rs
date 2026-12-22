@@ -7649,6 +7649,7 @@ async fn post_model(State(state): State<AppState>, body: Bytes) -> Response {
         }
         ensure_client(rt, &app);
         rt.session.set_model_for_all_clients(&model2);
+        app.store.refresh_model_window(&mut rt.session);
         if let Some(speed) = speed {
             rt.session.set_game_speed(speed);
         }
@@ -7692,6 +7693,14 @@ async fn post_settings(
         }
     }
     if let Some(patch) = &update {
+        if let Some(value) = patch.get("gm_context_tokens") {
+            if !value.as_i64().is_some_and(|n| gml_config::GM_CONTEXT_PRESETS.contains(&n)) {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    &json!({"ok":false,"code":"invalid_context_budget","error":"Choose a supported GM context size."}),
+                );
+            }
+        }
         if let Some(value) = patch.get("loot_binding").filter(|v| !v.is_null()) {
             let Ok(binding) = serde_json::from_value::<ModelBinding>(value.clone()) else {
                 return json_response(
@@ -8688,6 +8697,7 @@ async fn execute_turn(
         SavedTurnRequest::NotFound => {}
     }
 
+    rt.session.set_context_budget(state.settings.gm_context_tokens(None));
     let chapter = if let Some(source) = chapter_source.filter(|_| !legacy_resume) {
         let result = chapters::automatic(&state, rt, source, &text, &control).await;
         if control.cancellation_requested() {

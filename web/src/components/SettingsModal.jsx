@@ -5,6 +5,7 @@ import { useInterfaceSettings, setSceneBackground } from "../interfaceSettings.j
 import { availableLanguages, DEFAULT_LANGUAGE, resolveUiLanguage, setUiLanguage } from "../i18n/index.js";
 import { connectorAuthenticated, connectorById, connectorIdOf, modelsForConnector } from "../connectorCatalog.js";
 import { changedSettings, effortPatch, roleChoices, roleModel } from "../settingsDraft.js";
+import { contextThresholds } from "../chapterBudget.js";
 import Icon from "./Icon.jsx";
 import NarratorPicker from "./NarratorPicker.jsx";
 import ImageStyleField from "./ImageStyleField.jsx";
@@ -242,10 +243,39 @@ function RoleRow({ role, draft, settingsOptions, currentModel, set }) {
   );
 }
 
+function ContextSettings({ draft, set, settingsOptions, binding, models }) {
+  const { t, i18n } = useTranslation("settings");
+  const presets = settingsOptions.gm_context_tokens;
+  if (!presets?.length) return null;
+  const model = roleModel("gm", binding, models, settingsOptions);
+  const selected = draft.gm_context_tokens;
+  const { limit, check, compact } = contextThresholds(selected, model?.context_window || model?.max_context_window);
+  const format = new Intl.NumberFormat(i18n.resolvedLanguage || i18n.language).format;
+  const hint = t(limit < selected ? "context.capped" : "context.hint", {
+    limit: format(limit), check: format(check), compact: format(compact),
+  });
+  return (
+    <section className="settings-section">
+      <h3>{t("context.title")}</h3>
+      <Field label={t("context.label")} hint={hint}>
+        <select value={selected} onChange={event => set({ gm_context_tokens: Number(event.target.value) })}>
+          {!presets.includes(selected) && <option hidden disabled value={selected}>{format(selected)}</option>}
+          {presets.map(tokens => (
+            <option key={tokens} value={tokens}>
+              {tokens === 1_000_000 ? t("context.million") : t("context.thousands", { value: tokens / 1000 })}
+            </option>
+          ))}
+        </select>
+      </Field>
+    </section>
+  );
+}
+
 function ModelSettings({ draft, set, settingsOptions, binding, models, ragKey }) {
   const { t } = useTranslation("settings");
   return (
     <>
+      <ContextSettings draft={draft} set={set} settingsOptions={settingsOptions} binding={binding} models={models} />
       <section className="settings-section">
         <h3>{t("reasoning.section")}</h3>
         <div className="settings-role-grid">

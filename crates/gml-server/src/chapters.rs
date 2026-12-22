@@ -20,16 +20,30 @@ fn playable(rt: &DialogRuntime) -> bool {
 }
 
 pub(super) fn estimate(rt: &DialogRuntime, settings: &gml_config::RuntimeSettings) -> i64 {
-    let previous = rt
+    let usage = rt
         .transcript
         .iter()
         .rev()
         .take_while(|row| row["turn"].as_i64() == Some(rt.turn_count))
         .map(|row| &row["event"])
         .find(|event| event["kind"] == "meta" && event["data"]["scope"] == "gm")
-        .and_then(|event| event["data"]["in"].as_i64())
-        .unwrap_or_default();
-    request_tokens(&rt.session, settings).max(previous)
+        .map(|event| &event["data"]);
+    let Some(input) = usage.and_then(|m| m["in"].as_i64()).filter(|n| *n > 0) else {
+        return request_tokens(&rt.session, settings);
+    };
+    let output = usage
+        .and_then(|m| m["out"].as_i64())
+        .unwrap_or_default()
+        .max(0);
+    let trailing = rt
+        .session
+        .gm_messages
+        .iter()
+        .rev()
+        .take_while(|m| m["role"] == "tool")
+        .map(|m| estimate_tokens(&m.to_string()))
+        .sum::<i64>();
+    input.saturating_add(output).saturating_add(trailing)
 }
 
 pub(super) async fn automatic(
@@ -42,18 +56,13 @@ pub(super) async fn automatic(
     if !playable(&rt) {
         return Ok((rt, None));
     }
-    let window = state
-        .store
-        .connector_registry()
-        .and_then(|r| r.context_window(rt.session.model_binding()));
-    let limit = rt
-        .session
-        .compaction
-        .gm_history_tokens
-        .min(window.unwrap_or(i64::MAX));
-    let usage = (estimate(&rt, &state.settings) + estimate_tokens(input)).saturating_mul(100)
+    rt.session.compaction.request_checked = true;
+    let limit = rt.session.compaction.gm_history_tokens;
+    let usage = estimate(&rt, &state.settings)
+        .saturating_add(estimate_tokens(input))
+        .saturating_mul(100)
         / limit.max(1);
-    if usage < 75 && !rt.session.chapter_pending {
+    if usage < 75 && rt.session.chapter_pending_limit.is_none() {
         return Ok((rt, None));
     }
     control.publish(gml_types::Event::new(
@@ -76,7 +85,7 @@ pub(super) async fn automatic(
             other => {
                 if usage >= 90 {
                     rt.session.compact_scene(limit).await?;
-                    rt.session.chapter_pending = true;
+                    rt.session.chapter_pending_limit = Some(limit);
                 }
                 if let Err(error) = other {
                     eprintln!("Chapter deferred: {error}");

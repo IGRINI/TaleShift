@@ -383,7 +383,9 @@ async fn drive(
                 emit_state_sync_if_changed(session, sink, state);
             }
 
-            maybe_compact(session, client.as_ref()).await;
+            if !std::mem::take(&mut session.compaction.request_checked) {
+                maybe_compact(session, client.as_ref()).await;
+            }
         }
         TurnEntry::Resume { player_event_index } => {
             session.turn_player_event = Some(player_event_index);

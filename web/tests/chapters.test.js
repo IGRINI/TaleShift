@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { api } from "../src/api.js";
-import { chapterBudget } from "../src/chapterBudget.js";
+import { chapterBudget, contextThresholds } from "../src/chapterBudget.js";
+
+test("the model window caps the selected budget and both chapter thresholds", () => {
+  assert.deepEqual(contextThresholds(512000, 500000), { limit: 500000, check: 375000, compact: 450000 });
+  assert.deepEqual(contextThresholds(128000, 500000), { limit: 128000, check: 96000, compact: 115200 });
+  assert.deepEqual(contextThresholds(1000000, null), { limit: 1000000, check: 750000, compact: 900000 });
+  assert.deepEqual(contextThresholds(256000, 0), { limit: 256000, check: 192000, compact: 230400 });
+});
 
 test("chapter checks use the smaller budget, total request and deferred scene boundary", () => {
   const gm = { limit: 100000, history: 42000, active: 48000, request: 55000 };

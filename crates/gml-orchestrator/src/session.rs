@@ -690,8 +690,9 @@ const CHARACTER_GENERATOR_HISTORY_MESSAGES: usize = 12;
 /// production `Config` defaults are never mutated.
 #[derive(Clone, Copy, Debug)]
 pub struct CompactionThresholds {
-    /// `config.GM_HISTORY_TOKENS` (default 100000).
     pub gm_history_tokens: i64,
+    pub model_window: Option<i64>,
+    pub request_checked: bool,
     /// `config.GM_KEEP_TURNS` (default 3).
     pub gm_keep_turns: i64,
     /// `config.NPC_HISTORY_TOKENS` (default 64000).
@@ -705,7 +706,9 @@ pub struct CompactionThresholds {
 impl Default for CompactionThresholds {
     fn default() -> Self {
         CompactionThresholds {
-            gm_history_tokens: 100_000,
+            gm_history_tokens: gml_config::DEFAULT_GM_CONTEXT_TOKENS,
+            model_window: None,
+            request_checked: false,
             gm_keep_turns: 3,
             npc_history_tokens: 64_000,
             npc_keep_exchanges: 6,
@@ -723,6 +726,8 @@ impl CompactionThresholds {
     pub fn from_config(cfg: &gml_config::Config) -> Self {
         CompactionThresholds {
             gm_history_tokens: cfg.gm_history_tokens,
+            model_window: None,
+            request_checked: false,
             gm_keep_turns: cfg.gm_keep_turns,
             npc_history_tokens: cfg.npc_history_tokens,
             npc_keep_exchanges: cfg.npc_keep_exchanges,
@@ -849,7 +854,7 @@ pub struct Session {
     pub gm_messages: Vec<Value>,
     pub gm_summary: String,
     pub chapters: Vec<crate::chapters::Chapter>,
-    pub chapter_pending: bool,
+    pub chapter_pending_limit: Option<i64>,
     pub chapter_search: Option<crate::chapters::Search>,
     pub npc_messages: BTreeMap<String, Vec<Value>>,
     pub npc_summaries: BTreeMap<String, String>,
@@ -996,7 +1001,7 @@ impl Session {
             gm_messages: Vec::new(),
             gm_summary: String::new(),
             chapters: Vec::new(),
-            chapter_pending: false,
+            chapter_pending_limit: None,
             chapter_search: None,
             npc_messages: BTreeMap::new(),
             npc_summaries: BTreeMap::new(),
@@ -1497,6 +1502,7 @@ impl Session {
             .with_model(model)
             .expect("a non-empty backend model must be a valid model id");
         self.client.set_model(model);
+        self.compaction.model_window = None;
         self.client_session_id = self.client.session_id();
         self.client_thread_id = self.client.thread_id();
         for client in self.npc_clients.values() {

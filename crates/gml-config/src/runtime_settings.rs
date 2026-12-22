@@ -64,6 +64,7 @@ pub const IMAGE_PROVIDERS: [&str; 5] = [
 pub const MAX_TOOL_HOPS_CAP: i64 = 100;
 
 const GM_CONTENT_RATING: &str = "gm_content_rating";
+const GM_CONTEXT_TOKENS: &str = "gm_context_tokens";
 const IMAGE_CONTENT_RATING: &str = "image_content_rating";
 const CREATIVE_MODE: &str = "creative_mode";
 const IMAGE_STYLE: &str = "image_style";
@@ -272,6 +273,7 @@ impl RuntimeSettings {
             Value::from(crate::comfy::FAMILIES.to_vec()),
         );
         m.insert("max_tool_hops_max".into(), Value::from(MAX_TOOL_HOPS_CAP));
+        m.insert(GM_CONTEXT_TOKENS.into(), Value::from(crate::GM_CONTEXT_PRESETS.to_vec()));
         narration_style::add_options(&mut m);
         m.insert(
             "max_output_tokens_max".into(),
@@ -664,6 +666,19 @@ impl RuntimeSettings {
             .unwrap_or_else(|| DEFAULT_RESPONSE_LANGUAGE.to_string())
     }
 
+    pub fn gm_context_tokens(&self, settings: Option<&SettingsMap>) -> i64 {
+        let owned;
+        let values = match settings {
+            Some(values) => values,
+            None => {
+                owned = self.get();
+                &owned
+            }
+        };
+        values.get(GM_CONTEXT_TOKENS).and_then(Value::as_i64)
+            .filter(|n| *n > 0).unwrap_or(crate::DEFAULT_GM_CONTEXT_TOKENS)
+    }
+
     /// `max_tool_hops(settings?)` — clamp `>= 0` (Python re-clamps at read).
     pub fn max_tool_hops(&self, settings: Option<&SettingsMap>) -> i64 {
         let owned;
@@ -957,6 +972,12 @@ impl RuntimeSettings {
             if data.contains_key(key) {
                 out.insert(key.into(), Value::from(bool_of(data.get(key), false)));
             }
+        }
+
+        if let Some(tokens) = data.get(GM_CONTEXT_TOKENS).and_then(Value::as_i64)
+            .filter(|n| crate::GM_CONTEXT_PRESETS.contains(n))
+        {
+            out.insert(GM_CONTEXT_TOKENS.into(), Value::from(tokens));
         }
 
         if data.contains_key("max_tool_hops") {
@@ -1327,6 +1348,9 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
             IMAGE_PROVIDER_LOCAL,
         ))),
     );
+    defaults.insert(GM_CONTEXT_TOKENS.into(), Value::from(
+        if cfg.gm_history_tokens > 0 { cfg.gm_history_tokens } else { crate::DEFAULT_GM_CONTEXT_TOKENS }
+    ));
     defaults.insert("max_tool_hops".into(), Value::from(0i64));
     // max_output_tokens = int(config.MAX_TOKENS or 0)
     defaults.insert(

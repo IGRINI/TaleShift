@@ -208,6 +208,21 @@ pub async fn prepare(
 }
 
 impl Session {
+    pub fn set_context_budget(&mut self, selected: i64) {
+        let limit = self
+            .compaction
+            .model_window
+            .filter(|n| *n > 0)
+            .map_or(selected, |window| window.min(selected));
+        self.compaction.gm_history_tokens = limit;
+        if self
+            .chapter_pending_limit
+            .is_some_and(|previous| limit > previous)
+        {
+            self.chapter_pending_limit = None;
+        }
+    }
+
     pub async fn compact_scene(&mut self, limit: i64) -> Result<(), String> {
         let client = self.client.clone();
         let mut cut = self.gm_messages.len();
@@ -246,7 +261,7 @@ impl Session {
         ).expect("the chapter handoff template must render");
         self.chapters.push(chapter);
         self.reset_gm_history();
-        self.chapter_pending = false;
+        self.chapter_pending_limit = None;
         self.rotate_provider_identities_for_branch();
     }
 

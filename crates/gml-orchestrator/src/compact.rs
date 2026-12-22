@@ -422,7 +422,7 @@ pub(crate) async fn recover_window(session: &mut Session, error: &str) -> bool {
     {
         return false;
     }
-    session.chapter_pending = true;
+    session.chapter_pending_limit = Some(session.compaction.gm_history_tokens);
     true
 }
 
@@ -767,7 +767,10 @@ mod tests {
         session.gm_messages.extend(exchange.clone());
         assert!(!recover_window(&mut session, "connection reset").await);
         assert!(recover_window(&mut session, "context_length_exceeded").await);
-        assert!(session.chapter_pending);
+        assert_eq!(
+            session.chapter_pending_limit,
+            Some(session.compaction.gm_history_tokens)
+        );
         assert!(gml_agents::is_snapshot_message(&session.gm_messages[0]));
         assert_eq!(session.gm_messages[1..], exchange);
         assert!(!recover_window(&mut session, "context_length_exceeded").await);

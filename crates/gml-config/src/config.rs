@@ -267,7 +267,7 @@ pub struct Config {
     pub stream_gm_content: bool,         // GM_STREAM_GM_CONTENT, true
 
     // --- History / compaction ---
-    pub gm_history_tokens: i64,       // GM_HISTORY_TOKENS, 100000
+    pub gm_history_tokens: i64,
     pub gm_keep_turns: i64,           // GM_KEEP_TURNS, 3
     pub npc_history_tokens: i64,      // NPC_HISTORY_TOKENS, 64000
     pub npc_keep_exchanges: i64,      // NPC_KEEP_EXCHANGES, 6
@@ -415,7 +415,7 @@ impl Config {
             use_llama_template_kwargs,
             stream_gm_content: env_bool("GM_STREAM_GM_CONTENT", true),
 
-            gm_history_tokens: env_int_strict("GM_HISTORY_TOKENS", 100_000),
+            gm_history_tokens: env_int_strict("GM_HISTORY_TOKENS", crate::DEFAULT_GM_CONTEXT_TOKENS),
             gm_keep_turns: env_int_strict("GM_KEEP_TURNS", 3),
             npc_history_tokens: env_int_strict("NPC_HISTORY_TOKENS", 64_000),
             npc_keep_exchanges: env_int_strict("NPC_KEEP_EXCHANGES", 6),
@@ -712,7 +712,7 @@ EXPORTSPACED=export   spaced
             }
             let c = Config::from_env();
             assert_eq!(c.model, "");
-            assert_eq!(c.gm_history_tokens, 100_000);
+            assert_eq!(c.gm_history_tokens, 512_000);
             assert_eq!(c.gm_keep_turns, 3);
             assert_eq!(c.npc_history_tokens, 64_000);
             assert_eq!(c.npc_keep_exchanges, 6);

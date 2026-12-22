@@ -176,6 +176,14 @@
       "note": "Summarizes earlier turns."
     }
   },
+  "context": {
+    "title": "GM context",
+    "label": "Token budget",
+    "thousands": "{{value}}K",
+    "million": "1M",
+    "hint": "The GM checks for a chapter break at {{check}} tokens. If the scene continues, history is compressed at {{compact}}.",
+    "capped": "This model supports {{limit}} tokens. Chapter checks start at {{check}} and history compression at {{compact}}."
+  },
   "reasoning": {
     "effort": "Effort",
     "summary": "Summary",

@@ -175,8 +175,9 @@ impl Session {
         if !self.chapters.is_empty() {
             m.insert("chapters".into(), json!(self.chapters));
         }
-        if self.chapter_pending {
+        if let Some(limit) = self.chapter_pending_limit {
             m.insert("chapter_pending".into(), json!(true));
+            m.insert("chapter_pending_limit".into(), json!(limit));
         }
 
         let mut npc_messages = Map::new();
@@ -410,7 +411,11 @@ impl Session {
             session.chapters = serde_json::from_value(chapters.clone())
                 .map_err(|error| format!("invalid chapter history: {error}"))?;
         }
-        session.chapter_pending = data.get("chapter_pending").and_then(Value::as_bool).unwrap_or(false);
+        if data.get("chapter_pending").and_then(Value::as_bool) == Some(true) {
+            session.chapter_pending_limit = Some(
+                data.get("chapter_pending_limit").and_then(Value::as_i64).unwrap_or(100_000),
+            );
+        }
 
         let mut npc_messages: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         for (k, v) in json_dict(data.get("npc_messages")) {

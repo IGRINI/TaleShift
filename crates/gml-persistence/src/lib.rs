@@ -1438,6 +1438,7 @@ impl DialogStore {
         }
         // Honor env-tuned compaction thresholds on the loaded session too.
         session.compaction = CompactionThresholds::from_config(&self.config);
+        self.refresh_model_window(&mut session);
         let mut transcript = match data.get("transcript") {
             Some(Value::Array(a)) => a.clone(),
             _ => Vec::new(),
@@ -1928,7 +1929,15 @@ impl DialogStore {
             return Ok(None);
         };
         self.resolve_first_portraits(rt)?;
+        self.refresh_model_window(&mut rt.session);
         Ok(Some(f(rt)))
+    }
+
+    pub fn refresh_model_window(&self, session: &mut Session) {
+        session.compaction.model_window = self
+            .connector_registry
+            .as_ref()
+            .and_then(|registry| registry.context_window(session.model_binding()));
     }
 
     fn new_chat_id(&self, guest_id: &str) -> Result<String, StoreError> {

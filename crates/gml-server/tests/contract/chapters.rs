@@ -130,6 +130,8 @@ async fn manual_chapter_keeps_the_autosave_and_scoped_memories() {
 async fn automatic_chapter_is_atomic_with_the_action_and_replays_once() {
     let dir = tempfile::tempdir().unwrap();
     let (state, _) = fail_first_turn_state(&dir);
+    let (status, _) = post(&state, "/settings", json!({"gm_context_tokens":128000})).await;
+    assert_eq!(status, StatusCode::OK);
     let source = played(&state, true);
     let request = json!({"request_id":"cross","chat_id":source,"text":"Turn left"});
     let (_, bytes) = post(&state, "/turn", request.clone()).await;
@@ -174,6 +176,114 @@ async fn automatic_chapter_is_atomic_with_the_action_and_replays_once() {
     let old = state.store.load_chat("shared", &source).unwrap();
     assert_eq!(old.turn_count, 1);
     assert!(old.payload_json().contains("private notes"));
+}
+
+#[tokio::test]
+async fn context_presets_apply_to_open_chats_and_survive_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = mock_state(&dir);
+    let source = played(&state, true);
+    let mut game = state.store.load_chat("shared", &source).unwrap();
+    game.session.chapter_pending_limit = Some(128_000);
+    state.store.save_owned(game).unwrap();
+    for limit in [128_000, 256_000, 512_000, 1_000_000] {
+        let (status, bytes) = post(
+            &state,
+            "/settings",
+            json!({"settings":{"gm_context_tokens":limit}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let result: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            result["settings_options"]["gm_context_tokens"],
+            json!([128000, 256000, 512000, 1000000])
+        );
+        assert_eq!(result["settings"]["gm_context_tokens"], limit);
+        let gm = &result["state"]["context_usage"]["gm"];
+        assert_eq!(gm["limit"], limit);
+        assert_eq!(gm["chapter_pending"], limit == 128_000);
+        let reopened = RuntimeSettings::new(&state.config, state.settings.settings_path().into());
+        assert_eq!(reopened.gm_context_tokens(None), limit);
+    }
+    for invalid in [json!(123456), json!(0), json!("128K"), json!(null)] {
+        assert_eq!(
+            post(&state, "/settings", json!({"gm_context_tokens":invalid}))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(state.settings.gm_context_tokens(None), 1_000_000);
+    }
+    let (_, turn) = post_turn_text(&state, "Stay here").await;
+    assert_eq!(assert_successful_done(&turn)["chat_id"], source);
+    let after = state.store.load_chat("shared", &source).unwrap();
+    assert_eq!(after.session.chapter_pending_limit, None);
+    assert!(after.session.chapters.is_empty());
+    assert!(after.payload_json().contains("private notes"));
+    let stream = sse_payloads(&turn);
+    let total = stream.iter().find(|f| f["kind"] == "meta_total").unwrap();
+    assert_eq!(total["data"]["context"]["gm"]["limit"], 1_000_000);
+}
+
+#[tokio::test]
+async fn advertised_model_window_limits_the_selected_budget_and_a_legacy_check_expires() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = mock_state(&dir);
+    let source = played(&state, false);
+    let game = state.store.load_chat("shared", &source).unwrap();
+    let mut payload = game.to_payload();
+    payload["session"]["chapter_pending"] = json!(true);
+    let mut restored = state
+        .store
+        .runtime_from_payload(
+            "shared",
+            &source,
+            &payload.to_string(),
+            game.title,
+            game.preview,
+            game.created_at,
+            game.updated_at,
+            game.turn_count,
+        )
+        .unwrap();
+    restored.session.compaction.model_window = Some(500_000);
+    let result = gml_server::payload::state(&mut restored, &state.config, &state.settings);
+    assert_eq!(result["settings"]["gm_context_tokens"], 512_000);
+    assert_eq!(result["context_usage"]["gm"]["limit"], 500_000);
+    assert_eq!(result["context_usage"]["gm"]["chapter_pending"], false);
+    restored.session.set_context_budget(128_000);
+    assert_eq!(restored.session.compaction.gm_history_tokens, 128_000);
+}
+
+#[tokio::test]
+async fn previous_gm_usage_prevents_early_chapters_and_double_compaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = mock_state(&dir);
+    let source = played(&state, true);
+    let mut game = state.store.load_chat("shared", &source).unwrap();
+    game.session
+        .gm_messages
+        .push(json!({"role":"user","content":"more notes ".repeat(10000)}));
+    game.session
+        .gm_messages
+        .push(json!({"role":"user","content":"last move"}));
+    game.session
+        .gm_messages
+        .push(json!({"role":"assistant","content":"Done"}));
+    game.transcript
+        .push(json!({"turn":1,"event":{"kind":"meta","data":{"scope":"gm","in":80546,"out":250}}}));
+    state.store.save_owned(game).unwrap();
+    let (_, bytes) = post(&state, "/settings", json!({"gm_context_tokens":128000})).await;
+    let result: Value = serde_json::from_slice(&bytes).unwrap();
+    let gm = &result["state"]["context_usage"]["gm"];
+    assert!(gm["history"].as_i64().unwrap() > 128000);
+    assert_eq!(gm["request"], 80796);
+    let (_, turn) = post_turn_text(&state, "Continue").await;
+    assert_eq!(assert_successful_done(&turn)["chat_id"], source);
+    assert!(!turn.contains("chapter_check"));
+    let after = state.store.load_chat("shared", &source).unwrap();
+    assert!(after.payload_json().contains("private notes"));
 }
 
 #[tokio::test]

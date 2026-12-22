@@ -21,6 +21,9 @@ mod narration_style;
 pub mod rag;
 pub mod runtime_settings;
 
+pub const GM_CONTEXT_PRESETS: [i64; 4] = [128_000, 256_000, 512_000, 1_000_000];
+pub const DEFAULT_GM_CONTEXT_TOKENS: i64 = GM_CONTEXT_PRESETS[2];
+
 pub use config::{
     env_bool, load_dotenv, load_dotenv_file, parse_dotenv, Config, SamplingPreset, REASONING_ROLES,
     SAMPLING_PLAIN, SAMPLING_THINK,
