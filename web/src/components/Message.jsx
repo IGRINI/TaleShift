@@ -1,5 +1,5 @@
 import Icon from "./Icon.jsx";
-import { SkillGain } from "./NarrativeSkills.jsx";
+import { SkillGain, SkillXpCard } from "./NarrativeSkills.jsx";
 import PlayerTextInput from "./PlayerTextInput.jsx";
 import { memo, useCallback, useContext, useState } from "react";
 import MarkdownText, { MarkdownInline } from "./MarkdownText.jsx";
@@ -339,6 +339,9 @@ function Message({
   const visualActions = useContext(VisualActionsContext);
   const presentNames = namesFromIds(m.present_npcs, roster);
   switch (m.type) {
+    case "skill_xp":
+      return <SkillXpCard awards={m.awards} />;
+
     case "skill_gain":
       return <SkillGain gain={m.gain} />;
 

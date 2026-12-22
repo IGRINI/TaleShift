@@ -235,6 +235,23 @@ export function createTimeline() {
       toolResult("get_npc_profile", d, { callId });
     } else if (k === "time") {
       toolResult("advance_time", d, { callId });
+    } else if ((k === "skill_xp" || k === "skill_gain") && d?.xp_earned > 0) {
+      if (!Number.isInteger(d.turn) || !Number.isInteger(d.revision) || !Number.isInteger(d.rank)
+        || typeof d.skill !== "string" || !d.skill.trim() || !Number.isFinite(d.xp_earned)
+        || !Number.isFinite(d.xp) || d.xp < 0 || !Number.isFinite(d.xp_per_level) || d.xp_per_level <= 0) return;
+      const i = ensureIdx(d.turn, "skill_xp", () => ({ type: "skill_xp", turn: d.turn, awards: [] }));
+      const awards = arr[i].awards.slice();
+      const position = awards.findIndex(row => row.skill === d.skill);
+      const previous = awards[position];
+      if (previous && previous.revision >= d.revision) return;
+      const row = {
+        ...d,
+        previous_rank: previous?.previous_rank ?? d.previous_rank ?? d.rank,
+        xp_earned: Math.round(((previous?.xp_earned ?? 0) + d.xp_earned) * 10) / 10,
+      };
+      if (previous) awards[position] = row;
+      else awards.push(row);
+      update(i, { awards });
     } else if (k === "skill_gain") {
       if (typeof d?.skill === "string" && Number.isInteger(d.rank) && Number.isInteger(d.previous_rank)) {
         push({ type: "skill_gain", gain: d });

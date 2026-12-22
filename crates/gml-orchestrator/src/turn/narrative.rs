@@ -88,8 +88,23 @@ pub(super) fn execute(session: &mut Session, args: &Value, sink: &Sink) -> ToolE
     {
         Ok(result) => {
             if result["revision"].as_u64().is_some_and(|r| r > revision) {
-                if let Some(gain) = result.get("skill_gain") {
-                    sink.emit(ev(event_kind::SKILL_GAIN, None, gain.clone(), None));
+                let practice = &result["practice"];
+                if practice["counted"] == true {
+                    let progress = &practice["progress"];
+                    let (kind, mut data) = match result.get("skill_gain") {
+                        Some(gain) => (event_kind::SKILL_GAIN, gain.clone()),
+                        None => (event_kind::SKILL_XP, json!({
+                            "turn": session.turn, "skill": practice["skill"],
+                            "discipline": progress["discipline"], "stage": progress["stage"],
+                            "rank": progress["rank"], "max_rank": progress["max_rank"]
+                        })),
+                    };
+                    data["revision"] = result["revision"].clone();
+                    data["skill_type"] = progress["skill_type"].clone();
+                    data["xp_earned"] = practice["xp_earned"].clone();
+                    data["xp"] = progress["xp"].clone();
+                    data["xp_per_level"] = progress["xp_per_level"].clone();
+                    sink.emit(ev(kind, None, data, None));
                 }
             }
             tool_result("Narrative", Some(&result.to_string()), None, false)

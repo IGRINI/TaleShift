@@ -145,6 +145,18 @@ async fn narrative_training_announces_a_gain_once_and_saves_it_in_the_chat() {
         let (_, turn) = post_turn_request(&state, focus, Some(&format!("lesson-{i}"))).await;
         assert_successful_done(&turn);
         let events = sse_payloads(&turn);
+        let awards: Vec<_> = events.iter().filter(|e| matches!(e["kind"].as_str(), Some("skill_xp" | "skill_gain"))).collect();
+        assert_eq!(awards.len(), 1);
+        let award = &awards[0]["data"];
+        assert_eq!(award["skill"], "air magic");
+        assert_eq!(award["turn"], i + 1);
+        assert_eq!(award["xp_earned"], [5.5, 5.5, 55.0][i]);
+        assert_eq!(award["xp"], [5.5, 11.0, 6.0][i]);
+        assert_eq!(award["xp_per_level"], 30);
+        assert_eq!(award["skill_type"], "magical");
+        assert!(award["revision"].is_u64());
+        assert!(award.get("xp_multiplier").is_none());
+        assert!(!award.to_string().contains("GM-only"));
         let gains: Vec<_> = events.iter().filter(|e| e["kind"] == "skill_gain").collect();
         assert_eq!(gains.len(), usize::from(i == 2), "{events:?}");
         if let Some(event) = gains.first() {
@@ -164,6 +176,7 @@ async fn narrative_training_announces_a_gain_once_and_saves_it_in_the_chat() {
     let (_, bytes) = get(&state, "/transcript").await;
     let transcript = String::from_utf8(bytes).unwrap();
     assert_eq!(transcript.matches("\"skill_gain\"").count(), 1);
+    assert_eq!(transcript.matches("\"skill_xp\"").count(), 2);
     assert!(!transcript.contains("GM-only"));
 }
 

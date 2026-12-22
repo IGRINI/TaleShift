@@ -460,3 +460,35 @@ test("a deferred illustration keeps its turn position while a later turn is show
   assert.equal(store.getSnapshot()[1].text, "At the bridge.");
   assert.equal(store.updateIllustration("pic-1", "/image-files/run/retry.png"), false);
 });
+
+test("one XP card per turn combines repeated awards, retains other skills and rolls back", () => {
+  const skill = (revision, name, xp, earned, rank, extra = {}) => ({
+    kind: extra.previous_rank != null ? "skill_gain" : "skill_xp",
+    data: { turn: 8, revision, skill: name, xp, xp_per_level: 30, xp_earned: earned, rank, ...extra },
+  });
+  const first = skill(1, "fencing", 29.8, 2.2, 5);
+  const level = skill(3, "fencing", 0.1, 0.3, 6, { previous_rank: 5 });
+  const events = [
+    first, { kind: "gm_narration", data: "Again." },
+    skill(2, "fire", 1, 1, 3), level, level, first, skill(4, "fencing", 0.2, 0.1, 6),
+    skill(5, "invalid", 0, 0, 6),
+  ];
+  const store = createTimeline();
+  store.beginTurn();
+  store.dispatch(first);
+  const initial = store.getSnapshot()[0];
+  for (const event of events.slice(1)) store.dispatch(event);
+  const live = store.getSnapshot();
+  assert.equal(initial.awards[0].xp_earned, 2.2);
+  assert.equal(live.length, 2);
+  assert.equal(live[0].type, "skill_xp");
+  assert.ok(isMessageVisible(live[0], computeVisibility({})));
+  assert.deepEqual(live[0].awards.map(r => [r.skill, r.xp_earned, r.xp, r.previous_rank, r.rank]),
+    [["fencing", 2.6, 0.2, 5, 6], ["fire", 1, 1, 3, 3]]);
+  store.rollbackTurn();
+  assert.deepEqual(store.getSnapshot(), []);
+  store.dispatchMany(events);
+  assert.deepEqual(store.getSnapshot(), live);
+  store.dispatch({ ...first, data: { ...first.data, turn: 9 } });
+  assert.equal(store.getSnapshot()[2].awards.length, 1);
+});

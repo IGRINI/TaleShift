@@ -23,7 +23,7 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true },
 });
 const load = async name => (await vite.ssrLoadModule(`/src/components/${name}.jsx`)).default;
-const [Panel, Sheet, Detail, { SkillGain, NarrativeSkills }] = await Promise.all([
+const [Panel, Sheet, Detail, { SkillGain, SkillXpCard, NarrativeSkills }] = await Promise.all([
   load("ScenePanel"), load("CharacterSheet"), load("WorldDetailModal"),
   vite.ssrLoadModule("/src/components/NarrativeSkills.jsx"),
 ]).finally(() => vite.close());
@@ -136,4 +136,19 @@ test("resource recovery and divine mastery have distinct displays", () => {
   } });
   assert.match(html, /Mana.*0.*101.*Recovery.*12.63.*Ward · Divine.*10.*Hybrid/);
   assert.doesNotMatch(html, /Practice toward/);
+});
+
+test("experience card localizes fractional awards and shows level rollover and mastery", () => {
+  const awards = [
+    { skill: "фехтование", skill_type: "physical", xp_earned: 2.2, xp: 2.2, xp_per_level: 30, previous_rank: 5, rank: 5 },
+    { skill: "магия воздуха", stage: "standard", xp_earned: 45, xp: 15, xp_per_level: 90, previous_rank: 9, rank: 10 },
+    { skill: "логика", stage: "divine", xp_earned: 10, xp: 0, xp_per_level: 21870, rank: 70, previous_rank: 69, max_rank: 70 },
+  ];
+  const html = renderToStaticMarkup(createElement(I18nextProvider, { i18n: i18n.cloneInstance({ lng: "ru" }) },
+    createElement(SkillXpCard, { awards })));
+  assert.equal(html.match(/role="progressbar"/g).length, 3);
+  assert.match(html, /Фехтование.*Ур. 5.*\+2,2 XP.*2,2 \/ 30/);
+  assert.match(html, /Магия воздуха.*Ур. 9 → 10.*aria-valuemax="90" aria-valuenow="15"/);
+  assert.match(html, /Ур. 69 → 70.*aria-valuenow="21870".*Макс. уровень/);
+  assert.match(render(SkillXpCard, { awards }), /Lv. 5.*\+2.2 XP.*2.2 \/ 30/);
 });

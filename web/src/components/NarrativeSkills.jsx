@@ -41,6 +41,53 @@ export function SkillGain({ gain }) {
   );
 }
 
+const skillIcons = {
+  magical: "sparkles", physical: "target", hybrid: "bolt", intellectual: "book", social: "users",
+};
+
+export function SkillXpCard({ awards }) {
+  const { t, i18n } = useTranslation("narrative");
+  const number = new Intl.NumberFormat(i18n.resolvedLanguage || i18n.language, { maximumFractionDigits: 1 });
+  return (
+    <section className="play-card skill-xp" role="status" aria-label={t("experienceGained")}>
+      {awards.map(row => {
+        const name = skillTitle(row.discipline || row.skill, row.stage, t);
+        const raised = row.rank > row.previous_rank;
+        const maxed = row.rank === row.max_rank;
+        const current = maxed ? row.xp_per_level : Math.min(row.xp, row.xp_per_level);
+        const before = raised ? 0 : Math.max(0, current - row.xp_earned);
+        const progress = maxed ? t("maxLevel") : number.format(current) + " / " + number.format(row.xp_per_level);
+        const level = raised ? row.previous_rank + " → " + row.rank : row.rank;
+        return (
+          <div className="skill-xp-row" key={row.skill} data-kind={row.skill_type}>
+            <Icon name={skillIcons[row.skill_type] || "sparkles"} size={17} />
+            <div className="skill-xp-main">
+              <div className="skill-xp-line">
+                <div className="skill-xp-title">
+                  <b>{name}</b>
+                  <span className={raised ? "skill-xp-level raised" : "skill-xp-level"}>
+                    {raised && <Icon name="arrow-up" size={12} />}
+                    {t("levelShort", { level })}
+                  </span>
+                </div>
+                <strong>+{number.format(row.xp_earned)} XP</strong>
+              </div>
+              <div className="skill-xp-line">
+                <div className="skill-xp-bar" role="progressbar" aria-label={name}
+                  aria-valuemin={0} aria-valuemax={row.xp_per_level} aria-valuenow={current} aria-valuetext={progress}>
+                  <span style={{ width: (100 * current / row.xp_per_level) + "%" }} />
+                  <span className="skill-xp-before" style={{ width: (100 * before / row.xp_per_level) + "%" }} />
+                </div>
+                <span className="skill-xp-value">{progress}</span>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 export function NarrativeSkills({ sheet }) {
   const { t } = useTranslation("narrative");
   const rows = Object.entries(sheet.skills || {});
