@@ -120,7 +120,7 @@ export const api = {
   createBestiaryCreature: (id, body) => _post(bestiaryPath(id, "/creatures"), body),
   updateBestiaryCreature: (id, species, creature, expected) => putJSON(bestiaryPath(id, "/creatures/" + encodeURIComponent(species)), { creature, expected }),
   removeBestiaryCreature: (id, species) => getJSON(bestiaryPath(id, "/creatures/" + encodeURIComponent(species)), { method: "DELETE" }),
-  state: () => getJSON("/state"),
+  state: ({ signal } = {}) => getJSON("/state", { signal }),
 
   debug: () => getJSON("/debug"),
 
@@ -166,7 +166,7 @@ export const api = {
   imageCatalog: (family, port, signal) =>
     getJSON(withQuery(`/images/catalog/${encodeURIComponent(family)}`, { port }), { signal }),
 
-  transcript: () => getJSON("/transcript"),
+  transcript: ({ signal } = {}) => getJSON("/transcript", { signal }),
 
   stories: (ruleset) => getJSON(withQuery("/stories", { ruleset_id: ruleset })),
 
@@ -222,7 +222,7 @@ export const api = {
   saveProtagonist: (storyId) =>
     _post(`/stories/${encodeURIComponent(storyId)}/save-protagonist`),
 
-  chats: () => getJSON("/chats"),
+  chats: ({ signal } = {}) => getJSON("/chats", { signal }),
 
   // Unified, cancellable search used by the global palette, Library and the
   // saved-games sidebar. `_refresh` may be supplied by a caller to invalidate
@@ -257,7 +257,7 @@ export const api = {
 
   updateWorld: (worldId, body) => _post(`/worlds/${encodeURIComponent(worldId)}`, body),
 
-  activateChat: (chatId) => _post(`/chats/${encodeURIComponent(chatId)}/activate`),
+  activateChat: (chatId, { signal } = {}) => _post(`/chats/${encodeURIComponent(chatId)}/activate`, {}, { signal }),
 
   forkChat: (chatId, binding) => _post(`/chats/${encodeURIComponent(chatId)}/fork`, binding),
 

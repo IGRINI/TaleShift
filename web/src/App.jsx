@@ -12,6 +12,7 @@ import {
   streamCharacterArchitect,
 } from "./api.js";
 import { createTimeline } from "./timelineStore.js";
+import { loadInitialGame } from "./initialGame.js";
 import { createSpokenTurn, prepareCast } from "./roleSpeech.js";
 import { historicalFailedTurn, localPlayerLabel } from "./turnRetry.js";
 import {
@@ -331,6 +332,8 @@ export default function App() {
   const [settings, setSettings] = useState(EMPTY_SETTINGS);
   const [settingsOptions, setSettingsOptions] = useState(EMPTY_SETTINGS_OPTIONS);
   const [initialStateLoading, setInitialStateLoading] = useState(true);
+  const [initialGameError, setInitialGameError] = useState("");
+  const [pendingTurn, setPendingTurn] = useState(null);
   const [runUsage, setRunUsage] = useState(EMPTY_RUN_USAGE);
   const [contextUsage, setContextUsage] = useState(EMPTY_CONTEXT_USAGE);
   const [connectors, setConnectors] = useState([]);
@@ -561,11 +564,11 @@ export default function App() {
     return nextActiveChatId;
   }, []);
 
-  const refreshChats = useCallback(async () => {
+  const refreshChats = useCallback(async (options) => {
     setChatsLoading(true);
     setChatsError("");
     try {
-      const data = await api.chats();
+      const data = await api.chats(options);
       if (!data.ok) throw new Error(data.error || appText("errors.chatsLoad"));
       setChatsFromServer(data);
       return data;
@@ -698,6 +701,7 @@ export default function App() {
 
       store.clear();
       setFailedTurn(null);
+      setInitialGameError("");
       setStateFromServer(nextState, { animateLocationChange });
       const events = nextTranscript?.events || [];
       store.dispatchMany(events);
@@ -821,38 +825,28 @@ export default function App() {
     for (const id of ids) void loadConnectorModels(id);
   }, [connectors, loadConnectorModels, srv.modelBinding.connector_id]);
 
-  // initial load
+  const openInitialGame = useCallback(async () => {
+    setInitialStateLoading(true);
+    setInitialGameError("");
+    try {
+      const list = await refreshChats({ signal: AbortSignal.timeout(8000) });
+      const { session, turn } = await loadInitialGame(api, activeChatIdFrom(list));
+      restoreChatSession(session);
+      if (turn?.request_id) setPendingTurn(turn);
+    } catch (error) {
+      setInitialGameError(userErrorText(error, appText("errors.gameOpen")));
+    } finally {
+      setInitialStateLoading(false);
+    }
+  }, [refreshChats, restoreChatSession]);
+
   useEffect(() => {
-    (async () => {
-      await Promise.all([refreshChats(), refreshWorlds(), loadStories(), loadCharacters()]);
-      try {
-        const s = await api.state();
-        setStateFromServer(s);
-      } catch (e) {
-        notify(userErrorText(e, appText("errors.stateLoad")));
-      } finally {
-        setInitialStateLoading(false);
-      }
-      await loadConnectors();
-      try {
-        const t = await api.transcript();
-        store.clear();
-        // Прод отдаёт {events:[...]}, мок-бэкенд — голый массив; принимаем оба.
-        const events = Array.isArray(t) ? t : t?.events || [];
-        store.dispatchMany(events);
-        setPlayerOptions(playerOptionsFromEvents(events));
-      } catch (e) {
-      notify(userErrorText(e, appText("errors.transcriptLoad")));
-      }
-      setStatus("");
-      // The server may still be running a turn started before this page load;
-      // re-attach to its live feed instead of showing a silently missing
-      // turn. Via the ref: the awaits above re-rendered the app with loaded
-      // usage/options, and the attach must run against that fresh closure.
-      await resumeActiveTurnRef.current("");
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void openInitialGame();
+    void refreshWorlds();
+    void loadStories();
+    void loadCharacters();
+    void loadConnectors();
+  }, [openInitialGame, refreshWorlds, loadStories, loadCharacters, loadConnectors]);
 
   const sendTurn = useCallback(
     async (rawText, previousRequestId = "", retryOptions = {}) => {
@@ -1311,11 +1305,11 @@ export default function App() {
   // fingerprint (text/history/legacy_resume) so a later manual retry repeats
   // the exact same work instead of degrading an edit/branch into a plain turn.
   const resumeActiveTurn = useCallback(
-    async (chatId = "") => {
+    async (chatId = "", discovered = null) => {
       if (turnInFlightRef.current) return;
       let active = null;
       try {
-        active = await api.activeTurn(chatId);
+        active = discovered ?? await api.activeTurn(chatId);
       } catch {
         return; // discovery is best-effort; the turn stays reachable later
       }
@@ -1356,6 +1350,14 @@ export default function App() {
   useEffect(() => {
     resumeActiveTurnRef.current = resumeActiveTurn;
   }, [resumeActiveTurn]);
+
+  useEffect(() => {
+    if (!pendingTurn || initialStateLoading) return;
+    setPendingTurn(null);
+    if (sameChatId(pendingTurn.chat_id, activeChatId)) {
+      void resumeActiveTurn(pendingTurn.chat_id, pendingTurn);
+    }
+  }, [pendingTurn, initialStateLoading, activeChatId, resumeActiveTurn]);
 
   const sendCommand = useCallback(
     async (text) => {
@@ -1851,8 +1853,8 @@ export default function App() {
 
   const onActivateChat = useCallback(
     async (chatId) => {
-      if (!chatId || busy || chatActionBusy) return;
-      if (sameChatId(chatId, activeChatId)) {
+      if (!chatId || busy || chatActionBusy || initialStateLoading || pendingTurn) return;
+      if (sameChatId(chatId, activeChatId) && !initialGameError) {
         setMainView("chat");
         closeChatsOnMobile();
         return;
@@ -1882,7 +1884,8 @@ export default function App() {
         void resumeActiveTurnRef.current(chatId);
       }, 0);
     },
-    [activeChatId, busy, chatActionBusy, restoreChatSession, refreshChats, closeChatsOnMobile, notify, notifyApiError]
+    [activeChatId, busy, chatActionBusy, initialStateLoading, pendingTurn, initialGameError,
+      restoreChatSession, refreshChats, closeChatsOnMobile, notify, notifyApiError]
   );
 
   const onGlobalSearchSelect = useCallback(
@@ -2604,7 +2607,7 @@ export default function App() {
       .find((model) => modelIdOf(model) === srv.modelBinding.model_id) || null,
     [models, srv.modelBinding]
   );
-  const interactionBusy = busy || chatActionBusy;
+  const interactionBusy = busy || chatActionBusy || initialStateLoading || !!pendingTurn;
   const mapChat = chats.find(chat => sameChatId(chat.id, activeChatId));
   const isGame = mainView === "chat";
   const locationMapAvailable = hasLocationGraph(srv.locationGraph);
@@ -2889,7 +2892,14 @@ export default function App() {
                   onTravel={requestMappedLocationTravel}
                 />}
               </ScenePanel>
-              <SpeechContext.Provider value={speechMuted ? null : liveSpeech ? activeChatId : ""}>
+              {initialGameError ? (
+                <div className="chat game-load-error" role="alert">
+                  {initialGameError}
+                  <button type="button" className="btn" disabled={interactionBusy} onClick={openInitialGame}>
+                    {t("game:actions.retry")}
+                  </button>
+                </div>
+              ) : <SpeechContext.Provider value={speechMuted ? null : liveSpeech ? activeChatId : ""}>
                 <Chat
                   key={`chat-timeline-${activeChatId}`}
                   messages={visibleMessages}
@@ -2906,14 +2916,14 @@ export default function App() {
                   historyBusy={interactionBusy}
                   onRegenerateVisual={onRegenerateVisual}
                 />
-              </SpeechContext.Provider>
+              </SpeechContext.Provider>}
               {srv.narrative && <NarrativeJournal state={srv.narrative} />}
               <Composer
                 onSend={send}
                 onStop={stopTurn}
-                busy={interactionBusy}
+                busy={interactionBusy || !!initialGameError}
                 generating={turnGenerating}
-                status={status}
+                status={initialStateLoading ? t("status.openingGame") : status}
                 playerOptions={playerOptions}
                 runUsage={runUsage}
                 contextUsage={contextUsage}
