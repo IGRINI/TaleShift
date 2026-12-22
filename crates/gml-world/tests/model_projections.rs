@@ -73,6 +73,48 @@ fn pinned_world() -> World {
 }
 
 #[test]
+fn journey_date_follows_the_clock_in_saved_worlds_and_after_long_skips() {
+    let spec = gml_world::canon::WorldSpec::from_seed("42");
+    let mut world = World::from_worldgen_with_dice_seed(&spec, 42);
+    assert_eq!(world.time_export()["current_date_label"], "День начала пути");
+    world.time.absolute_minutes = 36 * 1440 + 15 * 60 + 37;
+    world.world_canon.clock_minutes = world.time.absolute_minutes;
+    let time = &world.player_state_export()["time"];
+    assert_eq!(time["day_number"], 37);
+    assert_eq!(time["current_date_label"], "День 37");
+    assert_eq!(world.time_summary(), "День 37, 15:37");
+    assert!(world
+        .time_context()
+        .contains("Current world time: Day 37, 15:37"));
+
+    let result = world.advance_time(&json!(54 * 1440), "winter").unwrap();
+    assert_eq!(result["before"]["current_date_label"], "День 37");
+    assert_eq!(result["current"]["current_date_label"], "День 91");
+    assert_eq!(result["summary"], "День 91, 15:37");
+    assert_eq!(world.model_time_summary(), "Day 91, 15:37");
+}
+
+#[test]
+fn authored_opening_date_lasts_until_midnight_on_the_world_calendar() {
+    let mut world = World::new_campaign_for_locale(ContentLocale::English);
+    world.time.calendar_name = "Tides".into();
+    world.time.current_date_label = "First light".into();
+    world.time.minutes_per_hour = 50;
+    world.time.hours_per_day = 20;
+    world.time.absolute_minutes = 999;
+    assert_eq!(world.time_summary(), "Tides, First light, 19:49");
+    assert_eq!(world.model_time_summary(), "Tides, First light, 19:49");
+
+    let result = world.advance_time(&json!(1), "midnight").unwrap();
+    assert_eq!(result["before"]["current_date_label"], "First light");
+    assert_eq!(result["current"]["day_number"], 2);
+    assert_eq!(result["summary"], "Tides, Day 2, 00:00");
+    assert_eq!(world.model_time_summary(), "Tides, Day 2, 00:00");
+    world.time.current_date_label.clear();
+    assert_eq!(world.time_export()["current_date_label"], "Day 2");
+}
+
+#[test]
 fn seeded_npcs_preserve_authored_voices_and_leave_missing_voices_unspecified() {
     let mut seed = sample_seed();
     let voice = "Обращается к гостям по имени и отчеству.";

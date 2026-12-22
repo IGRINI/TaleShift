@@ -4950,23 +4950,29 @@ impl World {
     // =====================================================================
 
     pub fn time_export(&self) -> Value {
+        self.time_export_for_locale(self.world_canon.content_locale)
+    }
+
+    fn time_export_for_locale(&self, locale: ContentLocale) -> Value {
         let time = &self.time;
-        let locale = self.world_canon.content_locale;
         let minutes_per_hour = std::cmp::max(1, time.minutes_per_hour);
         let hours_per_day = std::cmp::max(1, time.hours_per_day);
         let day_minutes = minutes_per_hour * hours_per_day;
         let absolute = std::cmp::max(0, time.absolute_minutes);
+        let day_number = absolute / day_minutes + 1;
+        let date = if day_number == 1 && !time.current_date_label.trim().is_empty() {
+            time.current_date_label.clone()
+        } else {
+            format!("{} {day_number}", localized_text(locale, "День", "Day"))
+        };
         let minute_of_day = absolute % day_minutes;
         let hour = minute_of_day / minutes_per_hour;
         let minute = minute_of_day % minutes_per_hour;
         json!({
             "calendar_name": time.calendar_name,
             "absolute_minutes": absolute,
-            "current_date_label": nonempty_or(
-                time.current_date_label.clone(),
-                localized_text(locale, "День 1", "Day 1"),
-            ),
-            "day_number": absolute / day_minutes + 1,
+            "current_date_label": date,
+            "day_number": day_number,
             "time_of_day": format!("{hour:02}:{minute:02}"),
             "minutes_per_hour": minutes_per_hour,
             "hours_per_day": hours_per_day,
@@ -4978,42 +4984,16 @@ impl World {
     }
 
     pub fn time_summary(&self) -> String {
-        let locale = self.world_canon.content_locale;
-        let payload = self.time_export();
-        let calendar = payload["calendar_name"].as_str().unwrap_or("");
-        let date = {
-            let d = payload["current_date_label"].as_str().unwrap_or("");
-            if !d.is_empty() {
-                d.to_string()
-            } else {
-                format!(
-                    "{} {}",
-                    localized_text(locale, "День", "Day"),
-                    payload["day_number"]
-                )
-            }
-        };
-        let prefix = if !calendar.is_empty() {
-            format!("{calendar}, ")
-        } else {
-            String::new()
-        };
-        format!(
-            "{prefix}{date}, {}",
-            payload["time_of_day"].as_str().unwrap_or("")
-        )
+        Self::format_time_summary(&self.time_export())
     }
 
-    /// Time summary for model-facing context. Authored calendar/date values stay
-    /// verbatim; only the empty-date fallback is an English instruction-layer label.
     pub fn model_time_summary(&self) -> String {
-        let payload = self.time_export();
+        Self::format_time_summary(&self.time_export_for_locale(ContentLocale::English))
+    }
+
+    fn format_time_summary(payload: &Value) -> String {
         let calendar = payload["calendar_name"].as_str().unwrap_or("");
-        let date = if self.time.current_date_label.is_empty() {
-            format!("Day {}", payload["day_number"])
-        } else {
-            self.time.current_date_label.clone()
-        };
+        let date = payload["current_date_label"].as_str().unwrap_or("");
         let prefix = if calendar.is_empty() {
             String::new()
         } else {
@@ -5026,9 +5006,9 @@ impl World {
     }
 
     pub fn time_context(&self) -> String {
-        let payload = self.time_export();
+        let payload = self.time_export_for_locale(ContentLocale::English);
         let mut lines = vec![
-            format!("Current world time: {}", self.model_time_summary()),
+            format!("Current world time: {}", Self::format_time_summary(&payload)),
             format!(
                 "Previous player turn elapsed: {} minutes",
                 payload["last_advance_minutes"]
