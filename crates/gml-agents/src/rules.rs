@@ -66,6 +66,13 @@ pub fn tools(
         .filter(|(name, _)| permits(ruleset, name) && (name != "ask_player" || options))
         .map(|(name, mut schema)| {
             match name.as_str() {
+                "travel_to" => {
+                    schema["function"]["description"] = json!("Travel once to a visited place before narrating departure. For direct flight between open-air locations use flight_method and elapsed_minutes, even for a nearby destination. No road, local exit or travel network is needed. Use move_player for an existing flight-only passage to that exact destination. For ordinary distant travel omit all flight fields and use the travel network. Respect current restrictions. Time advances automatically. On rejection stop and await the next player action.");
+                    let properties = &mut schema["function"]["parameters"]["properties"];
+                    properties["flight_method"] = json!({"type":"string","enum":["wings","magic"],"description":"Direct flight only. Requires a usable ability.flight.<method>. Omit network_id."});
+                    properties["elapsed_minutes"] = json!({"type":"integer","minimum":1,"description":"Required for direct flight only. Estimate from straight-line distance and established flight speed. Inspect the destination for direct_hex_km on mapped journeys. Within one hex use local distances."});
+                    properties["open_sky_confirmed"] = json!({"type":"boolean","description":"Confirm both endpoints have unobstructed sky from their descriptions when sky metadata is missing. Cannot override a closed location."});
+                }
                 "get_npc_profile" => schema["function"]["description"] = json!("Read the selected NPC identity, visible appearance, social or status fields. The mechanics preset returns their stored Narrative abilities and skills. Private goals, knowledge and secrets stay on the NPC card."),
                 "create_passage" => schema["function"]["parameters"]["properties"]["requires_flight"] = json!({"type":"boolean","description":"Mark the new physical passage as requiring flight in each generated direction."}),
                 "move_player" => schema["function"]["parameters"]["properties"]["flight_method"] = json!({"type":"string","enum":["wings","magic"],"description":"For a flight-only route, select the method the player described. Omit to use an available method."}),

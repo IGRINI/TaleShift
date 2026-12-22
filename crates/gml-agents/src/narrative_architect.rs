@@ -40,7 +40,8 @@ fn fields(kind: NativeStudio) -> Value {
     if matches!(kind, NativeStudio::Character) {
         return sheet;
     }
-    let scene = crate::story_architect::opening_scene_schema();
+    let mut scene = crate::story_architect::opening_scene_schema();
+    scene["properties"]["open_sky"] = json!({"type":"boolean","description":"The opening location has unobstructed sky for takeoff and landing."});
     let mut npc = sheet.clone();
     npc.as_object_mut().unwrap().remove("wallet");
     for key in [

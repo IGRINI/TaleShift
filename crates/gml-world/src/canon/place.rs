@@ -74,6 +74,30 @@ pub struct Place {
 }
 
 impl Place {
+    pub fn set_open_sky(&mut self, open: bool) {
+        self.state_flags.remove("open_sky");
+        self.state_flags.remove("closed_sky");
+        self.state_flags
+            .insert(if open { "open_sky" } else { "closed_sky" }.into());
+    }
+
+    pub(crate) fn sky_access(&self) -> Option<bool> {
+        if self.has_flag("shell") || self.has_flag("closed_sky") || self.has_flag("no_fly") {
+            return Some(false);
+        }
+        if self.has_flag("open_sky") {
+            return Some(true);
+        }
+        match self.kind.as_str() {
+            "street" | "square" | "courtyard" | "roof" | "rooftop" | "field" | "meadow"
+            | "clearing" | "beach" | "road" | "outdoor" | "outdoors" | "exterior" => Some(true),
+            "room" | "dungeon_room" | "dungeon" | "building" | "interior" | "indoor"
+            | "indoors" | "cave" | "tunnel" | "cellar" | "basement" | "corridor" | "sewer"
+            | "inn" | "tavern" | "underground" => Some(false),
+            _ => None,
+        }
+    }
+
     /// Whether the player has been here. Drives "same place, changed" framing.
     pub fn is_visited(&self) -> bool {
         self.state_flags.contains("visited")

@@ -1,5 +1,79 @@
-use super::Session;
-use gml_world::canon::{engine, CanonEvent, ProposedAction, Rejection};
+use super::{
+    arg_str, ev, event_kind, json_compact, reject_travel_to, sync_canon_move_time, tool_result,
+    Session, Sink, TravelToExecution,
+};
+use gml_world::canon::{engine, Action, CanonEvent, ProposedAction, Rejection};
+use serde_json::{json, Value};
+
+pub(super) fn fly(
+    session: &mut Session,
+    destination: &str,
+    args: &Value,
+    sink: &Sink,
+) -> TravelToExecution {
+    let method = arg_str(args, "flight_method");
+    let reason = arg_str(args, "reason").trim();
+    if !matches!(method, "wings" | "magic") || !args["network_id"].is_null() {
+        return reject_travel_to(
+            destination,
+            "invalid_flight",
+            "Direct flight requires flight_method wings or magic without a network_id.",
+            sink,
+        );
+    }
+    if session.world.direct_air_route(destination) {
+        return reject_travel_to(
+            destination,
+            "use_air_transition",
+            "This flight has an explicit local passage. Respect its conditions and use move_player.",
+            sink,
+        );
+    }
+    if let Err(message) = session.world.check_direct_flight(destination, method) {
+        return reject_travel_to(destination, "flight_unavailable", message, sink);
+    }
+    let origin = session.world.world_canon.player_place_id.clone();
+    let before_time = session.world.time_export();
+    let before_clock = session.world.world_canon.clock_minutes;
+    let proposed = ProposedAction::new(
+        Action::FlyPlayer {
+            destination_place_id: destination.into(),
+            flight_method: method.into(),
+            elapsed_minutes: args["elapsed_minutes"].as_i64().unwrap_or_default(),
+            open_sky_confirmed: args["open_sky_confirmed"] == true,
+        },
+        "gm",
+        reason,
+    );
+    let events = match engine::apply(&mut session.world.world_canon, &proposed, session.turn) {
+        Ok(events) => events,
+        Err(err) => return reject_travel_to(destination, &err.code, err.reason, sink),
+    };
+    let elapsed = sync_canon_move_time(session, sink, before_time, before_clock, "", reason);
+    session.world.refresh_scene_from_canon();
+    sink.emit(ev(
+        event_kind::SCENE_UPDATE,
+        Some("GM"),
+        session.world.scene_export(),
+        None,
+    ));
+    let payload = json!({
+        "ok":true, "status":"travelled", "flight_method":method,
+        "origin_place_id":origin, "destination_place_id":destination, "place_id":destination,
+        "title":session.world.scene.title, "elapsed_minutes":elapsed,
+        "clock_minutes":session.world.world_canon.clock_minutes, "events":events.len(),
+        "current":session.world.time_export(), "time_summary":session.world.time_summary()
+    });
+    let model = format!(
+        "Flew directly by {method} to '{}' ({destination}) in {elapsed} min. Time: {}",
+        session.world.scene.title,
+        session.world.model_time_summary(),
+    );
+    TravelToExecution {
+        result: tool_result(&json_compact(&payload), Some(&model), None, false),
+        rejected: false,
+    }
+}
 
 pub(super) fn create(
     session: &mut Session,

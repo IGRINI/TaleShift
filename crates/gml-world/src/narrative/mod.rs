@@ -343,7 +343,23 @@ impl NarrativeState {
             }
             return Ok(view);
         }
-        Ok(json!({"subject":subject,"facts":facts}))
+        let mut view = json!({"subject":subject,"facts":facts});
+        if let Some(place) = world.world_canon.place(subject).filter(|p| p.is_visited()) {
+            view["name"] = json!(place.name);
+            view["kind"] = json!(place.kind);
+            view["description"] = json!(place.default_description);
+            view["open_sky"] = json!(place.sky_access());
+            let canon = &world.world_canon;
+            if let (Some(atlas), Some(from), Some(to)) = (
+                &canon.atlas,
+                canon.atlas_hex_for_place(&canon.player_place_id),
+                canon.atlas_hex_for_place(subject),
+            ) {
+                view["direct_hex_km"] =
+                    json!(u32::from(from.distance(to)) * u32::from(atlas.settings.km_per_hex));
+            }
+        }
+        Ok(view)
     }
 
     fn enact(
@@ -483,6 +499,11 @@ impl World {
             .or_else(|| seed.pointer("/narrative/player_character"))
             .ok_or("missing player")?;
         self.set_native_identity(hero, &state.actors["player"].name);
+        if let Some(open) = seed.pointer("/scene/open_sky").and_then(Value::as_bool) {
+            if let Some(place) = self.world_canon.places.get_mut(&self.world_canon.player_place_id) {
+                place.set_open_sky(open);
+            }
+        }
         if let Some(story) = &self.story_ref {
             self.story_id.clone_from(&story.id);
         }

@@ -149,6 +149,37 @@ impl Validator {
                         Rejection::new(code, error.to_string())
                     })
             }
+            Action::FlyPlayer {
+                destination_place_id,
+                elapsed_minutes,
+                flight_method,
+                open_sky_confirmed,
+            } => {
+                if !matches!(flight_method.as_str(), "wings" | "magic")
+                    || *elapsed_minutes <= 0
+                    || canon.clock_minutes.checked_add(*elapsed_minutes).is_none()
+                {
+                    return Err(Rejection::new(
+                        "invalid_flight",
+                        "Flight requires wings or magic and a positive duration.",
+                    ));
+                }
+                if destination_place_id == &canon.player_place_id
+                    || !canon
+                        .place(destination_place_id)
+                        .is_some_and(|p| p.is_visited())
+                    || [&canon.player_place_id, destination_place_id]
+                        .iter()
+                        .any(|id| {
+                            canon
+                                .place(id)
+                                .is_none_or(|p| !p.sky_access().unwrap_or(*open_sky_confirmed))
+                        })
+                {
+                    return Err(Rejection::new("flight_unavailable", "Direct flight requires open sky at departure and a different visited landing site."));
+                }
+                Ok(())
+            }
             Action::RelocatePlayer {
                 destination_place_id,
                 elapsed_minutes,

@@ -111,6 +111,7 @@ export function normalizeLocationGraph(value, labels = {}) {
       description,
       imageUrl,
       kind: firstText(rawNode.kind, rawNode.type),
+      canRequestFlight: (rawNode.can_request_flight ?? rawNode.canRequestFlight) === true,
       visited: rawNode.visited !== false && rawNode.generated !== false && rawNode.unresolved !== true,
       sourceIndex,
       current: rawNode.current === true,
@@ -181,7 +182,7 @@ export function normalizeLocationGraph(value, labels = {}) {
       kind: firstText(rawEdge.kind, rawEdge.type),
       risk: firstText(rawEdge.risk),
       passable: rawEdge.passable !== false && rawEdge.locked !== true && !blockedBy,
-      ...(rawEdge.requires_flight === true ? { requiresFlight: true } : {}),
+      ...((rawEdge.requires_flight ?? rawEdge.requiresFlight) === true ? { requiresFlight: true } : {}),
       description: firstText(rawEdge.description, rawEdge.summary, rawEdge.hint),
       timeCost: asFiniteNumber(
         rawEdge.time_cost_minutes,

@@ -39,6 +39,10 @@ sensory details, optional consequences, and 0-4 real exits or next steps in
 transitions. Describe each route directly, including its visible label,
 destination, kind, travel time, and risk.
 
+For each playable place include the boolean `open_sky`. Use true where a flyer
+can take off and land under open sky, including courtyards, roofs and clearings.
+Use false inside buildings, tunnels and other covered spaces.
+
 For a generated or completed place, include `parent_place_id`, `district_id`,
 and `region_id`. They are exact canonical geography ids, not prose labels. Copy
 only an existing district id supplied by canon; never invent one from a district

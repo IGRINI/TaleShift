@@ -28,6 +28,12 @@ pub enum Action {
         #[serde(default)]
         elapsed_minutes: i64,
     },
+    FlyPlayer {
+        destination_place_id: String,
+        elapsed_minutes: i64,
+        flight_method: String,
+        open_sky_confirmed: bool,
+    },
     /// Create a new place (optionally as a shell).
     CreatePlace {
         place_id: String,

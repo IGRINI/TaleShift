@@ -163,6 +163,8 @@ function LocationCard({
   travelBusy,
   travelLabel,
   travelAriaLabel,
+  flightLabel,
+  flightAriaLabel,
   busyLabel,
   currentLabel,
 }) {
@@ -220,6 +222,25 @@ function LocationCard({
           <Icon name="target" size={13} />
           {currentLabel}
         </span>
+      ) : null}
+      {onTravel && node.canRequestFlight ? (
+        <button
+          type="button"
+          className="location-map-card-status is-travel is-flight"
+          onClick={(event) => {
+            event.stopPropagation();
+            onTravel(node, "flight");
+          }}
+          disabled={travelBusy}
+          aria-label={flightAriaLabel}
+          onPointerDown={stopMapGesture}
+          onPointerUp={stopMapGesture}
+          onPointerCancel={stopMapGesture}
+          onDoubleClick={stopMapGesture}
+        >
+          <Icon name="flight" size={13} />
+          {flightLabel}
+        </button>
       ) : null}
       {onTravel ? (
         <button
@@ -842,15 +863,16 @@ export default function LocationMapOverlay({
     onLocationSelect?.(node);
   }, [onLocationSelect]);
 
-  const requestTravel = useCallback((node) => {
+  const requestTravel = useCallback((node, mode) => {
     if (
       !travelEnabled
       || travelBusy
       || !node
       || node.visited === false
+      || (mode === "flight" && !node.canRequestFlight)
       || node.id === layout.currentLocationId
     ) return;
-    onTravelRequest(node);
+    onTravelRequest(node, mode);
   }, [layout.currentLocationId, onTravelRequest, travelBusy, travelEnabled]);
 
   const fromAnchor = markerAnchor(fromNode);
@@ -1001,6 +1023,8 @@ export default function LocationMapOverlay({
                   : null}
                 travelBusy={travelBusy}
                 travelLabel={travelLabel}
+                flightLabel={t("locationMap.flyTo")}
+                flightAriaLabel={t("locationMap.flyToAria", { title: node.title })}
                 busyLabel={travelBusyLabel}
                 travelAriaLabel={t("locationMap.travelToAria", {
                   title: node.title,
@@ -1077,6 +1101,17 @@ export default function LocationMapOverlay({
             </div>
           ) : selectedLocationCanTravel ? (
             <div className="location-map-detail-actions">
+              {selectedLocation.canRequestFlight && (
+                <button
+                  type="button"
+                  className="btn location-map-travel-button"
+                  onClick={() => requestTravel(selectedLocation, "flight")}
+                  disabled={travelBusy}
+                >
+                  <Icon name="flight" size={17} />
+                  <span>{t("locationMap.flyTo")}</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="btn primary location-map-travel-button"

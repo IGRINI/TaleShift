@@ -54,6 +54,7 @@ pub fn apply(
             Action::AdvanceClock { .. }
                 | Action::MovePlayer { .. }
                 | Action::TravelPlayer { .. }
+                | Action::FlyPlayer { .. }
                 | Action::RelocatePlayer { .. }
         )
     {
@@ -82,7 +83,27 @@ pub fn apply(
         Action::RelocatePlayer {
             destination_place_id,
             elapsed_minutes,
-        } => apply_relocate_player(canon, destination_place_id, *elapsed_minutes, turn, &reason),
+        } => apply_relocate_player(
+            canon,
+            destination_place_id,
+            *elapsed_minutes,
+            turn,
+            &reason,
+            None,
+        ),
+        Action::FlyPlayer {
+            destination_place_id,
+            elapsed_minutes,
+            flight_method,
+            ..
+        } => apply_relocate_player(
+            canon,
+            destination_place_id,
+            *elapsed_minutes,
+            turn,
+            &reason,
+            Some(flight_method),
+        ),
         Action::CreatePlace {
             place_id,
             name,
@@ -648,6 +669,7 @@ fn apply_relocate_player(
     elapsed_minutes: i64,
     turn: i64,
     reason: &str,
+    flight_method: Option<&str>,
 ) -> Vec<CanonEvent> {
     let origin_place_id = canon.player_place_id.clone();
     canon.clock_minutes += elapsed_minutes;
@@ -658,20 +680,27 @@ fn apply_relocate_player(
     if let Some(destination) = canon.places.get_mut(destination_place_id) {
         destination.mark_visited();
     }
+    let mut effects = vec![
+        format!("player_at:{destination_place_id}"),
+        format!("relocated_from:{origin_place_id}"),
+        format!("elapsed_minutes:{elapsed_minutes}"),
+        "reusable_passage:none".to_string(),
+    ];
+    let kind = if let Some(method) = flight_method {
+        effects.push(format!("flight_method:{method}"));
+        "fly_player"
+    } else {
+        "relocate_player"
+    };
     let mut events = vec![event(
         canon,
-        "relocate_player",
+        kind,
         turn,
         now,
         destination_place_id,
         &[],
         nonempty(reason, "one-off player relocation"),
-        &[
-            format!("player_at:{destination_place_id}"),
-            format!("relocated_from:{origin_place_id}"),
-            format!("elapsed_minutes:{elapsed_minutes}"),
-            "reusable_passage:none".to_string(),
-        ],
+        &effects,
         &Scope::Player,
         &[],
     )];

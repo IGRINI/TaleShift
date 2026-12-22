@@ -2815,6 +2815,13 @@ async fn run_travel_to(session: &mut Session, args: &Value, sink: &Sink) -> Trav
         );
     };
 
+    if !args["flight_method"].is_null()
+        || args["open_sky_confirmed"] == true
+        || !args["elapsed_minutes"].is_null()
+    {
+        return air_routes::fly(session, &destination_place_id, args, sink);
+    }
+
     let initial_plan = plan_travel(
         &session.world.world_canon,
         &destination_place_id,
@@ -5037,6 +5044,14 @@ fn commit_generated_location(
                     "place_id": place_id,
                 });
             }
+        }
+    }
+
+    if session.world.narrative.is_some() {
+        if let (Some(place), Some(open)) =
+            (staged.place_mut(&place_id), generated["open_sky"].as_bool())
+        {
+            place.set_open_sky(open);
         }
     }
 
