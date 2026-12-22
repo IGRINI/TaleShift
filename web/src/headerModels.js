@@ -1,4 +1,4 @@
-import { connectorAuthenticated, connectorById, connectorIdOf, modelConnectorId, modelIdOf, modelLabel } from "./connectorCatalog.js";
+import { connectorAuthenticated, connectorById, connectorIdOf, modelConnectorId, modelIdOf, modelLabel, reasoningModel } from "./connectorCatalog.js";
 
 const grokModels = [
   ["grok-4.5", "Grok 4.5"],
@@ -33,4 +33,10 @@ export function headerModelGroups(connectors, models) {
       : available.map((row) => ({ id: modelIdOf(row), label: id === "codex" ? codexLabel(row) : modelLabel(row) }));
     return { connector, id, choices };
   }).filter((group) => group.choices.length > 0);
+}
+
+export function gameSpeedOptions(binding, models, current) {
+  const available = reasoningModel(binding, models)?.supported_speeds;
+  const options = ["standard", ...["fast", "ultrafast"].filter(speed => available?.includes(speed))];
+  return { options, value: options.includes(current) ? current : "standard" };
 }

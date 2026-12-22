@@ -341,6 +341,8 @@ pub struct ModelDescriptor {
     pub supported_reasoning_efforts: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_reasoning_summaries: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supported_speeds: Vec<crate::GameSpeed>,
 }
 
 impl ModelDescriptor {
@@ -355,6 +357,7 @@ impl ModelDescriptor {
             configured_fallback: false,
             supported_reasoning_efforts: None,
             supports_reasoning_summaries: None,
+            supported_speeds: Vec::new(),
         })
     }
 

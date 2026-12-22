@@ -14,6 +14,8 @@ pub mod connector;
 mod endpoint;
 pub mod identity;
 pub mod image_api;
+mod speed;
+pub use speed::GameSpeed;
 pub mod json_helpers;
 pub mod parsing;
 pub mod response_language;

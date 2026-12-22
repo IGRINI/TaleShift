@@ -43,12 +43,16 @@ pub(crate) struct ModelProtocols(Arc<RwLock<HashMap<String, ModelProtocol>>>);
 struct ModelProtocol {
     lite: Option<bool>,
     efforts: Vec<String>,
+    speeds: Vec<gml_llm::GameSpeed>,
     summaries: Option<bool>,
 }
 
 impl ModelProtocols {
     pub fn update(&self, rows: &[Value]) {
         let mut protocols = self.0.write().expect("model protocols lock");
+        for protocol in protocols.values_mut() {
+            protocol.speeds.clear();
+        }
         for row in rows {
             if let Some(id) = row["id"].as_str() {
                 protocols.insert(
@@ -56,6 +60,7 @@ impl ModelProtocols {
                     ModelProtocol {
                         lite: row["use_responses_lite"].as_bool(),
                         efforts: gml_config::supported_reasoning_efforts(row.as_object()),
+                        speeds: gml_llm::GameSpeed::advertised(row),
                         summaries: row["supports_reasoning_summaries"].as_bool(),
                     },
                 );
@@ -80,6 +85,7 @@ pub struct CodexClient {
     http: reqwest::Client,
     model: Mutex<String>,
     reasoning_effort: Mutex<Option<String>>,
+    game_speed: Mutex<gml_llm::GameSpeed>,
     identity: SessionIdentity,
     /// `self._turn_state` — updated from the `x-codex-turn-state` response header.
     turn_state: Mutex<String>,
@@ -137,6 +143,7 @@ impl CodexClient {
             models_url,
             http,
             reasoning_effort: Mutex::default(),
+            game_speed: Mutex::default(),
             model: Mutex::new(model),
             identity,
             turn_state: Mutex::new(String::new()),
@@ -236,6 +243,13 @@ impl CodexClient {
 
         let mut payload = Map::new();
         payload.insert("model".into(), Value::String(model));
+        let speed = *self.game_speed.lock().expect("game speed lock");
+        if let Some(tier) = protocol
+            .as_ref()
+            .and_then(|p| speed.service_tier(reasoning_role, &p.speeds))
+        {
+            payload.insert("service_tier".into(), json!(tier));
+        }
         payload.insert("input".into(), Value::Array(input_items));
         if !use_responses_lite {
             payload.insert("instructions".into(), Value::String(instructions));
@@ -559,6 +573,10 @@ impl Backend for CodexClient {
         model_supports_native_tool_search(&self.model())
     }
 
+    fn set_game_speed(&self, speed: gml_llm::GameSpeed) {
+        *self.game_speed.lock().expect("game speed lock") = speed;
+    }
+
     fn set_reasoning_effort(&self, effort: &str) {
         *self.reasoning_effort.lock().expect("reasoning effort lock") = Some(effort.to_owned());
     }
@@ -836,6 +854,10 @@ impl CodexClient {
                     obj.get("supports_reasoning_summaries")
                         .cloned()
                         .unwrap_or(Value::Null),
+                );
+                entry.insert(
+                    "additional_speed_tiers".into(),
+                    json!(gml_llm::GameSpeed::advertised(raw)),
                 );
                 let levels = json!(gml_config::supported_reasoning_efforts(Some(obj)));
                 entry.insert("supported_reasoning_levels".into(), levels);

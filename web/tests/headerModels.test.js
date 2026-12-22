@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { headerModelGroups } from "../src/headerModels.js";
+import { gameSpeedOptions, headerModelGroups } from "../src/headerModels.js";
 
 const signedIn = (id) => ({ id, auth_methods: ["oauth"], auth: { state: "signed_in" } });
 const local = { id: "openai-compatible", endpoint: { base_url: "http://localhost:9000/api" } };
@@ -50,4 +50,18 @@ test("Codex refresh discovers Astra and future models without changing the model
     { id: "new-model", label: "New model" },
     { id: "gpt-5.6-luna", label: "GPT-5.6 Luna" },
   ]);
+});
+
+test("game speed respects the selected provider, refreshes and unavailable tiers", () => {
+  const binding = { connector_id: "codex", model_id: "sol" };
+  const full = { connector_id: "codex", id: "sol", supported_speeds: ["ultrafast", "fast", "fast", "flex"] };
+  const fast = { ...full, supported_speeds: ["fast"] };
+  const other = { ...full, connector_id: "xai" };
+  assert.deepEqual(gameSpeedOptions(binding, [other, full], "ultrafast"),
+    { options: ["standard", "fast", "ultrafast"], value: "ultrafast" });
+  assert.deepEqual(gameSpeedOptions(binding, [other, fast], "ultrafast"),
+    { options: ["standard", "fast"], value: "standard" });
+  for (const rows of [[other], [{ ...full, configured_fallback: true }], []]) {
+    assert.deepEqual(gameSpeedOptions(binding, rows, "fast"), { options: ["standard"], value: "standard" });
+  }
 });

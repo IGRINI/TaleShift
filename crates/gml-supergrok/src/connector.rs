@@ -27,21 +27,16 @@ pub(crate) struct ModelCache {
 
 pub(crate) type SharedModels = Arc<RwLock<Option<ModelCache>>>;
 
-pub(crate) fn model_efforts(cache: &SharedModels, epoch: u64, id: &str) -> Vec<String> {
-    cache
-        .read()
-        .ok()
-        .and_then(|guard| {
-            guard
-                .as_ref()
-                .filter(|cache| cache.auth_epoch == epoch)?
-                .models
-                .iter()
-                .find(|row| row.id == id)?
-                .supported_reasoning_efforts
-                .clone()
-        })
-        .unwrap_or_else(|| crate::config::fallback_efforts(id))
+pub(crate) fn cached_model(cache: &SharedModels, epoch: u64, id: &str) -> Option<ModelDescriptor> {
+    cache.read().ok().and_then(|guard| {
+        guard
+            .as_ref()
+            .filter(|cache| cache.auth_epoch == epoch)?
+            .models
+            .iter()
+            .find(|row| row.id == id)
+            .cloned()
+    })
 }
 
 /// Application-lifetime SuperGrok connector.
@@ -390,6 +385,7 @@ fn descriptors(values: Vec<Value>) -> Vec<ModelDescriptor> {
             model.supported_reasoning_efforts =
                 Some(gml_config::supported_reasoning_efforts(value.as_object()));
             model.supports_reasoning_summaries = Some(false);
+            model.supported_speeds = gml_llm::GameSpeed::advertised(&value);
             models.push(model.with_selectable(selectable));
         }
     }
@@ -515,7 +511,7 @@ mod tests {
             .with_runtime_settings(settings);
         let client = connector.client("grok-4.7");
         let models = descriptors(SuperGrokClient::model_rows(&json!({"models":[
-            {"id":"grok-4.7", "supports_responses":true, "supported_reasoning_levels":[{"effort":" MAX "}, "max"]},
+            {"id":"grok-4.7", "supports_responses":true, "service_tiers":[{"id":"priority"}], "supported_reasoning_levels":[{"effort":" MAX "}, "max"]},
             {"id":"grok-4.5", "supports_responses":true},
             {"id":"grok-4.7-alt", "supports_responses":true, "reasoning_efforts":[]}
         ]})).unwrap());
@@ -525,6 +521,15 @@ mod tests {
         );
         assert_eq!(models[2].supported_reasoning_efforts, Some(vec![]));
         connector.cache_models(connector.oauth.auth_epoch(), &models);
+        client.set_game_speed(gml_llm::GameSpeed::Fast);
+        assert_eq!(
+            client.payload(&json!([]), None, false, "gm")["service_tier"],
+            "priority"
+        );
+        assert!(client
+            .payload(&json!([]), None, false, "compact")
+            .get("service_tier")
+            .is_none());
         let send =
             |role| client.payload(&json!([]), None, false, role)["reasoning"]["effort"].clone();
         assert_eq!(send("gm"), "max");

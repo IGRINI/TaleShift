@@ -124,6 +124,10 @@ impl Backend for ResponseLanguageBackend {
         self.inner.set_model(model);
     }
 
+    fn set_game_speed(&self, speed: crate::GameSpeed) {
+        self.inner.set_game_speed(speed);
+    }
+
     fn set_reasoning_effort(&self, effort: &str) {
         self.inner.set_reasoning_effort(effort);
     }

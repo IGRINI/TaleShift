@@ -155,7 +155,7 @@ mod tests {
         );
         let server = tokio::spawn(async move {
             for body in [
-                json!({"data":[{"id":"main","supported_reasoning_efforts":["max","none"]},
+                json!({"data":[{"id":"main","supported_reasoning_efforts":["max","none"],"service_tiers":["priority"]},
                     {"id":"small","capabilities":{"reasoning_efforts":[{"id":"low"}]}}]}),
                 json!({"data":[{"id":"main","supported_reasoning_levels":[{"value":"high"}]},
                     {"id":"small","supported_reasoning_efforts":[]}]}),
@@ -169,6 +169,11 @@ mod tests {
         });
         let connector = OpenAICompatConnector::discover(Arc::new(cfg), settings).await;
         let client = connector.client("main");
+        client.set_game_speed(gml_llm::GameSpeed::Fast);
+        let tier = || {
+            client.payload(&json!([]), None, Some(true), false, false, "gm")["service_tier"].clone()
+        };
+        assert_eq!(tier(), "priority");
         let send = |role| {
             client.payload(&json!([]), None, Some(true), false, false, role)["reasoning_effort"]
                 .clone()
@@ -178,6 +183,7 @@ mod tests {
         assert_eq!(send("compact"), "low");
         assert_eq!(send("image_prompt"), "none");
         let models = connector.list_models().await.unwrap();
+        assert_eq!(tier(), Value::Null);
         assert_eq!(
             models[0].supported_reasoning_efforts,
             Some(vec!["high".into()])

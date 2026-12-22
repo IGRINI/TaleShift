@@ -22,6 +22,7 @@ pub(crate) fn model_rows(data: &Value) -> Vec<Value> {
             if let Some(efforts) = gml_config::advertised_reasoning_efforts(obj) {
                 row["supported_reasoning_efforts"] = json!(efforts);
             }
+            row["additional_speed_tiers"] = json!(gml_llm::GameSpeed::advertised(raw));
             Some(row)
         })
         .collect()
@@ -37,6 +38,7 @@ pub(crate) fn descriptors(rows: &[Value], llama_kwargs: bool) -> Vec<ModelDescri
                 .and_then(gml_config::advertised_reasoning_efforts)
                 .or_else(|| llama_kwargs.then(|| vec!["none".into(), "low".into()]));
             model.supports_reasoning_summaries = Some(false);
+            model.supported_speeds = gml_llm::GameSpeed::advertised(row);
             Some(model.with_selectable(row["supported"].as_bool().unwrap_or(true)))
         })
         .collect()

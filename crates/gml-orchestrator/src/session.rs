@@ -818,6 +818,7 @@ pub struct Session {
     /// The connector is fixed for the lifetime of this history. Only the model
     /// part may change between turns.
     model_binding: ModelBinding,
+    game_speed: gml_llm::GameSpeed,
     pub client_session_id: String,
     pub client_thread_id: String,
 
@@ -972,6 +973,7 @@ impl Session {
             client,
             npc_client_factory,
             model_binding,
+            game_speed: Default::default(),
             client_session_id: String::new(),
             client_thread_id: String::new(),
             npc_clients: HashMap::new(),
@@ -1059,6 +1061,7 @@ impl Session {
         let client = fresh_branch_client(&factory, &model, had_main_identity);
         self.client_session_id = client.session_id();
         self.client_thread_id = client.thread_id();
+        client.set_game_speed(self.game_speed);
         self.client = client;
 
         self.npc_clients.clear();
@@ -1171,6 +1174,7 @@ impl Session {
             return Some(c.clone());
         }
         let client: Arc<dyn Backend> = (self.npc_client_factory)();
+        client.set_game_speed(self.game_speed);
         let state = self.npc_client_state.entry(npc_id.to_string()).or_default();
         let model = if !state.model.is_empty() {
             state.model.clone()
@@ -1194,6 +1198,7 @@ impl Session {
             return client.clone();
         }
         let client: Arc<dyn Backend> = (self.npc_client_factory)();
+        client.set_game_speed(self.game_speed);
         let state = &mut self.location_generator_client_state;
         let model = if !state.model.is_empty() {
             state.model.clone()
@@ -1278,6 +1283,7 @@ impl Session {
             return client.clone();
         }
         let client: Arc<dyn Backend> = (self.npc_client_factory)();
+        client.set_game_speed(self.game_speed);
         let state = &mut self.character_generator_client_state;
         let model = if !state.model.is_empty() {
             state.model.clone()
@@ -1457,11 +1463,27 @@ impl Session {
         Ok(())
     }
 
+    pub fn game_speed(&self) -> gml_llm::GameSpeed {
+        self.game_speed
+    }
+
+    pub fn set_game_speed(&mut self, speed: gml_llm::GameSpeed) {
+        self.game_speed = speed;
+        self.client.set_game_speed(speed);
+        for client in self.npc_clients.values()
+            .chain(&self.location_generator_client)
+            .chain(&self.character_generator_client)
+        {
+            client.set_game_speed(speed);
+        }
+    }
+
     pub fn set_model_for_all_clients(&mut self, model: &str) {
         let model = model.trim();
         if model.is_empty() || self.model_binding.model_id() == model {
             return;
         }
+        self.set_game_speed(Default::default());
         self.model_binding = self
             .model_binding
             .with_model(model)

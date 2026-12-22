@@ -35,6 +35,7 @@ pub struct OpenAICompatClient {
     transport: Transport,
     model: Mutex<String>,
     reasoning_effort: Mutex<Option<String>>,
+    game_speed: Mutex<gml_llm::GameSpeed>,
     identity: SessionIdentity,
     /// `self.call_log` — appended on every call via `_remember`.
     call_log: Mutex<Vec<Map<String, Value>>>,
@@ -69,6 +70,7 @@ impl OpenAICompatClient {
         Self {
             transport,
             reasoning_effort: Mutex::default(),
+            game_speed: Mutex::default(),
             model: Mutex::new(model),
             identity: SessionIdentity::new(),
             call_log: Mutex::new(Vec::new()),
@@ -123,10 +125,10 @@ impl OpenAICompatClient {
             .lock()
             .expect("reasoning effort lock")
             .clone();
-        let levels = self
+        let (levels, speeds) = self
             .transport
             .snapshot()
-            .reasoning_efforts(&model, self.cfg.use_llama_template_kwargs);
+            .capabilities(&model, self.cfg.use_llama_template_kwargs);
         let explicit = override_effort.is_some();
         let effort = override_effort
             .unwrap_or_else(|| self.settings.role_settings(reasoning_role, None).effort);
@@ -150,6 +152,10 @@ impl OpenAICompatClient {
             Some(selected),
             template,
         );
+        let speed = *self.game_speed.lock().expect("game speed lock");
+        if let Some(tier) = speed.service_tier(reasoning_role, &speeds) {
+            payload["service_tier"] = Value::from(tier);
+        }
         if !self.cfg.prompt_cache_key.trim().is_empty() {
             payload
                 .as_object_mut()
@@ -557,6 +563,10 @@ impl Backend for OpenAICompatClient {
 
     fn model(&self) -> String {
         self.model.lock().expect("model lock").clone()
+    }
+
+    fn set_game_speed(&self, speed: gml_llm::GameSpeed) {
+        *self.game_speed.lock().expect("game speed lock") = speed;
     }
 
     fn set_reasoning_effort(&self, effort: &str) {

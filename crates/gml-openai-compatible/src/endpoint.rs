@@ -21,7 +21,7 @@ pub(crate) struct Endpoint {
     api_key: String,
     pub default_model: String,
     #[serde(skip)]
-    efforts: RwLock<Option<HashMap<String, Vec<String>>>>,
+    models: RwLock<Option<HashMap<String, ModelDescriptor>>>,
 }
 
 impl Endpoint {
@@ -48,7 +48,7 @@ impl Endpoint {
             base_url,
             api_root,
             api_key: cfg.api_key.trim().into(),
-            efforts: RwLock::default(),
+            models: RwLock::default(),
             default_model: if cfg.model.trim().is_empty() {
                 "default".into()
             } else {
@@ -58,26 +58,27 @@ impl Endpoint {
     }
 
     pub fn remember_models(&self, rows: &[Value]) {
-        let levels = rows
-            .iter()
-            .filter_map(|row| {
-                let id = row["id"].as_str()?;
-                let efforts = gml_config::advertised_reasoning_efforts(row.as_object()?)?;
-                Some((id.to_owned(), efforts))
-            })
+        let models = descriptors(rows, false)
+            .into_iter()
+            .map(|model| (model.id.clone(), model))
             .collect();
-        *self.efforts.write().expect("model efforts lock") = Some(levels);
+        *self.models.write().expect("models lock") = Some(models);
     }
 
-    pub fn reasoning_efforts(&self, model: &str, llama_kwargs: bool) -> Option<Vec<String>> {
-        let cache = self.efforts.read().expect("model efforts lock");
-        if let Some(levels) = cache.as_ref().and_then(|levels| levels.get(model)) {
-            return Some(levels.clone());
-        }
-        if llama_kwargs {
-            return None;
-        }
-        cache.as_ref().map(|_| Vec::new())
+    pub fn capabilities(
+        &self,
+        model: &str,
+        llama_kwargs: bool,
+    ) -> (Option<Vec<String>>, Vec<gml_llm::GameSpeed>) {
+        let cache = self.models.read().expect("models lock");
+        let descriptor = cache.as_ref().and_then(|models| models.get(model));
+        let levels = descriptor
+            .and_then(|row| row.supported_reasoning_efforts.clone())
+            .or_else(|| (!llama_kwargs && cache.is_some()).then(Vec::new));
+        let speeds = descriptor
+            .map(|row| row.supported_speeds.clone())
+            .unwrap_or_default();
+        (levels, speeds)
     }
 
     pub fn public(&self) -> ConnectorEndpoint {
@@ -255,7 +256,7 @@ impl Transport {
             api_key: api_key.into(),
             api_root: String::new(),
             default_model: String::new(),
-            efforts: RwLock::default(),
+            models: RwLock::default(),
         };
         for root in api_roots(&base_url) {
             endpoint.api_root = root;

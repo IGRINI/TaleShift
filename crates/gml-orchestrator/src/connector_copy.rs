@@ -13,6 +13,7 @@ impl Session {
         binding: ModelBinding,
     ) -> Result<Self, String> {
         let mut copy = Self::from_payload_bound(data, client, factory, binding)?;
+        copy.set_game_speed(Default::default());
         copy.client_session_id = copy.client.session_id();
         copy.client_thread_id = copy.client.thread_id();
         copy.npc_client_state.clear();

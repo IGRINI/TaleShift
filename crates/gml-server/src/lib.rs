@@ -7570,11 +7570,31 @@ async fn post_model(State(state): State<AppState>, body: Bytes) -> Response {
             )
         }
     };
-    if let Err(error) = validate_binding_for_use(&state, &next_binding).await {
-        return json_response(
-            StatusCode::BAD_REQUEST,
-            &json!({"ok": false, "error": error}),
-        );
+    let speed = match data.get("game_speed").map(|value| {
+        serde_json::from_value::<gml_llm::GameSpeed>(value.clone())
+    }).transpose() {
+        Ok(speed) => speed,
+        Err(_) => return json_response(StatusCode::BAD_REQUEST,
+            &json!({"ok":false, "error":"unknown game speed"})),
+    };
+    if speed.is_some() && current_binding != next_binding {
+        return json_response(StatusCode::CONFLICT,
+            &json!({"ok":false, "error":"the active model changed"}));
+    }
+    if speed != Some(gml_llm::GameSpeed::Standard) {
+        let descriptor = match validate_binding_for_use(&state, &next_binding).await {
+            Ok(descriptor) => descriptor,
+            Err(error) => return json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({"ok": false, "error": error}),
+            ),
+        };
+        if let Some(speed) = speed {
+            if !descriptor.is_some_and(|model| model.supported_speeds.contains(&speed)) {
+                return json_response(StatusCode::BAD_REQUEST,
+                    &json!({"ok":false, "error":"game speed unavailable for this model", "code":"game_speed_unavailable"}));
+            }
+        }
     }
     let cfg = state.config.clone();
     let settings = state.settings.clone();
@@ -7587,8 +7607,14 @@ async fn post_model(State(state): State<AppState>, body: Bytes) -> Response {
                 "connector binding changed while the model update was being validated".to_string(),
             );
         }
+        if speed.is_some() && rt.session.model_binding() != &current_binding {
+            return Err("the active model changed".to_owned());
+        }
         ensure_client(rt, &app);
         rt.session.set_model_for_all_clients(&model2);
+        if let Some(speed) = speed {
+            rt.session.set_game_speed(speed);
+        }
         // reconcile_for_model best-effort (model meta lookup omitted for the
         // sync path — settings reconcile uses None which is a safe no-op clamp).
         let _ = settings.reconcile_for_model(None);

@@ -155,6 +155,8 @@ pub trait Backend: Send + Sync {
     /// Override role-based reasoning for this client. "default" requests the model default.
     fn set_reasoning_effort(&self, _effort: &str) {}
 
+    fn set_game_speed(&self, _speed: crate::GameSpeed) {}
+
     /// `set_session_identity(session_id, thread_id)` — restore the per-client
     /// uuid identity used for prompt-cache keys. Both are optional; an
     /// empty/absent value leaves the corresponding id untouched.

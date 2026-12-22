@@ -69,6 +69,7 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
     let context = context_usage(&mut runtime.session);
     let run_usage = Value::Object(runtime.session.run_usage.clone());
     let model_binding = runtime.session.model_binding().clone();
+    let game_speed = runtime.session.game_speed();
 
     let session = &mut runtime.session;
     let w = &mut session.world;
@@ -99,6 +100,7 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
         data.insert("narrative".into(), native);
     }
     data.insert("model".to_string(), Value::String(model));
+    data.insert("game_speed".into(), json!(game_speed));
     data.insert(
         "backend".to_string(),
         Value::String(model_binding.connector_id().as_str().to_string()),

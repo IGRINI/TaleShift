@@ -890,6 +890,7 @@ impl ModelConnector for SpeechMockConnector {
 
     async fn list_models(&self) -> Result<Vec<ModelDescriptor>, ConnectorError> {
         let mut model = ModelDescriptor::new("mock", "Mock")?;
+        model.supported_speeds = vec![gml_llm::GameSpeed::Fast];
         model.supported_reasoning_efforts = Some(vec!["none".into(), "low".into(), "high".into()]);
         Ok(vec![model])
     }
@@ -1328,6 +1329,36 @@ async fn connector_catalog_and_chat_binding_contract() {
         .as_str()
         .unwrap()
         .contains("connector is fixed"));
+}
+
+#[tokio::test]
+async fn game_speed_is_validated_and_saved_for_the_current_chat() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = connector_state(&tmp);
+    let load = |state: AppState| async move {
+        let (status, body) = get(&state, "/state").await;
+        assert_eq!(status, StatusCode::OK);
+        serde_json::from_slice::<Value>(&body).unwrap()
+    };
+    let saved = load(state.clone()).await;
+    assert_eq!(saved["game_speed"], "standard");
+    let change = |speed| json!({"connector_id":"mock","model_id":"mock","game_speed":speed});
+    let (status, body) = post(&state, "/model", change("fast")).await;
+    assert_eq!(status, StatusCode::OK);
+    let response: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(response["state"]["game_speed"], "fast");
+    assert_eq!(response["state"]["model_binding"], saved["model_binding"]);
+    for speed in ["ultrafast", "invalid"] {
+        assert_eq!(post(&state, "/model", change(speed)).await.0, StatusCode::BAD_REQUEST);
+    }
+    let mut stale = change("fast");
+    stale["model_id"] = json!("another-model");
+    assert_eq!(post(&state, "/model", stale).await.0, StatusCode::CONFLICT);
+    drop(state);
+    let reopened = connector_state(&tmp);
+    assert_eq!(load(reopened.clone()).await["game_speed"], "fast");
+    assert_eq!(post(&reopened, "/model", change("standard")).await.0, StatusCode::OK);
+    assert_eq!(load(reopened).await["game_speed"], "standard");
 }
 
 #[tokio::test]

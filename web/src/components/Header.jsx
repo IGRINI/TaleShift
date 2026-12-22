@@ -495,7 +495,7 @@ export default function Header({
         </Tooltip>
       )}
       {!isStudio && (
-        <HeaderModelPicker binding={binding} connectors={connectors} models={models}
+        <HeaderModelPicker binding={binding} connectors={connectors} models={models} speed={srv.gameSpeed}
           loadingIds={connectorModelsLoadingIds} busy={modelChangeBusy}
           onChange={onModelChange} onRefresh={onRefreshHeaderModels} />
       )}

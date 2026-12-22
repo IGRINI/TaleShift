@@ -68,15 +68,17 @@
 .chat-toggle .btn-label { display: none; }
 .chat-toggle.is-active { color: var(--brand-text); border-color: var(--brand-line); background: var(--brand-tint); }
 
-.model-select {
+.game-speed-select, .model-select {
   max-width: 220px; min-height: 34px;
   background: var(--surface-1); color: var(--text-2);
   border: 1px solid var(--border-1); border-radius: var(--r-sm);
   padding: 6px 11px; font: 500 12.5px/1.2 var(--font-ui); outline: none; cursor: pointer;
   transition: border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
-.model-select:hover { border-color: var(--border-2); color: var(--text-1); }
-.model-select:focus { border-color: var(--brand-line); }
+.game-speed-select { width: 100%; padding-inline: 8px; }
+.header-right > .game-speed { flex: 0 0 100px; }
+.game-speed-select:hover, .model-select:hover { border-color: var(--border-2); color: var(--text-1); }
+.game-speed-select:focus, .model-select:focus { border-color: var(--brand-line); }
 .auth-ok { border-color: var(--ok-line); color: var(--ok); }
 
 /* ---- connection status dot + chips ---- */

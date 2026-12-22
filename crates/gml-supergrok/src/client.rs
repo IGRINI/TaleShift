@@ -33,6 +33,7 @@ pub struct SuperGrokClient {
     oauth: SuperGrokOAuth,
     model: Mutex<String>,
     reasoning_effort: Mutex<Option<String>>,
+    game_speed: Mutex<gml_llm::GameSpeed>,
     model_cache: crate::connector::SharedModels,
     identity: SessionIdentity,
     call_log: Mutex<Vec<Map<String, Value>>>,
@@ -83,6 +84,7 @@ impl SuperGrokClient {
         };
         Self {
             reasoning_effort: Mutex::default(),
+            game_speed: Mutex::default(),
             model_cache,
             model: Mutex::new(model.to_string()),
             config,
@@ -147,8 +149,18 @@ impl SuperGrokClient {
                 .as_ref()
                 .map(|settings| settings.role_settings(reasoning_role, None).effort)
         });
-        let supported =
-            crate::connector::model_efforts(&self.model_cache, self.oauth.auth_epoch(), &model);
+        let descriptor =
+            crate::connector::cached_model(&self.model_cache, self.oauth.auth_epoch(), &model);
+        let speed = *self.game_speed.lock().expect("game speed lock");
+        if let Some(tier) = descriptor
+            .as_ref()
+            .and_then(|d| speed.service_tier(reasoning_role, &d.supported_speeds))
+        {
+            payload["service_tier"] = json!(tier);
+        }
+        let supported = descriptor
+            .and_then(|d| d.supported_reasoning_efforts)
+            .unwrap_or_else(|| crate::config::fallback_efforts(&model));
         let explicit = requested
             .as_deref()
             .filter(|level| think != Some(false) && supported.iter().any(|effort| effort == level));
@@ -209,6 +221,10 @@ impl SuperGrokClient {
             model.insert("id".into(), Value::String(id.to_string()));
             model.insert("name".into(), Value::String(name.to_string()));
             model.insert("supported".into(), Value::Bool(true));
+            model.insert(
+                "additional_speed_tiers".into(),
+                json!(gml_llm::GameSpeed::advertised(item)),
+            );
             let efforts = item
                 .as_object()
                 .and_then(gml_config::advertised_reasoning_efforts)
@@ -466,6 +482,10 @@ impl Backend for SuperGrokClient {
 
     fn model(&self) -> String {
         self.model.lock().expect("model lock").clone()
+    }
+
+    fn set_game_speed(&self, speed: gml_llm::GameSpeed) {
+        *self.game_speed.lock().expect("game speed lock") = speed;
     }
 
     fn set_reasoning_effort(&self, effort: &str) {

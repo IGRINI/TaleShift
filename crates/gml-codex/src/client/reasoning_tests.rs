@@ -50,3 +50,37 @@ fn catalog_gates_requests_by_actual_role_model_without_rewriting_saved_preferenc
     catalog.update(&[json!({"id":"astra","supported_reasoning_efforts":["low"]})]);
     assert!(payload("gm").get("reasoning").is_none());
 }
+
+#[test]
+fn game_speed_is_separate_from_effort_and_gated_by_the_active_model() {
+    use gml_llm::GameSpeed;
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = Arc::new(Config::from_env());
+    let settings = Arc::new(RuntimeSettings::new(&cfg, dir.path().join("settings.json")));
+    settings.update(json!({"gm_reasoning_effort":"high"}).as_object());
+    let catalog = ModelProtocols::default();
+    let client = CodexClient::with_protocols(cfg, settings, catalog.clone());
+    let payload = |role| client.payload(&json!([]), None, Some(true), false, role);
+    client.set_model("sol");
+    for lite in [true, false] {
+        catalog.update(&[
+            json!({"id":"sol","additional_speed_tiers":["fast","ultrafast"],"use_responses_lite":lite,
+                "supported_reasoning_efforts":["high"]}),
+            json!({"id":"astra","additional_speed_tiers":["fast"]}),
+        ]);
+        assert!(payload("gm").get("service_tier").is_none());
+        client.set_game_speed(GameSpeed::Fast);
+        assert_eq!(payload("gm")["service_tier"], "priority");
+        client.set_game_speed(GameSpeed::Ultrafast);
+        assert_eq!(payload("gm")["service_tier"], "ultrafast");
+        assert_eq!(payload("gm")["reasoning"]["effort"], "high");
+        assert!(payload("image_prompt").get("service_tier").is_none());
+        assert!(payload("compact").get("service_tier").is_none());
+        client.set_model("astra");
+        assert!(payload("gm").get("service_tier").is_none());
+        client.set_model("sol");
+        catalog.update(&[json!({"id":"sol","additional_speed_tiers":["fast"]})]);
+        assert!(payload("gm").get("service_tier").is_none());
+        client.set_game_speed(GameSpeed::Standard);
+    }
+}

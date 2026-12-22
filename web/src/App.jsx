@@ -502,6 +502,7 @@ export default function App() {
       backend: binding.connector_id || s.backend,
       model: binding.model_id || s.model,
       modelBinding: binding,
+      gameSpeed: s.game_speed || "standard",
       stream_gm_content: s.stream_gm_content,
       storyId: s.story_id || "",
       storyTitle: s.story_title || "",

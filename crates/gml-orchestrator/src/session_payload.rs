@@ -153,6 +153,9 @@ impl Session {
             "client_backend".into(),
             json!(self.model_binding().connector_id().as_str()),
         );
+        if self.game_speed() != gml_llm::GameSpeed::Standard {
+            m.insert("game_speed".into(), json!(self.game_speed()));
+        }
         let session_id = if !self.client_session_id.is_empty() {
             self.client_session_id.clone()
         } else {
@@ -389,6 +392,9 @@ impl Session {
         let world = world_from_payload(data.get("world"))?;
         let mut session =
             Session::with_world_binding(client, world, npc_client_factory, model_binding);
+        if let Some(speed) = data.get("game_speed").and_then(|value| serde_json::from_value(value.clone()).ok()) {
+            session.set_game_speed(speed);
+        }
         session.client_session_id = s(&data, "client_session_id");
         session.client_thread_id = s(&data, "client_thread_id");
 
