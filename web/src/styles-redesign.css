@@ -49,9 +49,6 @@
 .chat-pane-body > .chat { grid-column: 1; grid-row: 2; }
 .chat-pane-body > .narrative-journal { grid-column: 1; grid-row: 3; }
 .chat-pane-body > footer { grid-column: 1; grid-row: 4; }
-@media (max-width: 1220px) {
-  .chat-pane-body { display: flex; flex-direction: column; }
-}
 
 /* ---- import / status notices ---- */
 .lib-notice {

@@ -148,7 +148,7 @@ textarea.sheet-named-desc {
   min-width: 34px; min-height: 34px; padding: 0 7px; color: var(--text-3); font-size: 12px;
   background: transparent; border-color: transparent;
 }
-@media (min-width: 1221px) {
+@media (min-width: 1221px), (min-width: 1024px) and (orientation: landscape) {
   .chat-pane-body:has(.scene-hero) .game-badge:last-child { display: none; }
 }
 @media (max-width: 1080px) {
