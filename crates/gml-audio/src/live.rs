@@ -60,9 +60,12 @@ pub async fn create_voice(
     })
 }
 
-fn start_event(voice: &Voice, language: &str, text: &str) -> io::Result<Message> {
-    let instructions = render_prompt(PromptId::TtsPerformance, json!({"voice":voice.prompt}))
-        .map_err(io::Error::other)?;
+fn start_event(voice: &Voice, language: &str, text: &str, narrator: bool) -> io::Result<Message> {
+    let instructions = render_prompt(
+        PromptId::TtsPerformance,
+        json!({"voice": voice.prompt, "narrator": narrator}),
+    )
+    .map_err(io::Error::other)?;
     let line = render_prompt(
         PromptId::TtsLine,
         json!({
@@ -86,6 +89,7 @@ pub async fn speak(
     voice: &Voice,
     language: &str,
     text: &str,
+    narrator: bool,
 ) -> io::Result<impl Stream<Item = io::Result<Bytes>> + Send + 'static> {
     let mut request = LIVE_URL.into_client_request().map_err(|_| unavailable())?;
     let mut authorization =
@@ -97,7 +101,7 @@ pub async fn speak(
         .map_err(|_| unavailable())?
         .map_err(|_| unavailable())?;
     socket
-        .send(start_event(voice, language, text)?)
+        .send(start_event(voice, language, text, narrator)?)
         .await
         .map_err(|_| unavailable())?;
     let first = timeout(Duration::from_secs(10), read_event(&mut socket))
@@ -229,7 +233,7 @@ mod tests {
             id: "voice_a".into(),
             prompt: "warm baritone".into(),
         };
-        let message = start_event(&voice, "ru", "Кто здесь?").unwrap();
+        let message = start_event(&voice, "ru", "Кто здесь?", false).unwrap();
         let event: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
         assert_eq!(event["type"], "session.start");
         let session = &event["session"];
@@ -244,6 +248,31 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("warm baritone"));
+    }
+
+    #[test]
+    fn narration_and_actions_keep_one_voice_and_delivery() {
+        let voice = Voice {
+            id: "voice_gm".into(),
+            prompt: "warm baritone".into(),
+        };
+        let session = |text, narrator| {
+            let message = start_event(&voice, "ru", text, narrator).unwrap();
+            let event: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            event["session"].clone()
+        };
+        let action = session("Кивает.", true);
+        let scene = session("В гавани стихает ветер.", true);
+        assert_eq!(action["audio"], scene["audio"]);
+        assert_eq!(action["instructions"], scene["instructions"]);
+        assert!(scene["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("warm baritone"));
+        assert_ne!(
+            scene["instructions"],
+            session("Кто здесь?", false)["instructions"]
+        );
     }
 
     #[tokio::test]

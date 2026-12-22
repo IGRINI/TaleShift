@@ -70,16 +70,15 @@ export function genderVoice(gender) {
   const g = String(gender || "").toLowerCase();
   return /жен|^f|female/.test(g) ? "female" : "male";
 }
-export function npcSegments({ name, response, beats, speech, action, voice, chatId, npc }) {
+export function npcSegments({ response, beats, speech, action, voice, chatId, npc }) {
   const segs = [];
   const body = chatId ? characterVoice(chatId, npc) : { voice: voice || "male" };
-  const narrate = text => gmSegments(`${name || ""} ${text}`.trim(), chatId)[0];
   if (Array.isArray(beats) && beats.length) {
     for (const beat of beats) {
       const text = String(beat?.text || "").trim();
       if (!text) continue;
       if (beat.kind === "speech") segs.push({ text, body });
-      else if (beat.kind === "action") segs.push(narrate(text));
+      else if (beat.kind === "action") segs.push(...gmSegments(text, chatId));
     }
     if (segs.length) return segs;
   }
@@ -88,7 +87,7 @@ export function npcSegments({ name, response, beats, speech, action, voice, chat
     return segs;
   }
   if (speech?.trim()) segs.push({ text: speech, body });
-  if (action?.trim()) segs.push(narrate(action));
+  if (action?.trim()) segs.push(...gmSegments(action.trim(), chatId));
   return segs;
 }
 function usable(segments) {

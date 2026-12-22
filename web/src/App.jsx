@@ -986,7 +986,6 @@ export default function App() {
             emit(
               `${ev.sid}:npc`,
               npcSegments({
-                name: ev.agent,
                 response: ev.data.response,
                 beats: ev.data.beats,
                 speech: ev.data.speech,

@@ -195,7 +195,9 @@ pub(crate) async fn speech(state: &AppState, data: &Map<String, Value>, text: St
         return unavailable();
     };
     let language = state.settings.response_language(Some(&settings));
-    let cache_id = format!("{}:{}:{}", live::MODEL, voice.id, language);
+    let narrator = data.get("role").and_then(Value::as_str).map(str::trim) == Some("gm");
+    let delivery = if narrator { ":narrator-v2" } else { "" };
+    let cache_id = format!("{}:{}:{}{}", live::MODEL, voice.id, language, delivery);
     let dir = tts::cache_dir();
     let fmt = tts::tts_format();
     let guard = state
@@ -205,7 +207,7 @@ pub(crate) async fn speech(state: &AppState, data: &Map<String, Value>, text: St
     if let Some(clip) = tts::cache_lookup(&dir, &cache_id, &text, fmt) {
         return tts_clip_response(clip.bytes, clip.content_type, live::MODEL);
     }
-    let Ok(stream) = live::speak(&api_key, &voice, &language, &text).await else {
+    let Ok(stream) = live::speak(&api_key, &voice, &language, &text, narrator).await else {
         return unavailable();
     };
     let audio = async_stream::stream! {

@@ -57,7 +57,7 @@ test("voice requests precede display, roles alternate in order and reconnect avo
     assert.equal(body.npc_id || body.role, role);
     current.start();
     if (index === 0) assert.equal(visible[0].data.response, "Тише");
-    if (index === 1) assert.equal(current.part.text, "Ира кивает");
+    if (index === 1) assert.equal(current.part.text, "кивает");
     current.end("ended");
     await tick();
   }
@@ -141,6 +141,19 @@ test("stream completion after the last audio buffer ends still advances playback
   assert.equal(visible.length, 2);
   starts[1].onended();
   await turn.finish();
+});
+
+test("actions use the GM voice with just the authored text for live and legacy messages", () => {
+  for (const chatId of ["chat", ""]) {
+    const speaker = { chatId, npc: roster[0], name: "Ира", voice: "female" };
+    for (const text of ["Ира кивает.", "Кивает."]) {
+      const beats = [{ kind: "action", text }, { kind: "speech", text: "Тише." }];
+      const [action, dialogue] = npcSegments({ ...speaker, beats });
+      assert.deepEqual(action, gmSegments(text, chatId)[0]);
+      assert.equal(dialogue.text, "Тише.");
+      assert.deepEqual(npcSegments({ ...speaker, action: text }), gmSegments(text, chatId));
+    }
+  }
 });
 
 test("legacy local speech requests still use the sidecar voices", () => {

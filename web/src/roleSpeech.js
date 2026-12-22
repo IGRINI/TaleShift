@@ -25,7 +25,7 @@ function partsFor(event, chatId, roster) {
   const data = event.data || {};
   const npc = roster.find(n => data.npc_id ? n.id === data.npc_id : n.name === event.agent)
     || { id: data.npc_id, name: event.agent };
-  return npcSegments({ ...data, name: event.agent, npc, chatId });
+  return npcSegments({ ...data, npc, chatId });
 }
 
 function visiblePart(event, index, count) {

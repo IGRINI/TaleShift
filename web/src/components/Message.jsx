@@ -387,7 +387,6 @@ function Message({
               segments={npcSegments({
                 chatId: speechChat,
                 npc: npc || { id: m.npc_id, name: m.name },
-                name: m.name,
                 response: m.response,
                 beats: m.beats,
                 speech: m.speech,
