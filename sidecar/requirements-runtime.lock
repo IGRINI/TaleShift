@@ -11,10 +11,12 @@ cffi==2.0.0
 charset-normalizer==3.4.7
 click==8.4.1
 colorama==0.4.6
+ctranslate2==4.6.3
 decorator==5.3.1
 einops==0.8.2
 fastapi==0.138.0
 faster-qwen3-tts @ git+https://github.com/andimarafioti/faster-qwen3-tts.git@7cdef7e40195108b51a808f2ce5c7d5f3e235a79
+faster-whisper==1.2.1
 filelock==3.29.0
 flatbuffers==25.12.19
 fsspec==2026.4.0

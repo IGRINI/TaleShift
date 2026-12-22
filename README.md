@@ -226,7 +226,8 @@ LAN mode accepts connections from private and link-local IPv4 addresses without 
 
 ## Important limitations
 
-- Local multilingual STT is installed by the `Voice` and `Full` profiles. If it is not installed or is disabled, voice input retains a fallback to the selected connector when that connector supports transcription.
+- To dictate, tap the microphone, speak and tap stop. Review the draft before sending. Browser recording requires HTTPS or localhost. Local transcription over LAN HTTP can use an audio file instead.
+- The `Voice` and `Full` profiles install Whisper Small. To reuse an existing Whisper or faster-whisper model such as Large v3, set `GM_STT_ENABLED=true` and `GM_STT_MODEL` to the absolute model directory in `.env` before setup. Weights are loaded in place. Set `GM_STT_LANGUAGE=ru` for Russian. Recognition runs on CPU. When local recognition is enabled, failures never forward the recording to a cloud connector.
 - The `Images` and `Full` profiles require Blackwell/RTX 50 because of the current NVFP4 model.
 - The first startup of local inference can take several minutes while models are loaded into memory and warmed up.
 - If VRAM is insufficient, use a lighter profile or disable TTS and image generation in the settings.

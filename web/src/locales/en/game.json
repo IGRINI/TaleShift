@@ -335,7 +335,10 @@
     "stopAria": "Stop generation"
   },
   "voice": {
-    "emptyResult": "Speech recognition returned an empty result",
+    "localNote": "{{model}} transcribes on the server CPU. Review the text in the input field before sending.",
+    "audioFile": "Transcribe audio file",
+    "fileNote": "Choose or record audio on your device. For in-chat recording, open TaleShift over HTTPS or localhost.",
+    "emptyResult": "No speech detected. Try recording again.",
     "recognitionError": "Speech recognition failed",
     "httpsRequired": "Voice input only works over HTTPS. Open the app at https://<IP> after starting the server with GM_HTTPS=1.",
     "unsupported": "This browser does not support microphone recording.",

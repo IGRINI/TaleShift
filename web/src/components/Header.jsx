@@ -152,6 +152,7 @@ function componentLine(component, fallback, t) {
   const models = Array.isArray(component.models) && component.models.length
     ? ` · ${component.models.join(", ")}`
     : "";
+  if (component.device) return fallback + ": " + label + model + " · " + component.device.toUpperCase();
   const quant = component.quant ? ` · ${component.quant}` : "";
   return `${fallback}: ${label}${model}${models}${quant}`;
 }
@@ -180,6 +181,7 @@ function sidecarUiStatus(status, t) {
   const drawing = Number(status.image_generating) > 0;
   const parts = [];
   if (hasRag) parts.push(c.embedder?.provider === "openai" ? "RAG · OpenAI" : "RAG");
+  if (c.stt?.enabled) parts.push("STT");
   if (hasTts) {
     const source = { openai: "OpenAI", voicestudio: c.tts.model || "VoiceStudio" }[c.tts.provider];
     parts.push(source ? `TTS · ${source}` : "TTS");
@@ -239,9 +241,10 @@ function SidecarTooltip({ status, ui }) {
     : [
       componentLine(c.embedder, t("settings:sidecar.embedder"), t),
       componentLine(c.reranker, t("settings:sidecar.reranker"), t),
+      c.stt?.enabled && componentLine(c.stt, "STT", t),
       componentLine(c.tts, "TTS", t),
       imageComponentLine(c.image, t),
-    ].join("\n");
+    ].filter(Boolean).join("\n");
 
   return (
     <div className="conn-tip sidecar-tip">

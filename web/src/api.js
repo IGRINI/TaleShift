@@ -445,13 +445,13 @@ function filenameFromContentDisposition(header) {
   return plain ? plain[1].trim() : "";
 }
 
-// Send a recorded audio blob to the backend for speech-to-text (Codex OAuth).
 // Resolves to the transcribed text; throws on failure so the caller can retry.
-export async function transcribeAudio(blob) {
+export async function transcribeAudio(blob, signal) {
   const resp = await uiFetch("/transcribe", {
     method: "POST",
     headers: { "Content-Type": blob.type || "audio/webm" },
     body: blob,
+    signal,
   });
   let data = {};
   try {

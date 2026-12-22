@@ -7,14 +7,13 @@ host five optional components in one API:
 
 - Qwen3 embeddings (`POST /v1/embeddings`);
 - Jina reranking (`POST /rerank`);
-- multilingual Whisper Small STT (`POST /transcribe` with raw WebM/WAV audio);
+- multilingual Whisper and faster-whisper STT on CPU (`POST /transcribe` with raw WebM/WAV audio);
 - Qwen3 TTS (`POST /speak`, `POST /speak_stream`);
 - ComfyUI image generation (`POST /images/generate`).
 
 The application starts this process on demand and waits for `GET /health`.
 PyAV decodes browser audio using libraries bundled in its wheel, so local STT
-does not require a system ffmpeg executable. When local STT is unavailable or
-disabled, the Rust server keeps the existing connector transcription fallback.
+does not require a system ffmpeg executable. Local recognition errors are returned to the user. Only when local STT is disabled can the Rust server use the chat connector for transcription.
 
 ## Installation
 
@@ -92,6 +91,7 @@ Main environment variables:
 | `STT_ENABLED`, `TTS_ENABLED`, `IMAGE_ENABLED` | Enable optional media components |
 | `EMBEDDER_MODEL`, `RERANKER_MODEL`, `STT_MODEL` | Preinstalled local snapshot directory |
 | `EMBEDDER_QUANT`, `RERANKER_QUANT` | `bf16` or `nf4` |
+| `GM_STT_LANGUAGE` | Dictation language such as `ru`, or `auto` for detection. For faster-whisper, point `STT_MODEL` at a directory containing `model.bin`, `config.json`, `tokenizer.json` and `preprocessor_config.json`. |
 | `STT_MAX_BYTES`, `STT_MAX_SECONDS` | Raw body and decoded-duration limits (32 MiB / 600 s by default) |
 | `USE_FLASH` | `auto`, `1` or `0` |
 | `GMLAB_SIDECAR_PORT` | API port, default `8077` |

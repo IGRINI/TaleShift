@@ -14,7 +14,7 @@ Endpoints (drop-in for the Rust gml-rag client + gml-audio TTS proxy):
 Per-model config from env (the Rust app passes these from gml-config):
   EMBEDDER_MODEL   (default Qwen/Qwen3-Embedding-0.6B)   EMBEDDER_QUANT = bf16 | nf4   EMBEDDER_ENABLED=1
   RERANKER_MODEL   (default jinaai/jina-reranker-v3)     RERANKER_QUANT = bf16 | nf4   RERANKER_ENABLED=1
-  STT_ENABLED=1    STT_MODEL (managed local Whisper snapshot)
+  STT_ENABLED=1    STT_MODEL (local Whisper or faster-whisper snapshot)
   TTS_ENABLED=1    TTS_MODEL_ID (override) TTS_HOME (refs + qwen17b_base dir) TTS_LANG (default English)
   IMAGE_ENABLED=1  IMAGE_RUNTIME_ROOT (default ./image_runtime) IMAGE_OUTPUT_DIR
   USE_FLASH=auto  JINA_COMPILE=1  JINA_MAX_DOC_LEN=2048  JINA_MAX_QUERY_LEN=512
@@ -127,9 +127,10 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 if __package__:
-    from . import image_generation as image
+    from . import image_generation as image, local_stt
 else:
     import image_generation as image
+    import local_stt
 
 
 def _int_or_none(raw):
@@ -151,6 +152,7 @@ STT_ENABLED = os.environ.get("STT_ENABLED", "0") == "1"
 TTS_ENABLED = os.environ.get("TTS_ENABLED", "1") == "1"
 if EMBEDDER_ENABLED or RERANKER_ENABLED or STT_ENABLED or TTS_ENABLED:
     import numpy as np
+if EMBEDDER_ENABLED or RERANKER_ENABLED or TTS_ENABLED:
     import torch
 if TTS_ENABLED:
     import soundfile as sf
@@ -285,35 +287,9 @@ def _load_reranker():
 
 
 def _load_stt():
-    import av  # noqa: F401 - fail startup if the bundled decoder is unavailable
-    from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor, pipeline
-
-    model_path = Path(STT_MODEL)
-    if not model_path.is_dir():
-        raise RuntimeError(
-            f"STT model is not installed at {STT_MODEL!r}; rerun setup.cmd with the Voice or Full profile"
-        )
-    device = 0 if torch.cuda.is_available() else -1
-    dtype = torch.float16 if device >= 0 else torch.float32
-    processor = AutoProcessor.from_pretrained(model_path, local_files_only=True)
-    model = AutoModelForSpeechSeq2Seq.from_pretrained(
-        model_path,
-        local_files_only=True,
-        use_safetensors=True,
-        low_cpu_mem_usage=True,
-        dtype=dtype,
-    ).eval()
-    recognizer = pipeline(
-        "automatic-speech-recognition",
-        model=model,
-        tokenizer=processor.tokenizer,
-        feature_extractor=processor.feature_extractor,
-        device=device,
-        dtype=dtype,
-        chunk_length_s=30,
-        stride_length_s=(5, 5),
-    )
-    print(f"[sidecar] STT {STT_MODEL} loaded ({'cuda' if device >= 0 else 'cpu'})", flush=True)
+    import av
+    recognizer = local_stt.load(Path(STT_MODEL), os.getenv("GM_STT_LANGUAGE", "auto"))
+    print(f"[sidecar] STT {recognizer.name} ready ({recognizer.backend}, {recognizer.device}, PyAV {av.__version__})", flush=True)
     return recognizer
 
 
@@ -361,16 +337,9 @@ def _transcribe_audio(blob: bytes) -> str:
     if not _stt_lock.acquire(timeout=_STT_LOCK_TIMEOUT):
         raise SttRequestError(503, "stt busy")
     try:
-        result = STATE["stt"](
-            {"raw": audio, "sampling_rate": STT_SAMPLE_RATE},
-            return_timestamps=True,
-            generate_kwargs={"task": "transcribe"},
-        )
+        text = STATE["stt"].transcribe(audio, STT_SAMPLE_RATE).strip()
     finally:
         _stt_lock.release()
-    text = str(result.get("text", "")).strip() if isinstance(result, dict) else ""
-    if not text:
-        raise SttRequestError(422, "speech was not recognized")
     return text
 
 
@@ -529,7 +498,9 @@ def health(image_family: ImageFamily = DEFAULT_IMAGE_FAMILY, comfy_port: ComfyPo
                      "quant": EMBEDDER_QUANT, "dim": dim},
         "reranker": {"up": STATE["reranker"] is not None, "model": RERANKER_MODEL,
                       "quant": RERANKER_QUANT, "scores": "raw cosine [-1,1], not 0..1"},
-        "stt": {"up": STATE["stt"] is not None, "model": STT_MODEL,
+        "stt": {"up": STATE["stt"] is not None, "model": getattr(STATE["stt"], "name", None),
+                "device": getattr(STATE["stt"], "device", None),
+                "backend": getattr(STATE["stt"], "backend", None),
                 "sample_rate": STT_SAMPLE_RATE, "max_seconds": STT_MAX_SECONDS},
         "tts": {"up": STATE["tts"] is not None, "model": TTS_MODEL_ID,
                 "voices": list(VOICES) if STATE["tts"] is not None else []},

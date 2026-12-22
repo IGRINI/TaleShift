@@ -307,8 +307,9 @@ fn seed_inference_feature_env(inference_home: &std::path::Path) {
         "GM_RAG_RERANK_ENABLED",
         features.rerank || local_model_configured("GM_RAG_RERANK_MODEL"),
     );
-    set_bool_if_unset("GM_STT_ENABLED", features.stt);
-    set_bool_if_unset("GM_LOCAL_STT_AVAILABLE", features.stt);
+    let stt = features.stt || local_model_configured("GM_STT_MODEL");
+    set_bool_if_unset("GM_STT_ENABLED", stt);
+    set_bool_if_unset("GM_LOCAL_STT_AVAILABLE", stt);
     set_bool_if_unset("GM_TTS_ENABLED", features.tts);
     set_bool_if_unset("GM_LOCAL_TTS_AVAILABLE", features.tts);
 }

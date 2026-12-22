@@ -2614,8 +2614,9 @@ export default function App() {
   const mapChat = chats.find(chat => sameChatId(chat.id, activeChatId));
   const isGame = mainView === "chat";
   const locationMapAvailable = hasLocationGraph(srv.locationGraph);
+  const localStt = sidecarStatus.components?.stt?.enabled ? sidecarStatus.components.stt : null;
   const speechToTextEnabled = Boolean(
-    connectorById(connectors, srv.modelBinding.connector_id)?.capabilities?.includes(
+    localStt || connectorById(connectors, srv.modelBinding.connector_id)?.capabilities?.includes(
       "speech_to_text"
     )
   );
@@ -2918,6 +2919,7 @@ export default function App() {
                 contextUsage={contextUsage}
                 modelWindow={currentModel?.context_window || currentModel?.max_context_window || 0}
                 speechToTextEnabled={speechToTextEnabled}
+                localStt={localStt}
                 speechMuted={speechMuted}
                 onToggleSpeech={settings.tts_enabled ? toggleSpeech : undefined}
               />

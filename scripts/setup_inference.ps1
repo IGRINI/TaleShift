@@ -207,7 +207,16 @@ function Resolve-SetupPlan([string]$InferenceRoot, [string]$SelectedProfile) {
     $rerank = Get-SetupFlag "GM_RAG_RERANK_ENABLED"
     if ($null -eq $rerank) { $rerank = $SelectedProfile -ne "Minimal" -or [bool](Get-SetupSetting "GM_RAG_RERANK_MODEL" -UserOnly) }
     $stt = Get-SetupFlag "GM_STT_ENABLED"
-    if ($null -eq $stt) { $stt = $SelectedProfile -in @("Voice", "Full") }
+    $sttPath = Get-SetupSetting "GM_STT_MODEL" -UserOnly
+    if ($null -eq $stt) { $stt = $SelectedProfile -in @("Voice", "Full") -or [bool]$sttPath }
+    if ($stt -and $sttPath) {
+        $sttPath = Resolve-SetupPath $sttPath
+        if (-not (Test-Path -LiteralPath (Join-Path $sttPath "config.json") -PathType Leaf) -or
+            -not ((Test-Path -LiteralPath (Join-Path $sttPath "model.bin") -PathType Leaf) -or (Test-LocalModel $sttPath))) {
+            throw "GM_STT_MODEL must point to a local Whisper or faster-whisper model directory."
+        }
+        Write-Host "Whisper:        $sttPath (existing)"
+    }
     $tts = Get-SetupFlag "GM_TTS_ENABLED"
     if ($null -eq $tts) { $tts = $SelectedProfile -in @("Voice", "Full") }
     $useExisting = $InferenceRoot -eq $ExistingInferenceRoot
@@ -218,7 +227,7 @@ function Resolve-SetupPlan([string]$InferenceRoot, [string]$SelectedProfile) {
         switch -Wildcard ($_.id) {
             "embedder" { $embedder.Source -eq "managed" }
             "reranker" { $reranker.Source -eq "managed" }
-            "stt-*" { $stt }
+            "stt-*" { $stt -and -not $sttPath }
             "tts-*" { $tts }
             "image-*" { $comfy.Mode -eq "managed" }
         }

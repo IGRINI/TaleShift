@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { api, createTurnRequestId, streamCharacterArchitect, streamTurn } from "../src/api.js";
+import { api, createTurnRequestId, streamCharacterArchitect, streamTurn, transcribeAudio } from "../src/api.js";
 
 const boundCharacter = { kind: "architect_character", character_id: "hero", request_id: "turn" };
 const savedCharacter = { ok: true, character_id: "hero", request_id: "turn", character: { id: "hero" }, messages: [] };
@@ -385,4 +385,18 @@ test("OAuth cancellation is independent of signing out", async (t) => {
     ["/connectors/codex/auth/cancel", "POST", {}],
     ["/connectors/codex/auth/logout", "POST", {}],
   ]);
+});
+
+test("dictation sends the original recording and propagates cancellation", async t => {
+  const blob = new Blob(["recording"], { type: "audio/webm;codecs=opus" });
+  const { signal } = new AbortController();
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "/transcribe");
+    assert.equal(init.method, "POST");
+    assert.equal(init.headers.get("content-type"), blob.type);
+    assert.equal(init.body, blob);
+    assert.equal(init.signal, signal);
+    return Response.json({ ok: true, provider: "local", text: "Иду к двери." });
+  });
+  assert.equal(await transcribeAudio(blob, signal), "Иду к двери.");
 });

@@ -6066,7 +6066,9 @@ fn sidecar_components(
             "enabled": stt_enabled,
             "available": stt_available,
             "up": health.map(|body| component_up(body, "stt")).unwrap_or(false),
-            "model": component_field(health, "stt", "model").cloned().unwrap_or(Value::Null),
+            "model": component_field(health, "stt", "model"),
+            "backend": component_field(health, "stt", "backend"),
+            "device": component_field(health, "stt", "device"),
             "error": if stt_enabled && !stt_available {
                 "Local STT is not installed. Run setup.cmd with the Voice or Full profile."
             } else {
@@ -11326,6 +11328,12 @@ async fn post_transcribe(
                 &json!({"ok": false, "error": error.to_string(), "provider": "local"}),
             ),
         };
+    }
+    if gml_config::config::env_bool("GM_STT_ENABLED", false) {
+        return json_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &json!({"ok":false, "provider":"local", "error":"Local transcription unavailable"}),
+        );
     }
     let binding = active_model_binding(&state);
     let Some(registry) = state.store.connector_registry() else {

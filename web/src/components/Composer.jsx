@@ -285,6 +285,7 @@ export default function Composer({
   contextUsage,
   modelWindow,
   speechToTextEnabled = false,
+  localStt = null,
   speechMuted = false,
   onToggleSpeech,
 }) {
@@ -319,25 +320,26 @@ export default function Composer({
     return () => observer.disconnect();
   }, [resize]);
 
-  // --- voice input (speech-to-text of the active chat connector) ----------
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState("");
+  const audioFile = useRef(null);
+  const request = useRef(null);
   const recRef = useRef(null); // MediaRecorder
   const streamRef = useRef(null); // MediaStream
-  const chunksRef = useRef([]);
   const blobRef = useRef(null); // last recording, kept so a failed transcription can be retried
   const attemptRef = useRef(0); // bumped to invalidate stale / cancelled transcriptions
   const micApi =
     typeof navigator !== "undefined" &&
     !!navigator.mediaDevices?.getUserMedia &&
     typeof MediaRecorder !== "undefined";
-  // On an insecure origin (LAN http) browsers hide the mic API entirely. Still
-  // show the button so a tap can explain WHY (needs https), instead of the
-  // button silently vanishing on phones/tablets.
   const insecureContext =
     typeof window !== "undefined" && window.isSecureContext === false;
-  const micSupported = speechToTextEnabled && (micApi || insecureContext);
+  const useFile = !!localStt && !micApi;
+  const micSupported = speechToTextEnabled && (micApi || insecureContext || useFile);
+  const inputLabel = t(useFile ? "voice.audioFile" : "voice.input");
+  const inputNote = useFile ? t("voice.fileNote")
+    : localStt ? t("voice.localNote", { model: localStt.model || "Whisper" }) : t("voice.inputNote");
 
   const stopStream = useCallback(() => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -349,6 +351,8 @@ export default function Composer({
 
   useEffect(
     () => () => {
+      attemptRef.current++;
+      request.current?.abort();
       try {
         if (recRef.current && recRef.current.state !== "inactive") recRef.current.stop();
       } catch {
@@ -377,16 +381,19 @@ export default function Composer({
       if (!blob || !blob.size) return;
       blobRef.current = blob;
       const token = ++attemptRef.current;
+      const controller = new AbortController();
+      request.current = controller;
       setVoiceError("");
       setTranscribing(true);
       try {
-        const text = await transcribeAudio(blob);
+        const text = await transcribeAudio(blob, controller.signal);
         if (token !== attemptRef.current) return; // cancelled or superseded
         setTranscribing(false);
         if (text.trim()) {
           blobRef.current = null;
           insertTranscript(text);
         } else {
+          blobRef.current = null;
           setVoiceError(t("voice.emptyResult"));
         }
       } catch (err) {
@@ -403,6 +410,10 @@ export default function Composer({
   const startRecording = useCallback(async () => {
     if (recording || transcribing) return;
     setVoiceError("");
+    if (useFile) {
+      audioFile.current?.click();
+      return;
+    }
     if (!micApi) {
       setVoiceError(
         insecureContext
@@ -414,21 +425,27 @@ export default function Composer({
     try {
       // Tell iOS this is a record session up front; stopStream() restores playback.
       setAudioSessionType("play-and-record");
+      const attempt = ++attemptRef.current;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (attempt !== attemptRef.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
       const mime = pickRecorderMime();
       const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-      chunksRef.current = [];
+      const chunks = [];
       rec.ondataavailable = (e) => {
-        if (e.data && e.data.size) chunksRef.current.push(e.data);
+        if (e.data && e.data.size) chunks.push(e.data);
       };
       rec.onstop = () => {
-        const type = rec.mimeType || mime || "audio/webm";
-        const blob = new Blob(chunksRef.current, { type });
-        chunksRef.current = [];
+        if (attempt !== attemptRef.current) return;
+        recRef.current = null;
+        const blob = new Blob(chunks, { type: rec.mimeType || mime || "audio/webm" });
         stopStream();
         setRecording(false);
-        sendVoice(blob);
+        if (blob.size) sendVoice(blob);
+        else setVoiceError(t("voice.emptyResult"));
       };
       recRef.current = rec;
       rec.start();
@@ -438,7 +455,7 @@ export default function Composer({
       setRecording(false);
       setVoiceError(t("voice.noAccess"));
     }
-  }, [recording, transcribing, sendVoice, stopStream, micApi, insecureContext, t]);
+  }, [recording, transcribing, sendVoice, stopStream, micApi, insecureContext, useFile, t]);
 
   const stopRecording = useCallback(() => {
     const rec = recRef.current;
@@ -468,7 +485,8 @@ export default function Composer({
     } catch {
       /* ignore */
     }
-    chunksRef.current = [];
+    recRef.current = null;
+    request.current?.abort();
     blobRef.current = null;
     stopStream();
     setRecording(false);
@@ -585,6 +603,12 @@ export default function Composer({
                 onKeyDown={onKeyDown}
               />
               <div className="composer-actions">
+                {useFile && <input ref={audioFile} type="file" accept="audio/*" capture="user" hidden
+                  onChange={event => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) sendVoice(file);
+                  }} />}
                 {micSupported ? (
                   <Tooltip
                     className="tooltip-wrap"
@@ -592,8 +616,8 @@ export default function Composer({
                     focusable={false}
                     content={
                       <TipContent
-                        title={recording ? t("voice.stopRecording") : t("voice.input")}
-                        note={recording ? t("voice.stopRecordingNote") : t("voice.inputNote")}
+                        title={recording ? t("voice.stopRecording") : inputLabel}
+                        note={recording ? t("voice.stopRecordingNote") : inputNote}
                       />
                     }
                   >
@@ -603,7 +627,7 @@ export default function Composer({
                       data-recording={recording ? "true" : "false"}
                       onClick={toggleRecord}
                       disabled={transcribing}
-                      aria-label={recording ? t("voice.stopRecording") : t("voice.input")}
+                      aria-label={recording ? t("voice.stopRecording") : inputLabel}
                     >
                       {recording ? <Icon name="square" size={14} /> : <Icon name="mic" size={16} />}
                     </button>
