@@ -6,6 +6,7 @@ import { availableLanguages, DEFAULT_LANGUAGE, resolveUiLanguage, setUiLanguage 
 import { connectorAuthenticated, connectorById, connectorIdOf, modelsForConnector } from "../connectorCatalog.js";
 import { changedSettings, effortPatch, roleChoices, roleModel } from "../settingsDraft.js";
 import Icon from "./Icon.jsx";
+import { uiFetch } from "../api.js";
 import ImageStyleField from "./ImageStyleField.jsx";
 import OpenAIKeyFields, { useOpenAIKey } from "./OpenAIKeyFields.jsx";
 import ImageModelFields from "./ImageModelFields.jsx";
@@ -91,7 +92,60 @@ function GameSettings({ draft, settingsOptions, set }) {
   );
 }
 
-function InterfaceSettings({ draft, set, ttsKey, studioAvailable }) {
+function VoiceStudioSettings({ draft, set, studio, saved }) {
+  const { t } = useTranslation("settings");
+  const [testing, setTesting] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [clip, setClip] = useState("");
+  const request = useRef(null);
+  const local = ["127.0.0.1", "localhost", "[::1]"].includes(globalThis.location?.hostname);
+  const state = studio?.voicestudio_state;
+  const path = draft.voicestudio_runtime || "";
+  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => () => { if (clip) URL.revokeObjectURL(clip); }, [clip]);
+  async function check() {
+    const controller = new AbortController();
+    request.current = controller;
+    setTesting(true);
+    setClip("");
+    setFailed(false);
+    try {
+      const result = await uiFetch("/tts/voicestudio/test", { method: "POST", signal: controller.signal });
+      if (!result.ok || !result.headers.get("content-type")?.startsWith("audio/")) throw new Error();
+      const blob = await result.blob();
+      if (!controller.signal.aborted) setClip(URL.createObjectURL(blob));
+    } catch {
+      if (!controller.signal.aborted) setFailed(true);
+    } finally {
+      setTesting(false);
+    }
+  }
+  return (
+    <>
+      <label className="field speech-prompt">
+        <span className="toggle-label">{t("speech.studioPath")}
+          <small>{t(local ? "speech.studioHint" : "speech.studioLocal")}</small>
+        </span>
+        <input type="text" spellCheck={false} readOnly={!local} disabled={testing}
+          placeholder={studio?.voicestudio_project || t("speech.studioAuto")}
+          title={path || studio?.voicestudio_project || ""} value={path}
+          onChange={event => set({ voicestudio_runtime: event.target.value })} />
+      </label>
+      <div className="field">
+        <span className="toggle-label" aria-live="polite">
+          {testing ? t("speech.studioTesting") : !saved ? t("speech.studioSave")
+            : failed ? t("speech.worker.failed") : state ? t("speech.worker." + state) : "VoiceStudio"}
+        </span>
+        <button type="button" className="btn" disabled={!saved || testing} onClick={check}>
+          {t("speech.studioTest")}
+        </button>
+      </div>
+      {clip && saved && <audio className="studio-preview" controls autoPlay src={clip} />}
+    </>
+  );
+}
+
+function InterfaceSettings({ draft, set, ttsKey, studio, studioSaved }) {
   const { i18n, t } = useTranslation("settings");
   const interfaceSettings = useInterfaceSettings();
   const language = resolveUiLanguage(i18n.resolvedLanguage || i18n.language);
@@ -123,9 +177,7 @@ function InterfaceSettings({ draft, set, ttsKey, studioAvailable }) {
           </>
         )}
         {provider === "voicestudio" && (
-          <p className="settings-note" role={studioAvailable === false ? "alert" : undefined}>
-            {t(studioAvailable === false ? "speech.studioMissing" : "speech.studioHint")}
-          </p>
+          <VoiceStudioSettings draft={draft} set={set} studio={studio} saved={studioSaved} />
         )}
         {(provider === "openai" || provider === "voicestudio") && (
           <label className="field speech-prompt">
@@ -518,7 +570,8 @@ export default function SettingsModal({
             id={prefix + "-panel"} inert={busy}>
             {active.id === "game" && <GameSettings draft={draft} set={set} settingsOptions={settingsOptions} />}
             {active.id === "view" && <InterfaceSettings draft={draft} set={set} ttsKey={ttsKey}
-              studioAvailable={sidecarStatus?.components?.tts?.voicestudio_available} />}
+              studio={sidecarStatus?.components?.tts}
+              studioSaved={!["tts_enabled", "tts_provider", "tts_gm_prompt", "voicestudio_runtime"].some(k => k in patch)} />}
             {active.id === "images" && (
               <ImageSettings draft={draft} set={set} settingsOptions={settingsOptions} imageKey={imageKey} onPortEdit={setPortEdited}
                 sidecarStatus={sidecarStatus} binding={binding} picker={picker} connectorCard={connectorCard} />

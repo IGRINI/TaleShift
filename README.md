@@ -99,7 +99,9 @@ Setup honors explicit `.env` and process settings. For example, `GM_RAG_RERANK_E
 
 ### Local character voices with VoiceStudio
 
-Install [VoiceStudio](https://github.com/debpalash/voicestudio) and download the PyTorch OmniVoice model with its audio tokenizer. Restart TaleShift and select **Settings → Interface and sound → Read dialogue aloud → Local · VoiceStudio (OmniVoice)**. TaleShift starts the installed worker on demand, keeps it warm for ten minutes after use and stores voice samples in `connectors/voicestudio/voices` beside the settings file. The GM reads actions. Each NPC keeps a voice within the chat. The speaker beside the input stops generation and playback.
+Install [VoiceStudio](https://github.com/debpalash/voicestudio) and download the PyTorch OmniVoice model with its audio tokenizer. Select **Settings → Interface and sound → Read dialogue aloud → Local · VoiceStudio (OmniVoice)**. TaleShift starts the installed worker on demand, keeps it warm for ten minutes after use and stores voice samples in `connectors/voicestudio/voices` beside the settings file. The GM reads actions. Each NPC keeps a voice within the chat. The speaker beside the input stops generation and playback.
+
+Use **VoiceStudio runtime folder** on the server computer (localhost) to set the folder containing `project/.venv` or the `project` folder itself. The desktop app may be installed elsewhere. Leave the field blank for automatic discovery. Save changes, then use **Start and test** to synthesize a fresh sample in the GM voice. The test also works over LAN. TaleShift restarts a disconnected worker and retries the line once. The status shows when the engine is idle, busy, ready, missing or failed.
 
 On Windows TaleShift reads VoiceStudio's runtime location and checks local model caches. To override discovery, set `GM_VOICESTUDIO_RUNTIME` to the absolute runtime directory containing `project/.venv` and `GM_VOICESTUDIO_MODEL` to the absolute checkpoint directory containing `model.safetensors` and `audio_tokenizer/`. VoiceStudio 0.6.1 was tested.
 

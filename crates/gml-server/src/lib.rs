@@ -843,6 +843,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/tts", post(post_tts))
         .route("/tts/openai/voice", post(openai_tts::prepare))
         .route("/tts/voicestudio/voice", post(voice_studio::prepare))
+        .route("/tts/voicestudio/test", post(voice_studio::test_voice))
         .route(
             "/tts/openai/key",
             get(openai_tts::status).put(openai_tts::update)
@@ -5634,8 +5635,10 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
     let stt_available = local_stt_available(state);
     let stt_enabled = stt_requested && stt_available;
     let tts_requested = state.settings.tts_enabled(Some(&retrieval));
-    let tts_status = role_tts::availability(state, &retrieval["tts_provider"]);
-    let tts_available = tts_status.is_ok();
+    let tts_status = role_tts::availability(state, &retrieval);
+    let studio_failed =
+        retrieval["tts_provider"] == "voicestudio" && state.voice_studio.status() == "failed";
+    let tts_available = tts_status.is_ok() && !studio_failed;
     let tts_enabled = state.settings.local_tts_enabled(Some(&retrieval)) && tts_available;
     let image_enabled = image_generation_enabled(state);
     let image_provider = state.settings.image_provider(None);
@@ -5654,6 +5657,8 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
         "OpenAI RAG API key required"
     } else if stt_requested && !stt_available {
         "Local STT is not installed. Run setup.cmd with the Voice or Full profile."
+    } else if tts_requested && studio_failed {
+        "VoiceStudio worker failed"
     } else if let Some(error) = tts_status.err().filter(|_| tts_requested) {
         error
     } else if local_image_requested && !local_image_available {
@@ -6010,7 +6015,13 @@ fn sidecar_components(
     };
     let settings = state.settings.get();
     let local_rag = settings["rag_provider"] == "local";
-    let tts_status = role_tts::availability(state, &settings["tts_provider"]);
+    let tts_status = role_tts::availability(state, &settings);
+    let studio_project = voice_studio::project(&settings);
+    let studio_status = if studio_project.is_some() {
+        state.voice_studio.status()
+    } else {
+        "missing"
+    };
     let tts_available = tts_status.is_ok();
     let tts_model = match settings["tts_provider"].as_str() {
         Some("openai") => Some(gml_audio::live::MODEL),
@@ -6060,10 +6071,14 @@ fn sidecar_components(
         },
         "tts": {
             "provider": settings["tts_provider"],
-            "voicestudio_available": state.voice_studio.available(),
+            "voicestudio_available": studio_project.is_some(),
+            "voicestudio_project": studio_project,
+            "voicestudio_state": studio_status,
             "enabled": tts_enabled,
             "available": tts_available,
-            "up": if tts_model.is_some() {
+            "up": if settings["tts_provider"] == "voicestudio" {
+                tts_enabled && studio_status == "ready"
+            } else if tts_model.is_some() {
                 tts_enabled && tts_available
             } else {
                 health.is_some_and(|body| component_up(body, "tts"))
@@ -6074,7 +6089,9 @@ fn sidecar_components(
             } else {
                 component_field(health, "tts", "voices").cloned().unwrap_or_else(|| json!([]))
             },
-            "error": if tts_enabled { tts_status.err().unwrap_or_default() } else { "" },
+            "error": if tts_enabled && settings["tts_provider"] == "voicestudio" && studio_status == "failed" {
+                "VoiceStudio worker failed"
+            } else if tts_enabled { tts_status.err().unwrap_or_default() } else { "" },
         },
         "image": image,
     })
@@ -7629,7 +7646,12 @@ async fn post_model(State(state): State<AppState>, body: Bytes) -> Response {
     }
 }
 
-async fn post_settings(State(state): State<AppState>, body: Bytes) -> Response {
+async fn post_settings(
+    State(state): State<AppState>,
+    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let data = parse_body(&body);
     // Python: runtime_settings.update(data["settings"] if "settings" in data else data).
     let update = match data.get("settings") {
@@ -7649,6 +7671,11 @@ async fn post_settings(State(state): State<AppState>, body: Bytes) -> Response {
         }
     }
     if let Some(patch) = &update {
+        if patch.contains_key("voicestudio_runtime")
+            && !voice_studio::local_editor(peer.map(|axum::Extension(info)| info.0), &headers)
+        {
+            return json_response(StatusCode::FORBIDDEN, &json!({"ok":false, "code":"local_only"}));
+        }
         if let Err(message) = rag_api::validate(&state.settings, patch)
             .and_then(|_| role_tts::validate(&state, patch))
         {
@@ -7673,7 +7700,10 @@ async fn post_settings(State(state): State<AppState>, body: Bytes) -> Response {
     }
     let tts_now_enabled =
         state.settings.local_tts_enabled(Some(&settings_map)) && local_tts_available(&state);
-    if settings_map["tts_provider"] != "voicestudio"
+    if update
+        .as_ref()
+        .is_some_and(|p| p.contains_key("voicestudio_runtime"))
+        || settings_map["tts_provider"] != "voicestudio"
         || !state.settings.tts_enabled(Some(&settings_map))
     {
         state.voice_studio.unload().await;

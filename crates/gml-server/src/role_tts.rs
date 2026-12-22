@@ -2,12 +2,12 @@ use gml_config::SettingsMap;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::{body_str, local_tts_available, openai_tts, AppState};
+use crate::{body_str, local_tts_available, openai_tts, voice_studio, AppState};
 
-pub(crate) fn availability(state: &AppState, provider: &Value) -> Result<(), &'static str> {
-    match provider.as_str() {
+pub(crate) fn availability(state: &AppState, settings: &SettingsMap) -> Result<(), &'static str> {
+    match settings["tts_provider"].as_str() {
         Some("openai") if !openai_tts::available(state) => Err("OpenAI TTS API key required"),
-        Some("voicestudio") if !state.voice_studio.available() => {
+        Some("voicestudio") if voice_studio::project(settings).is_none() => {
             Err("VoiceStudio runtime or OmniVoice weights unavailable")
         }
         Some("local") if !local_tts_available(state) => {
@@ -19,18 +19,24 @@ pub(crate) fn availability(state: &AppState, provider: &Value) -> Result<(), &'s
 }
 
 pub(crate) fn validate(state: &AppState, patch: &Map<String, Value>) -> Result<(), &'static str> {
-    if !patch.contains_key("tts_enabled") && !patch.contains_key("tts_provider") {
+    if !patch.contains_key("tts_enabled")
+        && !patch.contains_key("tts_provider")
+        && !patch.contains_key("voicestudio_runtime")
+    {
         return Ok(());
     }
-    let current = state.settings.get();
-    let provider = patch
-        .get("tts_provider")
-        .unwrap_or(&current["tts_provider"]);
-    let enabled = patch.get("tts_enabled").unwrap_or(&current["tts_enabled"]);
-    match provider.as_str() {
+    let mut next = state.settings.get();
+    next.extend(patch.clone());
+    if let Some(value) = patch.get("voicestudio_runtime") {
+        let path = value.as_str().ok_or("Invalid VoiceStudio path")?;
+        if !path.trim().is_empty() && voice_studio::project(&next).is_none() {
+            return Err("VoiceStudio runtime or OmniVoice weights unavailable");
+        }
+    }
+    match next["tts_provider"].as_str() {
         Some("local") => Ok(()),
-        Some("voicestudio" | "openai") if enabled.as_bool() == Some(false) => Ok(()),
-        _ => availability(state, provider),
+        Some("voicestudio" | "openai") if next["tts_enabled"].as_bool() == Some(false) => Ok(()),
+        _ => availability(state, &next),
     }
 }
 

@@ -27,6 +27,7 @@ struct RuntimeLocation {
     root: PathBuf,
 }
 
+#[derive(Clone, PartialEq, Eq)]
 struct Installation {
     project: PathBuf,
     model: PathBuf,
@@ -83,9 +84,15 @@ fn path_from_env(name: &str) -> Option<PathBuf> {
 }
 
 impl Installation {
-    fn discover() -> Option<Self> {
+    fn discover(runtime: &str) -> Option<Self> {
         let local = path_from_env("LOCALAPPDATA");
-        let project = if let Some(root) = path_from_env("GM_VOICESTUDIO_RUNTIME") {
+        let project = if !runtime.trim().is_empty() {
+            let root = Path::new(runtime.trim());
+            if !root.is_absolute() || runtime.trim().replace('\\', "/").starts_with("//") {
+                return None;
+            }
+            runtime_project(root)?
+        } else if let Some(root) = path_from_env("GM_VOICESTUDIO_RUNTIME") {
             runtime_project(&root)?
         } else {
             let config = path_from_env("APPDATA")?.join("VoiceStudio");
@@ -119,7 +126,31 @@ impl Installation {
     }
 }
 
+fn interpreter(project: &Path, fallback: bool) -> Command {
+    let venv = python(project);
+    if cfg!(windows) && !fallback {
+        if let Ok(config) = fs::read_to_string(project.join(".venv/pyvenv.cfg")) {
+            if let Some(home) = config
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once('=')?;
+                    (name.trim() == "home").then(|| PathBuf::from(value.trim()).join("python.exe"))
+                })
+                .filter(|path| path.is_absolute() && path.is_file())
+            {
+                let mut cmd = Command::new(home);
+                cmd.env("__PYVENV_LAUNCHER__", venv);
+                return cmd;
+            }
+        }
+    }
+    let mut cmd = Command::new(venv);
+    cmd.env_remove("__PYVENV_LAUNCHER__");
+    cmd
+}
+
 struct Worker {
+    installation: Installation,
     child: Child,
     _tree: proc::ProcessTree,
     input: ChildStdin,
@@ -128,13 +159,15 @@ struct Worker {
 }
 
 impl Worker {
-    async fn start(installation: &Installation) -> io::Result<Self> {
+    async fn start(installation: &Installation, fallback: bool) -> io::Result<Self> {
         let project = &installation.project;
         let data = tts::cache_dir().join("voicestudio-worker");
         fs::create_dir_all(&data)?;
-        let mut cmd = Command::new(python(project));
+        let mut cmd = interpreter(project, fallback);
         cmd.current_dir(project)
-            .arg("-u")
+            .args(["-s", "-u"])
+            .env_remove("PYTHONHOME")
+            .env_remove("PYTHONEXECUTABLE")
             .arg(project.join(ENGINE))
             .env("OMNIVOICE_MODEL", &installation.model)
             .env("OMNIVOICE_DATA_DIR", data.canonicalize()?)
@@ -147,11 +180,32 @@ impl Worker {
             .env("TORCH_COMPILE_DISABLE", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true);
         proc::no_window(&mut cmd);
         let mut child = cmd.spawn()?;
+        let mut stderr = child.stderr.take().expect("piped stderr");
+        tokio::spawn(async move {
+            let mut chunk = [0; 4096];
+            while let Ok(n @ 1..) = stderr.read(&mut chunk).await {
+                let text = String::from_utf8_lossy(&chunk[..n]);
+                for marker in [
+                    "Fatal Python error",
+                    "No Python at",
+                    "Unable to create process",
+                    "ModuleNotFoundError",
+                    "PermissionError",
+                    "ImportError",
+                    "DLL load failed",
+                ] {
+                    if text.contains(marker) {
+                        tracing::warn!(marker, "VoiceStudio interpreter error");
+                    }
+                }
+            }
+        });
         let mut worker = Self {
+            installation: installation.clone(),
             _tree: proc::ProcessTree::attach(
                 child
                     .id()
@@ -162,7 +216,10 @@ impl Worker {
             child,
             expires: Instant::now() + IDLE,
         };
-        let ready = worker.read_frame().await?;
+        let ready = worker
+            .read_frame()
+            .await
+            .map_err(|e| io::Error::new(e.kind(), format!("VoiceStudio startup: {e}")))?;
         if ready["op"] != "ready" || ready["engine"] != "omnivoice-subprocess" {
             return Err(io::Error::other("Unexpected VoiceStudio worker"));
         }
@@ -170,7 +227,21 @@ impl Worker {
     }
 
     async fn read_frame(&mut self) -> io::Result<Value> {
-        let len = self.output.read_u32().await? as usize;
+        let len = match self.output.read_u32().await {
+            Ok(len) => len as usize,
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                let code = timeout(Duration::from_secs(1), self.child.wait())
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .and_then(|s| s.code());
+                return Err(io::Error::new(
+                    e.kind(),
+                    format!("VoiceStudio worker disconnected (exit {code:?})"),
+                ));
+            }
+            Err(e) => return Err(e),
+        };
         if len == 0 || len > MAX_FRAME {
             return Err(io::Error::other("Invalid VoiceStudio frame size"));
         }
@@ -179,8 +250,8 @@ impl Worker {
         Ok(serde_json::from_slice(&bytes)?)
     }
 
-    async fn generate(&mut self, request: Value) -> io::Result<Vec<u8>> {
-        let bytes = serde_json::to_vec(&request)?;
+    async fn generate(&mut self, request: &Value) -> io::Result<Vec<u8>> {
+        let bytes = serde_json::to_vec(request)?;
         self.input.write_u32(bytes.len() as u32).await?;
         self.input.write_all(&bytes).await?;
         self.input.flush().await?;
@@ -189,7 +260,26 @@ impl Worker {
             match frame["op"].as_str() {
                 Some("progress") => continue,
                 Some("audio") => return decode_audio(&frame),
-                Some("error") => return Err(io::Error::other("VoiceStudio synthesis failed")),
+                Some("error") => {
+                    let category = frame["message"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .split(':')
+                        .next()
+                        .unwrap_or_default();
+                    let category = if category.len() <= 60
+                        && category
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '.')
+                    {
+                        category
+                    } else {
+                        "unknown"
+                    };
+                    return Err(io::Error::other(format!(
+                        "VoiceStudio synthesis failed ({category})"
+                    )));
+                }
                 _ => return Err(io::Error::other("Invalid VoiceStudio response")),
             }
         }
@@ -211,19 +301,27 @@ fn decode_audio(frame: &Value) -> io::Result<Vec<u8>> {
     Ok(tts::pcm_to_wav(&pcm, 24000))
 }
 
-#[derive(Clone)]
-pub struct VoiceStudio {
-    installation: Option<Arc<Installation>>,
-    worker: Arc<Mutex<Option<Worker>>>,
+#[derive(Default)]
+struct Slot {
+    worker: Option<Worker>,
+    failed: Option<Instant>,
 }
 
-impl Default for VoiceStudio {
-    fn default() -> Self {
-        Self {
-            installation: Installation::discover().map(Arc::new),
-            worker: Arc::default(),
+impl Slot {
+    fn check(&mut self) {
+        if self
+            .worker
+            .as_mut()
+            .is_some_and(|w| !matches!(w.child.try_wait(), Ok(None)))
+        {
+            self.worker.take();
         }
     }
+}
+
+#[derive(Clone, Default)]
+pub struct VoiceStudio {
+    worker: Arc<Mutex<Slot>>,
 }
 
 pub enum Voice<'a> {
@@ -232,12 +330,26 @@ pub enum Voice<'a> {
 }
 
 impl VoiceStudio {
-    pub fn available(&self) -> bool {
-        self.installation.is_some()
+    pub fn project(runtime: &str) -> Option<PathBuf> {
+        Installation::discover(runtime).map(|i| i.project)
+    }
+
+    pub fn status(&self) -> &'static str {
+        let Ok(mut slot) = self.worker.try_lock() else {
+            return "busy";
+        };
+        slot.check();
+        if slot.worker.is_some() {
+            "ready"
+        } else if slot.failed.is_some() {
+            "failed"
+        } else {
+            "idle"
+        }
     }
 
     pub async fn unload(&self) {
-        self.worker.lock().await.take();
+        *self.worker.lock().await = Slot::default();
     }
 
     fn expire_when_idle(&self, pid: Option<u32>) {
@@ -248,12 +360,14 @@ impl VoiceStudio {
                 sleep_until(deadline).await;
                 let Some(slot) = worker.upgrade() else { break };
                 let mut guard = slot.lock().await;
-                let Some(current) = guard.as_ref() else { break };
+                let Some(current) = guard.worker.as_ref() else {
+                    break;
+                };
                 if current.child.id() != pid {
                     break;
                 }
                 if current.expires <= Instant::now() {
-                    guard.take();
+                    guard.worker.take();
                     break;
                 }
                 deadline = current.expires;
@@ -263,14 +377,14 @@ impl VoiceStudio {
 
     pub async fn synthesize(
         &self,
+        runtime: &str,
         text: &str,
         language: &str,
         seed: u32,
         voice: Voice<'_>,
+        probe: bool,
     ) -> io::Result<Vec<u8>> {
-        let installation = self
-            .installation
-            .as_ref()
+        let installation = Installation::discover(runtime)
             .ok_or_else(|| io::Error::other("VoiceStudio is not installed"))?;
         let mut request = json!({
             "op":"synthesize", "language":language, "text":text, "seed":seed, "num_step":16
@@ -283,30 +397,82 @@ impl VoiceStudio {
             }
         }
         let mut slot = self.worker.lock().await;
-        if let Some(worker) = slot.as_mut() {
-            if worker.child.try_wait()?.is_some() {
-                slot.take();
+        slot.check();
+        if !probe
+            && slot
+                .failed
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(5))
+        {
+            return Err(io::Error::other("VoiceStudio is recovering"));
+        }
+        let mut current = slot
+            .worker
+            .take()
+            .filter(|w| w.installation == installation);
+        for attempt in 0..=1 {
+            let result = async {
+                let mut worker = match current.take() {
+                    Some(worker) => worker,
+                    None => {
+                        let worker = timeout(
+                            Duration::from_secs(30),
+                            Worker::start(&installation, attempt != 0),
+                        )
+                        .await??;
+                        self.expire_when_idle(worker.child.id());
+                        worker
+                    }
+                };
+                let wav = timeout(Duration::from_secs(180), worker.generate(&request)).await??;
+                worker.expires = Instant::now() + IDLE;
+                slot.worker = Some(worker);
+                slot.failed = None;
+                Ok::<_, io::Error>(wav)
+            }
+            .await;
+            match result {
+                Err(error)
+                    if attempt == 0
+                        && matches!(
+                            error.kind(),
+                            io::ErrorKind::BrokenPipe
+                                | io::ErrorKind::UnexpectedEof
+                                | io::ErrorKind::ConnectionReset
+                                | io::ErrorKind::ConnectionAborted
+                                | io::ErrorKind::NotFound
+                                | io::ErrorKind::PermissionDenied
+                                | io::ErrorKind::TimedOut
+                        ) =>
+                {
+                    tracing::warn!(%error, "Restarting disconnected VoiceStudio worker");
+                }
+                Err(error) => {
+                    slot.failed = Some(Instant::now());
+                    return Err(error);
+                }
+                Ok(wav) => return Ok(wav),
             }
         }
-        let mut worker = match slot.take() {
-            Some(worker) => worker,
-            None => {
-                let worker =
-                    timeout(Duration::from_secs(30), Worker::start(installation)).await??;
-                self.expire_when_idle(worker.child.id());
-                worker
-            }
-        };
-        let wav = timeout(Duration::from_secs(180), worker.generate(request)).await??;
-        worker.expires = Instant::now() + IDLE;
-        *slot = Some(worker);
-        Ok(wav)
+        unreachable!()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_runtime_root_and_project_but_not_an_incomplete_installation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("project");
+        fs::create_dir_all(python(&project).parent().unwrap()).unwrap();
+        fs::write(python(&project), "").unwrap();
+        assert!(runtime_project(tmp.path()).is_none());
+        fs::create_dir_all(project.join(ENGINE).parent().unwrap()).unwrap();
+        fs::write(project.join(ENGINE), "").unwrap();
+        assert_eq!(runtime_project(tmp.path()), Some(project.clone()));
+        assert_eq!(runtime_project(&project), Some(project.clone()));
+    }
 
     #[test]
     fn rejects_truncated_audio_before_caching() {

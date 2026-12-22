@@ -444,13 +444,13 @@ export default function App() {
       activeTurnRef.current?.speech?.skip();
       clearSpeechCache();
     };
-  }, [activeChatId, settings.tts_provider, settings.tts_gm_prompt, speechEnabled]);
+  }, [activeChatId, settings.tts_provider, settings.tts_gm_prompt, settings.voicestudio_runtime, speechEnabled]);
 
   useEffect(() => {
     if (!roleProvider || !activeChatId || mainView !== "chat") return;
     if (srv.visuals?.chat_id && srv.visuals.chat_id !== activeChatId) return;
     prepareCast(activeChatId, srv.scene, srv.npcs, cast.current.prepared, cast.current.signal, roleProvider);
-  }, [activeChatId, roleProvider, settings.tts_gm_prompt, mainView, srv.scene, srv.npcs, srv.visuals?.chat_id]);
+  }, [activeChatId, roleProvider, settings.tts_gm_prompt, settings.voicestudio_runtime, mainView, srv.scene, srv.npcs, srv.visuals?.chat_id]);
 
   const toggleSpeech = () => {
     if (speechMuted) ttsUnlock();
@@ -2288,6 +2288,9 @@ export default function App() {
     async (patch) => {
       try {
         const data = await api.updateSettings(patch);
+        if (!data.ok && "voicestudio_runtime" in patch && data.httpStatus === 400) {
+          throw new Error(i18n.t("settings:speech.worker.missing"));
+        }
         if (!data.ok) throw new Error(data.error || appText("errors.settingsSave"));
         if (data.settings) setSettings((prev) => ({ ...prev, ...data.settings }));
         if (data.settings_options) {

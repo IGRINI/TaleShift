@@ -838,6 +838,9 @@ impl RuntimeSettings {
         {
             out.insert("tts_provider".into(), Value::from(provider));
         }
+        if let Some(path) = data.get("voicestudio_runtime").and_then(Value::as_str) {
+            out.insert("voicestudio_runtime".into(), Value::from(path.trim()));
+        }
         if let Some(prompt) = data.get("tts_gm_prompt").and_then(Value::as_str) {
             if !prompt.trim().is_empty() {
                 out.insert(
@@ -1235,6 +1238,7 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
         Value::from(config::env_bool("GM_SUGGEST_OPTIONS", false)),
     );
     defaults.insert("tts_provider".into(), Value::from("local"));
+    defaults.insert("voicestudio_runtime".into(), Value::from(""));
     defaults.insert(
         "tts_gm_prompt".into(),
         Value::from(

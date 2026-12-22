@@ -5,7 +5,11 @@ use std::{
 };
 
 use axum::{body::Bytes, extract::State, http::StatusCode, response::Response};
-use gml_audio::{tts, voice_studio::Voice};
+use gml_audio::{
+    tts,
+    voice_studio::{Voice, VoiceStudio},
+};
+use gml_config::SettingsMap;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -15,6 +19,37 @@ const SAMPLES: [(&str, &str); 2] = [
     ("ru", "На краю леса стоял старый дом. В окне горел свет, и ветер тихо шевелил ветви у крыльца."),
     ("en", "There was an old house at the edge of the forest. A light shone in the window, and the wind stirred the branches by the door."),
 ];
+
+pub(crate) fn runtime(settings: &SettingsMap) -> &str {
+    settings["voicestudio_runtime"].as_str().unwrap_or_default()
+}
+
+pub(crate) fn project(settings: &SettingsMap) -> Option<PathBuf> {
+    VoiceStudio::project(runtime(settings))
+}
+
+pub(crate) fn local_editor(
+    peer: Option<std::net::SocketAddr>,
+    headers: &axum::http::HeaderMap,
+) -> bool {
+    if !peer.is_some_and(|p| p.ip().is_loopback())
+        || ["forwarded", "x-forwarded-for", "x-forwarded-host"]
+            .iter()
+            .any(|key| headers.contains_key(*key))
+    {
+        return false;
+    }
+    let Some(host) = headers.get("host").and_then(|h| h.to_str().ok()) else {
+        return false;
+    };
+    let Ok(authority) = host.parse::<axum::http::uri::Authority>() else {
+        return false;
+    };
+    matches!(authority.host(), "127.0.0.1" | "localhost" | "[::1]")
+        && headers.get("origin").is_none_or(|value| {
+            value == &format!("http://{host}") || value == &format!("https://{host}")
+        })
+}
 
 struct Profile {
     wav: PathBuf,
@@ -138,6 +173,7 @@ async fn profile(
     state: &AppState,
     data: &Map<String, Value>,
     language: &str,
+    probe: bool,
 ) -> io::Result<Profile> {
     let settings = state.settings.get();
     if settings["tts_provider"] != "voicestudio" || !state.settings.tts_enabled(Some(&settings)) {
@@ -176,7 +212,14 @@ async fn profile(
             let tags = design_tags(&pronouns, &description);
             let audio = state
                 .voice_studio
-                .synthesize(transcript, sample_language, seed(&id), Voice::Design(&tags))
+                .synthesize(
+                    runtime(&settings),
+                    transcript,
+                    sample_language,
+                    seed(&id),
+                    Voice::Design(&tags),
+                    probe,
+                )
                 .await?;
             let mut file = tempfile::NamedTempFile::new_in(&dir)?;
             file.write_all(&audio)?;
@@ -212,15 +255,34 @@ fn unavailable(error: io::Error) -> Response {
 }
 
 pub(crate) async fn prepare(State(state): State<AppState>, body: Bytes) -> Response {
-    match profile(&state, &parse_body(&body), &language(&state)).await {
+    match profile(&state, &parse_body(&body), &language(&state), false).await {
         Ok(_) => ok_json(&json!({"ok":true})),
         Err(error) => unavailable(error),
     }
 }
 
 pub(crate) async fn speech(state: &AppState, data: &Map<String, Value>, text: String) -> Response {
+    synthesize(state, data, text, false).await
+}
+
+pub(crate) async fn test_voice(State(state): State<AppState>) -> Response {
+    let line = if language(&state) == "ru" {
+        "Ветер стих. За рекой зажглись первые огни."
+    } else {
+        "The wind fell silent. The first lights appeared across the river."
+    };
+    let data = Map::from_iter([("role".into(), json!("gm"))]);
+    synthesize(&state, &data, line.into(), true).await
+}
+
+async fn synthesize(
+    state: &AppState,
+    data: &Map<String, Value>,
+    text: String,
+    probe: bool,
+) -> Response {
     let language = language(state);
-    let profile = match profile(state, data, &language).await {
+    let profile = match profile(state, data, &language, probe).await {
         Ok(profile) => profile,
         Err(error) => return unavailable(error),
     };
@@ -230,7 +292,12 @@ pub(crate) async fn speech(state: &AppState, data: &Map<String, Value>, text: St
     let _guard = lock.lock().await;
     let dir = tts::cache_dir();
     let fmt = tts::tts_format();
-    let clip = match tts::cache_lookup(&dir, &cache_id, &text, fmt) {
+    let cached = if probe {
+        None
+    } else {
+        tts::cache_lookup(&dir, &cache_id, &text, fmt)
+    };
+    let clip = match cached {
         Some(clip) => clip,
         None => {
             let voice = Voice::Reference {
@@ -239,12 +306,22 @@ pub(crate) async fn speech(state: &AppState, data: &Map<String, Value>, text: St
             };
             let wav = match state
                 .voice_studio
-                .synthesize(&text, &language, seed(&key), voice)
+                .synthesize(
+                    runtime(&state.settings.get()),
+                    &text,
+                    &language,
+                    seed(&key),
+                    voice,
+                    probe,
+                )
                 .await
             {
                 Ok(wav) => wav,
                 Err(error) => return unavailable(error),
             };
+            if probe {
+                return tts_clip_response(wav, "audio/wav", "voicestudio");
+            }
             let clip = tts::compress_audio(wav, fmt).await;
             tts::cache_store(&dir, &cache_id, &text, &clip.bytes, clip.ext);
             clip

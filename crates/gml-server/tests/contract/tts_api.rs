@@ -1,11 +1,59 @@
 use super::*;
 
 #[tokio::test]
+async fn voicestudio_runtime_is_validated_and_only_editable_locally() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = mock_state(&dir);
+    for (peer, origin, path, expected) in [
+        (
+            "192.168.3.8:1234",
+            "http://localhost",
+            "",
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "127.0.0.1:1234",
+            "https://example.org",
+            "",
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "127.0.0.1:1234",
+            "http://localhost",
+            "relative",
+            StatusCode::BAD_REQUEST,
+        ),
+        ("127.0.0.1:1234", "http://localhost", "", StatusCode::OK),
+    ] {
+        let response = build_router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/settings")
+                    .extension(axum::extract::ConnectInfo(
+                        peer.parse::<std::net::SocketAddr>().unwrap(),
+                    ))
+                    .header("host", "localhost")
+                    .header("origin", origin)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"settings":{"voicestudio_runtime":path}}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+        assert_eq!(state.settings.get()["voicestudio_runtime"], "");
+    }
+}
+
+#[tokio::test]
 async fn voicestudio_requests_require_the_selected_provider() {
     let dir = tempfile::tempdir().unwrap();
     let state = mock_state(&dir);
     let request = json!({"provider":"voicestudio","role":"gm","text":"Hello"});
-    for path in ["/tts", "/tts/voicestudio/voice"] {
+    for path in ["/tts", "/tts/voicestudio/voice", "/tts/voicestudio/test"] {
         assert_eq!(
             post(&state, path, request.clone()).await.0,
             StatusCode::SERVICE_UNAVAILABLE
@@ -17,7 +65,7 @@ async fn voicestudio_requests_require_the_selected_provider() {
         json!({"tts_enabled":true, "tts_provider":"voicestudio"}),
     )
     .await;
-    if !state.voice_studio.available() {
+    if gml_audio::voice_studio::VoiceStudio::project("").is_none() {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         return;
     }
@@ -27,7 +75,8 @@ async fn voicestudio_requests_require_the_selected_provider() {
     let (_, bytes) = get(&state, "/sidecar/status").await;
     let health: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(health["components"]["tts"]["model"], "OmniVoice");
-    assert_eq!(health["components"]["tts"]["up"], true);
+    assert_eq!(health["components"]["tts"]["up"], false);
+    assert_eq!(health["components"]["tts"]["voicestudio_state"], "idle");
     let cloud = json!({"provider":"openai","role":"gm","text":"Hello"});
     assert_eq!(
         post(&state, "/tts", cloud).await.0,
@@ -63,6 +112,13 @@ async fn voicestudio_local_synthesis() {
     let narration = post(&state, "/tts", gm).await;
     assert_eq!(narration.0, StatusCode::OK);
     assert!(narration.1.len() > 2000);
+    assert_eq!(state.voice_studio.status(), "ready");
+    state.voice_studio.unload().await;
+    assert_eq!(state.voice_studio.status(), "idle");
+    let probe = post(&state, "/tts/voicestudio/test", json!({})).await;
+    assert_eq!(probe.0, StatusCode::OK);
+    assert!(probe.1.starts_with(b"RIFF"));
+    assert_eq!(state.voice_studio.status(), "ready");
     state.voice_studio.unload().await;
     npc["current_appearance"] = json!("Дорожный плащ");
     assert_eq!(post(&state, "/tts", npc).await, line);

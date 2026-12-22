@@ -144,6 +144,9 @@ function fmtElapsed(ms, t) {
 
 function componentLine(component, fallback, t) {
   if (!component?.enabled) return `${fallback}: ${t("settings:sidecar.off")}`;
+  if (component.provider === "voicestudio" && component.voicestudio_state) {
+    return t("settings:speech.worker." + component.voicestudio_state);
+  }
   const label = component.up ? t("settings:sidecar.ready") : t("settings:sidecar.loading");
   const model = component.model ? ` · ${component.model}` : "";
   const models = Array.isArray(component.models) && component.models.length
@@ -189,6 +192,12 @@ function sidecarUiStatus(status, t) {
       label: `${name} · ${t("settings:sidecar.drawing")}`,
       title: t("settings:sidecar.drawingTitle"),
     };
+  }
+  if (hasTts && c.tts.provider === "voicestudio" && c.tts.voicestudio_state && c.tts.voicestudio_state !== "ready") {
+    const state = c.tts.voicestudio_state;
+    const level = state === "idle" ? "ok" : state === "busy" ? "warn" : "error";
+    const title = t("settings:speech.worker." + state);
+    if (state !== "idle" || status.ready) return { level, label: name, title };
   }
   if (status.ready) {
     return { level: "ok", label: name, title: t("settings:sidecar.readyTitle") };

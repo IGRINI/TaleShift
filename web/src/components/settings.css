@@ -188,6 +188,7 @@
 .settings-modal .field input[type="number"] { font-variant-numeric: tabular-nums; }
 .settings-modal .narration-style-field { align-items: start; }
 .settings-modal .speech-prompt { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.settings-modal .studio-preview { width: 100%; margin: 4px 0 8px; }
 .settings-modal .speech-prompt textarea { resize: vertical; line-height: 1.5; }
 .settings-modal .narration-style-caption { display: block; }
 .settings-modal .narration-style-preview summary { color: var(--brand-text); }
