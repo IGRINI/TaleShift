@@ -279,6 +279,7 @@ impl Worker {
                 .env("PYTHONPATH", project),
             Model::VoxCpm2 => cmd
                 .env("OMNIVOICE_VOXCPM_MODEL", &installation.weights)
+                .env("NUMBA_CACHE_DIR", std::path::absolute(data.join("numba"))?)
                 .env_remove("PYTHONPATH"),
         };
         cmd.current_dir(project)
