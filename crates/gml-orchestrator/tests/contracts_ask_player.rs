@@ -333,6 +333,38 @@ fn has_ask_player_tool_event(events: &[Event]) -> bool {
 }
 
 #[test]
+fn downtime_returns_one_summary_to_the_next_gm_request() {
+    let client = Arc::new(ScriptedGm::new(
+        vec![
+            Move::Tool {
+                content: "Unconfirmed result".into(),
+                call: ("resolve_downtime".into(), json!({
+                    "days":30,"reason":"Study",
+                    "training":[{"skill":"logic","skill_type":"intellectual","minutes":45}]
+                })),
+            },
+            Move::Final("A month has passed.".into()),
+        ],
+        None,
+    ));
+    let mut s = session(client.clone());
+    s.world
+        .activate_narrative(&json!({"player_character":{"name":"Ari"}}))
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let settings = RuntimeSettings::new(&Config::from_env(), dir.path().join("settings.json"));
+    let events = tokio_block_on(run_turn(&mut s, &settings, "[Skip a month of study]"));
+    assert_eq!(*client.tool_requests.lock().unwrap(), 2);
+    assert_eq!(s.world.time.last_advance_minutes, 43200);
+    assert_eq!(events.iter().filter(|e| e.kind == "gm_narration").count(), 1);
+    assert_eq!(events.iter().filter(|e| e.kind == "skill_gain").count(), 1);
+    let log = client.request_log.lock().unwrap();
+    let reply = log[1].iter().find(|m| m["role"] == "tool").unwrap();
+    assert!(reply["content"].as_str().unwrap().contains("\"days_completed\":30"));
+    assert!(!log[1].iter().any(|m| m["content"] == "Unconfirmed result"));
+}
+
+#[test]
 fn run_turn_ask_player_engine_handled() {
     let client = Arc::new(ScriptedGm::new(
         vec![

@@ -81,7 +81,12 @@ pub(super) fn execute(session: &mut Session, args: &Value, sink: &Sink) -> ToolE
         let elapsed = session
             .turn_time_advances
             .iter()
-            .filter_map(|advance| advance["minutes"].as_u64())
+            .filter_map(|advance| {
+                advance
+                    .get("training_minutes")
+                    .unwrap_or(&advance["minutes"])
+                    .as_u64()
+            })
             .sum();
         let available =
             state.available_training_minutes(session.turn.max(0) as u64, skill, elapsed);
@@ -96,27 +101,84 @@ pub(super) fn execute(session: &mut Session, args: &Value, sink: &Sink) -> ToolE
     {
         Ok(result) => {
             if result["revision"].as_u64().is_some_and(|r| r > revision) {
-                let practice = &result["practice"];
-                if practice["counted"] == true {
-                    let progress = &practice["progress"];
-                    let (kind, mut data) = match result.get("skill_gain") {
-                        Some(gain) => (event_kind::SKILL_GAIN, gain.clone()),
-                        None => (event_kind::SKILL_XP, json!({
-                            "turn": session.turn, "skill": practice["skill"],
-                            "discipline": progress["discipline"], "stage": progress["stage"],
-                            "rank": progress["rank"], "max_rank": progress["max_rank"]
-                        })),
-                    };
-                    data["revision"] = result["revision"].clone();
-                    data["skill_type"] = progress["skill_type"].clone();
-                    data["xp_earned"] = practice["xp_earned"].clone();
-                    data["xp"] = progress["xp"].clone();
-                    data["xp_per_level"] = progress["xp_per_level"].clone();
-                    sink.emit(ev(kind, None, data, None));
-                }
+                emit_practice(session.turn, &result, sink);
             }
             tool_result("Narrative", Some(&result.to_string()), None, false)
         }
         Err(reason) => error(&reason),
     }
+}
+
+fn emit_practice(turn: i64, result: &Value, sink: &Sink) {
+    let practice = &result["practice"];
+    if practice["counted"] == true {
+        let progress = &practice["progress"];
+        let (kind, mut data) = match result.get("skill_gain") {
+            Some(gain) => (event_kind::SKILL_GAIN, gain.clone()),
+            None => (
+                event_kind::SKILL_XP,
+                json!({
+                    "turn": turn, "skill": practice["skill"],
+                    "discipline": progress["discipline"], "stage": progress["stage"],
+                    "rank": progress["rank"], "max_rank": progress["max_rank"]
+                }),
+            ),
+        };
+        data["revision"] = result["revision"].clone();
+        data["skill_type"] = progress["skill_type"].clone();
+        data["xp_earned"] = practice["xp_earned"].clone();
+        data["xp"] = progress["xp"].clone();
+        data["xp_per_level"] = progress["xp_per_level"].clone();
+        sink.emit(ev(kind, None, data, None));
+    }
+}
+
+pub(super) fn downtime(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecutionResult {
+    let before = session.world.player_character.wallet;
+    let mut result = match session
+        .world
+        .resolve_downtime(args, session.turn.max(0) as u64)
+    {
+        Ok(value) => value,
+        Err(reason) => {
+            return tool_error("resolve_downtime", &reason, None, "invalid_downtime", &[])
+        }
+    };
+    let time = &result["time"];
+    let mut active = 0;
+    let mut skills = Vec::new();
+    for row in result["training"].as_array().unwrap() {
+        let practice = &row["practice"];
+        active += row["active_minutes"].as_u64().unwrap_or_default();
+        skills.push(json!({
+            "skill":practice["skill"], "minutes":row["active_minutes"],
+            "rank":practice["progress"]["rank"], "xp_earned":practice["xp_earned"],
+            "mana_spent":row["mana_spent"], "stamina_spent":row["stamina_spent"]
+        }));
+    }
+    if result["replayed"] != true {
+        session.turn_time_advances.push(json!({
+            "minutes": time["elapsed_minutes"], "reason": time["reason"], "training_minutes":active,
+        }));
+        sink.emit(ev(event_kind::TIME, Some("GM"), time.clone(), None));
+        for row in result["training"].as_array().unwrap() {
+            emit_practice(session.turn, row, sink);
+        }
+        let after = session.world.player_character.wallet;
+        if before != after {
+            sink.emit(ev(
+                event_kind::PLAYER_CHARACTER_UPDATE,
+                Some("GM"),
+                json!({
+                    "ok":true, "updated":["wallet"],
+                    "changes":[{"field":"wallet","before":before,"after":after}],
+                    "player_character":session.world.player_character_export(true)
+                }),
+                None,
+            ));
+        }
+    }
+    result["time"] = json!({"elapsed_minutes":time["elapsed_minutes"],"now":time["summary"]});
+    result["training"] = json!(skills);
+    tool_result("Downtime", Some(&result.to_string()), None, false)
 }

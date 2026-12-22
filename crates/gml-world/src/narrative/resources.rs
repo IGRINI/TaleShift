@@ -120,8 +120,7 @@ impl Rates {
         self.base.saturating_add(reserve.growth_hundredths / 100)
     }
 
-    fn settle(&self, world: &World, saved: Option<&Reserve>) -> Reserve {
-        let now = world.time.absolute_minutes.max(0) as u64;
+    fn settle(&self, now: u64, saved: Option<&Reserve>) -> Reserve {
         let mut reserve = saved.cloned().unwrap_or_else(|| Reserve {
             ticks: self.base.saturating_mul(TICKS),
             updated: now,
@@ -146,19 +145,18 @@ impl Rates {
 
     fn spend(
         &self,
-        world: &World,
+        end: u64,
         saved: Option<&Reserve>,
         resource: Resource,
         cost: u64,
         count: u64,
         minutes: u64,
     ) -> Result<Reserve> {
-        let end = world.time.absolute_minutes.max(0) as u64;
         let start = end
             .saturating_sub(minutes)
             .max(saved.map_or(0, |r| r.updated));
         let duration = end.saturating_sub(start);
-        let mut reserve = saved.cloned().unwrap_or_else(|| self.settle(world, None));
+        let mut reserve = saved.cloned().unwrap_or_else(|| self.settle(end, None));
         let batches = duration.min(count).clamp(1, 86_400);
         let mut previous = 0;
         for i in 1..=batches {
@@ -237,7 +235,10 @@ impl NarrativeState {
             let Some(rates) = self.rates(resource, reader) else {
                 continue;
             };
-            let reserve = rates.settle(world, self.reserves.get(&resource));
+            let reserve = rates.settle(
+                world.time.absolute_minutes.max(0) as u64,
+                self.reserves.get(&resource),
+            );
             let maximum = rates.maximum(&reserve);
             let mut pool = json!({
                 "current":reserve.ticks / TICKS, "maximum":maximum,
@@ -263,15 +264,20 @@ impl NarrativeState {
     pub(super) fn sync_resources(&mut self, world: &World) {
         for resource in RESOURCES {
             if let Some(rates) = self.rates(resource, "gm") {
-                self.reserves
-                    .insert(resource, rates.settle(world, self.reserves.get(&resource)));
+                self.reserves.insert(
+                    resource,
+                    rates.settle(
+                        world.time.absolute_minutes.max(0) as u64,
+                        self.reserves.get(&resource),
+                    ),
+                );
             }
         }
     }
 
     pub(super) fn prepare_costs(
         &self,
-        world: &World,
+        end: u64,
         op: &str,
         args: &mut Value,
         turn: u64,
@@ -363,7 +369,7 @@ impl NarrativeState {
                 return Err("this training interval is already credited".into());
             }
             let reserve = rates.spend(
-                world,
+                end,
                 self.reserves.get(&resource),
                 resource,
                 price,
@@ -378,12 +384,17 @@ impl NarrativeState {
         Ok(charges)
     }
 
-    pub(super) fn apply_costs(&mut self, world: &World, charges: Charges, result: &mut Value) {
-        let charged = !charges.entries.is_empty();
+    pub(super) fn commit_charges(&mut self, charges: Charges, result: &mut Value) {
         for (resource, reserve, spent) in charges.entries {
             self.reserves.insert(resource, reserve);
-            result[format!("{}_spent", resource.name())] = json!(spent);
+            let field = format!("{}_spent", resource.name());
+            result[&field] = json!(result[&field].as_u64().unwrap_or(0).saturating_add(spent));
         }
+    }
+
+    pub(super) fn apply_costs(&mut self, world: &World, charges: Charges, result: &mut Value) {
+        let charged = !charges.entries.is_empty();
+        self.commit_charges(charges, result);
         self.sync_resources(world);
         if charged {
             self.show_resources(world, "gm", result);

@@ -40,8 +40,8 @@ pub fn permits(ruleset: Ruleset, name: &str) -> bool {
         return true;
     }
     match ruleset {
-        Ruleset::DndLegacy => name != "narrative_action",
-        Ruleset::Narrative => name == "narrative_action" || SHARED_TOOLS.contains(&name),
+        Ruleset::DndLegacy => !matches!(name, "narrative_action" | "resolve_downtime"),
+        Ruleset::Narrative => matches!(name, "narrative_action" | "resolve_downtime") || SHARED_TOOLS.contains(&name),
     }
 }
 
@@ -81,6 +81,7 @@ pub fn tools(
             schema
         }).collect();
     list.push(narrative_tool());
+    list.push(downtime_tool());
     if pictures {
         list.extend(crate::pictures::build_picture_gm_tools());
     }
@@ -110,6 +111,37 @@ pub(crate) fn resource_schema() -> Value {
     json!({"type":"object","additionalProperties":false,"minProperties":1,
         "description":"Active player gift or equipment. Independent multipliers for base capacity, growth from spending and passive recovery.",
         "properties":{"capacity_multiplier":factor,"growth_multiplier":factor,"recovery_multiplier":factor}})
+}
+
+fn downtime_tool() -> Value {
+    let count = json!({"type":"integer","minimum":1});
+    let exercise = json!({
+        "type":"object","additionalProperties":false,"required":["skill","minutes"],
+        "properties":{
+            "skill":{"type":"string","description":"One discipline, using the existing key when known."},
+            "skill_type":skill_type_schema(),
+            "minutes":count, "spell_power":power_schema(),"casts":count,
+            "exertion":power_schema(),"repetitions":count
+        }
+    });
+    json!({"type":"function","function":{
+        "name":"resolve_downtime","strict":false,
+        "description":"Commit a whole time skip once per turn. Give ONE typical day repeated for days. Every quantity except days is PER DAY. Work first, then training in order, then rest. The clock, wallet, ammunition, resources and XP settle together. May stop at a scheduled event. No travel or quest payout. On error nothing changed, correct the plan and retry.",
+        "parameters":{"type":"object","additionalProperties":false,"required":["days","reason"],
+            "properties":{
+                "days":{"type":"integer","minimum":1,"maximum":366},
+                "reason":{"type":"string","description":"Short player-safe summary of the routine."},
+                "work_minutes":{"type":"integer","minimum":0,"description":"Paid or unpaid work outside training."},
+                "income":coin_schema(),"expenses":coin_schema(),
+                "stop_at":{"type":"object","additionalProperties":false,"required":["day","hour","minute","reason"],
+                    "description":"Optional known future commitment requiring a decision. Use the absolute world day and local time within the skip.",
+                    "properties":{"day":count,"hour":{"type":"integer","minimum":0},"minute":{"type":"integer","minimum":0},"reason":{"type":"string"}}},
+                "training":{"type":"array","maxItems":16,"items":exercise,
+                    "description":"Active minutes per skill. Supply skill_type for new disciplines. Include spell_power and casts for magic, exertion and repetitions for physical skills, both for hybrid."},
+                "ammo":{"type":"object","additionalProperties":false,"required":["id","quantity"],
+                    "properties":{"id":{"type":"string"},"quantity":count},"description":"Shots per day from one registered ammunition lot."}
+            }}
+    }})
 }
 
 fn narrative_tool() -> Value {

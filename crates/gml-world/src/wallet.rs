@@ -107,6 +107,12 @@ impl Wallet {
             .ok_or_else(|| "Wallet overflow".into())
     }
 
+    pub(crate) fn spend(self, amount: Self) -> Result<Self, String> {
+        self.0.checked_sub(amount.0).map(Self).ok_or_else(|| {
+            format!("Insufficient funds. Current wallet: {}", serde_json::json!(self))
+        })
+    }
+
     pub(crate) fn validated_patch(self, fields: &Value) -> Result<Self, String> {
         for key in [
             "inventory",
@@ -135,12 +141,7 @@ impl Wallet {
                 Err("Empty wallet_change".into())
             }
             Change::Receive(amount) => self.receive(amount),
-            Change::Spend(amount) => self.0.checked_sub(amount.0).map(Self).ok_or_else(|| {
-                format!(
-                    "Insufficient funds. Current wallet: {}",
-                    serde_json::json!(self)
-                )
-            }),
+            Change::Spend(amount) => self.spend(amount),
         }
     }
 

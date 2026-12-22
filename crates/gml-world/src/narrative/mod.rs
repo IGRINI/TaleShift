@@ -1,3 +1,4 @@
+mod downtime;
 mod facts;
 mod geography;
 mod progression;
@@ -564,7 +565,8 @@ impl World {
         } else {
             None
         };
-        let charge = state.prepare_costs(self, op, &mut action, turn)?;
+        let charge =
+            state.prepare_costs(self.time.absolute_minutes.max(0) as u64, op, &mut action, turn)?;
         let mut next = self.narrative.take().unwrap();
         let previous_reserves = next.reserves.clone();
         next.sync_resources(self);

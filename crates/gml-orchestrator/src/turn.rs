@@ -512,7 +512,9 @@ async fn drive(
             .any(|call| call_targets_tool(call, "travel_to"));
         let mut assistant_msg = assistant_with_tool_calls(assistant_msg, &calls);
         let mut prelude_text = content.trim().to_string();
-        if session.world.narrative.is_some() && calls.iter().any(|c| call_targets_tool(c,"narrative_action")) {
+        if session.world.narrative.is_some() && calls.iter().any(|c| {
+            call_targets_tool(c, "narrative_action") || call_targets_tool(c, "resolve_downtime")
+        }) {
             prelude_text.clear();
             assistant_msg["content"] = json!("");
         }
@@ -1183,6 +1185,7 @@ async fn run_executable_tool(
         }
         "quest" => quests::execute(&mut session.world, args),
         "narrative_action" => narrative::execute(session, &args, sink),
+        "resolve_downtime" => narrative::downtime(session, args, sink),
         "tool_search" => run_tool_search(session, args, sink),
         "load_tool_schema" => run_load_tool_schema(session, args, sink),
         "ask_player" => run_ask_player(args, sink),

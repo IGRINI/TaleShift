@@ -264,6 +264,7 @@ async fn every_advertised_gm_tool_reaches_a_handler_and_common_tools_match() {
             );
         }
         assert_eq!(names.remove("narrative_action"), mode == Ruleset::Narrative);
+        assert_eq!(names.remove("resolve_downtime"), mode == Ruleset::Narrative);
         common.push(names);
     }
     assert_eq!(common[0], common[1]);
