@@ -4,8 +4,9 @@ import { api } from "../api.js";
 import { bestiaryProgress, runBestiaryAction, subscribeBestiary } from "../bestiaryActivity.js";
 import { creatureMetadata, defaultCreaturePrompt, downloadPack, drawCreature, generateSpecies, imageData, requireOk, reviseSpecies } from "../bestiaryImages.js";
 import BestiaryActivity from "./BestiaryActivity.jsx";
-import { CatalogPicker, CreatureCard, CreatureDetails, emptyFilters, MemberFilters } from "./BestiaryBrowse.jsx";
-import { FeedEnd, useCreatureFeed } from "./BestiaryFeed.jsx";
+import { CatalogPicker, emptyFilters } from "./BestiaryBrowse.jsx";
+import { CreatureRegistry, RegistryToolbar, TypeBar, useRegistry } from "./BestiaryRegistry.jsx";
+import CreatureGuide from "./CreatureGuide.jsx";
 import { maxBestiarySelection, toggleLoadedSelection } from "../bestiaryFeed.js";
 import BestiaryRevisionForm from "./BestiaryRevisionForm.jsx";
 import { CollectionForm, CreatureForm } from "./BestiaryEditors.jsx";
@@ -58,6 +59,7 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
   const [reload, setReload] = useState(0);
   const [ready, setReady] = useState(false);
   const [filters, setFilters] = useState(emptyFilters);
+  const [type, setType] = useState("");
   const [selection, setSelection] = useState([]);
   const [dialog, setDialog] = useState(null);
   const [discarding, setDiscarding] = useState(false);
@@ -68,7 +70,9 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
   const dirty = useRef(false);
   const afterDiscard = useRef(null);
   const book = books.find(b => b.id === bookId);
-  const result = useCreatureFeed(book?.id, filters, version + reload);
+  const result = useRegistry(book?.id, filters, type, version + reload);
+  const workspace = useRef(null);
+  useEffect(() => { workspace.current.scrollTop = 0; }, [bookId, type, filters, result.sort]);
   const currentCard = dialog?.card && (result.rows.find(c => c.id === dialog.card.id) || dialog.card);
   const savedPrompt = currentCard && (currentCard.image_prompt || defaultCreaturePrompt(currentCard));
 
@@ -93,7 +97,7 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
     else show(null);
   }
   useEffect(() => {
-    if (!dialog) return;
+    if (!dialog || dialog.type === "profile") return;
     const close = e => {
       if (e.key !== "Escape") return;
       if (discarding) setDiscarding(false);
@@ -104,9 +108,13 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
   }, [dialog, discarding, busy]);
 
   function choose(id) {
-    setBookId(id); setSelection([]); setFilters(emptyFilters); show(null);
+    setBookId(id); resetRegistry(); show(null);
   }
-  function filter(values) { setFilters(values); setSelection([]); }
+  function resetRegistry() {
+    setType("");
+    setFilters(emptyFilters);
+    setSelection([]);
+  }
   function toggle(card) {
     setSelection(rows => rows.some(c => c.id === card.id) ? rows.filter(c => c.id !== card.id) : [...rows, card]);
   }
@@ -125,7 +133,7 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
       if (asNew && input?.format !== "taleshift.bestiary-collection.v1") throw new Error(t("useMemberImport"));
       const pack = Array.isArray(input) ? { format: "taleshift.bestiary.v1", creatures: input } : input;
       return asNew ? api.importBestiary(pack) : api.importBestiaryMembers(bookId, pack);
-    }, result => { if (asNew) choose(result.collection.id); else { filter(emptyFilters); show(null); } });
+    }, result => { if (asNew) choose(result.collection.id); else { resetRegistry(); show(null); } });
   }
   function redraw(cards) {
     runBestiaryAction(async report => {
@@ -182,6 +190,8 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
   }
   const selectedIds = selection.map(c => c.id);
   const selectedSet = new Set(selectedIds);
+  const selectedCount = result.rows.filter(card => selectedSet.has(card.id)).length;
+  const outsideView = selection.length - selectedCount;
   const selectionTooLarge = selection.length > maxBestiarySelection;
   const otherBooks = books.filter(b => b.id !== bookId);
   const notice = (!activity && actionError) || bookError || result.error;
@@ -192,53 +202,45 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
   </>;
   const titles = { create: "newBook", settings: "bookSettings", pick: "addFrom", species: "newSpecies", edit: "editSpecies", variant: "duplicate",
     generate: "generate", revise: "reviseSelected", remove: "removeMember", removeBook: "deleteBook", copy: "copy", assign: "assign" };
+  const confirmation = discarding && <div className="book-form"><p>{t("discardPrompt")}</p><div className="book-tools">
+    <button className="btn primary" autoFocus onClick={() => setDiscarding(false)}>{t("keepEditing")}</button>
+    <button className="btn" onClick={() => show(afterDiscard.current)}>{t("discard")}</button></div></div>;
   return <main className="bestiary-screen">
-    <aside className="book-shelf"><h2><Icon name="paw" size={19} />{t("books")}</h2>
-      <div className="book-shelf-list">{books.map(b => <button key={b.id} className={b.id === bookId ? "chosen" : ""} onClick={() => choose(b.id)} aria-current={b.id === bookId ? "true" : undefined}>
-        <Icon name="book" size={15} /><span>{b.name}</span>{Number.isInteger(b.creature_count) && <small>{b.creature_count}</small>}</button>)}</div>
-      <div className="book-shelf-actions"><button className="btn" disabled={busy} onClick={() => open("create")}><Icon name="plus" size={14} />{t("newBook")}</button>
-        <button className="btn quiet" disabled={busy} onClick={() => newFile.current?.click()}><Icon name="upload" size={14} />{t("importBook")}</button></div>
-      <input hidden ref={newFile} type="file" accept=".json,application/json" onChange={e => importFile(e, true)} />
-    </aside>
-    <section className="book-workspace" aria-label={t("title")}>
-      {book && <>
-        <header className="book-heading"><div><h2>{book.name}</h2>{book.description && <p>{book.description}</p>}</div>
-          <div className="book-tools">
-            <button className="btn" disabled={busy} onClick={() => open("settings")}><Icon name="sliders" size={14} />{t("bookSettings")}</button>
-            <button className="btn" disabled={busy} onClick={() => runBestiaryAction(async () => downloadPack(requireOk(await api.exportBestiary(bookId)), bookId), { writes: false })}><Icon name="download" size={14} />{t("export")}</button>
-            <button className="btn" disabled={busy} onClick={() => memberFile.current?.click()}><Icon name="upload" size={14} />{t("importInto")}</button>
-            <input hidden ref={memberFile} type="file" accept=".json,application/json" onChange={e => importFile(e, false)} />
-          </div></header>
-        <div className="book-toolbar"><MemberFilters filters={filters} onChange={setFilters} />
-          <div className="book-tools">
-            <button className="btn primary" disabled={busy} onClick={() => open("pick")}><Icon name="plus" size={14} />{t("addFrom")}</button>
-            <button className="btn" disabled={busy} onClick={() => open("species")}>{t("newSpecies")}</button>
-            <button className="btn" disabled={busy} onClick={() => open("generate")}><Icon name="sparkles" size={14} />{t("generate")}</button>
-          </div></div>
-        {Boolean(result.rows.length || selection.length) && <div className="book-selection">
-          <label><input type="checkbox" disabled={!result.rows.length}
-            checked={!!result.rows.length && result.rows.every(c => selectedSet.has(c.id))}
-            onChange={() => setSelection(rows => toggleLoadedSelection(rows, result.rows, c => c.id))} />{t("selectLoaded")}</label>
-          {!!selection.length && <><strong>{t("selected", { count: selection.length })}</strong>
-            <button className="btn" disabled={busy || selectionTooLarge} onClick={() => open("revise")}><Icon name="sparkles" size={14} />{t("reviseSelected")}</button>
-            <button className="btn" disabled={busy || selectionTooLarge || !otherBooks.length} onClick={() => open("copy")}>{t("copy")}</button>
-            <button className="btn" disabled={busy || selectionTooLarge} onClick={() => open("assign")}>{t("assign")}</button>
-            <button className="btn" disabled={busy || !imageEnabled} onClick={() => redraw(selection)}>{t("drawSelected")}</button>
-            <button className="btn quiet" onClick={() => setSelection([])}>{t("clear")}</button></>}
-          {selectionTooLarge && <small>{t("selectionLimit", { limit: maxBestiarySelection })}</small>}
-        </div>}
-      </>}
+    <RegistryToolbar book={book} books={books} choose={choose} busy={busy} open={open} filters={filters} onChange={setFilters}
+      onReset={() => { setFilters(emptyFilters); setType(""); }}
+      onImport={asNew => (asNew ? newFile : memberFile).current?.click()}
+      onExport={() => runBestiaryAction(async () => downloadPack(requireOk(await api.exportBestiary(bookId)), bookId), { writes: false })} />
+    <input hidden ref={newFile} type="file" accept=".json,application/json" onChange={e => importFile(e, true)} />
+    <input hidden ref={memberFile} type="file" accept=".json,application/json" onChange={e => importFile(e, false)} />
+    {book && <TypeBar result={result} value={type} onChange={setType} />}
+    {!!selection.length && <div className="book-selection">
+      <strong>{t("selected", { count: selection.length })}</strong>
+      {outsideView > 0 && !result.loading && !result.more && <span>{t("outsideView", { count: outsideView })}</span>}
+      <button className="btn" disabled={busy || selectionTooLarge} onClick={() => open("revise")}><Icon name="sparkles" size={14} />{t("reviseSelected")}</button>
+      <button className="btn" disabled={busy || selectionTooLarge || !otherBooks.length} onClick={() => open("copy")}>{t("copy")}</button>
+      <button className="btn" disabled={busy || selectionTooLarge} onClick={() => open("assign")}>{t("assign")}</button>
+      <button className="btn" disabled={busy || !imageEnabled} onClick={() => redraw(selection)}>{t("drawSelected")}</button>
+      <button className="btn quiet" onClick={() => setSelection([])}>{t("clear")}</button>
+      {selectionTooLarge && <small>{t("selectionLimit", { limit: maxBestiarySelection })}</small>}
+    </div>}
+    <section className="book-workspace" aria-label={t("title")} ref={workspace}>
+      {book?.description && <p className="registry-description">{book.description}</p>}
       {!dialog && status}
-      {bookError && <button className="btn" onClick={() => setReload(n => n + 1)}>{t("retry")}</button>}
+      {(bookError || result.error) && <button className="btn" onClick={bookError ? () => setReload(n => n + 1) : result.retry}>{t("retry")}</button>}
       {!ready || (book && result.loading) ? <p role="status">{t("loading")}</p> : book ? <>
-        {!result.rows.length && !result.error && <p className="book-empty">{t(Object.values(filters).some(Boolean) ? "empty" : "emptyBook")}</p>}
-        <div className="book-grid">{result.rows.map(card => <CreatureCard key={card.id} card={card} version={version + reload}
-          selected={selectedSet.has(card.id)} onToggle={() => toggle(card)} onOpen={() => open("profile", card)} />)}</div>
-        <FeedEnd result={result} />
+        {!result.rows.length && !result.error && <p className="book-empty">{t(result.more ? "loading" : type || Object.values(filters).some(Boolean) ? "empty" : "emptyBook")}</p>}
+        {!!result.rows.length && <CreatureRegistry result={result} version={version + reload} busy={busy}
+          selected={selectedSet} selectedCount={selectedCount} toggle={toggle} open={open}
+          toggleAll={() => setSelection(rows => toggleLoadedSelection(rows, result.rows, c => c.id))} />}
       </> : !bookError && <p className="book-empty">{t("chooseBook")}</p>}
     </section>
-    {dialog && <Modal wide={["profile","edit","species","variant","pick"].includes(dialog.type)} className="book-dialog"
-      title={dialog.type === "profile" ? currentCard.name : t(titles[dialog.type])} subtitle={dialog.type === "generate" ? book?.name : undefined} onClose={closeDialog}>
+    {dialog?.type === "profile" ? <CreatureGuide card={currentCard} rows={result.rows} open={open} version={version + reload}
+      confirmation={confirmation} status={status} onClose={discarding ? () => setDiscarding(false) : closeDialog}
+      busy={busy} imageEnabled={imageEnabled} prompt={promptDraft ?? savedPrompt} promptChanged={promptDraft !== null}
+      onPromptChange={changePrompt} onSavePrompt={() => applyPrompt()} onResetPrompt={() => applyPrompt({ reset: true })}
+      onDraw={() => applyPrompt({ draw: true })} onUpload={file => save(async () => api.setCreatureImage(currentCard.id, await imageData(file), bookId), () => {})} />
+      : dialog && <Modal wide={["edit","species","variant","pick"].includes(dialog.type)} className="book-dialog"
+      title={t(titles[dialog.type])} subtitle={dialog.type === "generate" ? book?.name : undefined} onClose={closeDialog}>
       <div hidden={discarding} onChangeCapture={() => { if (["create","settings","species","edit","variant","generate","revise"].includes(dialog.type)) dirty.current = true; }}>
       {dialog.type === "revise" && <BestiaryRevisionForm count={selectedIds.length} busy={busy} activity={activity} onCancel={() => show(null)} onSubmit={prompt => save(
         report => reviseSpecies({ ids: selectedIds, prompt, collection_id: bookId, ...binding }, report),
@@ -249,17 +251,12 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
       {dialog.type === "removeBook" && <div className="book-form"><p>{t("confirmDeleteBook", { name: book.name })}</p>
         <button className="btn danger" disabled={busy} onClick={() => save(() => api.deleteBestiary(bookId), () => choose("default"))}>{t("deleteBook")}</button></div>}
       {dialog.type === "pick" && <CatalogPicker book={book} books={books} busy={busy} version={version} onAdd={(ids, source) =>
-        save(() => api.addBestiaryMembers(bookId, ids, source === "*" ? undefined : source), () => { filter(emptyFilters); show(null); })} />}
+        save(() => api.addBestiaryMembers(bookId, ids, source === "*" ? undefined : source), () => { resetRegistry(); show(null); })} />}
       {["species","edit","variant"].includes(dialog.type) && <CreatureForm key={dialog.type} creature={dialog.type === "edit" || dialog.type === "variant" ? currentCard : null}
-        duplicate={dialog.type === "variant"} busy={busy} onSubmit={data => save(() => saveSpecies(data), () => { filter(emptyFilters); show(null); })} />}
+        duplicate={dialog.type === "variant"} busy={busy} onSubmit={data => save(() => saveSpecies(data), () => { resetRegistry(); show(null); })} />}
       {dialog.type === "generate" && <GenerateForm busy={busy} onGenerate={(brief, count) => save(
         report => generateSpecies({ brief, count, collection_id: bookId, ...binding }, report),
-        () => { filter(emptyFilters); show(null); }, { activity: { subject: book.name } })} />}
-      {dialog.type === "profile" && <CreatureDetails card={currentCard} version={version + reload} busy={busy} imageEnabled={imageEnabled}
-        prompt={promptDraft ?? savedPrompt} promptChanged={promptDraft !== null} onPromptChange={changePrompt}
-        onSavePrompt={() => applyPrompt()} onResetPrompt={() => applyPrompt({ reset: true })}
-        onEdit={() => open("edit", currentCard)} onDuplicate={() => open("variant", currentCard)} onRemove={() => open("remove", currentCard)}
-        onDraw={() => applyPrompt({ draw: true })} onUpload={file => save(async () => api.setCreatureImage(currentCard.id, await imageData(file), bookId), () => {})} />}
+        () => { resetRegistry(); show(null); }, { activity: { subject: book.name } })} />}
       {dialog.type === "remove" && <div className="book-form"><p>{t("confirmRemove", { name: currentCard.name, book: book.name })}</p>
         <button className="btn danger" disabled={busy} onClick={() => save(() => api.removeBestiaryCreature(bookId, currentCard.id), () => {
           setSelection(rows => rows.filter(c => c.id !== currentCard.id)); show(null);
@@ -267,9 +264,7 @@ export default function BestiaryScreen({ binding, imageEnabled }) {
       {(dialog.type === "copy" || dialog.type === "assign") && <Destination targets={otherBooks} busy={busy} world={dialog.type === "assign"}
         onApply={target => save(() => dialog.type === "copy" ? api.addBestiaryMembers(target, selectedIds, bookId) : api.assignBestiaryMembers(bookId, selectedIds, target))} />}
       </div>
-      {discarding && <div className="book-form"><p>{t("discardPrompt")}</p><div className="book-tools">
-        <button className="btn primary" autoFocus onClick={() => setDiscarding(false)}>{t("keepEditing")}</button>
-        <button className="btn" onClick={() => show(afterDiscard.current)}>{t("discard")}</button></div></div>}
+      {confirmation}
       {status}
     </Modal>}
   </main>;

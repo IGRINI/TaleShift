@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 
-const sizes = ["tiny", "small", "medium", "large", "huge", "gargantuan"];
+export const sizes = ["tiny", "small", "medium", "large", "huge", "gargantuan"];
 
 export default function CreatureSizeField({ value, onChange, filter = false }) {
   const { t } = useTranslation("bestiary");

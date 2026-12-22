@@ -4,7 +4,7 @@ import { api } from "../api.js";
 import { bestiaryProgress, subscribeBestiary } from "../bestiaryActivity.js";
 
 const standardTypes = ["aberration", "beast", "celestial", "construct", "dragon", "elemental", "fey", "fiend", "giant", "humanoid", "monstrosity", "ooze", "plant", "undead"];
-const qualities = ["junk", "common", "uncommon", "rare", "epic", "legendary", "divine"];
+export const qualities = ["junk", "common", "uncommon", "rare", "epic", "legendary", "divine"];
 const lootTypes = ["none", "natural_trophy", "equipment", "artifact", "material", "treasure"];
 
 export function creatureTypeLabel(t, type) {
