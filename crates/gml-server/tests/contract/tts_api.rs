@@ -239,3 +239,157 @@ async fn role_speech_is_opt_in_and_does_not_depend_on_the_local_sidecar() {
         StatusCode::SERVICE_UNAVAILABLE
     );
 }
+
+const NARRATOR: &str = "/tts/voicestudio/narrator";
+
+async fn narrator_voices(state: &AppState) -> Value {
+    let (status, body) = get(state, NARRATOR).await;
+    assert_eq!(status, StatusCode::OK);
+    serde_json::from_slice::<Value>(&body).unwrap()["voices"].clone()
+}
+
+#[tokio::test]
+async fn narrator_history_restores_previous_prompt_and_prunes_only_old_gm_audio() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = mock_state(&dir);
+    state.settings.update(
+        json!({"tts_enabled":true, "tts_provider":"voicestudio", "tts_gm_prompt":"Original"})
+            .as_object(),
+    );
+    let voices = dir.path().join("connectors/voicestudio/voices");
+    std::fs::create_dir_all(&voices).unwrap();
+    let initial = narrator_voices(&state).await["current"].clone();
+    let id = initial["id"].as_str().unwrap();
+    let original = voices.join(format!("{id}.ru.wav"));
+    std::fs::write(&original, b"saved original").unwrap();
+    let npc = voices.join("npc.ru.wav");
+    std::fs::write(&npc, b"npc").unwrap();
+    let listen = json!({"action":"listen","model":"omnivoice","id":id});
+    assert_eq!(
+        post(&state, NARRATOR, listen.clone()).await.1,
+        b"saved original"
+    );
+    assert_eq!(
+        post(&state, "/settings", json!({"tts_gm_prompt":"Deep"}))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let list = narrator_voices(&state).await;
+    assert_eq!(list["previous"], initial);
+    let second = list["current"]["id"].as_str().unwrap();
+    let second_file = voices.join(format!("{second}.en.wav"));
+    std::fs::write(&second_file, b"deep").unwrap();
+    let rollback = json!({"voicestudio_voice":{"model":"omnivoice","id":id}});
+    assert_eq!(
+        post(&state, "/settings", rollback.clone()).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(state.settings.get()["tts_gm_prompt"], "Original");
+    assert_eq!(narrator_voices(&state).await["previous"]["id"], second);
+    assert_eq!(
+        post(&state, "/settings", json!({"tts_gm_prompt":"Light"}))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert!(!second_file.exists());
+    assert!(original.is_file());
+    assert!(npc.is_file());
+    assert_eq!(
+        post(&state, "/settings", json!({"tts_gm_prompt":"Soft"}))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert!(!original.exists());
+    assert_eq!(
+        post(&state, "/settings", rollback).await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(post(&state, NARRATOR, listen).await.0, StatusCode::CONFLICT);
+    assert_eq!(
+        post(
+            &state,
+            NARRATOR,
+            json!({"action":"listen","model":"omnivoice","id":"../npc"})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(state.settings.get()["tts_gm_prompt"], "Soft");
+    let restored = RuntimeSettings::new(&state.config, dir.path().join("settings.json"));
+    assert_eq!(
+        restored.get()["voicestudio_narrators"]["omnivoice"]["previous"]["prompt"],
+        "Light"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires installed VoiceStudio models and an isolated GM_TTS_CACHE_DIR"]
+async fn narrator_regeneration_with_real_audio() {
+    assert!(std::env::var_os("GM_TTS_CACHE_DIR").is_some());
+    let dir = tempfile::tempdir().unwrap();
+    let state = mock_state(&dir);
+    let model = std::env::var("TEST_STUDIO_MODEL").unwrap_or_else(|_| "omnivoice".into());
+    let prompt = "Mature male narrator with a warm baritone";
+    let setup = json!({"tts_enabled":true,"tts_provider":"voicestudio","voicestudio_model":model,"tts_gm_prompt":prompt,"response_language":"ru"});
+    assert_eq!(post(&state, "/settings", setup).await.0, StatusCode::OK);
+    let original = narrator_voices(&state).await["current"].clone();
+    let mut ids = Vec::new();
+    let mut samples = Vec::new();
+    for _ in 0..3 {
+        let response = post(
+            &state,
+            NARRATOR,
+            json!({"action":"generate","model":model,"prompt":prompt}),
+        )
+        .await;
+        assert_eq!(response.0, StatusCode::OK);
+        let list = narrator_voices(&state).await;
+        assert_eq!(list["current"], original);
+        let id = list["latest"]["id"].clone();
+        assert!(!ids.contains(&id));
+        let sample = post(
+            &state,
+            NARRATOR,
+            json!({"action":"listen","model":model,"id":id}),
+        )
+        .await;
+        assert_eq!(sample.0, StatusCode::OK);
+        assert!(sample.1.starts_with(b"RIFF"));
+        assert!(!samples.contains(&sample.1));
+        samples.push(sample.1);
+        ids.push(id);
+    }
+    let dir = dir.path().join("connectors/voicestudio/voices");
+    let dir = if model == "voxcpm2" {
+        dir.join(&model)
+    } else {
+        dir
+    };
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    let list = narrator_voices(&state).await;
+    assert_eq!(list["older"]["id"], ids[1]);
+    let select = |id: &Value| json!({"voicestudio_voice":{"id":id,"model":model}});
+    assert_eq!(
+        post(&state, "/settings", select(&ids[0])).await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        post(&state, "/settings", select(&ids[1])).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(narrator_voices(&state).await["current"]["id"], ids[1]);
+    assert_eq!(
+        post(&state, "/tts/voicestudio/test", json!({})).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(std::fs::read_dir(dir).unwrap().count(), 2);
+    assert_eq!(
+        post(&state, "/settings", select(&original["id"])).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(narrator_voices(&state).await["current"], original);
+}

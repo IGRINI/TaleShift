@@ -838,6 +838,9 @@ impl RuntimeSettings {
         {
             out.insert("tts_provider".into(), Value::from(provider));
         }
+        if let Some(history @ Value::Object(_)) = data.get("voicestudio_narrators") {
+            out.insert("voicestudio_narrators".into(), history.clone());
+        }
         if let Some(model @ ("omnivoice" | "voxcpm2")) =
             data.get("voicestudio_model").and_then(Value::as_str)
         {

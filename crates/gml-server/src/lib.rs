@@ -845,6 +845,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/tts/voicestudio/voice", post(voice_studio::prepare))
         .route("/tts/voicestudio/test", post(voice_studio::test_voice))
         .route(
+            "/tts/voicestudio/narrator",
+            get(voice_studio::narrator::list).post(voice_studio::narrator::action),
+        )
+        .route(
             "/tts/openai/key",
             get(openai_tts::status).put(openai_tts::update)
                 .layer(axum::extract::DefaultBodyLimit::max(8192)),
@@ -7687,7 +7691,14 @@ async fn post_settings(
     let tts_was_enabled = state.settings.local_tts_enabled(None) && local_tts_available(&state);
     let local_image_was_enabled = local_image_generation_enabled(&state, None);
     let images_were_enabled = image_generation_enabled(&state);
-    let settings_map = match state.settings.try_update(update.as_ref()) {
+    let studio_changed = update.as_ref().is_some_and(|p| {
+        p.contains_key("voicestudio_runtime") || p.contains_key("voicestudio_model")
+    });
+    let result = voice_studio::narrator::update(&state, update.unwrap_or_default()).await;
+    let settings_map = match result {
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
+            return json_response(StatusCode::CONFLICT, &json!({"ok":false, "code":"voice_changed"}));
+        }
         Ok(saved) => saved,
         Err(error) => {
             return json_response(
@@ -7701,9 +7712,7 @@ async fn post_settings(
     }
     let tts_now_enabled =
         state.settings.local_tts_enabled(Some(&settings_map)) && local_tts_available(&state);
-    if update
-        .as_ref()
-        .is_some_and(|p| p.contains_key("voicestudio_runtime") || p.contains_key("voicestudio_model"))
+    if studio_changed
         || settings_map["tts_provider"] != "voicestudio"
         || !state.settings.tts_enabled(Some(&settings_map))
     {

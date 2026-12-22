@@ -6,7 +6,7 @@ import { availableLanguages, DEFAULT_LANGUAGE, resolveUiLanguage, setUiLanguage 
 import { connectorAuthenticated, connectorById, connectorIdOf, modelsForConnector } from "../connectorCatalog.js";
 import { changedSettings, effortPatch, roleChoices, roleModel } from "../settingsDraft.js";
 import Icon from "./Icon.jsx";
-import { uiFetch } from "../api.js";
+import NarratorPicker from "./NarratorPicker.jsx";
 import ImageStyleField from "./ImageStyleField.jsx";
 import OpenAIKeyFields, { useOpenAIKey } from "./OpenAIKeyFields.jsx";
 import ImageModelFields from "./ImageModelFields.jsx";
@@ -36,11 +36,11 @@ function Toggle({ checked, onChange, disabled, ...props }) {
   );
 }
 
-function Choice({ value, options, onChange, labelFor, ...props }) {
+function Choice({ value, options, onChange, labelFor, disabled, ...props }) {
   const { t } = useTranslation("settings");
   return (
     <Field {...props}>
-      <select value={value} onChange={event => onChange(event.target.value)}>
+      <select value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
         {options.map(id => (
           <option value={id} key={id}>{labelFor ? labelFor(id) : t("values." + id, { defaultValue: id })}</option>
         ))}
@@ -92,37 +92,14 @@ function GameSettings({ draft, settingsOptions, set }) {
   );
 }
 
-function VoiceStudioSettings({ draft, set, studio, saved }) {
+function VoiceStudioSettings({ draft, set, studio, saved, ready, testing, setTesting }) {
   const { t } = useTranslation("settings");
-  const [testing, setTesting] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [clip, setClip] = useState("");
-  const request = useRef(null);
   const local = ["127.0.0.1", "localhost", "[::1]"].includes(globalThis.location?.hostname);
   const state = studio?.voicestudio_state;
   const path = draft.voicestudio_runtime || "";
   const model = draft.voicestudio_model || "omnivoice";
   const models = studio?.voicestudio_models ?? [{ id: "omnivoice", name: "OmniVoice" }, { id: "voxcpm2", name: "VoxCPM2" }];
   const selected = models.find(m => m.id === model);
-  useEffect(() => () => request.current?.abort(), []);
-  useEffect(() => () => { if (clip) URL.revokeObjectURL(clip); }, [clip]);
-  async function check() {
-    const controller = new AbortController();
-    request.current = controller;
-    setTesting(true);
-    setClip("");
-    setFailed(false);
-    try {
-      const result = await uiFetch("/tts/voicestudio/test", { method: "POST", signal: controller.signal });
-      if (!result.ok || !result.headers.get("content-type")?.startsWith("audio/")) throw new Error();
-      const blob = await result.blob();
-      if (!controller.signal.aborted) setClip(URL.createObjectURL(blob));
-    } catch {
-      if (!controller.signal.aborted) setFailed(true);
-    } finally {
-      setTesting(false);
-    }
-  }
   return (
     <>
       <Field label={t("speech.studioModel")} hint={t("speech.studioProfiles")}>
@@ -144,21 +121,13 @@ function VoiceStudioSettings({ draft, set, studio, saved }) {
           title={path || studio?.voicestudio_project || ""} value={path}
           onChange={event => set({ voicestudio_runtime: event.target.value })} />
       </label>
-      <div className="field">
-        <span className="toggle-label" aria-live="polite">
-          {testing ? t("speech.studioTesting") : !saved ? t("speech.studioSave")
-            : failed ? t("speech.worker.failed") : state ? t("speech.worker." + state) : "VoiceStudio"}
-        </span>
-        <button type="button" className="btn" disabled={!saved || testing} onClick={check}>
-          {t("speech.studioTest")}
-        </button>
-      </div>
-      {clip && saved && <audio className="studio-preview" controls autoPlay src={clip} />}
+      <NarratorPicker draft={draft} set={set} model={model} state={state}
+        ready={ready} saved={saved} testing={testing} setTesting={setTesting} />
     </>
   );
 }
 
-function InterfaceSettings({ draft, set, ttsKey, studio, studioSaved }) {
+function InterfaceSettings({ draft, set, ttsKey, studio, studioSaved, studioReady, testing, setTesting }) {
   const { i18n, t } = useTranslation("settings");
   const interfaceSettings = useInterfaceSettings();
   const language = resolveUiLanguage(i18n.resolvedLanguage || i18n.language);
@@ -178,7 +147,7 @@ function InterfaceSettings({ draft, set, ttsKey, studio, studioSaved }) {
       </section>
       <section className="settings-section">
         <h3>{t("general.sound")}</h3>
-        <Choice label={t("general.tts")} value={provider}
+        <Choice label={t("general.tts")} value={provider} disabled={testing}
           options={["off", "voicestudio", "local", "openai"]} labelFor={id => t(`speech.${id}`)}
           onChange={provider => set(provider === "off"
             ? { tts_enabled: false }
@@ -190,12 +159,13 @@ function InterfaceSettings({ draft, set, ttsKey, studio, studioSaved }) {
           </>
         )}
         {provider === "voicestudio" && (
-          <VoiceStudioSettings key={draft.voicestudio_model} draft={draft} set={set} studio={studio} saved={studioSaved} />
+          <VoiceStudioSettings key={draft.voicestudio_model} draft={draft} set={set} studio={studio} saved={studioSaved} ready={studioReady}
+            testing={testing} setTesting={setTesting} />
         )}
-        {(provider === "openai" || provider === "voicestudio") && (
+        {provider === "openai" && (
           <label className="field speech-prompt">
             <span className="toggle-label">{t("speech.narrator")}
-              <small>{t(provider !== "voicestudio" ? "speech.casting" : draft.voicestudio_model === "voxcpm2" ? "speech.voxCasting" : "speech.studioCasting")}</small>
+              <small>{t("speech.casting")}</small>
             </span>
             <textarea rows={4} maxLength={2000} value={draft.tts_gm_prompt || ""}
               onChange={event => set({ tts_gm_prompt: event.target.value })} />
@@ -404,6 +374,7 @@ export default function SettingsModal({
   const [edits, setEdits] = useState({});
   const [tab, setTab] = useState("game");
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [error, setError] = useState("");
   const [counter, setCounter] = useState(false);
   const [portEdited, setPortEdited] = useState(false);
@@ -487,7 +458,7 @@ export default function SettingsModal({
   }
 
   function canSwitch() {
-    if (busy) return false;
+    if (busy || testing) return false;
     if (active.id === "connection") return true;
     const invalid = panel.current.querySelector("input:invalid:not([form])");
     if (!invalid) return true;
@@ -505,6 +476,11 @@ export default function SettingsModal({
     setError("");
     setEdits(previous => {
       const next = { ...previous, ...values };
+      if ("voicestudio_model" in values || "tts_provider" in values || values.tts_enabled === false) {
+        if (previous.voicestudio_voice) delete next.tts_gm_prompt;
+        delete next.voicestudio_voice;
+      }
+      if ("tts_gm_prompt" in values && !values.voicestudio_voice) delete next.voicestudio_voice;
       if (values.image_enabled === false && next.image_prompt_binding && !next.image_prompt_binding.model_id) {
         delete next.image_prompt_binding;
         delete next.image_prompt_reasoning_effort;
@@ -515,7 +491,7 @@ export default function SettingsModal({
 
   async function submit(event) {
     event.preventDefault();
-    if (busy || !changed || incompletePrompt) return;
+    if (busy || testing || !changed || incompletePrompt) return;
     if (!event.currentTarget.reportValidity()) return;
     setSaving(true);
     setError("");
@@ -583,8 +559,9 @@ export default function SettingsModal({
             id={prefix + "-panel"} inert={busy}>
             {active.id === "game" && <GameSettings draft={draft} set={set} settingsOptions={settingsOptions} />}
             {active.id === "view" && <InterfaceSettings draft={draft} set={set} ttsKey={ttsKey}
-              studio={sidecarStatus?.components?.tts}
-              studioSaved={!["tts_enabled", "tts_provider", "tts_gm_prompt", "voicestudio_runtime", "voicestudio_model"].some(k => k in patch)} />}
+              studio={sidecarStatus?.components?.tts} testing={testing} setTesting={setTesting}
+              studioReady={!["tts_enabled", "tts_provider", "voicestudio_runtime", "voicestudio_model"].some(k => k in patch)}
+              studioSaved={!["tts_gm_prompt", "voicestudio_voice"].some(k => k in patch)} />}
             {active.id === "images" && (
               <ImageSettings draft={draft} set={set} settingsOptions={settingsOptions} imageKey={imageKey} onPortEdit={setPortEdited}
                 sidecarStatus={sidecarStatus} binding={binding} picker={picker} connectorCard={connectorCard} />
@@ -609,7 +586,7 @@ export default function SettingsModal({
             <button type="button" className="btn" onClick={close} disabled={busy}>
               {t(changed ? "common:actions.cancel" : "common:actions.close")}
             </button>
-            <button type="submit" className="btn primary" disabled={!changed || busy || incompletePrompt}>
+            <button type="submit" className="btn primary" disabled={!changed || busy || testing || incompletePrompt}>
               {t(busy ? "saving" : "common:actions.save")}
             </button>
           </div>

@@ -188,6 +188,16 @@
 .settings-modal .field input[type="number"] { font-variant-numeric: tabular-nums; }
 .settings-modal .narration-style-field { align-items: start; }
 .settings-modal .speech-prompt { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.settings-modal .narrator-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+}
+.settings-modal .narrator-controls select { width: 100%; min-width: 0; }
+@media (max-width: 620px) {
+  .settings-modal .narrator-controls { grid-template-columns: minmax(0, 1fr) auto; }
+  .settings-modal .narrator-controls button:last-child { grid-column: 1 / -1; }
+}
 .settings-modal .studio-preview { width: 100%; margin: 4px 0 8px; }
 .settings-modal .speech-prompt textarea { resize: vertical; line-height: 1.5; }
 .settings-modal .narration-style-caption { display: block; }

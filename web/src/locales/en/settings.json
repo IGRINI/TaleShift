@@ -24,6 +24,18 @@
     "off": "Off",
     "local": "Local · Qwen3-TTS",
     "voicestudio": "Local · VoiceStudio",
+    "voiceTitle": "GM voice",
+    "voiceHint": "Choose a voice and click Save. Each model keeps the last two saved voices and the two most recent generations.",
+    "regenerate": "Regenerate",
+    "listen": "Listen to voice",
+    "previewBusy": "Preparing voice sample…",
+    "voiceChanged": "The voice list has changed. Reopen settings to refresh it.",
+    "variants": {
+      "current": "Current voice",
+      "previous": "Previously saved",
+      "latest": "Latest generation",
+      "older": "Previous generation"
+    },
     "studioModel": "VoiceStudio model",
     "studioProfiles": "Each model keeps its own GM and NPC voices. Switch back to restore the previous voices.",
     "studioNotInstalled": "{{model}} · not installed",

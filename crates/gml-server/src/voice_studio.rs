@@ -15,6 +15,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{body_str, json_response, ok_json, parse_body, role_tts, tts_clip_response, AppState};
 
+pub(crate) mod narrator;
+
 const SAMPLES: [(&str, &str); 2] = [
     ("ru", "На краю леса стоял старый дом. В окне горел свет, и ветер тихо шевелил ветви у крыльца."),
     ("en", "There was an old house at the edge of the forest. A light shone in the window, and the wind stirred the branches by the door."),
@@ -207,10 +209,42 @@ async fn profile(
     if settings["tts_provider"] != "voicestudio" || !state.settings.tts_enabled(Some(settings)) {
         return Err(io::Error::other("VoiceStudio disabled"));
     }
-    let role_tts::Speaker {
-        id, description, ..
-    } = role_tts::identity(data, settings)
+    if role_tts::narrator(data) {
+        let saved = narrator::History::load(settings, model(settings)).current;
+        return materialize(
+            state,
+            settings,
+            &saved.id,
+            &saved.prompt,
+            None,
+            language,
+            probe,
+        )
+        .await;
+    }
+    let speaker = role_tts::identity(data, settings)
         .ok_or_else(|| io::Error::other("Missing speaker identity"))?;
+    materialize(
+        state,
+        settings,
+        &speaker.id,
+        &speaker.description,
+        Some(&body_str(data, "pronouns")),
+        language,
+        probe,
+    )
+    .await
+}
+
+async fn materialize(
+    state: &AppState,
+    settings: &SettingsMap,
+    id: &str,
+    description: &str,
+    pronouns: Option<&str>,
+    language: &str,
+    probe: bool,
+) -> io::Result<Profile> {
     let model = model(settings);
     let dir = voice_dir(
         state.settings.settings_path().with_file_name("connectors"),
@@ -232,15 +266,10 @@ async fn profile(
         Ok(audio) => audio,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             fs::create_dir_all(&dir)?;
-            let pronouns = if role_tts::narrator(data) {
-                String::new()
+            let tags = if model == Model::VoxCpm2 && pronouns.is_none() {
+                description.to_owned()
             } else {
-                body_str(data, "pronouns")
-            };
-            let tags = if model == Model::VoxCpm2 && role_tts::narrator(data) {
-                description
-            } else {
-                design_tags(&pronouns, &description)
+                design_tags(pronouns.unwrap_or_default(), description)
             };
             let audio = state
                 .voice_studio
@@ -248,7 +277,7 @@ async fn profile(
                     target(settings),
                     transcript,
                     sample_language,
-                    seed(&id),
+                    seed(id),
                     Voice::Design(&tags),
                     probe,
                 )
@@ -287,10 +316,12 @@ fn unavailable(error: io::Error) -> Response {
 }
 
 pub(crate) async fn prepare(State(state): State<AppState>, body: Bytes) -> Response {
+    let data = parse_body(&body);
+    let _guard = narrator::lock_for_speech(&state, &data).await;
     match profile(
         &state,
         &state.settings.get(),
-        &parse_body(&body),
+        &data,
         &language(&state),
         false,
     )
@@ -321,6 +352,7 @@ async fn synthesize(
     text: String,
     probe: bool,
 ) -> Response {
+    let _guard = narrator::lock_for_speech(state, data).await;
     let language = language(state);
     let settings = state.settings.get();
     let target = target(&settings);
