@@ -164,13 +164,27 @@ test("Russian magic titles and gain history follow the same discipline", () => {
 });
 
 test("resource recovery and divine mastery have distinct displays", () => {
-  const html = render(NarrativeSkills, { sheet: {
+  const html = render(Sheet, { narrativeSheet: {
     skills: { ward: 70 }, skill_types: { ward: "hybrid" },
     resources: { mana: { current: 0, maximum: 101, recovery_per_hour: 12.625 } },
     skill_progress: { ward: { stage: "divine", stage_level: 10 } },
   } });
   assert.match(html, /Mana.*0.*101.*Recovery.*12.63.*Ward · Divine.*10.*Hybrid/);
   assert.doesNotMatch(html, /Practice toward/);
+});
+
+test("mana and stamina stay together above skills even with a separate techniques column", () => {
+  const html = render(Sheet, { narrativeSheet: {
+    skills: { wind: 4 },
+    techniques: [{ name: "Wind whisper", school: "wind", unique: true }],
+    resources: {
+      stamina: { current: 113, maximum: 113, recovery_per_hour: 113 },
+      mana: { current: 9900, maximum: 10100, recovery_per_hour: 1262.5 },
+    },
+  } });
+  assert.match(html, /sheet-resources.*Mana.*9900.*10100.*Stamina.*113.*sheet-columns.*Wind whisper/);
+  assert.equal(html.match(/<meter /g).length, 2);
+  assert.doesNotMatch(render(Sheet, { narrativeSheet: { skills: {} } }), /sheet-resources/);
 });
 
 test("experience card localizes fractional awards and shows level rollover and mastery", () => {

@@ -14,6 +14,24 @@
 .skill-gain strong { color: var(--text-1); font-size: 15px; }
 .skill-gain small { color: var(--text-2); font-size: 12px; }
 .skill-gain > b { margin-left: auto; white-space: nowrap; font-size: 15px; font-variant-numeric: tabular-nums; }
+.sheet-resources {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: clamp(12px, 3vw, 26px);
+}
+.sheet-resource { --pool: #83cda5; display: flex; flex-direction: column; gap: 6px; }
+.sheet-resource.mana { --pool: #90b8ff; }
+.sheet-resource-name { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 1px 6px; }
+.sheet-resource-name strong { color: var(--pool); font-variant-numeric: tabular-nums; }
+.sheet-resource-name span, .sheet-resource small { color: var(--text-3); font-weight: 450; font-size: 11.5px; }
+.sheet-resource meter { display: block; width: 100%; height: 5px; appearance: none; background: var(--border-1); border: 0; border-radius: 4px; }
+.sheet-resource meter::-webkit-meter-bar { border: 0; background: transparent; height: 100%; }
+.sheet-resource meter::-webkit-meter-optimum-value { background: var(--pool); border-radius: 4px; }
+.sheet-resource meter::-moz-meter-bar { background: var(--pool); border-radius: 4px; }
+@media (max-width: 480px) {
+  .sheet-resource-name { flex-direction: column; }
+}
 .sheet-skill { display: grid; gap: 4px; padding: 9px 0; }
 .sheet-skill + .sheet-skill { border-top: 1px solid var(--border-1); }
 .sheet-skill-name { display: flex; align-items: baseline; gap: 8px; justify-content: space-between; }

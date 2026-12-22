@@ -49,7 +49,7 @@ fn growth_requires_actual_spending_and_regeneration_uses_the_game_clock() {
 }
 
 #[test]
-fn passive_learning_and_hidden_capacity_are_independent() {
+fn mage_sees_effective_mana_without_the_hidden_gift_or_its_growth_modifiers() {
     let mut w = mage(json!([
         {"key":"study","text":"Double XP","xp_multiplier":2},
         {"key":"reserve","text":"Secret gift","readers":[],"mana":{"capacity_multiplier":100,"growth_multiplier":100}}
@@ -61,13 +61,35 @@ fn passive_learning_and_hidden_capacity_are_independent() {
     assert_eq!(result["resources"]["mana"]["maximum"], 10100);
     assert_eq!(result["practice"]["xp_earned"], 20.0);
     let sheet = w.player_state_export()["narrative"].clone();
-    assert!(sheet["player_character"].get("resources").is_none());
+    let mana = &sheet["player_character"]["resources"]["mana"];
+    assert_eq!(
+        mana,
+        &json!({"current":9900,"maximum":10100,"recovery_per_hour":1262.5})
+    );
+    assert_eq!(result["resources"]["mana"]["growth_multiplier"], 100);
     assert!(!sheet.to_string().contains("Secret gift"));
+    assert_eq!(&w.narrative_character_export()["resources"]["mana"], mana);
     let spell = json!({"skill":"wind","focus":"control","training_minutes":50,"spell_power":"minor","casts":50,"reason":"Repeated practice"});
     let lesson = w.narrative_action("practice", "drill", &spell, 2).unwrap();
     assert_eq!(lesson["practice"]["xp_earned"], 110.0);
     assert_eq!(lesson["skill_gain"]["rank"], 8);
     assert_eq!(lesson["resources"]["mana"]["maximum"], 10150);
+    assert_eq!(
+        w.narrative_character_export()["resources"]["mana"]["maximum"],
+        10150
+    );
+}
+
+#[test]
+fn undiscovered_gift_alone_does_not_reveal_mana() {
+    let w = game(json!({
+        "name":"Sky","skills":{"run":1},"skill_types":{"run":"physical"},
+        "facts":[{"key":"reserve","text":"Secret gift","readers":[],"mana":{"capacity_multiplier":2}}]
+    }));
+    let hero = w.narrative_character_export();
+    assert!(hero["resources"].get("mana").is_none());
+    assert_eq!(hero["resources"]["stamina"]["current"], 100);
+    assert!(!hero.to_string().contains("Secret gift"));
 }
 
 #[test]

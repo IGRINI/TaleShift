@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { playerCanReadFact } from "../narrativeVisibility.js";
 import CharacterReference from "./CharacterReference.jsx";
-import { NarrativeSkills } from "./NarrativeSkills.jsx";
+import { NarrativeResources, NarrativeSkills } from "./NarrativeSkills.jsx";
 import Icon from "./Icon.jsx";
 import { ZoomableImage } from "./ImagePreview.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
@@ -338,6 +338,7 @@ export default function CharacterSheet({ pc, narrativeSheet, onRegenerate, baseP
       <div className="sheet-page">
         <Vitals pc={hero} />
         <Abilities pc={hero} narrative={narrativeSheet} />
+        {narrativeSheet && <NarrativeResources resources={narrativeSheet.resources} />}
         <div className="sheet-columns">
           {narrativeSheet ? <NarrativeSkills sheet={narrativeSheet} />
             : <Ratings title={t("worldDetail.character.skills")} rows={skills} />}

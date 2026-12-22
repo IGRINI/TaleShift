@@ -88,24 +88,34 @@ export function SkillXpCard({ awards }) {
   );
 }
 
+export function NarrativeResources({ resources }) {
+  const { t } = useTranslation("narrative");
+  const pools = ["mana", "stamina"].filter(key => resources?.[key]);
+  if (!pools.length) return null;
+  return (
+    <section className="sheet-resources">
+      {pools.map(name => {
+        const { current, maximum, recovery_per_hour: recovery } = resources[name];
+        return <div key={name} className={"sheet-resource " + name}>
+          <div className="sheet-resource-name">
+            <b>{t(name)}</b><strong>{current}<span>/{maximum}</span></strong>
+          </div>
+          <meter min={0} max={maximum} value={current} aria-label={t(name)} />
+          {Number.isFinite(recovery) && <small>{t("regen", { rate: Number(recovery.toFixed(2)) })}</small>}
+        </div>;
+      })}
+    </section>
+  );
+}
+
 export function NarrativeSkills({ sheet }) {
   const { t } = useTranslation("narrative");
   const rows = Object.entries(sheet.skills || {});
-  const pools = Object.entries(sheet.resources || {});
-  if (!rows.length && !pools.length) return null;
+  if (!rows.length) return null;
   const techniques = Array.isArray(sheet.techniques) ? sheet.techniques : [];
   return (
     <section className="sheet-skills">
-      {pools.map(([name, pool]) => (
-        <div className="sheet-skill" key={name}>
-          <div className="sheet-skill-name">
-            <b>{t(name)}</b>
-            <strong>{pool.current}<span>/{pool.maximum}</span></strong>
-          </div>
-          <small>{t("regen", { rate: Number(pool.recovery_per_hour.toFixed(2)) })}</small>
-        </div>
-      ))}
-      {rows.length > 0 && <h4>{t("skills")}</h4>}
+      <h4>{t("skills")}</h4>
       {rows.map(([key, rank]) => {
         const progress = sheet.skill_progress?.[key];
         const last = progress?.last_gain;

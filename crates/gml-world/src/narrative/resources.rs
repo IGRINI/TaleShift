@@ -112,6 +112,7 @@ struct Rates {
     base: u64,
     growth: u64,
     recovery: u64,
+    hidden_gift: bool,
 }
 
 impl Rates {
@@ -201,6 +202,7 @@ impl NarrativeState {
         let mut rates = Rates {
             base: BASE_CAPACITY,
             growth: 1,
+            hidden_gift: false,
             recovery: match resource {
                 Resource::Mana => 1,
                 Resource::Stamina => 8,
@@ -212,10 +214,13 @@ impl NarrativeState {
                 Resource::Stamina => &fact.stamina,
             };
             let Some(gift) = gift else { continue };
-            if !fact.visible(reader) {
+            if fact.visible(reader) {
+                enabled = true;
+            } else if reader == "player" && resource == Resource::Mana {
+                rates.hidden_gift = true;
+            } else {
                 return None;
             }
-            enabled = true;
             let factor = |v: Option<NonZeroU32>| v.map_or(1, |n| u64::from(n.get()));
             rates.base = rates.base.saturating_mul(factor(gift.capacity_multiplier));
             rates.growth = rates.growth.saturating_mul(factor(gift.growth_multiplier));
@@ -234,13 +239,16 @@ impl NarrativeState {
             };
             let reserve = rates.settle(world, self.reserves.get(&resource));
             let maximum = rates.maximum(&reserve);
-            view[resource.name()] = json!({
+            let mut pool = json!({
                 "current":reserve.ticks / TICKS, "maximum":maximum,
-                "growth_hundredths":reserve.growth_hundredths % 100,
-                "growth_multiplier":rates.growth,
                 "recovery_per_hour":maximum as f64 * rates.recovery as f64
                     * world.time.minutes_per_hour.max(1) as f64 / TICKS as f64
             });
+            if !rates.hidden_gift {
+                pool["growth_hundredths"] = json!(reserve.growth_hundredths % 100);
+                pool["growth_multiplier"] = json!(rates.growth);
+            }
+            view[resource.name()] = pool;
         }
         view
     }
