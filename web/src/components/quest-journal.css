@@ -1,20 +1,22 @@
-.btn.quest-launch {
-  justify-content: flex-start;
-  background: transparent;
-  border-color: transparent;
-  font-weight: 600;
-  padding: 0;
-  min-height: 28px;
+.scene-quests { border-top: 1px solid var(--border-1); padding-top: 12px; }
+.quest-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.quest-launch, .quest-preview {
+  display: flex; align-items: center; gap: 7px; cursor: pointer; min-height: 30px;
+  padding: 0; border: 0; text-align: left; background: transparent;
+  color: var(--brand-text); font: 500 12px/1.5 var(--font-ui);
 }
-.quest-launch .ico { color: var(--brand-text); }
+.quest-launch:hover { color: var(--text-1); }
 .quest-preview {
-  display: grid;
-  gap: 4px;
-  font-size: 12px;
+  align-items: flex-start;
+  gap: 10px;
+  font-weight: 400;
   color: var(--text-3);
   overflow-wrap: anywhere;
 }
-.quest-preview b { color: var(--text-1); font-weight: 500; font-size: 13px; }
+.quest-preview > span { flex: 1; min-width: 0; }
+.quest-preview .ico { flex: none; margin-top: 2px; }
+.quest-preview b { display: block; color: var(--text-1); font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+.quest-preview:hover b, .quest-preview .ico:first-child { color: var(--brand-text); }
 .quest-count {
   margin-left: auto;
   border: 1px solid var(--border-1);
@@ -23,6 +25,9 @@
   font-size: 11px;
   color: var(--brand-text);
   font-variant-numeric: tabular-nums;
+}
+@container scene-panel (min-width: 840px) {
+  .scene-quests { border: 0; padding-top: 0; }
 }
 
 .quest-journal {

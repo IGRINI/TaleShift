@@ -13,7 +13,6 @@
   opacity: 1; color: var(--text-1); background: var(--surface-2); outline: none;
 }
 .regen-btn:disabled { cursor: default; }
-.scene-moment-btn { align-self: flex-start; }
 .regen-btn.is-busy { opacity: 1; }
 .regen-btn.is-busy .ico { animation: regen-spin 0.9s linear infinite; }
 @keyframes regen-spin { to { transform: rotate(360deg); } }
@@ -36,9 +35,6 @@
 .regen-btn--inline { width: 20px; height: 20px; margin-left: auto; }
 
 /* Rows that carry a quiet control keep it from stealing the name's space. */
-.scene-npc .regen-btn--inline { opacity: 0.4; order: -1; margin-left: 0; }
-.scene-npc > .scene-npc-portrait, .scene-npc > .dot { order: -2; }
-.scene-npc:hover .regen-btn--inline, .scene-npc:focus-within .regen-btn--inline { opacity: 0.8; }
 .wd-npc .regen-btn--inline { opacity: 0.4; }
 .wd-npc:hover .regen-btn--inline, .wd-npc:focus-within .regen-btn--inline { opacity: 0.8; }
 
@@ -46,11 +42,8 @@
 .regen-btn--card { position: static; }
 
 .portrait-reference-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-
-/* Narrow layout: the pictures shrink, so the corner control follows their edge. */
-@media (max-width: 1220px) {
-  .scene-art-host { width: min(260px, 100%); }
-}
+.wd-art-choice { display: flex; gap: 5px; }
+.wd-art-choice .btn[aria-pressed="true"] { color: var(--brand-text); background: var(--brand-tint); }
 
 /* Picture style field in the settings: a text input with example styles under it. */
 .image-style-field { align-items: start; }

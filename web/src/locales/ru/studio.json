@@ -613,7 +613,7 @@
       "OTHER": "иное"
     },
     "lifeStatus": {
-      "alive": "жив",
+      "alive": "в живых",
       "dead": "мёртв",
       "unconscious": "без сознания",
       "dying": "при смерти",
@@ -657,6 +657,9 @@
     },
     "character": {
       "identityReference": "Базовый вид",
+      "portrait": "Портрет",
+      "biography": "Биография",
+      "empty": "Подробностей о персонаже пока нет.",
       "regenerateBase": "Перерисовать базовый портрет",
       "replaceBase": "Заменить из файла…",
       "uploadingBase": "Загрузка…",
@@ -672,12 +675,12 @@
       "age": "Возраст",
       "life": "Жизнь",
       "background": "Происхождение",
-      "appearance": "Физическая внешность",
+      "appearance": "Внешность",
       "currentAppearance": "Текущий внешний вид",
       "features": "Особые приметы",
       "condition": "Состояние",
       "statusNote": "Заметка о статусе",
-      "personalitySection": "Личность",
+      "personalitySection": "Характер и ценности",
       "personalityPrefix": "Характер.",
       "valuesPrefix": "Ценности.",
       "abilities": "Характеристики",

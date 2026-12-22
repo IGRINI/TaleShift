@@ -1,0 +1,33 @@
+.btn.save-character {
+  flex: none;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  color: var(--text-3);
+  background: transparent;
+  border-color: transparent;
+}
+.btn.save-character:hover:not(:disabled) { color: var(--brand-text); }
+.save-character-label { display: none; }
+.sheet-profile > .save-character {
+  width: 100%;
+  padding: 8px;
+  color: var(--text-1);
+  background: var(--surface-2);
+  border-color: var(--border-1);
+  font-size: 12px;
+}
+.sheet-profile .save-character-label { display: inline; }
+.save-character-dialog {
+  width: min(360px, calc(100vw - 28px));
+  padding: 0;
+  color: var(--text-1);
+  background: var(--surface-1);
+  border: 1px solid var(--border-1);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-3);
+}
+.save-character-dialog::backdrop { background: rgb(7 9 12 / 65%); }
+.save-character-dialog > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 18px; }
+.save-character-dialog h3 { margin: 0 0 7px; font-size: 15px; }
+.save-character-dialog .btn { overflow-wrap: anywhere; white-space: normal; }

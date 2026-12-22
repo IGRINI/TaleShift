@@ -40,6 +40,7 @@ import RulesetPicker, { LEGACY, NARRATIVE } from "./components/RulesetPicker.jsx
 import BasePickerModal from "./components/BasePickerModal.jsx";
 import GameContextBar from "./components/GameContextBar.jsx";
 import ScenePanel from "./components/ScenePanel.jsx";
+import useSaveCharacterControl from "./components/SaveCharacterControl.jsx";
 import QuestJournal from "./components/QuestJournal.jsx";
 import Toasts, { useToasts } from "./components/Toasts.jsx";
 import BestiaryScreen from "./components/BestiaryScreen.jsx";
@@ -2613,6 +2614,9 @@ export default function App() {
     )
   );
 
+  const saveCharacterControl = useSaveCharacterControl(
+    activeChatId, srv.playerCharacter, srv.charRef, characters, onSaveCharacter
+  );
   const sceneBackgroundUrl = interfaceSettings.sceneBackground && mainView === "chat"
     ? textValue(srv.scene?.image_url)
     : "";
@@ -2857,6 +2861,7 @@ export default function App() {
                 onReset={onReset}
                 onRegenerate={imageLabEnabled ? onRegenerateVisual : undefined}
                 basePortraitActions={basePortraitActions}
+                saveCharacterControl={saveCharacterControl}
                 locked={interactionBusy}
               />
               <ScenePanel
@@ -2868,10 +2873,7 @@ export default function App() {
                 playerCharacter={srv.playerCharacter}
                 npcs={srv.npcs}
                 statusLabels={srv.statusLabels}
-                charRef={srv.charRef}
-                characters={characters}
-                canSaveCharacter={!!activeChatId && !!srv.playerCharacter}
-                onSaveCharacter={onSaveCharacter}
+                saveCharacterControl={saveCharacterControl}
                 onRegenerate={onRegenerateVisual}
                 onIllustrateMoment={settings.image_enabled === true && activeChatId && srv.visuals?.chat_id === activeChatId
                   ? onIllustrateMoment : undefined}

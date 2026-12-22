@@ -82,17 +82,26 @@ export default function QuestJournal({ quests, busy, currentLocation, onTurn, on
   }
 
   return (
-    <section className="scene-group">
-      <button type="button" className="btn quest-launch" aria-haspopup="dialog" onClick={() => dialog.current.showModal()}>
-        <Icon name="book" size={16} />
-        {t("title")}
-        {openQuests.length > 0 && <span className="quest-count">{openQuests.length}</span>}
-      </button>
+    <section className="scene-group scene-quests">
+      <div className="quest-heading">
+        {current && <h3 className="scene-group-kicker">{t("current")}</h3>}
+        <button type="button" className="quest-launch" aria-haspopup="dialog" title={t("title")}
+          onClick={() => dialog.current.showModal()}>
+          {!current && <Icon name="book" size={16} />}
+          {t(current ? "open" : "title")}
+          {openQuests.length > 0 && <span className="quest-count">{openQuests.length}</span>}
+          <Icon name="chevron-right" size={14} />
+        </button>
+      </div>
       {current && (
-        <div className="quest-preview">
-          <b>{current.title}</b>
-          {objective && <span>{objective.text}</span>}
-        </div>
+        <button type="button" className="quest-preview" aria-haspopup="dialog" onClick={() => dialog.current.showModal()}>
+          <Icon name="target" size={16} />
+          <span>
+            <b>{current.title}</b>
+            {objective && <span>{objective.text}</span>}
+          </span>
+          <Icon name="chevron-right" size={14} />
+        </button>
       )}
       <dialog ref={dialog} className="quest-journal" aria-labelledby={titleId}
         onClick={(event) => { if (event.target === dialog.current) dialog.current.close(); }}>

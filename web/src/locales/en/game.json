@@ -256,6 +256,8 @@
   },
   "questJournal": {
     "title": "Quest journal",
+    "current": "Quest",
+    "open": "Journal",
     "empty": "No open quests. Ask a guild or someone nearby about work.",
     "giver": "Quest giver",
     "destination": "Destination",
@@ -285,6 +287,7 @@
     }
   },
   "scenePanel": {
+    "back": "Back to game",
     "day": "Day {{count}}",
     "sourceFallback": "source",
     "stateAria": "Current state",
@@ -310,6 +313,8 @@
     "saveToLibrary": "Save to library",
     "regeneratePortrait": "Generate {{name}}'s portrait again",
     "regenerateLocation": "Generate the location picture again",
+    "showMoment": "Moment",
+    "showLocation": "Location",
     "illustrateMoment": "Illustrate this moment",
     "illustrateMomentHint": "Draw your character and everyone present taking part in the current scene."
   },

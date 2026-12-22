@@ -136,6 +136,7 @@ export default function GameContextBar({
   onReset,
   onRegenerate,
   basePortraitActions,
+  saveCharacterControl,
   locked = false,
 }) {
   const { t } = useTranslation("game");
@@ -313,6 +314,7 @@ export default function GameContextBar({
           playerCharacter={playerCharacter}
           onRegenerate={onRegenerate}
           basePortraitActions={basePortraitActions}
+          saveCharacterControl={saveCharacterControl}
           scene={scene}
           npcs={npcs}
           statusLabels={statusLabels}
