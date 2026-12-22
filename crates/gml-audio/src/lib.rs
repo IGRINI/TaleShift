@@ -27,6 +27,7 @@ pub mod proc;
 pub mod sidecar;
 pub mod stt;
 pub mod tts;
+pub mod voice_studio;
 
 pub use sidecar::{
     default_inference_home, installed_inference_features, InferenceFeatures, Sidecar,

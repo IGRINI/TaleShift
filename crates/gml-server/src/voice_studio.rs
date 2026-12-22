@@ -1,0 +1,279 @@
+use std::{
+    fs,
+    io::{self, Write},
+    path::PathBuf,
+};
+
+use axum::{body::Bytes, extract::State, http::StatusCode, response::Response};
+use gml_audio::{tts, voice_studio::Voice};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use crate::{body_str, json_response, ok_json, parse_body, role_tts, tts_clip_response, AppState};
+
+const SAMPLES: [(&str, &str); 2] = [
+    ("ru", "На краю леса стоял старый дом. В окне горел свет, и ветер тихо шевелил ветви у крыльца."),
+    ("en", "There was an old house at the edge of the forest. A light shone in the window, and the wind stirred the branches by the door."),
+];
+
+struct Profile {
+    wav: PathBuf,
+    transcript: &'static str,
+    fingerprint: String,
+}
+
+fn gender(text: &str) -> Option<&'static str> {
+    for word in text.split(|c: char| !c.is_alphabetic()) {
+        match word {
+            "f" | "female" | "she" | "woman" | "girl" | "ж" | "она" | "старуха" | "девочка" => {
+                return Some("female")
+            }
+            "m" | "male" | "he" | "man" | "boy" | "м" | "он" | "старик" | "юноша" | "парень" => {
+                return Some("male")
+            }
+            _ if word.starts_with("жен") || word.starts_with("девуш") => {
+                return Some("female")
+            }
+            _ if word.starts_with("муж") || word.starts_with("мальчик") => {
+                return Some("male")
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn design_tags(pronouns: &str, description: &str) -> String {
+    let text = description.to_lowercase().replace('ё', "е");
+    let contains = |keywords: &[&str]| keywords.iter().any(|key| text.contains(key));
+    let mut tags = Vec::new();
+    if let Some(tag) = gender(&pronouns.to_lowercase()).or_else(|| gender(&text)) {
+        tags.push(tag);
+    }
+    if contains(&[
+        "elderly",
+        "old man",
+        "old woman",
+        "пожил",
+        "старик",
+        "старух",
+        "преклонн",
+        "седовлас",
+    ]) {
+        tags.push("elderly");
+    } else if contains(&[
+        "middle-aged",
+        "middle aged",
+        "mature",
+        "зрел",
+        "средних лет",
+        "среднего возраста",
+    ]) {
+        tags.push("middle-aged");
+    } else if contains(&[
+        "young",
+        "youthful",
+        "молод",
+        "юнош",
+        "девуш",
+        "юная",
+        "юный",
+    ]) {
+        tags.push("young adult");
+    }
+    if contains(&["very low", "very deep", "очень низк", "басовит"]) {
+        tags.push("very low pitch");
+    } else if contains(&["very high", "очень высок", "пискляв"]) {
+        tags.push("very high pitch");
+    } else if contains(&[
+        "low pitch",
+        "low voice",
+        "deep",
+        "baritone",
+        "bass",
+        "баритон",
+        "бас",
+        "низкий голос",
+        "низкий мужской",
+        "низкий женский",
+        "голос низк",
+        "низким голос",
+        "низкий тембр",
+        "глубокий голос",
+        "хрипл",
+        "массивн",
+        "кряжист",
+    ]) {
+        tags.push("low pitch");
+    } else if contains(&[
+        "high pitch",
+        "high voice",
+        "soprano",
+        "сопрано",
+        "высокий голос",
+        "высокий женский",
+        "высокий мужской",
+        "голос высок",
+        "высоким голос",
+        "высокий тембр",
+        "звонк",
+        "тонкий голос",
+    ]) {
+        tags.push("high pitch");
+    } else {
+        tags.push("moderate pitch");
+    }
+    if contains(&["whisper", "шепот"]) {
+        tags.push("whisper");
+    }
+    tags.join(", ")
+}
+
+fn seed(key: &str) -> u32 {
+    let digest = Sha256::digest(key.as_bytes());
+    u32::from_be_bytes(digest[..4].try_into().unwrap())
+}
+
+async fn profile(
+    state: &AppState,
+    data: &Map<String, Value>,
+    language: &str,
+) -> io::Result<Profile> {
+    let settings = state.settings.get();
+    if settings["tts_provider"] != "voicestudio" || !state.settings.tts_enabled(Some(&settings)) {
+        return Err(io::Error::other("VoiceStudio disabled"));
+    }
+    let role_tts::Speaker {
+        id, description, ..
+    } = role_tts::identity(data, &settings)
+        .ok_or_else(|| io::Error::other("Missing speaker identity"))?;
+    let dir = state
+        .settings
+        .settings_path()
+        .with_file_name("connectors")
+        .join("voicestudio/voices");
+    let lock = state.resource_lock(format!("voicestudio:{id}"));
+    let _guard = lock.lock().await;
+    let (sample_language, transcript) = SAMPLES
+        .iter()
+        .copied()
+        .find(|(code, _)| dir.join(format!("{id}.{code}.wav")).is_file())
+        .unwrap_or(if language == "ru" {
+            SAMPLES[0]
+        } else {
+            SAMPLES[1]
+        });
+    let path = dir.join(format!("{id}.{sample_language}.wav"));
+    let audio = match fs::read(&path) {
+        Ok(audio) => audio,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir_all(&dir)?;
+            let pronouns = if role_tts::narrator(data) {
+                String::new()
+            } else {
+                body_str(data, "pronouns")
+            };
+            let tags = design_tags(&pronouns, &description);
+            let audio = state
+                .voice_studio
+                .synthesize(transcript, sample_language, seed(&id), Voice::Design(&tags))
+                .await?;
+            let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+            file.write_all(&audio)?;
+            file.as_file().sync_all()?;
+            file.persist(&path)?;
+            audio
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(Profile {
+        wav: std::path::absolute(path)?,
+        transcript,
+        fingerprint: format!("{:x}", Sha256::digest(&audio)),
+    })
+}
+
+fn language(state: &AppState) -> String {
+    state
+        .settings
+        .response_language(None)
+        .split('-')
+        .next()
+        .unwrap_or("en")
+        .to_lowercase()
+}
+
+fn unavailable(error: io::Error) -> Response {
+    tracing::warn!(%error, "VoiceStudio speech unavailable");
+    json_response(
+        StatusCode::SERVICE_UNAVAILABLE,
+        &json!({"ok":false, "code":"tts_unavailable"}),
+    )
+}
+
+pub(crate) async fn prepare(State(state): State<AppState>, body: Bytes) -> Response {
+    match profile(&state, &parse_body(&body), &language(&state)).await {
+        Ok(_) => ok_json(&json!({"ok":true})),
+        Err(error) => unavailable(error),
+    }
+}
+
+pub(crate) async fn speech(state: &AppState, data: &Map<String, Value>, text: String) -> Response {
+    let language = language(state);
+    let profile = match profile(state, data, &language).await {
+        Ok(profile) => profile,
+        Err(error) => return unavailable(error),
+    };
+    let cache_id = format!("voicestudio:omnivoice:{}:{language}", profile.fingerprint);
+    let key = tts::cache_key(&cache_id, &text);
+    let lock = state.resource_lock(format!("tts-clip:{key}"));
+    let _guard = lock.lock().await;
+    let dir = tts::cache_dir();
+    let fmt = tts::tts_format();
+    let clip = match tts::cache_lookup(&dir, &cache_id, &text, fmt) {
+        Some(clip) => clip,
+        None => {
+            let voice = Voice::Reference {
+                wav: &profile.wav,
+                transcript: profile.transcript,
+            };
+            let wav = match state
+                .voice_studio
+                .synthesize(&text, &language, seed(&key), voice)
+                .await
+            {
+                Ok(wav) => wav,
+                Err(error) => return unavailable(error),
+            };
+            let clip = tts::compress_audio(wav, fmt).await;
+            tts::cache_store(&dir, &cache_id, &text, &clip.bytes, clip.ext);
+            clip
+        }
+    };
+    tts_clip_response(clip.bytes, clip.content_type, "voicestudio")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn russian_and_english_descriptions_use_omnivoice_tags() {
+        assert_eq!(
+            design_tags("", "A mature male storyteller with a warm, deep baritone"),
+            "male, middle-aged, low pitch"
+        );
+        assert_eq!(
+            design_tags("Женский", "Пожилая женщина с высоким голосом"),
+            "female, elderly, high pitch"
+        );
+        assert_eq!(
+            design_tags("М", "Молодой человек в женском костюме"),
+            "male, young adult, moderate pitch"
+        );
+        assert_eq!(
+            design_tags("", "Женщина, шёпот"),
+            "female, moderate pitch, whisper"
+        );
+    }
+}

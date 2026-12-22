@@ -15,7 +15,7 @@ import { runtimeText } from "./i18n/runtime.js";
 import { localizeServerMessage } from "./serverMessages.js";
 
 const cache = new Map(); // key -> { status, buffers?: AudioBuffer[], priming?: bool, error? }
-export const SpeechContext = createContext("");
+export const SpeechContext = createContext({});
 const priming = new Set();
 const listeners = new Set();
 const IDLE = { status: "idle" };
@@ -55,12 +55,12 @@ function getEntry(key) {
 }
 
 // ---- segment builders (shared by auto-generation and the speaker button) ----
-export function gmSegments(text, chatId) {
-  return [{ text, body: chatId ? { provider: "openai", role: "gm" } : { role: "gm" } }];
+export function gmSegments(text, chatId, provider = "openai") {
+  return [{ text, body: chatId ? { provider, role: "gm" } : { role: "gm" } }];
 }
-export function characterVoice(chatId, npc) {
+export function characterVoice(chatId, npc, provider = "openai") {
   return {
-    provider: "openai", role: "npc", chat_id: chatId, npc_id: npc.id || npc.name,
+    provider, role: "npc", chat_id: chatId, npc_id: npc.id || npc.name,
     name: npc.name, pronouns: npc.pronouns || npc.gender, character_role: npc.role,
     physical_type: npc.physical_type, distinctive_features: npc.distinctive_features,
     current_appearance: npc.current_appearance || npc.appearance,
@@ -70,15 +70,15 @@ export function genderVoice(gender) {
   const g = String(gender || "").toLowerCase();
   return /жен|^f|female/.test(g) ? "female" : "male";
 }
-export function npcSegments({ response, beats, speech, action, voice, chatId, npc }) {
+export function npcSegments({ response, beats, speech, action, voice, chatId, npc, provider }) {
   const segs = [];
-  const body = chatId ? characterVoice(chatId, npc) : { voice: voice || "male" };
+  const body = chatId ? characterVoice(chatId, npc, provider) : { voice: voice || "male" };
   if (Array.isArray(beats) && beats.length) {
     for (const beat of beats) {
       const text = String(beat?.text || "").trim();
       if (!text) continue;
       if (beat.kind === "speech") segs.push({ text, body });
-      else if (beat.kind === "action") segs.push(...gmSegments(text, chatId));
+      else if (beat.kind === "action") segs.push(...gmSegments(text, chatId, provider));
     }
     if (segs.length) return segs;
   }
@@ -87,7 +87,7 @@ export function npcSegments({ response, beats, speech, action, voice, chatId, np
     return segs;
   }
   if (speech?.trim()) segs.push({ text: speech, body });
-  if (action?.trim()) segs.push(...gmSegments(action.trim(), chatId));
+  if (action?.trim()) segs.push(...gmSegments(action.trim(), chatId, provider));
   return segs;
 }
 function usable(segments) {

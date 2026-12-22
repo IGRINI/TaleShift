@@ -177,7 +177,10 @@ function sidecarUiStatus(status, t) {
   const drawing = Number(status.image_generating) > 0;
   const parts = [];
   if (hasRag) parts.push(c.embedder?.provider === "openai" ? "RAG · OpenAI" : "RAG");
-  if (hasTts) parts.push(c.tts?.provider === "openai" ? "TTS · OpenAI" : "TTS");
+  if (hasTts) {
+    const source = { openai: "OpenAI", voicestudio: "VoiceStudio" }[c.tts.provider];
+    parts.push(source ? `TTS · ${source}` : "TTS");
+  }
   if (hasImage) parts.push(t("settings:sidecar.image"));
   const name = parts.join("/") || t("settings:sidecar.inference");
   if (drawing && status.state !== "failed") {

@@ -23,6 +23,10 @@
   "speech": {
     "off": "Off",
     "local": "Local · Qwen3-TTS",
+    "voicestudio": "Local · VoiceStudio (OmniVoice)",
+    "studioHint": "The GM and NPCs speak automatically. On first use TaleShift loads the model into memory and creates voice samples on this computer.",
+    "studioMissing": "VoiceStudio runtime or OmniVoice weights missing. Finish installing OmniVoice in VoiceStudio and restart TaleShift.",
+    "studioCasting": "Describe gender, age and pitch, for example “Mature male voice, low baritone”. Add “whisper” for a whispered delivery.",
     "openai": "OpenAI · GPT-Live 1.2 (experimental)",
     "billing": "The GM and NPCs speak automatically with AI-generated voices. Dialogue and character descriptions go to OpenAI. Voice sessions are billed separately.",
     "narrator": "GM voice prompt",

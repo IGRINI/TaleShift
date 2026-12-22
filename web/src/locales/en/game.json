@@ -403,6 +403,7 @@
   "tts": {
     "enable": "Enable speech generation and playback",
     "disable": "Disable speech generation and playback",
+    "studioUnavailable": "VoiceStudio could not read this line. Showing text. Check the OmniVoice installation and available GPU memory.",
     "unavailable": "OpenAI speech is unavailable. Showing text. Check the API key, GPT-Live access and voice limit.",
     "pause": "Pause",
     "pauseNote": "Pause the current narration.",

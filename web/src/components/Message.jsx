@@ -333,7 +333,7 @@ function Message({
 }) {
   const { t } = useTranslation("game");
   const roster = useContext(NpcRosterContext);
-  const speechChat = useContext(SpeechContext);
+  const speech = useContext(SpeechContext);
   const statusLabels = useContext(StatusLabelsContext);
   const vis = useContext(VisibilityContext);
   const visualActions = useContext(VisualActionsContext);
@@ -355,7 +355,7 @@ function Message({
     case "narration":
       return (
         <div className="narration has-tts">
-          {speechChat !== null && <TtsButton msgKey={`${m.sid}:narration`} segments={gmSegments(m.text, speechChat)} />}
+          {speech && <TtsButton msgKey={`${m.sid}:narration`} segments={gmSegments(m.text, speech.chatId, speech.provider)} />}
           <div className="who"><Icon name="d20" size={15} />{t("message.gameMaster")}</div>
           <MarkdownText>{m.text}</MarkdownText>
         </div>
@@ -386,10 +386,11 @@ function Message({
             />
           )}
           <div className="npc-message-body">
-            {speechChat !== null && <TtsButton
+            {speech && <TtsButton
               msgKey={`${m.sid}:npc`}
               segments={npcSegments({
-                chatId: speechChat,
+                chatId: speech.chatId,
+                provider: speech.provider,
                 npc: npc || { id: m.npc_id, name: m.name },
                 response: m.response,
                 beats: m.beats,

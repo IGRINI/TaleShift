@@ -91,10 +91,11 @@ function GameSettings({ draft, settingsOptions, set }) {
   );
 }
 
-function InterfaceSettings({ draft, set, ttsKey }) {
+function InterfaceSettings({ draft, set, ttsKey, studioAvailable }) {
   const { i18n, t } = useTranslation("settings");
   const interfaceSettings = useInterfaceSettings();
   const language = resolveUiLanguage(i18n.resolvedLanguage || i18n.language);
+  const provider = draft.tts_enabled ? draft.tts_provider || "local" : "off";
   return (
     <>
       <section className="settings-section">
@@ -110,22 +111,32 @@ function InterfaceSettings({ draft, set, ttsKey }) {
       </section>
       <section className="settings-section">
         <h3>{t("general.sound")}</h3>
-        <Choice label={t("general.tts")} value={draft.tts_enabled ? draft.tts_provider || "local" : "off"}
-          options={["off", "local", "openai"]} labelFor={id => t(`speech.${id}`)}
+        <Choice label={t("general.tts")} value={provider}
+          options={["off", "voicestudio", "local", "openai"]} labelFor={id => t(`speech.${id}`)}
           onChange={provider => set(provider === "off"
             ? { tts_enabled: false }
             : { tts_enabled: true, tts_provider: provider })} />
-        {draft.tts_enabled && draft.tts_provider === "openai" ? (
+        {provider === "openai" && (
           <>
             <p className="settings-note">{t("speech.billing")}</p>
             <OpenAIKeyFields credentials={ttsKey} removeLabel={t("speech.remove")} />
-            <label className="field speech-prompt">
-              <span className="toggle-label">{t("speech.narrator")}<small>{t("speech.casting")}</small></span>
-              <textarea rows={4} maxLength={2000} value={draft.tts_gm_prompt || ""}
-                onChange={event => set({ tts_gm_prompt: event.target.value })} />
-            </label>
           </>
-        ) : draft.tts_enabled && (
+        )}
+        {provider === "voicestudio" && (
+          <p className="settings-note" role={studioAvailable === false ? "alert" : undefined}>
+            {t(studioAvailable === false ? "speech.studioMissing" : "speech.studioHint")}
+          </p>
+        )}
+        {(provider === "openai" || provider === "voicestudio") && (
+          <label className="field speech-prompt">
+            <span className="toggle-label">{t("speech.narrator")}
+              <small>{t(provider === "voicestudio" ? "speech.studioCasting" : "speech.casting")}</small>
+            </span>
+            <textarea rows={4} maxLength={2000} value={draft.tts_gm_prompt || ""}
+              onChange={event => set({ tts_gm_prompt: event.target.value })} />
+          </label>
+        )}
+        {provider === "local" && (
           <Toggle label={t("general.ttsAutoplay")} checked={draft.tts_autoplay}
             onChange={tts_autoplay => set({ tts_autoplay })} />
         )}
@@ -506,7 +517,8 @@ export default function SettingsModal({
           <div ref={panel} className="settings-main-body" role="tabpanel" aria-labelledby={prefix + active.id}
             id={prefix + "-panel"} inert={busy}>
             {active.id === "game" && <GameSettings draft={draft} set={set} settingsOptions={settingsOptions} />}
-            {active.id === "view" && <InterfaceSettings draft={draft} set={set} ttsKey={ttsKey} />}
+            {active.id === "view" && <InterfaceSettings draft={draft} set={set} ttsKey={ttsKey}
+              studioAvailable={sidecarStatus?.components?.tts?.voicestudio_available} />}
             {active.id === "images" && (
               <ImageSettings draft={draft} set={set} settingsOptions={settingsOptions} imageKey={imageKey} onPortEdit={setPortEdited}
                 sidecarStatus={sidecarStatus} binding={binding} picker={picker} connectorCard={connectorCard} />

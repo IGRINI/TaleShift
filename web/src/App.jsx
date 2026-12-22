@@ -424,13 +424,17 @@ export default function App() {
 
   const speechMuted = interfaceSettings.speechMuted;
   const speechEnabled = !!settings.tts_enabled && !speechMuted;
-  const liveSpeech = speechEnabled && settings.tts_provider === "openai";
+  const roleProvider = speechEnabled && ["openai", "voicestudio"].includes(settings.tts_provider)
+    ? settings.tts_provider : "";
+  const speechContext = useMemo(() => speechMuted ? null : {
+    chatId: roleProvider ? activeChatId : "", provider: roleProvider,
+  }, [activeChatId, roleProvider, speechMuted]);
   const cast = useRef(null);
   const speechRef = useRef({});
   useEffect(() => {
-    speechRef.current = { enabled: speechEnabled, live: liveSpeech, autoplay: settings.tts_autoplay };
-    if (!liveSpeech) activeTurnRef.current?.speech?.skip();
-  }, [speechEnabled, liveSpeech, settings.tts_autoplay]);
+    speechRef.current = { enabled: speechEnabled, roleProvider, autoplay: settings.tts_autoplay };
+    if (!roleProvider) activeTurnRef.current?.speech?.skip();
+  }, [speechEnabled, roleProvider, settings.tts_autoplay]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -443,15 +447,15 @@ export default function App() {
   }, [activeChatId, settings.tts_provider, settings.tts_gm_prompt, speechEnabled]);
 
   useEffect(() => {
-    if (!liveSpeech || !activeChatId || mainView !== "chat") return;
+    if (!roleProvider || !activeChatId || mainView !== "chat") return;
     if (srv.visuals?.chat_id && srv.visuals.chat_id !== activeChatId) return;
-    prepareCast(activeChatId, srv.scene, srv.npcs, cast.current.prepared, cast.current.signal);
-  }, [activeChatId, liveSpeech, mainView, srv.scene, srv.npcs, srv.visuals?.chat_id]);
+    prepareCast(activeChatId, srv.scene, srv.npcs, cast.current.prepared, cast.current.signal, roleProvider);
+  }, [activeChatId, roleProvider, settings.tts_gm_prompt, mainView, srv.scene, srv.npcs, srv.visuals?.chat_id]);
 
   const toggleSpeech = () => {
     if (speechMuted) ttsUnlock();
     else {
-      speechRef.current = { enabled: false, live: false };
+      speechRef.current = { enabled: false, roleProvider: "" };
       activeTurnRef.current?.speech?.skip();
       if (activeTurnRef.current) activeTurnRef.current.speech = null;
       ttsAutoReset();
@@ -936,25 +940,27 @@ export default function App() {
         store.dispatch(ev);
         if (ev.kind === "player_options") setPlayerOptions(normalizePlayerOptions(ev.data));
       };
-      const startSpeech = () => createSpokenTurn({
+      const startSpeech = provider => createSpokenTurn({
         chatId: attemptChatId,
+        provider,
         dispatch: publishEvent,
-        onError: () => notify(i18n.t("game:tts.unavailable")),
+        onError: () => notify(i18n.t(provider === "voicestudio" ? "game:tts.studioUnavailable" : "game:tts.unavailable")),
       });
       controller.signal.addEventListener("abort", () => activeTurn.speech?.cancel(), { once: true });
       const handleTurnEvent = (ev) => {
         if (controller.signal.aborted || activeTurn.canonicalRestored) return;
-        if (speechRef.current.live && attemptChatId && !activeTurn.speech && !activeTurn.cancelling) {
-          activeTurn.speech = startSpeech();
+        const provider = speechRef.current.roleProvider;
+        if (provider && attemptChatId && !activeTurn.speech && !activeTurn.cancelling) {
+          activeTurn.speech = startSpeech(provider);
         }
         if (ev.kind === "state_sync") {
           if (!acceptStateSyncEvent(activeTurn.stateSyncSequences, ev)) return;
           applyLiveStateSync(ev, {
             animateLocationChange: activeTurn.animateLocationChange,
           });
-          if (speechRef.current.live && attemptChatId && cast.current) {
+          if (provider && attemptChatId && cast.current) {
             const { scene, npcs } = srvRef.current;
-            prepareCast(attemptChatId, scene, npcs, cast.current.prepared, cast.current.signal);
+            prepareCast(attemptChatId, scene, npcs, cast.current.prepared, cast.current.signal, provider);
           }
         }
         if (activeTurn.speech) activeTurn.speech.accept(ev, srvRef.current.npcs || []);
@@ -966,7 +972,7 @@ export default function App() {
           };
         }
         const auto = speechRef.current.autoplay;
-        if (!activeTurn.speech && speechRef.current.enabled && !speechRef.current.live) {
+        if (!activeTurn.speech && speechRef.current.enabled && !provider) {
           const emit = (key, segs) => {
             if (ttsSeenKeys.has(key)) return;
             ttsSeenKeys.add(key);
@@ -2900,7 +2906,7 @@ export default function App() {
                     {t("game:actions.retry")}
                   </button>
                 </div>
-              ) : <SpeechContext.Provider value={speechMuted ? null : liveSpeech ? activeChatId : ""}>
+              ) : <SpeechContext.Provider value={speechContext}>
                 <Chat
                   key={`chat-timeline-${activeChatId}`}
                   messages={visibleMessages}

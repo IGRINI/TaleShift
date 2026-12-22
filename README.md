@@ -97,6 +97,12 @@ For an interactive installation, you can also double-click `setup.cmd`.
 
 Setup honors explicit `.env` and process settings. For example, `GM_RAG_RERANK_ENABLED=false` skips installing and running the reranker. TaleShift verifies the checksums of the models it downloads.
 
+### Local character voices with VoiceStudio
+
+Install [VoiceStudio](https://github.com/debpalash/voicestudio) and download the PyTorch OmniVoice model with its audio tokenizer. Restart TaleShift and select **Settings → Interface and sound → Read dialogue aloud → Local · VoiceStudio (OmniVoice)**. TaleShift starts the installed worker on demand, keeps it warm for ten minutes after use and stores voice samples in `connectors/voicestudio/voices` beside the settings file. The GM reads actions. Each NPC keeps a voice within the chat. The speaker beside the input stops generation and playback.
+
+On Windows TaleShift reads VoiceStudio's runtime location and checks local model caches. To override discovery, set `GM_VOICESTUDIO_RUNTIME` to the absolute runtime directory containing `project/.venv` and `GM_VOICESTUDIO_MODEL` to the absolute checkpoint directory containing `model.safetensors` and `audio_tokenizer/`. VoiceStudio 0.6.1 was tested.
+
 ### Search world facts and memory with OpenAI
 
 In **Settings → Model → Memory and world fact search (RAG)**, select **OpenAI API**, choose `text-embedding-3-small` or `text-embedding-3-large`, enter an API key and save. This works with the Minimal installation. The server stores the RAG key separately from the image key, unencrypted in `connectors/openai-rag/auth.json` beside the settings file. The server's `OPENAI_API_KEY` environment variable takes precedence for both features.

@@ -33,6 +33,40 @@ test("prepare voices only for present characters, once per id, using public desc
   assert.equal(calls[0].secret, undefined);
 });
 
+test("VoiceStudio prepares and plays all roles locally, including actions and replays", async t => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push({ url, ...JSON.parse(init.body) });
+    return Response.json({ ok: true });
+  });
+  const provider = "voicestudio";
+  const chatId = "chat";
+  const prepared = new Set();
+  for (const id of ["a", "a", "b"]) {
+    prepareCast(chatId, { present_npcs: [id] }, roster, prepared, undefined, provider);
+  }
+  assert.deepEqual(calls.map(c => c.npc_id || c.role), ["gm", "a", "b"]);
+  assert.ok(calls.every(c => c.url === "/tts/voicestudio/voice"));
+  const turn = createSpokenTurn({
+    chatId, provider, dispatch() {}, onError: assert.fail,
+    play: async (key, part, start) => {
+      await part.request;
+      start();
+      return "ended";
+    },
+  });
+  turn.accept(npc, roster);
+  turn.accept(gm, roster);
+  await turn.finish();
+  assert.ok(calls.every(c => c.provider === provider));
+  assert.deepEqual(calls.slice(3).map(c => [c.role, c.text]), [
+    ["npc", "Тише"], ["gm", "кивает"], ["gm", gm.data],
+  ]);
+  const replay = npcSegments({ ...npc.data, chatId, provider, npc: roster[0] });
+  assert.deepEqual(replay[1], gmSegments("кивает", chatId, provider)[0]);
+  assert.equal(replay[0].body.provider, provider);
+});
+
 test("voice requests precede display, roles alternate in order and reconnect avoids double playback", async () => {
   const visible = [];
   const requests = [];

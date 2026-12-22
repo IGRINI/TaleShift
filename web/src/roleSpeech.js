@@ -3,29 +3,33 @@ import {
   characterVoice, gmSegments, npcSegments, playRoleSegment, postTts, stripMarkup, ttsStop,
 } from "./ttsStore.js";
 
-export function prepareCast(chatId, scene, roster, prepared, signal) {
-  const present = new Set(scene?.present_npcs || []);
-  for (const npc of roster || []) {
-    if (!present.has(npc.id) || prepared.has(npc.id)) continue;
-    prepared.add(npc.id);
-    uiFetch("/tts/openai/voice", {
+export function prepareCast(chatId, scene, roster, prepared, signal, provider = "openai") {
+  function prepare(id, body) {
+    if (prepared.has(id)) return;
+    prepared.add(id);
+    uiFetch(`/tts/${provider}/voice`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(characterVoice(chatId, npc)),
+      body: JSON.stringify(body),
       signal,
     }).then(response => {
-      if (!response.ok) prepared.delete(npc.id);
-    }).catch(() => prepared.delete(npc.id));
+      if (!response.ok) prepared.delete(id);
+    }).catch(() => prepared.delete(id));
+  }
+  if (provider === "voicestudio") prepare("gm", { provider, role: "gm" });
+  const present = new Set(scene?.present_npcs || []);
+  for (const npc of roster || []) {
+    if (present.has(npc.id)) prepare(`npc:${npc.id}`, characterVoice(chatId, npc, provider));
   }
 }
 
-function partsFor(event, chatId, roster) {
-  if (event.kind === "gm_narration") return gmSegments(event.data, chatId);
+function partsFor(event, chatId, roster, provider) {
+  if (event.kind === "gm_narration") return gmSegments(event.data, chatId, provider);
   if (event.kind !== "npc_speech") return [];
   const data = event.data || {};
   const npc = roster.find(n => data.npc_id ? n.id === data.npc_id : n.name === event.agent)
     || { id: data.npc_id, name: event.agent };
-  return npcSegments({ ...data, npc, chatId });
+  return npcSegments({ ...data, npc, chatId, provider });
 }
 
 function visiblePart(event, index, count) {
@@ -58,7 +62,7 @@ function writeLine(item, dispatch) {
   write();
 }
 
-export function createSpokenTurn({ chatId, dispatch, onError, play = playRoleSegment, request = postTts }) {
+export function createSpokenTurn({ chatId, provider = "openai", dispatch, onError, play = playRoleSegment, request = postTts }) {
   const queue = [];
   const seen = new Set();
   let active = null;
@@ -123,7 +127,7 @@ export function createSpokenTurn({ chatId, dispatch, onError, play = playRoleSeg
       }
       if (event.kind === "delta" && ["npc_speech", "gm_narration"].includes(event.data?.channel)) return;
       const key = event.sid + (event.kind === "npc_speech" ? ":npc" : ":narration");
-      const parts = seen.has(key) ? [] : partsFor(event, chatId, roster).filter(part => stripMarkup(part.text));
+      const parts = seen.has(key) ? [] : partsFor(event, chatId, roster, provider).filter(part => stripMarkup(part.text));
       if (parts.length) seen.add(key);
       if (!parts.length && !queue.length) {
         dispatch(event);

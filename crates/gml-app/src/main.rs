@@ -457,6 +457,7 @@ async fn build_app() -> Result<App, String> {
         config,
         settings,
         http: reqwest::Client::new(),
+        voice_studio: Default::default(),
         sidecar: None,
         locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
         turn_registry: Arc::new(TurnRegistry::default()),

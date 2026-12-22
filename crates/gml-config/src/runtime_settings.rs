@@ -508,7 +508,7 @@ impl RuntimeSettings {
                 &owned
             }
         };
-        values.get("tts_provider").and_then(Value::as_str) != Some("openai")
+        matches!(values.get("tts_provider").and_then(Value::as_str), None | Some("local"))
             && self.tts_enabled(Some(values))
     }
 
@@ -833,7 +833,7 @@ impl RuntimeSettings {
             }
         }
 
-        if let Some(provider @ ("local" | "openai")) =
+        if let Some(provider @ ("local" | "openai" | "voicestudio")) =
             data.get("tts_provider").and_then(Value::as_str)
         {
             out.insert("tts_provider".into(), Value::from(provider));
