@@ -143,7 +143,10 @@ export default function Tooltip({
     className: [className, pinnable ? "tooltip-pinnable" : ""].filter(Boolean).join(" "),
     style,
     onMouseEnter: () => setHovered(true),
-    onMouseLeave: () => setHovered(false),
+    onMouseLeave: (event) => {
+      if (pinnable && event.relatedTarget instanceof Node && floatEl.current?.contains(event.relatedTarget)) return;
+      setHovered(false);
+    },
     onFocus: () => setFocused(true),
     onBlur: () => setFocused(false),
     // Screen readers only announce the tip when it is programmatically linked.
@@ -182,6 +185,7 @@ export default function Tooltip({
             className={["tip", "show", pinnable ? "interactive" : "", tipClassName].filter(Boolean).join(" ")}
             role={pinnable ? "dialog" : "tooltip"}
             style={{ visibility: "hidden" }}
+            onMouseLeave={pinnable ? () => setHovered(false) : undefined}
             onPointerDown={(event) => event.stopPropagation()}
             onMouseDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}

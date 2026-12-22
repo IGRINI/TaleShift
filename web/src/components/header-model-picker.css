@@ -11,9 +11,12 @@
 }
 .header-model-picker:hover { border-color: var(--border-2); }
 .header-model-picker:focus-within { border-color: var(--brand-line); }
-.header-model-picker > .tooltip-wrap { flex: 1; min-width: 0; }
 .model-select {
-  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 1;
   min-width: 0;
   min-height: 28px;
   padding: 4px 5px;
@@ -21,9 +24,13 @@
   background: var(--surface-1);
   color: var(--text-1);
   font: 500 12.5px/1.2 var(--font-ui);
-  text-overflow: ellipsis;
   cursor: pointer;
 }
+.model-select > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.model-select .ico { flex: none; color: var(--text-3); }
+.header-picker-menu > small, .header-picker-menu [role=group] > small { padding: 6px 11px 3px; }
+.header-picker-menu [role=group] + [role=group] { margin-top: 5px; border-top: 1px solid var(--border-1); }
+.header-picker-menu button > span { overflow-wrap: anywhere; }
 .model-speed {
   display: grid;
   place-items: center;
@@ -41,7 +48,7 @@
 .model-speed.ultrafast .ico { fill: currentColor; }
 .model-speed:hover:not(:disabled), .model-speed[aria-expanded="true"] { background: var(--surface-3); }
 .model-speed:disabled, .model-select:disabled { opacity: 0.55; cursor: default; }
-.model-speed-menu {
+.header-picker-menu {
   position: fixed;
   inset: auto;
   visibility: hidden;
@@ -56,7 +63,7 @@
   color: var(--text-1);
   box-shadow: var(--shadow-2);
 }
-.model-speed-menu button {
+.header-picker-menu button {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -71,16 +78,16 @@
   text-align: start;
   cursor: pointer;
 }
-.model-speed-menu button:hover, .model-speed-menu button:focus-visible { background: var(--surface-2); }
-.model-speed-menu button:focus-visible { outline: 1px solid var(--brand-line); outline-offset: -1px; }
-.model-speed-menu .ico { flex: none; color: var(--brand-text); }
-.model-speed-menu small, .model-speed-menu p {
+.header-picker-menu button:hover, .header-picker-menu button:focus-visible { background: var(--surface-2); }
+.header-picker-menu button:focus-visible { outline: 1px solid var(--brand-line); outline-offset: -1px; }
+.header-picker-menu .ico { flex: none; color: var(--brand-text); }
+.header-picker-menu small, .header-picker-menu p {
   display: block;
   color: var(--text-3);
   font: 400 12px/1.4 var(--font-ui);
 }
-.model-speed-menu small { margin-top: 2px; }
-.model-speed-menu p { margin: 3px 6px 0; padding: 9px 5px 5px; border-top: 1px solid var(--border-1); }
+.header-picker-menu small { margin-top: 2px; }
+.header-picker-menu p { margin: 3px 6px 0; padding: 9px 5px 5px; border-top: 1px solid var(--border-1); }
 @media (max-width: 1280px) {
   .header-model-picker { max-width: 190px; }
 }

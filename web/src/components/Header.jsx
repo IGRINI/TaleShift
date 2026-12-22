@@ -6,6 +6,7 @@ import SettingsModal from "./SettingsModal.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import { ConnectorAuthPrompt } from "./ConnectorModelPicker.jsx";
 import ConnectorEndpointFields from "./ConnectorEndpointFields.jsx";
+import { headerStatus } from "../headerStatus.js";
 import HeaderModelPicker from "./HeaderModelPicker.jsx";
 import {
   authMethods,
@@ -110,28 +111,6 @@ function connectorStatus(connector, t, language) {
   };
 }
 
-function ConnTooltip({ status }) {
-  return (
-    <div className="conn-tip">
-      <div className="conn-tip-head">
-        <span className={"conn-dot " + status.level} />
-        <b>{status.title}</b>
-      </div>
-      {status.rows.length > 0 && (
-        <div className="conn-tip-rows">
-          {status.rows.map((r, i) => (
-            <div className="conn-tip-row" key={i}>
-              <span className="conn-tip-row-k">{r.k}</span>
-              <span className="conn-tip-row-v">{r.v}</span>
-            </div>
-          ))}
-        </div>
-      )}
-      {status.note && <small className="conn-tip-note">{status.note}</small>}
-    </div>
-  );
-}
-
 function fmtElapsed(ms, t) {
   if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "";
   const sec = Math.round(ms / 1000);
@@ -142,128 +121,67 @@ function fmtElapsed(ms, t) {
   return rest ? `${minutes} ${t("common:duration.seconds", { count: rest })}` : minutes;
 }
 
-function componentLine(component, fallback, t) {
-  if (!component?.enabled) return `${fallback}: ${t("settings:sidecar.off")}`;
-  if (component.provider === "voicestudio" && component.voicestudio_state) {
-    return t("settings:speech.worker." + component.voicestudio_state);
-  }
-  const label = component.up ? t("settings:sidecar.ready") : t("settings:sidecar.loading");
-  const model = component.model ? ` · ${component.model}` : "";
-  const models = Array.isArray(component.models) && component.models.length
-    ? ` · ${component.models.join(", ")}`
-    : "";
-  if (component.device) return fallback + ": " + label + model + " · " + component.device.toUpperCase();
-  const quant = component.quant ? ` · ${component.quant}` : "";
-  return `${fallback}: ${label}${model}${models}${quant}`;
+function componentDescription(component) {
+  if (!component?.enabled) return "";
+  const provider = { openai: "OpenAI", voicestudio: "VoiceStudio", codex: "Codex", grok: "Grok" }[component.provider];
+  const parts = [provider, component.model, ...(Array.isArray(component.models) ? component.models : []),
+    component.device?.toUpperCase(), component.quant, component.comfy_up && "ComfyUI"];
+  return [...new Set(parts.filter(Boolean))].join(" · ");
 }
 
-function imageComponentLine(component, t) {
-  const name = t("settings:sidecar.image");
-  if (!component?.enabled) return `${name}: ${t("settings:sidecar.off")}`;
-  const label = component.up
-    ? t("settings:sidecar.ready")
-    : component.runtime_ready
-      ? t("settings:sidecar.warming")
-      : t("settings:sidecar.loading");
-  const models = Array.isArray(component.models) && component.models.length
-    ? ` · ${component.models.join(", ")}`
-    : "";
-  const comfy = component.comfy_up ? " · ComfyUI" : "";
-  return `${name}: ${label}${models}${comfy}`;
-}
-
-function sidecarUiStatus(status, t) {
-  if (!status || status.enabled === false) return null;
-  const c = status.components || {};
-  const hasRag = !!(c.embedder?.enabled || c.reranker?.enabled);
-  const hasTts = !!c.tts?.enabled;
-  const hasImage = !!c.image?.enabled;
-  const drawing = Number(status.image_generating) > 0;
-  const parts = [];
-  if (hasRag) parts.push(c.embedder?.provider === "openai" ? "RAG · OpenAI" : "RAG");
-  if (c.stt?.enabled) parts.push("STT");
-  if (hasTts) {
-    const source = { openai: "OpenAI", voicestudio: c.tts.model || "VoiceStudio" }[c.tts.provider];
-    parts.push(source ? `TTS · ${source}` : "TTS");
-  }
-  if (hasImage) parts.push(t("settings:sidecar.image"));
-  const name = parts.join("/") || t("settings:sidecar.inference");
-  if (drawing && status.state !== "failed") {
-    return {
-      level: "warn",
-      label: `${name} · ${t("settings:sidecar.drawing")}`,
-      title: t("settings:sidecar.drawingTitle"),
-    };
-  }
-  if (hasTts && c.tts.provider === "voicestudio" && c.tts.voicestudio_state && c.tts.voicestudio_state !== "ready") {
-    const state = c.tts.voicestudio_state;
-    const level = state === "idle" ? "ok" : state === "busy" ? "warn" : "error";
-    const title = t("settings:speech.worker." + state);
-    if (state !== "idle" || status.ready) return { level, label: name, title };
-  }
-  if (status.ready) {
-    return { level: "ok", label: name, title: t("settings:sidecar.readyTitle") };
-  }
-  if (status.state === "failed") {
-    return { level: "error", label: name, title: t("settings:sidecar.failedTitle") };
-  }
-  if (status.state === "unavailable") {
-    return { level: "warn", label: name, title: t("settings:sidecar.unavailableTitle") };
-  }
-  return { level: "warn", label: name, title: t("settings:sidecar.loadingTitle") };
-}
-
-function SidecarTooltip({ status, ui }) {
-  const { t } = useTranslation(["common", "settings"]);
-  const c = status?.components || {};
+function HeaderStatus({ connector, status }) {
+  const { t } = useTranslation(["common", "settings", "connectors"]);
+  const { level, rows } = headerStatus(connector?.level, status);
   const elapsed = fmtElapsed(status?.elapsed_ms, t);
   const timeout = fmtElapsed(status?.ready_timeout_ms, t);
-  const rows = [
-    status?.base_url ? { k: t("settings:sidecar.url"), v: status.base_url } : null,
-    status?.pid ? { k: t("settings:sidecar.pid"), v: String(status.pid) } : null,
-    elapsed
-      ? {
-          k: t("settings:sidecar.elapsed"),
-          v: timeout ? t("settings:sidecar.elapsedOf", { elapsed, timeout }) : elapsed,
-        }
-      : null,
-    status?.manager_state
-      ? {
-          k: t("settings:sidecar.state"),
-          v: t(`settings:sidecar.states.${status.manager_state}`, {
-            defaultValue: t("settings:sidecar.states.unknown"),
-          }),
-        }
-      : null,
+  const details = [
+    ...(connector?.rows || []),
+    status?.base_url && { k: t("settings:sidecar.url"), v: status.base_url },
+    status?.pid && { k: t("settings:sidecar.pid"), v: status.pid },
+    elapsed && { k: t("settings:sidecar.elapsed"), v: timeout ? t("settings:sidecar.elapsedOf", { elapsed, timeout }) : elapsed },
+    status?.manager_state && {
+      k: t("settings:sidecar.state"),
+      v: t("settings:sidecar.states." + status.manager_state, { defaultValue: t("settings:sidecar.states.unknown") }),
+    },
   ].filter(Boolean);
-  const note = status?.error
-    ? localizeServerMessage(status, t, { fallbackText: ui.title })
-    : [
-      componentLine(c.embedder, t("settings:sidecar.embedder"), t),
-      componentLine(c.reranker, t("settings:sidecar.reranker"), t),
-      c.stt?.enabled && componentLine(c.stt, "STT", t),
-      componentLine(c.tts, "TTS", t),
-      imageComponentLine(c.image, t),
-    ].filter(Boolean).join("\n");
-
+  const stateLabel = state => ["failed", "busy", "idle", "unavailable"].includes(state)
+    ? t("status." + state) : t("settings:sidecar." + state);
+  const problem = status?.error ? localizeServerMessage(status, t, { fallbackText: t("settings:sidecar.unavailableTitle") })
+    : status?.state === "failed" ? t("settings:sidecar.failedTitle")
+    : status?.state === "unavailable" ? t("settings:sidecar.unavailableTitle")
+    : status?.enabled && !status.ready ? t("settings:sidecar.loadingTitle") : "";
   return (
-    <div className="conn-tip sidecar-tip">
-      <div className="conn-tip-head">
-        <span className={"conn-dot " + ui.level} />
-        <b>{ui.title}</b>
-      </div>
-      {rows.length > 0 && (
-        <div className="conn-tip-rows">
-          {rows.map((r, i) => (
-            <div className="conn-tip-row" key={i}>
-              <span className="conn-tip-row-k">{r.k}</span>
-              <span className="conn-tip-row-v">{r.v}</span>
-            </div>
-          ))}
+    <Tooltip className="chip header-status" tipClassName="conn-tip-wrap" pinnable content={
+      <div className="conn-tip">
+        <div className="conn-tip-head">
+          <span className={"conn-dot " + (connector?.level || "off")} />
+          <b>{connector?.title || t("connectors:auth.unknown")}</b>
         </div>
-      )}
-      <small className="conn-tip-note">{note}</small>
-    </div>
+        {connector?.note && <small className="conn-tip-note">{connector.note}</small>}
+        {rows.map(({ key, level, state, component }) => {
+          const info = componentDescription(component);
+          const worker = component?.provider === "voicestudio" && component.voicestudio_state;
+          const error = level === "error" && (worker
+            ? t("settings:speech.worker." + worker, { defaultValue: component.error || "" })
+            : component?.error);
+          return <div key={key} className="service-line">
+            <span className={"conn-dot " + level} />
+            <span>{t("status." + key)}</span>
+            <span className={"conn-status " + level}>{stateLabel(state)}</span>
+            {info && <small>{info}</small>}
+            {error && error !== problem && <small className="conn-status error">{error}</small>}
+          </div>;
+        })}
+        {problem && <small className="conn-tip-note">{problem}</small>}
+        {details.length > 0 && <details>
+          <summary>{t("status.details")}</summary>
+          {details.map(({ k, v }, i) => <div key={i} className="conn-tip-row"><span>{k}</span><span>{v}</span></div>)}
+        </details>}
+      </div>
+    }>
+      <span className={"conn-dot " + level} aria-hidden="true" />
+      <span className="header-status-label">{t("status.label")}</span>
+    </Tooltip>
   );
 }
 
@@ -348,7 +266,6 @@ export default function Header({
   onNavLibrary,
   onNavBestiary,
   onNavAtlas,
-  onOpenSearch,
   srv,
   sidecarStatus,
   connectors,
@@ -376,9 +293,7 @@ export default function Header({
     model_id: srv.model,
   });
   const activeConnector = connectorById(connectors, binding.connector_id);
-  const chip = activeConnector ? connectorName(activeConnector) : binding.connector_id || "…";
   const conn = connectorStatus(activeConnector, t, interfaceLanguage);
-  const sidecar = sidecarUiStatus(sidecarStatus, t);
 
   // Nav highlight: the studios (world/story/character) live inside Библиотека.
   const isGame = mainView === "chat";
@@ -459,41 +374,7 @@ export default function Header({
         </button>
       </nav>
       <div className="header-right">
-      {onOpenSearch && (
-        <button
-          type="button"
-          className="header-search-trigger"
-          onClick={onOpenSearch}
-          aria-label={t("common:search.open")}
-          aria-keyshortcuts="Control+K Meta+K"
-        >
-          <Icon name="search" size={15} />
-          <span>{t("common:search.label")}</span>
-          <kbd>Ctrl K</kbd>
-        </button>
-      )}
-      {conn ? (
-        <Tooltip
-          content={<ConnTooltip status={conn} />}
-          tipClassName="conn-tip-wrap"
-          className="chip chip-conn"
-        >
-          <span className={"conn-dot " + conn.level} aria-hidden="true" />
-          <span className="chip-conn-label">{chip}</span>
-        </Tooltip>
-      ) : (
-        <span className="chip">{chip}</span>
-      )}
-      {sidecar && (
-        <Tooltip
-          content={<SidecarTooltip status={sidecarStatus} ui={sidecar} />}
-          tipClassName="conn-tip-wrap"
-          className={"chip chip-sidecar " + sidecar.level}
-        >
-          <span className={"conn-dot " + sidecar.level} aria-hidden="true" />
-          <span className="chip-sidecar-label">{sidecar.label}</span>
-        </Tooltip>
-      )}
+      <HeaderStatus connector={conn} status={sidecarStatus} />
       {!isStudio && (
         <HeaderModelPicker binding={binding} connectors={connectors} models={models} speed={srv.gameSpeed}
           loadingIds={connectorModelsLoadingIds} busy={modelChangeBusy}

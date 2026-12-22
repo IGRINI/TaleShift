@@ -530,10 +530,6 @@ export default function SettingsModal({
           event.stopPropagation();
           close();
         }
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-          event.preventDefault();
-          event.stopPropagation();
-        }
       }}>
       <form className="settings-modal" onSubmit={submit} inert={counter} aria-busy={busy} noValidate>
         <div className="settings-side">

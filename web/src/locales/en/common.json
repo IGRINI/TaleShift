@@ -14,9 +14,18 @@
     "game": "Game",
     "library": "Library"
   },
-  "search": {
-    "open": "Open global search",
-    "label": "Search"
+  "status": {
+    "label": "Status",
+    "details": "Details",
+    "embedder": "RAG · Retrieval",
+    "reranker": "RAG · Reranking",
+    "stt": "Speech recognition",
+    "tts": "Speech synthesis",
+    "image": "Images",
+    "failed": "error",
+    "unavailable": "unavailable",
+    "idle": "on demand",
+    "busy": "busy"
   },
   "model": {
     "speed": "Game model speed",
@@ -28,9 +37,7 @@
     },
     "label": "Model",
     "tooltip": "The model that will handle the next turn.",
-    "changeNote": "Choosing another provider continues the game in a copy of this chat.",
-    "refresh": "Refresh models",
-    "refreshNote": "Reload models from connected providers."
+    "changeNote": "Choosing another provider continues the game in a copy of this chat."
   },
   "sidebar": {
     "hide": "Hide games",

@@ -46,7 +46,6 @@ import QuestJournal from "./components/QuestJournal.jsx";
 import Toasts, { useToasts } from "./components/Toasts.jsx";
 import BestiaryScreen from "./components/BestiaryScreen.jsx";
 import WorldMapScreen from "./components/WorldMapScreen.jsx";
-import GlobalSearchPalette from "./components/GlobalSearchPalette.jsx";
 import LocationMapOverlay from "./components/LocationMapOverlay.jsx";
 import { normalizeEntities } from "./entityContext.js";
 import { useDevSettings, computeVisibility, VisibilityContext, isMessageVisible } from "./devSettings.js";
@@ -410,7 +409,6 @@ export default function App() {
   const [wizardPreselect, setWizardPreselect] = useState(null);
   const [playerOptions, setPlayerOptions] = useState(null);
   const [debugOpen, setDebugOpen] = useState(false);
-  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const { mainView, setMainView } = useMainView();
   const selectedWorld = useMemo(
     () => (Array.isArray(worlds) ? worlds : []).find((world) => sameChatId(world.id, selectedWorldId)) || null,
@@ -1528,8 +1526,6 @@ export default function App() {
     setStatus("");
     setMainView("atlas");
   };
-  const openGlobalSearch = useCallback(() => setGlobalSearchOpen(true), []);
-  const closeGlobalSearch = useCallback(() => setGlobalSearchOpen(false), []);
 
   // ---- studios ----
   const openWorldStudio = useCallback(
@@ -1884,31 +1880,6 @@ export default function App() {
     },
     [activeChatId, busy, chatActionBusy, initialStateLoading, pendingTurn, initialGameError,
       restoreChatSession, refreshChats, closeChatsOnMobile, notify, notifyApiError]
-  );
-
-  const onGlobalSearchSelect = useCallback(
-    async (item) => {
-      const type = textValue(item?.type);
-      const id = textValue(item?.id);
-      if (!type || !id) return;
-      setGlobalSearchOpen(false);
-      if (type === "chat") {
-        onActivateChat(id);
-        return;
-      }
-      const mode = item.ruleset_id || LEGACY;
-      let source = type === "world" ? worlds : type === "story" ? stories : characters;
-      if (mode !== catalogRulesetRef.current) {
-        const [worldData, storyRows, characterRows] = await selectRuleset(mode);
-        if (catalogRulesetRef.current !== mode) return;
-        source = type === "world" ? worldData?.worlds : type === "story" ? storyRows : characterRows;
-      }
-      const entity = source?.find((entry) => sameChatId(entry.id, id));
-      if (!entity) showLibrary();
-      else if (type === "story" && !entity.world_ref) openWizard({ storyId: id });
-      else onOpenStudio(entity, type);
-    },
-    [onActivateChat, worlds, stories, characters, onOpenStudio, openWizard, selectRuleset, showLibrary]
   );
 
   const onDeleteChat = useCallback(
@@ -2648,7 +2619,6 @@ export default function App() {
         onNavLibrary={showLibrary}
         onNavBestiary={showBestiary}
         onNavAtlas={showAtlas}
-        onOpenSearch={openGlobalSearch}
         srv={srv}
         sidecarStatus={sidecarStatus}
         connectors={connectors}
@@ -2666,12 +2636,6 @@ export default function App() {
         onConnectorAuthStart={onConnectorAuthStart}
         onConnectorAuthCancel={onConnectorAuthCancel}
         onConnectorLogout={onConnectorLogout}
-      />
-      <GlobalSearchPalette
-        open={globalSearchOpen}
-        onOpen={openGlobalSearch}
-        onClose={closeGlobalSearch}
-        onSelect={onGlobalSearchSelect}
       />
       <div className={"app-body" + (debugOpen ? " debug-open" : "") + (chatsOpen ? "" : " chats-collapsed")}>
         <ChatHistorySidebar

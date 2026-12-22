@@ -32,17 +32,25 @@ test("the speed control sits inside the model picker and marks the active tier",
   const html = render(["fast", "ultrafast"]);
   assert.match(html, /class="header-model-picker"><button[^>]*class="model-speed ultrafast"/);
   assert.match(html, /aria-label="Скорость игровой модели · Ultrafast"[^>]*><svg/);
-  assert.equal(html.match(/<select/g).length, 1);
+  assert.equal(html.match(/aria-haspopup="menu"/g).length, 2);
   assert.match(html, /class="model-select".*GPT-6.2 Sol/);
-  assert.equal(html.match(/role="menuitemradio"/g).length, 3);
+  assert.equal(html.match(/role="menuitemradio"/g).length, 4);
   assert.match(html, /aria-checked="true"[^>]*><span>Ultrafast/);
+  assert.match(html, /aria-checked="true"[^>]*><span>GPT-6.2 Sol/);
+  assert.doesNotMatch(html, /Обновить модели/);
+});
+
+test("the model menu can be opened to refresh an empty catalog", () => {
+  const html = render([], { models: [] });
+  assert.match(html, /class="model-select"[^>]*><span>gpt-6.2-sol/);
+  assert.doesNotMatch(html, /class="model-select"[^>]*disabled/);
 });
 
 test("models only offer supported speeds and fall back to Standard after a refresh", () => {
-  assert.doesNotMatch(render([]), /model-speed|menuitemradio/);
+  assert.doesNotMatch(render([]), /model-speed/);
   const html = render(["fast"]);
   assert.match(html, /aria-checked="true"[^>]*><span>Standard/);
-  assert.equal(html.match(/role="menuitemradio"/g).length, 2);
+  assert.equal(html.match(/role="menuitemradio"/g).length, 3);
   for (const props of [{ busy: true }, { loadingIds: ["codex"] }]) {
     assert.match(render(["fast"], props), /class="model-speed standard"[^>]*disabled/);
   }

@@ -50,8 +50,7 @@ without introducing their own palettes.
 
 ## Search
 
-- Global search opens from the header or with `Ctrl/Cmd+K`. The palette always
-  lives on the top modal layer, regardless of the current screen.
+- Search is local to the games list, library and bestiary.
 - The library has one search field: the "All" tab searches the complete library,
   while other tabs restrict search to their entity type.
 - Game and message search runs on the server. Only player-visible text enters the

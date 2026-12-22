@@ -42,12 +42,10 @@
 }
 .header-left { display: flex; align-items: center; gap: 10px; }
 .header-right { display: flex; align-items: center; margin-left: auto; gap: 8px; min-width: 0; }
-.header-right > .chip { background: none; border-color: transparent; padding: 4px; max-width: 160px; }
-.header-right .chip-conn-label { overflow: hidden; text-overflow: ellipsis; }
-.header-right > .tooltip-wrap > .icon-btn,
+.header-right > .header-status { flex: none; background: none; border-color: transparent; padding: 8px; }
+.header-status .conn-dot { cursor: inherit; }
 .header-actions .icon-btn,
 .game-context-bar .icon-btn { background: transparent; border-color: transparent; }
-.header-right > .tooltip-wrap:has(.icon-btn) { flex: none; }
 
 .menu-item.is-current { background: var(--active-pill); color: var(--active-ink); font-weight: 600; }
 .app > header h1 {
@@ -76,19 +74,6 @@
 .conn-dot.warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-tint); }
 .conn-dot.error { background: var(--danger); animation: conn-pulse 1.6s ease-in-out infinite; }
 .conn-dot.off { background: var(--entity-unknown); opacity: 0.6; }
-.chip-conn { cursor: help; }
-.chip-conn:hover, .chip-conn:focus-visible { border-color: var(--border-2); color: var(--text-2); outline: none; }
-.chip-conn .conn-dot { cursor: inherit; }
-.chip-sidecar { cursor: help; max-width: 210px; }
-.chip-sidecar.warn { color: var(--warn); }
-.chip-sidecar.ok { color: var(--text-3); }
-.chip-sidecar.error { border-color: var(--danger-line); color: var(--danger); }
-.chip-sidecar.warn .conn-dot { animation: sidecar-pulse 1.35s ease-in-out infinite; }
-.chip-sidecar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@keyframes sidecar-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(227, 194, 141, 0); }
-  50% { box-shadow: 0 0 0 4px rgba(227, 194, 141, 0.22); }
-}
 @keyframes conn-pulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(226, 143, 157, 0); }
   50% { box-shadow: 0 0 0 4px rgba(226, 143, 157, 0.24); }
@@ -101,14 +86,24 @@
 .conn-status.error { color: var(--danger); }
 .conn-tab-note { margin-top: 6px; }
 
-.conn-tip-head { display: flex; align-items: center; gap: 7px; margin-bottom: 5px; }
-.conn-tip-head b { color: var(--text-1); font-weight: 600; }
-.conn-tip-rows { display: flex; flex-direction: column; gap: 2px; }
-.conn-tip-row { display: flex; justify-content: space-between; gap: 16px; }
-.conn-tip-row-k { color: var(--text-3); }
-.conn-tip-row-v { color: var(--text-1); word-break: break-word; text-align: right; }
-.conn-tip-note { display: block; margin-top: 6px; color: var(--text-3); }
-.sidecar-tip .conn-tip-note { white-space: pre-line; line-height: 1.35; }
+.conn-tip { max-height: calc(100dvh - 106px); overflow: auto; overflow-wrap: anywhere; }
+.conn-tip-head, .service-line { display: grid; align-items: center; grid-template-columns: auto 1fr; gap: 8px; }
+.conn-tip .conn-tip-head b { color: var(--text-1); font-size: 13px; font-weight: 600; }
+.conn-tip-note { display: block; margin-top: 5px; font-size: 12px; color: var(--text-2); }
+.service-line {
+  grid-template-columns: auto 1fr auto;
+  gap: 2px 8px;
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--border-2);
+}
+.service-line .conn-dot { width: 6px; height: 6px; margin-inline: 1px; box-shadow: none; animation: none; }
+.service-line .conn-status { font-size: 12px; }
+.service-line small { grid-column: 2 / -1; color: var(--text-2); font-size: 11px; }
+.conn-tip details { margin-top: 8px; border-top: 1px solid var(--border-2); padding-top: 8px; color: var(--text-2); }
+.conn-tip summary { cursor: pointer; }
+.conn-tip-row { display: flex; justify-content: space-between; gap: 16px; margin-top: 5px; }
+.conn-tip-row span:last-child { color: var(--text-1); text-align: right; }
 
 /* ============================================================================
    World detail modal (лист локации / персонажа) + tone palette
@@ -1542,7 +1537,8 @@
 .tip-arrow { position: absolute; width: 9px; height: 9px; background: var(--surface-3); border-left: 1px solid var(--border-1); border-top: 1px solid var(--border-1); transform: rotate(45deg); }
 .tip b { color: var(--brand-text); }
 .tip.tool-tip { max-width: 360px; }
-.tip.conn-tip-wrap { max-width: 360px; white-space: normal; line-height: 1.4; }
+.tip.conn-tip-wrap { width: min(332px, 100vw - 20px); max-width: none; box-sizing: border-box; padding: 12px 14px; white-space: normal; line-height: 1.4; }
+.tip.conn-tip-wrap::before { content: ""; position: absolute; inset: -11px 0 100%; }
 .tc-bible-tip { display: grid; gap: 5px; text-align: left; white-space: normal; }
 .tc-bible-tip-h { font-weight: 600; color: var(--brand-text); }
 .tc-bible-tip ul { margin: 0; padding-left: 16px; display: grid; gap: 3px; }
@@ -1836,7 +1832,6 @@
    хедер перестраивается из грида в поток, обёртки растворяются. */
 @media (max-width: 1280px) {
   .app > header { gap: 15px; padding: 0 14px; }
-  .chip-conn-label, .chip-sidecar-label { display: none; }
 }
 
 /* Mobile / compact layout — последним, чтобы победить широкие брейкпоинты. */
@@ -1869,11 +1864,8 @@
   .chat-toggle { display: inline-flex; order: 0; flex: none; }
   .app > header h1 { order: 1; font-size: 14px; }
   .chip { display: none; }
-  .chip.chip-conn { display: inline-flex; order: 1; padding: 4px 7px; }
-  .chip-conn-label { display: none; }
-  .chip.chip-sidecar { display: inline-flex; order: 1; padding: 4px 7px; }
-  .chip-sidecar-label { display: none; }
-  .header-right > .tooltip-wrap { order: 2; }
+  .chip.header-status { display: inline-flex; order: 1; justify-content: center; width: 32px; height: 34px; }
+  .header-status-label { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   /* разделы на телефоне живут в левом дровере (секция .sidebar-nav) */
   .sidebar-nav { display: grid; gap: 2px; padding: 12px 14px 4px; }
   .header-actions { order: 3; }
@@ -1924,7 +1916,6 @@
 @media (max-width: 430px) {
   .app > header { flex-wrap: nowrap; gap: 6px; }
   .app > header h1 { font-size: 13px; }
-  .chip.chip-conn, .chip.chip-sidecar { display: none; }
   .header-actions { flex: none; gap: 5px; }
   .context-usage-main b, .run-usage-main b { font-size: 15px; }
   .chat-inner { padding: 0 12px; }

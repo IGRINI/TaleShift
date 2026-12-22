@@ -137,36 +137,6 @@
     "reset": "Reset",
     "done": "Done"
   },
-  "globalSearch": {
-    "title": "Global search",
-    "subtitle": "Worlds, stories, characters, games, and messages",
-    "closeAria": "Close search",
-    "placeholder": "Enter a title, name, or phrase from a message",
-    "aria": "Global search",
-    "scopeAria": "Search scope",
-    "scopes": {
-      "all": "Everywhere",
-      "library": "Library",
-      "chats": "Games"
-    },
-    "notFound": "Nothing found",
-    "empty": "Nothing to show yet",
-    "notFoundHint": "Try a shorter search.",
-    "emptyHint": "Created content and games will appear here.",
-    "untitled": "Untitled",
-    "types": {
-      "world": "World",
-      "story": "Story",
-      "character": "Character",
-      "chat": "Game"
-    },
-    "shortcuts": {
-      "select": "select",
-      "open": "open",
-      "close": "close"
-    },
-    "shown": "Showing {{shown}} of {{total}}"
-  },
   "context": {
     "noDetails": "No details yet.",
     "proceduralCampaign": "Procedural campaign",
