@@ -14,6 +14,8 @@
   },
   "markdown": {
     "empty": "—",
+    "footnotes": "Footnotes",
+    "backToReference": "Back to reference",
     "entityFallback": "entity",
     "noEntityData": "No data in the current registry.",
     "entityKinds": {

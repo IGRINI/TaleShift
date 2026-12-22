@@ -400,7 +400,7 @@ function Message({
             </div>
             <div className="speech">
               {m.revealed ? (
-                <span className="txt"><MarkdownInline>{m.response || m.speech}</MarkdownInline></span>
+                <MarkdownText className="txt">{m.response || m.speech}</MarkdownText>
               ) : (
                 <span className="typing">{t("message.typing")}</span>
               )}

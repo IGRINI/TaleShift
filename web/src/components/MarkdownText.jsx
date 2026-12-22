@@ -1,4 +1,7 @@
-import { Fragment, useContext } from "react";
+import { memo, useContext, useId, useMemo } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkBreaks from "remark-breaks";
+import remarkGfm from "remark-gfm";
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n/index.js";
 import { DEFAULT_LANGUAGE } from "../i18n/catalog.js";
@@ -17,15 +20,7 @@ const ENTITY_KIND_LABEL_KEYS = {
   note: "markdown.entityKinds.note",
 };
 
-function parseEntityRef(part) {
-  const match = String(part || "").match(/^\[\[([a-z][a-z0-9_-]*):([^\]|\n]+)(?:\|([^\]\n]+))?\]\]$/i);
-  if (!match) return null;
-  return {
-    kind: canonicalKind(match[1]),
-    id: match[2].trim(),
-    label: (match[3] || match[2]).trim(),
-  };
-}
+const ENTITY_RE = /(?<!\\)\[\[([a-z][a-z0-9_-]*):([^\]|\n]+?)(?:\\?\|([^\]\n]+))?\]\]/gi;
 
 function entityColor(kind, entity) {
   // Color is data-driven: a per-entity color from the card wins; otherwise a
@@ -80,20 +75,23 @@ function EntityTooltip({ entity, kind, id, label }) {
   );
 }
 
-function EntityRef({ token, registry, keyPrefix }) {
-  const ref = parseEntityRef(token);
-  if (!ref) return token;
-  const entity = resolveEntity(registry, ref.kind, ref.id);
-  const label = ref.label || entity?.label || entity?.name || ref.id;
+function EntityRef({ kind, entityId, children }) {
+  const registry = useContext(EntityRegistryContext);
+  const entity = resolveEntity(registry, kind, entityId);
+  const label = children || entity?.label || entity?.name || entityId;
   return (
     <Tooltip
-      className={["entity-ref", `entity-ref-${ref.kind}`, entity ? "" : "missing"].filter(Boolean).join(" ")}
+      className={["entity-ref", `entity-ref-${kind}`, entity ? "" : "missing"].filter(Boolean).join(" ")}
       tipClassName="entity-tip-wrap"
       pinnable
-      content={<EntityTooltip entity={entity} kind={ref.kind} id={ref.id} label={label} />}
+      content={<EntityTooltip entity={entity} kind={kind} id={entityId} label={label} />}
     >
-      <span style={{ "--entity-color": entityColor(ref.kind, entity) }}>
-        {inlineNodes(label, `${keyPrefix}-label`, registry, { autoEntities: false })}
+      <span style={{ "--entity-color": entityColor(kind, entity) }}>
+        {/[~*_`]/.test(label) ? (
+          <ReactMarkdown remarkPlugins={inlinePlugins} allowedElements={labelElements} unwrapDisallowed>
+            {label}
+          </ReactMarkdown>
+        ) : label}
       </span>
     </Tooltip>
   );
@@ -215,248 +213,164 @@ function findNextEntityMatch(line, start, candidates) {
   return best;
 }
 
-function AutoEntityRef({ entity, kind, id, label }) {
-  return (
-    <Tooltip
-      className={["entity-ref", `entity-ref-${kind}`].filter(Boolean).join(" ")}
-      tipClassName="entity-tip-wrap"
-      pinnable
-      content={<EntityTooltip entity={entity} kind={kind} id={id} label={label} />}
-    >
-      <span style={{ "--entity-color": entityColor(kind, entity) }}>{label}</span>
-    </Tooltip>
-  );
+function entityNode(kind, entityId, label) {
+  return {
+    type: "text",
+    value: label,
+    data: { hName: "game-entity", hProperties: { kind, entityId } },
+  };
 }
 
-function textNodesWithEntities(text, keyPrefix, registry, options) {
-  const candidates = options.autoEntities ? autoEntityCandidates(registry) : [];
-  return String(text ?? "").split("\n").map((piece, lineIndex) => {
-    const nodes = [];
-    let pos = 0;
-    if (candidates.length) {
-      while (pos < piece.length) {
-        const match = findNextEntityMatch(piece, pos, candidates);
-        if (!match) break;
-        if (match.index > pos) nodes.push(piece.slice(pos, match.index));
-        const label = piece.slice(match.index, match.end);
-        const entity = match.candidate.entity;
-        nodes.push(
-          <AutoEntityRef
-            key={`${keyPrefix}-${lineIndex}-e-${nodes.length}`}
-            entity={entity}
-            kind={match.candidate.kind}
-            id={entity?.id}
-            label={label}
-          />
-        );
-        pos = match.end;
+function appendProse(nodes, value, candidates) {
+  let pos = 0;
+  while (pos < value.length && candidates.length) {
+    const match = findNextEntityMatch(value, pos, candidates);
+    if (!match) break;
+    if (match.index > pos) nodes.push({ type: "text", value: value.slice(pos, match.index) });
+    const { kind, entity } = match.candidate;
+    nodes.push(entityNode(kind, entity.id, value.slice(match.index, match.end)));
+    pos = match.end;
+  }
+  if (pos < value.length) nodes.push({ type: "text", value: value.slice(pos) });
+}
+
+function prepareEntities(source, candidates) {
+  const refs = [];
+  let marker = "\uE000";
+  while (source.includes(marker)) marker += marker;
+  const pattern = new RegExp(marker + "(\\d+)" + marker, "g");
+  const markdown = source.replace(ENTITY_RE, (literal, kind, id, label) => {
+    const index = refs.length;
+    refs.push({ literal, kind: canonicalKind(kind), id: id.trim(), label: (label || id).trim() });
+    return marker + index + marker;
+  });
+
+  function expand(node, inLink = false) {
+    if (node.type === "text" && !inLink) {
+      const nodes = [];
+      let pos = 0;
+      for (const match of node.value.matchAll(pattern)) {
+        const ref = refs[match[1]];
+        if (!ref) continue;
+        appendProse(nodes, node.value.slice(pos, match.index), candidates);
+        nodes.push(entityNode(ref.kind, ref.id, ref.label));
+        pos = match.index + match[0].length;
+      }
+      appendProse(nodes, node.value.slice(pos), candidates);
+      return nodes;
+    }
+    if (refs.length) {
+      for (const key of ["value", "url", "title", "alt", "lang", "meta"]) {
+        if (typeof node[key] !== "string") continue;
+        node[key] = node[key].replace(pattern, (token, index) => {
+          const ref = refs[index];
+          return ref ? (inLink || key === "alt" ? ref.label : ref.literal) : token;
+        });
       }
     }
-    if (pos < piece.length || !nodes.length) nodes.push(piece.slice(pos));
-    return (
-      <Fragment key={`${keyPrefix}-${lineIndex}`}>
-        {lineIndex > 0 ? <br /> : null}
-        {nodes}
-      </Fragment>
-    );
+    if (node.children) {
+      const link = inLink || node.type === "link" || node.type === "linkReference";
+      node.children = node.children.flatMap(child => expand(child, link));
+    }
+    return node;
+  }
+
+  const plugin = () => tree => expand(tree);
+  return { markdown, plugins: refs.length || candidates.length ? [plugin] : [] };
+}
+
+function inlineOnly() {
+  this.data("micromarkExtensions").push({
+    disable: { null: [
+      "blockQuote", "codeFenced", "codeIndented", "definition", "headingAtx", "htmlFlow",
+      "list", "setextUnderline", "table", "thematicBreak", "gfmFootnoteDefinition",
+    ] },
   });
 }
 
-function splitInline(text) {
-  const src = String(text ?? "");
-  const parts = [];
-  const re = /(`[^`]+`|\[\[[a-z][a-z0-9_-]*:[^\]|\n]+(?:\|[^\]\n]+)?\]\]|\*\*[\s\S]+?\*\*|__[\s\S]+?__|~~[\s\S]+?~~|\*[^*\n]+?\*|_[^_\n]+?_|!\[[^\]]*]\([^)]+\)|\[[^\]]+]\([^)]+\))/gi;
-  let last = 0;
-  let match;
-  while ((match = re.exec(src))) {
-    if (match.index > last) parts.push(src.slice(last, match.index));
-    parts.push(match[0]);
-    last = re.lastIndex;
-  }
-  if (last < src.length) parts.push(src.slice(last));
-  return parts;
-}
+const blockPlugins = [remarkGfm, remarkBreaks];
+const inlinePlugins = [...blockPlugins, inlineOnly];
+const labelElements = ["strong", "em", "del", "code"];
 
-function cleanMarkdownHref(raw) {
-  let href = String(raw || "").trim();
-  if (href.startsWith("<") && href.endsWith(">")) href = href.slice(1, -1).trim();
+function safeUrl(value, key) {
+  const href = value.trim();
+  const allowed = key === "src" ? SAFE_IMAGE_ABSOLUTE_RE : SAFE_ABSOLUTE_RE;
+  if (/^[\\/]{2}/.test(href) || (SCHEME_RE.test(href) && !allowed.test(href))) return "";
   return href;
 }
 
-function isSafeRelativeHref(href) {
-  return !!href && !href.startsWith("//") && !SCHEME_RE.test(href);
+function MarkdownLink({ node, href, children, ...props }) {
+  if (!href) return children;
+  if (href.startsWith("#")) return <a href={href} {...props}>{children}</a>;
+  return <a href={href} target="_blank" rel="noreferrer" {...props}>{children}</a>;
 }
 
-function isSafeLinkHref(href) {
-  return SAFE_ABSOLUTE_RE.test(href) || isSafeRelativeHref(href);
+function MarkdownImage({ src, alt, title, node }) {
+  if (!src) return alt || null;
+  if (node.properties.linked) return <img src={src} alt={alt} title={title} loading="lazy" />;
+  return <ImageThumbnail src={src} alt={alt} caption={title || alt} />;
 }
 
-function isSafeImageHref(href) {
-  return SAFE_IMAGE_ABSOLUTE_RE.test(href) || isSafeRelativeHref(href);
+function MarkdownTable({ children }) {
+  return <div className="md-table"><table>{children}</table></div>;
 }
 
-function inlineNodes(text, keyPrefix = "i", registry = null, options = {}) {
-  const opts = { autoEntities: true, ...options };
-  return splitInline(text).map((part, idx) => {
-    const key = `${keyPrefix}-${idx}`;
-    if (!part) return null;
-
-    if (part.startsWith("`") && part.endsWith("`")) {
-      return <code key={key}>{part.slice(1, -1)}</code>;
+function adaptHtml({ prefix }) {
+  function visit(node, inLink = false) {
+    if (node.type === "raw" && /^<br\s*\/?>$/i.test(node.value)) {
+      return { type: "element", tagName: "br", properties: {}, children: [] };
     }
-    if (part.startsWith("[[")) {
-      return <EntityRef key={key} token={part} registry={registry} keyPrefix={key} />;
-    }
-    if ((part.startsWith("**") && part.endsWith("**")) || (part.startsWith("__") && part.endsWith("__"))) {
-      return <strong key={key}>{inlineNodes(part.slice(2, -2), key, registry, opts)}</strong>;
-    }
-    if (part.startsWith("~~") && part.endsWith("~~")) {
-      return <del key={key}>{inlineNodes(part.slice(2, -2), key, registry, opts)}</del>;
-    }
-    if ((part.startsWith("*") && part.endsWith("*")) || (part.startsWith("_") && part.endsWith("_"))) {
-      return <em key={key}>{inlineNodes(part.slice(1, -1), key, registry, opts)}</em>;
-    }
-    if (part.startsWith("![") || part.startsWith("[")) {
-      const image = part.startsWith("!");
-      const offset = image ? 1 : 0;
-      const close = part.indexOf("]", offset);
-      const label = part.slice(offset + 1, close);
-      const href = cleanMarkdownHref(part.slice(close + 2, -1));
-      if (image) {
-        if (!isSafeImageHref(href)) return <span key={key}>{part}</span>;
-        return <ImageThumbnail key={key} src={href} alt={label} caption={label} />;
-      }
-      if (!isSafeLinkHref(href)) return <span key={key}>{part}</span>;
-      return (
-        <a key={key} href={href} target="_blank" rel="noreferrer">
-          {inlineNodes(label, key, registry, { ...opts, autoEntities: false })}
-        </a>
-      );
-    }
-
-    return textNodesWithEntities(part, key, registry, opts);
-  });
+    if (node.tagName === "img" && inLink) node.properties.linked = true;
+    if (node.properties?.id === "footnote-label") node.properties.id = prefix + "label";
+    if (node.properties?.dataFootnoteRef) node.properties.ariaDescribedBy = [prefix + "label"];
+    if (node.children) node.children = node.children.map(child => visit(child, inLink || node.tagName === "a"));
+    return node;
+  }
+  return tree => visit(tree);
 }
 
-function isFence(line) {
-  return line.trim().startsWith("```");
-}
+const components = {
+  "game-entity": EntityRef,
+  a: MarkdownLink,
+  img: MarkdownImage,
+  table: MarkdownTable,
+};
+const inlineComponents = { ...components, p: ({ children }) => children };
 
-function isBlockStart(line) {
+const MarkdownBody = memo(function MarkdownBody({ children, inline = false }) {
+  const { t, i18n } = useTranslation("game");
+  const registry = useContext(EntityRegistryContext);
+  const candidates = useMemo(() => autoEntityCandidates(registry), [registry, i18n.resolvedLanguage]);
+  const prefix = "md-" + useId() + "-";
+  const text = String(children ?? "");
+  if (!text.trim()) return t("markdown.empty");
+  const { markdown, plugins: entityPlugins } = prepareEntities(text, candidates);
+  const plugins = inline ? inlinePlugins : blockPlugins;
   return (
-    !line.trim() ||
-    isFence(line) ||
-    /^#{1,6}\s+/.test(line) ||
-    /^\s*([-*+])\s+/.test(line) ||
-    /^\s*\d+\.\s+/.test(line) ||
-    /^\s*>\s?/.test(line)
+    <ReactMarkdown
+      remarkPlugins={[...plugins, ...entityPlugins]}
+      remarkRehypeOptions={{
+        clobberPrefix: prefix,
+        footnoteLabel: t("markdown.footnotes"),
+        footnoteBackLabel: t("markdown.backToReference"),
+      }}
+      rehypePlugins={[[adaptHtml, { prefix }]]}
+      components={inline ? inlineComponents : components}
+      urlTransform={safeUrl}
+    >
+      {markdown}
+    </ReactMarkdown>
   );
-}
-
-function takeList(lines, start, ordered) {
-  const items = [];
-  let i = start;
-  const re = ordered ? /^\s*\d+\.\s+(.+)$/ : /^\s*[-*+]\s+(.+)$/;
-  while (i < lines.length) {
-    const match = lines[i].match(re);
-    if (!match) break;
-    items.push(match[1]);
-    i += 1;
-  }
-  return [items, i];
-}
-
-function renderBlocks(text, registry = null, emptyText = "—") {
-  const lines = String(text ?? "").replace(/\r\n/g, "\n").split("\n");
-  const out = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i];
-    if (!line.trim()) {
-      i += 1;
-      continue;
-    }
-
-    if (isFence(line)) {
-      const lang = line.trim().slice(3).trim();
-      const code = [];
-      i += 1;
-      while (i < lines.length && !isFence(lines[i])) {
-        code.push(lines[i]);
-        i += 1;
-      }
-      if (i < lines.length) i += 1;
-      out.push(
-        <pre key={`b-${out.length}`} className={lang ? `language-${lang}` : undefined}>
-          <code>{code.join("\n")}</code>
-        </pre>
-      );
-      continue;
-    }
-
-    const heading = line.match(/^(#{1,6})\s+(.+)$/);
-    if (heading) {
-      const level = Math.min(6, heading[1].length);
-      const Tag = `h${level}`;
-      out.push(<Tag key={`b-${out.length}`}>{inlineNodes(heading[2], `h-${out.length}`, registry)}</Tag>);
-      i += 1;
-      continue;
-    }
-
-    if (/^\s*>\s?/.test(line)) {
-      const quote = [];
-      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
-        quote.push(lines[i].replace(/^\s*>\s?/, ""));
-        i += 1;
-      }
-      out.push(<blockquote key={`b-${out.length}`}>{renderBlocks(quote.join("\n"), registry, emptyText)}</blockquote>);
-      continue;
-    }
-
-    if (/^\s*\d+\.\s+/.test(line)) {
-      const [items, next] = takeList(lines, i, true);
-      out.push(
-        <ol key={`b-${out.length}`}>
-          {items.map((item, idx) => <li key={idx}>{inlineNodes(item, `ol-${out.length}-${idx}`, registry)}</li>)}
-        </ol>
-      );
-      i = next;
-      continue;
-    }
-
-    if (/^\s*[-*+]\s+/.test(line)) {
-      const [items, next] = takeList(lines, i, false);
-      out.push(
-        <ul key={`b-${out.length}`}>
-          {items.map((item, idx) => <li key={idx}>{inlineNodes(item, `ul-${out.length}-${idx}`, registry)}</li>)}
-        </ul>
-      );
-      i = next;
-      continue;
-    }
-
-    const paragraph = [line];
-    i += 1;
-    while (i < lines.length && !isBlockStart(lines[i])) {
-      paragraph.push(lines[i]);
-      i += 1;
-    }
-    out.push(<p key={`b-${out.length}`}>{inlineNodes(paragraph.join("\n"), `p-${out.length}`, registry)}</p>);
-  }
-
-  return out.length ? out : emptyText;
-}
+});
 
 export function MarkdownInline({ children }) {
-  const { t } = useTranslation("game");
-  const registry = useContext(EntityRegistryContext);
-  return <>{inlineNodes(children || t("markdown.empty"), "i", registry)}</>;
+  return <MarkdownBody inline>{children}</MarkdownBody>;
 }
 
 export default function MarkdownText({ children, className = "" }) {
-  const { t } = useTranslation("game");
-  const registry = useContext(EntityRegistryContext);
-  const emptyText = t("markdown.empty");
-  return <div className={["md", className].filter(Boolean).join(" ")}>{renderBlocks(children || emptyText, registry, emptyText)}</div>;
+  return (
+    <div className={["md", className].filter(Boolean).join(" ")}>
+      <MarkdownBody>{children}</MarkdownBody>
+    </div>
+  );
 }
