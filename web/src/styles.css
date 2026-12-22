@@ -1381,8 +1381,12 @@
 .meta-total .tok { color: var(--brand-text); border-bottom: 1px dashed var(--text-3); }
 
 /* ---- scroll-to-bottom ---- */
-.scrolldown {
+.scroll-to-latest {
   position: absolute; right: 18px; bottom: 14px; z-index: 6;
+  display: flex; pointer-events: none;
+}
+.scrolldown {
+  position: relative;
   width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--border-1);
   background: var(--surface-2); color: var(--text-1); font-size: 16px; cursor: pointer;
   display: flex; align-items: center; justify-content: center;
@@ -1909,7 +1913,7 @@
     transform-origin: 100% 100%; padding: 6px 11px; font-size: 11px; border-radius: 10px 10px 0 0; border-bottom: 0;
   }
   .debug-drawer { width: 100vw; }
-  .scrolldown { right: 12px; bottom: 10px; width: 40px; height: 40px; }
+  .scroll-to-latest { right: 12px; bottom: 10px; }
   .dbg-backdrop { padding: 3vh 10px 10px; }
 }
 

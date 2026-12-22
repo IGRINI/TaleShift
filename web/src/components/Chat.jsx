@@ -174,7 +174,7 @@ export default function Chat({
           increaseViewportBy={{ top: 600, bottom: 600 }}
         />
         <Tooltip
-          className="tooltip-wrap"
+          className="scroll-to-latest"
           tipClassName="ui-tip-wrap"
           focusable={false}
           content={
