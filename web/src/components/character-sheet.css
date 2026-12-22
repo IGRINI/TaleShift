@@ -48,14 +48,12 @@
 .sheet-photo .wd-character-portrait {
   display: block;
   width: 100%;
-  aspect-ratio: 1 / 1.07;
   padding: 0;
   border: 0;
   border-radius: var(--r-sm);
   overflow: hidden;
   background: var(--surface-1);
 }
-.sheet-photo .wd-character-portrait img { width: 100%; height: 100%; object-fit: cover; object-position: center 27%; }
 .sheet-initial {
   display: grid;
   place-items: center;

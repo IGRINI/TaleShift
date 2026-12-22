@@ -26,22 +26,18 @@
   border-radius: var(--r-lg) var(--r-lg) 0 0; overflow: hidden; background: var(--surface-1);
   box-shadow: inset 0 0 0 1px var(--border-1);
 }
-.scene-cover:has(.scene-hero-portrait) { min-height: 156px; padding: 50px 13px 13px; align-items: flex-end; }
-.scene-hero-host:has(.scene-hero-portrait), .scene-hero-portrait, .scene-hero-portrait::after {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-}
-.scene-hero-portrait { display: block; border: 0; background: transparent; }
-.scene-hero-portrait img { object-fit: cover; object-position: center 30%; }
-.scene-hero-portrait::after {
-  content: ""; background: linear-gradient(transparent 8%, rgb(10 11 15 / 20%) 37%, rgb(10 11 15 / 92%));
-}
+.scene-cover:has(.scene-hero-portrait) { display: block; padding: 0; }
+.scene-cover:has(.scene-hero-portrait) .scene-identity { padding: 10px 13px; }
+.scene-hero-host:has(.scene-hero-portrait) { position: relative; }
+.scene-hero-portrait { display: block; width: 100%; border: 0; background: transparent; }
+.scene-hero-portrait img { width: auto; max-width: 100%; max-height: 55dvh; margin: auto; }
 .scene-hero-host .regen-btn--corner { top: 8px; right: 8px; width: 26px; height: 26px; }
 .scene-hero-host:has(.scene-initial) .regen-btn--corner { top: 3px; right: 3px; }
 .scene-cover:has(.scene-initial):has(.regen-btn) { padding-right: 32px; }
-.scene-identity { position: relative; flex: 1; min-width: 0; pointer-events: none; }
+.scene-identity { flex: 1; min-width: 0; }
 .scene-identity .scene-link {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  overflow: hidden; font-size: 18px; letter-spacing: -.03em; pointer-events: auto;
+  overflow: hidden; font-size: 18px; letter-spacing: -.03em;
 }
 .scene-meta {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
@@ -49,7 +45,7 @@
 }
 .scene-meta:empty { display: none; }
 .scene-meta > span, .scene-meta b span {
-  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: auto;
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .scene-meta b {
   display: flex; align-items: center; gap: 5px; max-width: 100%; color: #ffce95;
@@ -77,16 +73,19 @@
   max-height: 244px; overflow-y: auto; padding: 5px 0 3px;
 }
 .scene-npc { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
-.scene-avatar { position: relative; }
-.scene-initial, .scene-npc-portrait {
+.scene-avatar { position: relative; margin-block: auto; }
+.scene-initial {
   display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
   border: 1px solid var(--border-1); color: var(--brand-text); font-size: 14px; font-weight: 600;
   background: var(--brand-tint);
 }
-.scene-npc-portrait img { object-fit: cover; object-position: center 25%; }
+.scene-npc-portrait {
+  display: block; width: 48px; border-radius: var(--r-sm);
+  border: 1px solid var(--border-1); background: var(--surface-0);
+}
 .scene-npc-portrait:hover { border-color: var(--brand-line); }
 .scene-panel .zoomable-image:focus-visible { outline: 2px solid var(--brand-text); outline-offset: -2px; }
-.scene-avatar .regen-btn--corner { top: -4px; right: -14px; width: 20px; height: 20px; border-radius: 50%; }
+.scene-avatar .regen-btn--corner { top: -4px; right: -10px; width: 20px; height: 20px; border-radius: 50%; }
 @media (hover: hover) {
   .scene-npc:not(:hover, :focus-within) .regen-btn:not(.is-busy) { opacity: 0; }
 }
@@ -156,7 +155,6 @@
   .scene-content { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto auto 1fr; }
   .scene-log { grid-area: 1 / 2 / span 3; }
   .scene-log .scene-quests { border: 0; padding-top: 0; }
-  .scene-cover:has(.scene-hero-portrait) { min-height: 135px; }
 }
 @container scene-panel (min-width: 840px) {
   .scene-content { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto 1fr; }

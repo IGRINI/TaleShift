@@ -129,7 +129,7 @@
 .library-screen .lib-cover:enabled:hover { border-color: var(--brand-line); }
 .lib-land { height: clamp(130px, 12.5cqw, 220px); }
 .lib-art { position: relative; overflow: hidden; background: var(--surface-2); }
-.lib-art img, .lib-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.lib-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .lib-art:not(:has(img)) {
   --sky: #423044;
   --light: #f69869;
@@ -272,6 +272,8 @@
 .lib-avatar.a3 { color: #eacc93; background: #463c2d; }
 .lib-avatar.a4 { color: #9fc8ff; background: #263f5a; }
 .lib-chip .lib-avatar { width: 20px; height: 20px; font-size: 11px; }
+.lib-avatar:has(img) { display: flex; justify-content: center; border-radius: 0; background: transparent; }
+.lib-avatar img { max-width: 100%; max-height: 100%; border-radius: 3px; }
 .library-screen .lib-names { padding: 0; margin: 9px 0 0 25px; max-width: calc(100% - 25px); color: var(--text-3); font-size: 12px; }
 .lib-names .ico { margin-right: 6px; vertical-align: text-bottom; }
 .library-screen .lib-hero { width: 100%; justify-content: flex-start; padding: 12px 9px; gap: 12px; border-radius: 0; }
