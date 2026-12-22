@@ -93,18 +93,3 @@ export function NarrativeEditor({ sheet = {}, update, disabled }) {
     </fieldset>}
   </fieldset>;
 }
-
-export function NarrativeJournal({ state }) {
-  const { t } = useTranslation("narrative");
-  if (!state?.history?.length) return null;
-  return <details className="narrative-journal"><summary>{t("journal")}</summary>
-    {[...state.history].reverse().map(d => <details key={d.id}><summary>{[t("outcomes."+d.outcome), d.intent].filter(Boolean).join(" · ")}</summary>
-      {d.approach && <p>{d.approach}</p>}
-      {[d.assessment?.actor,d.assessment?.opposition].filter(Boolean).map(side => <p key={side.actor}>
-        {side.actor} · {t("stats."+side.ability)} {side.ability_score} {side.skill && " · "+side.skill} {side.training} {side.factors?.join(" · ")}
-      </p>)}
-      {d.assessment?.obstacle && <p>{d.assessment.obstacle}</p>}
-      {d.consequences?.map(f => <p key={f.subject+"/"+f.key}>{f.text}</p>)}
-    </details>)}
-  </details>;
-}

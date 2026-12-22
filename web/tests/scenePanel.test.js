@@ -23,14 +23,39 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true },
 });
 const load = async name => (await vite.ssrLoadModule(`/src/components/${name}.jsx`)).default;
-const [Panel, Sheet, Detail, { SkillGain, SkillXpCard, NarrativeSkills }] = await Promise.all([
+const [Panel, Sheet, Detail, { SkillGain, SkillXpCard, NarrativeSkills }, { default: Journal, CheckList }] = await Promise.all([
   load("ScenePanel"), load("CharacterSheet"), load("WorldDetailModal"),
   vite.ssrLoadModule("/src/components/NarrativeSkills.jsx"),
+  vite.ssrLoadModule("/src/components/NarrativeJournal.jsx"),
 ]).finally(() => vite.close());
 
 function render(component, props) {
   return renderToStaticMarkup(createElement(I18nextProvider, { i18n }, createElement(component, props)));
 }
+
+test("the collapsed check journal shows a count only when history is available", () => {
+  assert.equal(render(Journal, { state: { history: [] } }), "");
+  const html = render(Journal, { state: { history: [{ id: "one", intent: "Reach the pier" }] } });
+  assert.match(html, /aria-expanded="false".*Why it happened.*check-count">1/);
+  assert.doesNotMatch(html, /Reach the pier/);
+});
+
+test("checks show the latest explanation first and only the ratings disclosed by the game", () => {
+  const html = render(CheckList, {
+    playerName: "Lena", npcs: [{ id: "guard_id", label: "Watchman" }],
+    history: [
+      { id: "one", turn: 1, outcome: "partial", intent: "Reach the pier", approach: "Walk" },
+      { id: "two", turn: 2, outcome: "stalemate", intent: "Get past", approach: "Dodge",
+        assessment: {
+          actor: { actor: "player", ability: "dex", ability_score: 12, skill: "sail", training: 0, factors: ["Rain"] },
+          opposition: { actor: "guard_id", ability: "str", skill: "grapple" },
+        }, consequences: [{ text: "The way is blocked." }] },
+    ],
+  });
+  assert.match(html, /aria-expanded="true".*Get past.*Dodge.*Lena.*Dexterity 12 · sail 0.*Rain.*Watchman.*Strength · grapple.*The way is blocked/);
+  assert.match(html, /aria-expanded="false".*Reach the pier/);
+  assert.doesNotMatch(html, /guard_id|Walk|undefined|null/);
+});
 
 test("the hero comes first and only the location detail displays scene art", () => {
   const scene = { title: "Lighthouse", image_url: "/moment.png", base_image_url: "/shore.png" };

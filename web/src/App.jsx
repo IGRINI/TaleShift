@@ -36,7 +36,7 @@ import StoryArchitectPanel from "./components/StoryArchitectPanel.jsx";
 import CharacterArchitectPanel from "./components/CharacterArchitectPanel.jsx";
 import LibraryScreen from "./components/LibraryScreen.jsx";
 import NewGameWizard from "./components/NewGameWizard.jsx";
-import { NarrativeJournal } from "./components/NarrativeSheet.jsx";
+import NarrativeJournal from "./components/NarrativeJournal.jsx";
 import RulesetPicker, { LEGACY, NARRATIVE } from "./components/RulesetPicker.jsx";
 import BasePickerModal from "./components/BasePickerModal.jsx";
 import GameContextBar from "./components/GameContextBar.jsx";
@@ -2871,7 +2871,8 @@ export default function App() {
                   onRegenerateVisual={onRegenerateVisual}
                 />
               </SpeechContext.Provider>}
-              {srv.narrative && <NarrativeJournal state={srv.narrative} />}
+              {srv.narrative && <NarrativeJournal key={activeChatId} state={srv.narrative}
+                playerName={srv.playerCharacter?.name} npcs={srv.npcs} />}
               <Composer
                 onSend={send}
                 onStop={stopTurn}

@@ -33,6 +33,15 @@
   "techniquesArchitectOnly": "Only the Architect can edit techniques. Ask for changes in the chat.",
   "add": "Add",
   "journal": "Why it happened",
+  "check": {
+    "actor": "Participant",
+    "player": "You",
+    "opponent": "Opponent",
+    "approach": "Approach",
+    "obstacle": "Obstacle",
+    "consequences": "Consequences",
+    "training": "Training {{value}}"
+  },
   "worldSaveNote": "Give the world a name and a premise or at least one piece of lore. Genre, tone, size and population are optional.",
   "worldIntro": "What shapes this world, and which creatures live there?",
   "storyIntro": "Where does this story begin and what can the hero change?",
