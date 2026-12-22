@@ -46,7 +46,6 @@ import QuestJournal from "./components/QuestJournal.jsx";
 import Toasts, { useToasts } from "./components/Toasts.jsx";
 import BestiaryScreen from "./components/BestiaryScreen.jsx";
 import WorldMapScreen from "./components/WorldMapScreen.jsx";
-import ImageLabPanel from "./components/ImageLabPanel.jsx";
 import GlobalSearchPalette from "./components/GlobalSearchPalette.jsx";
 import LocationMapOverlay from "./components/LocationMapOverlay.jsx";
 import { normalizeEntities } from "./entityContext.js";
@@ -412,11 +411,7 @@ export default function App() {
   const [playerOptions, setPlayerOptions] = useState(null);
   const [debugOpen, setDebugOpen] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
-  const { mainView, setMainView, imageLabEnabled, imageLabVisible } = useMainView({
-    developerMode: dev.developerMode,
-    imageEnabled: settings.image_enabled,
-    initialStateLoading,
-  });
+  const { mainView, setMainView } = useMainView();
   const selectedWorld = useMemo(
     () => (Array.isArray(worlds) ? worlds : []).find((world) => sameChatId(world.id, selectedWorldId)) || null,
     [worlds, selectedWorldId]
@@ -1524,11 +1519,6 @@ export default function App() {
     if (!mainView.endsWith("-studio")) setLibraryLocation(null);
     setMainView("library");
   }, [mainView]);
-  const showImage = useCallback(() => {
-    if (!imageLabEnabled) return;
-    setStatus("");
-    setMainView("image");
-  }, [imageLabEnabled]);
   const showBestiary = useCallback(() => {
     setStatus("");
     setMainView("bestiary");
@@ -2565,8 +2555,9 @@ export default function App() {
   const onIllustrateMoment = (location, sceneId) => updateVisual(activeChatId,
     api.illustrateSceneMoment(activeChatId, { location, scene_id: sceneId, turn: srv.visuals.turn }),
     "errors.visualRegenerate");
+  const canRegenerateVisuals = dev.developerMode && settings.image_enabled === true;
   const basePortraitActions = dev.developerMode && activeChatId ? {
-    redraw: imageLabEnabled ? (key) => onRegenerateVisual({ kind: "portrait_base", key }) : undefined,
+    redraw: canRegenerateVisuals ? (key) => onRegenerateVisual({ kind: "portrait_base", key }) : undefined,
     replace: (key, file) => updateVisual(activeChatId, api.replaceBasePortrait(activeChatId, key, file), "errors.portraitReplace"),
   } : undefined;
 
@@ -2654,11 +2645,9 @@ export default function App() {
         mainView={mainView}
         onNavGame={showGame}
         onNavLibrary={showLibrary}
-        onNavImage={showImage}
         onNavBestiary={showBestiary}
         onNavAtlas={showAtlas}
         onOpenSearch={openGlobalSearch}
-        imageLabEnabled={imageLabVisible}
         srv={srv}
         sidecarStatus={sidecarStatus}
         connectors={connectors}
@@ -2698,10 +2687,8 @@ export default function App() {
           mainView={mainView}
           onNavGame={showGame}
           onNavLibrary={showLibrary}
-          onNavImage={showImage}
           onNavBestiary={showBestiary}
           onNavAtlas={showAtlas}
-          imageLabEnabled={imageLabVisible}
         />
         {/* дровер смонтирован во всех вьюхах: на мобилке он носит навигацию
             разделов; на десктопе вне игры прячется CSS'ом (.sidebar-off-game) */}
@@ -2846,16 +2833,6 @@ export default function App() {
               />
             </div>
           </main>
-        ) : mainView === "image" && imageLabVisible ? (
-          <main className="image-lab-pane" aria-busy={!imageLabEnabled}>
-            <ImageLabPanel
-              key={settings.image_provider}
-              locked={interactionBusy || !imageLabEnabled || settings.image_provider !== sidecarStatus?.components?.image?.provider}
-              sidecarStatus={sidecarStatus}
-              historyEnabled={settings.image_debug === true}
-              onGenerateImage={onGenerateImage}
-            />
-          </main>
         ) : (
           <main className="chat-pane">
             <div className="chat-pane-body">
@@ -2874,7 +2851,7 @@ export default function App() {
                 onOpenMap={openLocationMap}
                 onExportJson={onExportJson}
                 onReset={onReset}
-                onRegenerate={imageLabEnabled ? onRegenerateVisual : undefined}
+                onRegenerate={canRegenerateVisuals ? onRegenerateVisual : undefined}
                 basePortraitActions={basePortraitActions}
                 saveCharacterControl={saveCharacterControl}
                 locked={interactionBusy}

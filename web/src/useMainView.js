@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 const STORAGE_KEY = "gmlab.mainView";
-const MAIN_TABS = new Set(["chat", "library", "bestiary", "image", "atlas"]);
+const MAIN_TABS = new Set(["chat", "library", "bestiary", "atlas"]);
 
 function readMainView() {
   try {
@@ -11,24 +11,15 @@ function readMainView() {
   return "chat";
 }
 
-export default function useMainView({ developerMode, imageEnabled, initialStateLoading }) {
-  const [selectedView, setMainView] = useState(readMainView);
-  const imageLabEnabled = developerMode && imageEnabled === true;
-  const imageLabVisible = imageLabEnabled || (
-    selectedView === "image" && developerMode && initialStateLoading && imageEnabled === undefined
-  );
-  const mainView = selectedView === "image" && !imageLabVisible ? "chat" : selectedView;
+export default function useMainView() {
+  const [mainView, setMainView] = useState(readMainView);
 
   useEffect(() => {
-    if (selectedView !== mainView) {
-      setMainView(mainView);
-      return;
-    }
     try {
       const tab = MAIN_TABS.has(mainView) ? mainView : "library";
       window.sessionStorage.setItem(STORAGE_KEY, tab);
     } catch {}
-  }, [mainView, selectedView]);
+  }, [mainView]);
 
-  return { mainView, setMainView, imageLabEnabled, imageLabVisible };
+  return { mainView, setMainView };
 }

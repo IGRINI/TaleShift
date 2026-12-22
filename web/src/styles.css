@@ -27,11 +27,10 @@
 }
 @media (min-width: 1024px) { .app-body.debug-open { margin-right: var(--drawer-w); } }
 .chat-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
-.world-creation-pane, .image-lab-pane {
+.world-creation-pane {
   flex: 1; min-width: 0; min-height: 0; overflow: hidden; padding: 16px 20px;
   display: flex; justify-content: center;
 }
-.image-lab-pane { overflow: auto; }
 
 /* ============================================================================
    Header — постоянная workbench-панель: [☰ бренд] [разделы] [статусы модель ⚙]
@@ -559,49 +558,8 @@
 .world-lore-preview-row p { margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.38; overflow-wrap: anywhere; }
 .world-manager-note { margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.35; }
 
-/* ---- image lab (dev) ---- */
-.image-lab { flex: 1; min-width: 0; min-height: 0; width: 100%; max-width: 1180px; display: flex; flex-direction: column; gap: 12px; }
-.image-lab-head {
-  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  padding: 12px 16px; border: 1px solid var(--border-0); border-radius: var(--r-xl); background: var(--surface-1);
-}
-.image-lab-id { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.image-lab-emblem {
-  flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-lg);
-  background: var(--brand-tint); border: 1px solid var(--brand-line); color: var(--brand-text); font-size: 17px;
-}
-.image-lab-title { display: grid; gap: 1px; min-width: 0; }
-.image-lab-kicker { color: var(--text-3); font-size: 11px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; }
-.image-lab-title b { color: var(--text-1); font: 650 16px/1.2 var(--font-ui); letter-spacing: -0.01em; }
-.image-lab-chip {
-  flex: none; padding: 4px 10px; border-radius: var(--r-full); border: 1px solid var(--warn-line);
-  background: var(--warn-tint); color: var(--warn); font-size: 11px; font-weight: 600;
-}
-.image-lab-chip.ready { border-color: var(--ok-line); background: var(--ok-tint); color: var(--ok); }
-.image-lab-body {
-  flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(320px, 0.9fr) minmax(360px, 1.1fr);
-  gap: 14px; align-items: start; padding: 14px; border: 1px solid var(--border-0); border-radius: var(--r-xl); background: var(--surface-1);
-}
-.image-lab-prompt { display: grid; gap: 7px; min-width: 0; }
-.image-lab-prompt span { color: var(--text-3); font-size: 11px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; }
-.image-lab-prompt textarea { width: 100%; resize: vertical; min-height: 220px; max-height: 52vh; line-height: 1.45; }
-.image-lab-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; grid-column: 1; }
-.image-lab-actions .btn { min-height: 34px; }
-.image-lab-meta { color: var(--text-3); font: 11px/1.25 var(--font-mono); }
-.image-lab-error {
-  grid-column: 1; padding: 8px 10px; border: 1px solid var(--danger-line); border-radius: var(--r-md);
-  background: var(--danger-tint); color: var(--danger); font-size: 12px; line-height: 1.35;
-}
-.image-lab-output {
-  grid-column: 2; grid-row: 1 / span 4; min-width: 0; min-height: 310px;
-  display: grid; place-items: center; border: 1px dashed var(--border-1); border-radius: var(--r-lg);
-  background: rgba(0, 0, 0, 0.16); padding: 12px;
-}
-.image-lab-empty { color: var(--text-3); font-size: 13px; text-align: center; }
-.image-lab-thumb { --img-thumb-h: min(58vh, 560px); width: 100%; margin: 0; }
-
 @media (max-width: 980px) {
-  .world-creation-pane, .image-lab-pane { padding: 12px; }
+  .world-creation-pane { padding: 12px; }
   .world-studio { overflow-y: auto; }
   .world-studio-body { flex: none; display: flex; flex-direction: column; gap: 12px; }
   .world-studio-pane { overflow: visible; }
@@ -609,24 +567,14 @@
   .world-architect-log { flex: none; max-height: 46vh; }
   .world-inspector-body { flex: none; overflow: visible; }
   .world-manager-presets { grid-template-columns: 1fr; }
-  .image-lab { overflow-y: auto; }
-  .image-lab-body { display: flex; flex-direction: column; align-items: stretch; }
-  .image-lab-output { min-height: 260px; }
-  .image-lab-thumb { --img-thumb-h: 360px; }
 }
 @media (max-width: 700px) {
-  .world-creation-pane, .image-lab-pane { padding: 10px; }
+  .world-creation-pane { padding: 10px; }
   .world-studio { gap: 10px; }
   .world-studio-title b { font-size: 15px; }
   .world-studio-sub { display: none; }
   .world-architect-log { max-height: 40vh; }
   .world-field-grid { grid-template-columns: 1fr; }
-  .image-lab { gap: 10px; }
-  .image-lab-head { align-items: flex-start; flex-direction: column; }
-  .image-lab-chip { align-self: flex-start; }
-  .image-lab-body { padding: 10px; }
-  .image-lab-prompt textarea { min-height: 190px; }
-  .image-lab-thumb { --img-thumb-h: 280px; }
 }
 
 /* ---- create-story modal ---- */

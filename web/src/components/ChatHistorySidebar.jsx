@@ -67,10 +67,8 @@ export default function ChatHistorySidebar({
   mainView = "chat",
   onNavGame,
   onNavLibrary,
-  onNavImage,
   onNavBestiary,
   onNavAtlas,
-  imageLabEnabled = false,
 }) {
   const { i18n, t } = useTranslation("game");
   const dateFormatter = useMemo(
@@ -138,10 +136,9 @@ export default function ChatHistorySidebar({
     };
   }, [sortedChats]);
   const isGameView = mainView === "chat";
-  const isImageView = mainView === "image";
   const isBestiaryView = mainView === "bestiary";
   const isAtlasView = mainView === "atlas";
-  const isLibraryView = !isGameView && !isImageView && !isBestiaryView && !isAtlasView;
+  const isLibraryView = !isGameView && !isBestiaryView && !isAtlasView;
   // Выбор раздела закрывает дровер (актуально только на мобилке — на десктопе
   // секция разделов скрыта CSS'ом и сюда не попасть).
   const pickNav = (fn) => () => {
@@ -244,15 +241,6 @@ export default function ChatHistorySidebar({
           >
             <Icon name="book" size={15} /> {t("history.nav.library")}
           </button>
-          {imageLabEnabled && (
-            <button
-              type="button"
-              className={"sidebar-nav-item" + (isImageView ? " is-current" : "")}
-              onClick={pickNav(onNavImage)}
-            >
-              <Icon name="image" size={15} /> Image Lab
-            </button>
-          )}
           <button type="button" className={"sidebar-nav-item" + (isBestiaryView ? " is-current" : "")}
             onClick={pickNav(onNavBestiary)} aria-current={isBestiaryView ? "page" : undefined}>
             <Icon name="paw" size={15} /> {t("bestiary:title")}

@@ -12,8 +12,7 @@
   "nav": {
     "sections": "Разделы",
     "game": "Игра",
-    "library": "Библиотека",
-    "imageLab": "Image Lab"
+    "library": "Библиотека"
   },
   "search": {
     "open": "Открыть общий поиск",

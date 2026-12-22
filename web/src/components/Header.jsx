@@ -343,11 +343,9 @@ export default function Header({
   mainView = "chat",
   onNavGame,
   onNavLibrary,
-  onNavImage,
   onNavBestiary,
   onNavAtlas,
   onOpenSearch,
-  imageLabEnabled = false,
   srv,
   sidecarStatus,
   connectors,
@@ -381,10 +379,9 @@ export default function Header({
 
   // Nav highlight: the studios (world/story/character) live inside Библиотека.
   const isGame = mainView === "chat";
-  const isImage = mainView === "image";
   const isBestiary = mainView === "bestiary";
   const isAtlas = mainView === "atlas";
-  const isLibrary = !isGame && !isImage && !isBestiary && !isAtlas;
+  const isLibrary = !isGame && !isBestiary && !isAtlas;
   const isStudio = mainView.endsWith("-studio");
 
   return (
@@ -452,18 +449,6 @@ export default function Header({
           <Icon name="book" size={14} />
           <span>{t("common:nav.library")}</span>
         </button>
-        {imageLabEnabled && (
-          <button
-            type="button"
-            className={"header-nav-btn" + (isImage ? " active" : "")}
-            title={t("common:nav.imageLab")}
-            onClick={onNavImage}
-            aria-current={isImage ? "page" : undefined}
-          >
-            <Icon name="image" size={14} />
-            <span>{t("common:nav.imageLab")}</span>
-          </button>
-        )}
         <button type="button" className={"header-nav-btn" + (isBestiary ? " active" : "")}
           title={t("bestiary:title")}
           onClick={onNavBestiary} aria-current={isBestiary ? "page" : undefined}>

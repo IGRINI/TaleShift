@@ -25,7 +25,7 @@ function ReferenceStrip({ urls, label, t }) {
   </ol>;
 }
 
-function SentReferences({ attempts, gallery, t }) {
+function SentReferences({ attempts, t }) {
   const title = t("imageDebug.sentReferences");
   const groups = attempts.map(({ attempt, provider, urls, prepared_urls: prepared }) => {
     const retried = attempts.length > 1 || attempt > 1;
@@ -40,13 +40,10 @@ function SentReferences({ attempts, gallery, t }) {
       </ReferenceDisclosure>}
     </div>;
   });
-  return gallery ? <ReferenceDisclosure label={title}>{groups}</ReferenceDisclosure> :
-    <section aria-label={title}><h3 className="image-debug-media-label">{title}</h3>{groups}</section>;
+  return <section aria-label={title}><h3 className="image-debug-media-label">{title}</h3>{groups}</section>;
 }
 
-function LogEntry({ entry, gallery, t, language, receivedAt }) {
-  const Entry = gallery ? "article" : "details";
-  const Heading = gallery ? "header" : "summary";
+function LogEntry({ entry, t, language, receivedAt }) {
   const [now, setNow] = useState(receivedAt);
   const [expanded, setExpanded] = useState(false);
   const attempts = (entry.reference_attempts || []).filter(item => item.urls?.length || item.prepared_urls?.length);
@@ -60,7 +57,7 @@ function LogEntry({ entry, gallery, t, language, receivedAt }) {
   const stages = entry.stages || [];
   const duration = ms => ms < 1000
     ? t("imageDebug.milliseconds", { value: Math.max(0, Math.round(ms)) })
-    : t("studio:imageLab.elapsed", { seconds: (ms / 1000).toFixed(1) });
+    : t("imageDebug.elapsed", { seconds: (ms / 1000).toFixed(1) });
   const label = step => {
     let text = t(`imageDebug.stages.${step.name}`, { defaultValue: step.name });
     if (step.part === "style") text = t("imageDebug.styleStage", { stage: text });
@@ -68,10 +65,10 @@ function LogEntry({ entry, gallery, t, language, receivedAt }) {
     return text;
   };
   return (
-    <Entry className={`image-debug-entry is-${entry.status}`} onToggle={gallery ? undefined : event => {
+    <details className={`image-debug-entry is-${entry.status}`} onToggle={event => {
       if (event.target === event.currentTarget) setExpanded(event.currentTarget.open);
     }}>
-      <Heading>
+      <summary>
         <span className="image-debug-status">{running && stages.length ? label(stages.at(-1)) : t(`imageDebug.status.${entry.status}`, entry.status)}</span>
         {entry.source && ` · ${t(`imageDebug.sources.${entry.source}`, { defaultValue: entry.source })}`}
         {entry.subject && ` · ${entry.subject}`}
@@ -81,7 +78,7 @@ function LogEntry({ entry, gallery, t, language, receivedAt }) {
         {entry.http_status ? ` · HTTP ${entry.http_status}` : ""}
         {entry.status === "check" && entry.score != null ? ` · ${Number(entry.score).toFixed(1)}/10` : ""}
         {entry.references ? ` · ${t("imageDebug.references", { count: entry.references })}` : ""}
-      </Heading>
+      </summary>
       <div className="image-debug-meta">
         {[entry.provider, entry.model, entry.workflow, entry.steps && t("imageDebug.steps", { count: entry.steps }), entry.text_encoder, entry.vae, entry.lora,
           entry.width && entry.height ? `${entry.width}×${entry.height}` : ""]
@@ -91,8 +88,8 @@ function LogEntry({ entry, gallery, t, language, receivedAt }) {
       {entry.prompt_model && <div className="image-debug-meta">
         {t("imageDebug.promptModel", { model: [entry.prompt_connector, entry.prompt_model].filter(Boolean).join(" / "), effort: entry.prompt_effort || "default" })}
       </div>}
-      {attempts.length > 0 && (expanded || gallery) && <SentReferences attempts={attempts} gallery={gallery} t={t} />}
-      {entry.references > 0 && !running && !attempts.length && (expanded || gallery) &&
+      {attempts.length > 0 && expanded && <SentReferences attempts={attempts} t={t} />}
+      {entry.references > 0 && !running && !attempts.length && expanded &&
         <p className="image-debug-meta">{t("imageDebug.referenceCountOnly")}</p>}
       {stages.length > 0 && <ol className="image-debug-stages">
         {stages.map((step, index) => <li key={index}>
@@ -115,21 +112,19 @@ function LogEntry({ entry, gallery, t, language, receivedAt }) {
       {attempts.length > 0 && entry.image_urls?.length > 0 && <h3 className="image-debug-media-label">{t("imageDebug.generatedImages")}</h3>}
       {entry.image_urls?.length > 0 && (
         <div className="image-debug-images">
-          {entry.image_urls.map((url) => gallery ? (
-            <ZoomableImage key={url} src={url} alt={t("studio:imageLab.generatedAlt")} loading="lazy" />
-          ) : (
+          {entry.image_urls.map((url) => (
             <a key={url} href={url} target="_blank" rel="noreferrer">
-              <img src={url} alt={t("studio:imageLab.generatedAlt")} loading="lazy" />
+              <img src={url} alt={t("imageDebug.generatedAlt")} loading="lazy" />
             </a>
           ))}
         </div>
       )}
       {entry.prompt && <pre>{entry.prompt}</pre>}
-    </Entry>
+    </details>
   );
 }
 
-export default function ImageDebugLog({ gallery = false, refreshKey }) {
+export default function ImageDebugLog() {
   const { t, i18n } = useTranslation("settings");
   const [cursors, setCursors] = useState([null]);
   const [page, setPage] = useState(null);
@@ -166,7 +161,7 @@ export default function ImageDebugLog({ gallery = false, refreshKey }) {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [cursors, refreshKey]);
+  }, [cursors]);
 
   const clear = async () => {
     setClearing(true);
@@ -183,16 +178,16 @@ export default function ImageDebugLog({ gallery = false, refreshKey }) {
   };
 
   return (
-    <section className={gallery ? "image-debug image-debug-gallery" : "image-debug"}>
+    <section className="image-debug">
       <div className="image-debug-head">
-        <h2>{t(gallery ? "imageDebug.history" : "imageDebug.title")}</h2>
-        {!gallery && <button type="button" className="btn small" disabled={clearing} onClick={clear}>{t("imageDebug.clear")}</button>}
+        <h2>{t("imageDebug.title")}</h2>
+        <button type="button" className="btn small" disabled={clearing} onClick={clear}>{t("imageDebug.clear")}</button>
       </div>
       {error && <div className="image-debug-error" role="alert">{error}</div>}
       {current?.entries.length === 0 && !error && <p className="image-debug-empty">{t("imageDebug.empty")}</p>}
       <div className="image-debug-entries">
         {current?.entries.map((entry) => (
-          <LogEntry key={entry.id} entry={entry} gallery={gallery} t={t} language={i18n.resolvedLanguage} receivedAt={current.receivedAt} />
+          <LogEntry key={entry.id} entry={entry} t={t} language={i18n.resolvedLanguage} receivedAt={current.receivedAt} />
         ))}
       </div>
       {(before != null || current?.next != null) && (

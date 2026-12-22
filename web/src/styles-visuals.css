@@ -89,14 +89,6 @@
 .image-debug-entry pre { white-space: pre-wrap; word-break: break-word; margin: 4px 0; max-height: 220px; overflow: auto; font-size: 11.5px; }
 .image-debug-images { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
 .image-debug-images img { display: block; max-height: 180px; border-radius: var(--r-sm); border: 1px solid var(--border-1); }
-.image-lab:has(.image-debug-gallery) .image-lab-body { flex: none; }
-.image-debug-gallery { flex: none; gap: 12px; padding: 14px; background: var(--surface-1); border: 1px solid var(--border-0); border-radius: var(--r-xl); }
-.image-debug-gallery .image-debug-entries { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; align-items: start; }
-.image-debug-gallery .image-debug-entry { min-width: 0; padding: 10px; }
-.image-debug-gallery .image-debug-images { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); }
-.image-debug-gallery .zoomable-image { border: 0; background: var(--surface-0); }
-.image-debug-gallery .zoomable-image:focus-visible { outline: 2px solid var(--brand-text); outline-offset: 2px; }
-.image-debug-gallery .zoomable-image img { height: 150px; object-fit: contain; }
 .image-debug-media-label, .image-debug-disclosure > summary { margin: 8px 0 4px; color: var(--text-2); font: 600 12px/1.4 var(--font-ui); }
 .image-debug-reference-attempt + .image-debug-reference-attempt { margin-top: 8px; }
 .image-debug-reference-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; padding: 0; list-style: none; }

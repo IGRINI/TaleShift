@@ -529,36 +529,6 @@
       "addLevel": "+ level {{level}}"
     }
   },
-  "imageLab": {
-    "kicker": "developer image lab",
-    "title": "Image generation",
-    "promptLabel": "Prompt",
-    "promptPlaceholder": "English prompt...",
-    "editPicture": "Edit the first picture",
-    "editPictures": "Optional reference pictures (up to {{count}}). For an edit, choose the source picture first.",
-    "removePicture": "Remove {{name}}",
-    "generate": "Generate",
-    "generating": "Generating…",
-    "elapsed": "{{seconds}}s",
-    "seed": "Seed: {{value}}",
-    "generatedAlt": "Generated image",
-    "generatedCaption": "Generated image",
-    "empty": "The image will appear here",
-    "status": {
-      "disabled": "Image disabled",
-      "ready": "Image ready",
-      "warming": "Image warming up",
-      "failed": "Image error",
-      "loading": "Image loading"
-    },
-    "errors": {
-      "pictureLimit": "Choose up to {{count}} reference pictures.",
-      "unreadablePicture": "Couldn’t read the reference image “{{name}}”.",
-      "notGenerated": "the image was not generated",
-      "missingUrl": "the sidecar did not return an image URL",
-      "failed": "could not generate the image"
-    }
-  },
   "worldDetail": {
     "abilities": {
       "subtitle": "Character ability",

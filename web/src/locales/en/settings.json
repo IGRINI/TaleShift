@@ -234,7 +234,7 @@
     "imageRedrawMinTurns": "Turns between portrait updates",
     "imageRedrawMinTurnsHint": "Use 0 for immediate appearance updates. Changing location always refreshes portraits in the background.",
     "imageDebug": "Image debug log",
-    "imageDebugHint": "Saves prompts, sent reference images, results and self-check ratings from chats, studios and Image Lab. Open the history in Image Lab or in the debug panel next to the chat.",
+    "imageDebugHint": "Saves prompts, sent reference images, results and self-check ratings. Open the history in the debug panel next to the chat.",
     "imageSteps": "Sampling steps",
     "imageStepsHint": "Set to 0 for the workflow default ({{steps}} steps).",
     "imageResolution": "Requested resolution",
@@ -313,7 +313,8 @@
   },
   "imageDebug": {
     "title": "Image requests",
-    "history": "Generation history",
+    "elapsed": "{{seconds}}s",
+    "generatedAlt": "Generated image",
     "newer": "Newer requests",
     "older": "Older requests",
     "clear": "Clear",

@@ -260,8 +260,7 @@ b, strong, .num { font-variant-numeric: tabular-nums; }
 .sheet-map-key, .sheet-map-val, .sheet-list-input, .slot-num,
 .story-picker select, .wiz-name input,
 .tok-text, .tok-keyinputs input, .tok-controls select,
-.world-architect-input-row textarea,
-.image-lab-prompt textarea {
+.world-architect-input-row textarea {
   min-width: 0;
   background: var(--surface-0);
   color: var(--text-1);
@@ -280,16 +279,14 @@ b, strong, .num { font-variant-numeric: tabular-nums; }
 .sheet-map-key:focus, .sheet-map-val:focus, .sheet-list-input:focus, .slot-num:focus,
 .story-picker select:focus, .wiz-name input:focus,
 .tok-text:focus, .tok-keyinputs input:focus, .tok-controls select:focus,
-.world-architect-input-row textarea:focus,
-.image-lab-prompt textarea:focus {
+.world-architect-input-row textarea:focus {
   border-color: var(--brand-line);
   box-shadow: 0 0 0 3px var(--brand-tint);
 }
 .control:disabled,
 .world-field input:disabled, .world-field select:disabled, .world-field textarea:disabled,
 .story-picker select:disabled,
-.world-architect-input-row textarea:disabled,
-.image-lab-prompt textarea:disabled { opacity: 0.55; cursor: default; }
+.world-architect-input-row textarea:disabled { opacity: 0.55; cursor: default; }
 
 input[type="checkbox"] { accent-color: var(--brand); }
 
