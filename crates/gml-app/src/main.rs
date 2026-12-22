@@ -778,7 +778,7 @@ async fn run_server(lan: bool) {
             println!("\nstopping…");
         }
     }
-    sidecar.shutdown().await;
+    tokio::join!(app.state.voice_studio.shutdown(), sidecar.shutdown());
 }
 
 // =========================================================================
@@ -859,6 +859,7 @@ fn run_desktop() {
     // Keep the runtime + sidecar alive for the lifetime of the app, and shut
     // them down when the window closes.
     let sidecar_for_exit = app.sidecar.clone();
+    let studio_for_exit = app.state.voice_studio.clone();
     let handle_for_exit = handle.clone();
     let origin_for_setup = origin.clone();
 
@@ -899,9 +900,8 @@ fn run_desktop() {
             if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
                 // Kill the TTS sidecar (process tree) on exit. The embedded
                 // server tasks die with the runtime when the process exits.
-                let sidecar = sidecar_for_exit.clone();
-                handle_for_exit.block_on(async move {
-                    sidecar.shutdown().await;
+                handle_for_exit.block_on(async {
+                    tokio::join!(studio_for_exit.shutdown(), sidecar_for_exit.shutdown());
                 });
             }
         });

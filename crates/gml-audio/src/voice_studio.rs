@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::{Child, ChildStdin, ChildStdout, Command},
-    sync::Mutex,
+    sync::{watch, Mutex},
     time::{sleep_until, timeout, Instant},
 };
 
@@ -261,14 +261,14 @@ fn interpreter(project: &Path, fallback: bool) -> Command {
 struct Worker {
     installation: Installation,
     child: Child,
-    _tree: proc::ProcessTree,
+    tree: proc::ProcessTree,
     input: ChildStdin,
     output: ChildStdout,
     expires: Instant,
 }
 
 impl Worker {
-    async fn start(installation: &Installation, fallback: bool) -> io::Result<Self> {
+    fn spawn(installation: &Installation, fallback: bool) -> io::Result<Self> {
         let project = &installation.project;
         let data = tts::cache_dir().join("voicestudio-worker");
         fs::create_dir_all(&data)?;
@@ -320,9 +320,9 @@ impl Worker {
                 }
             }
         });
-        let mut worker = Self {
+        Ok(Self {
             installation: installation.clone(),
-            _tree: proc::ProcessTree::attach(
+            tree: proc::ProcessTree::attach(
                 child
                     .id()
                     .ok_or_else(|| io::Error::other("VoiceStudio exited"))?,
@@ -331,15 +331,30 @@ impl Worker {
             output: child.stdout.take().expect("piped stdout"),
             child,
             expires: Instant::now() + IDLE,
-        };
-        let ready = worker
+        })
+    }
+
+    async fn ready(&mut self) -> io::Result<()> {
+        let ready = self
             .read_frame()
             .await
             .map_err(|e| io::Error::new(e.kind(), format!("VoiceStudio startup: {e}")))?;
-        if ready["op"] != "ready" || ready["engine"] != installation.model.engine() {
+        if ready["op"] != "ready" || ready["engine"] != self.installation.model.engine() {
             return Err(io::Error::other("Unexpected VoiceStudio worker"));
         }
-        Ok(worker)
+        Ok(())
+    }
+
+    async fn stop(mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            self.tree.kill();
+            if !matches!(
+                timeout(Duration::from_secs(2), self.child.wait()).await,
+                Ok(Ok(_))
+            ) {
+                tracing::warn!("VoiceStudio worker did not confirm exit");
+            }
+        }
     }
 
     async fn read_frame(&mut self) -> io::Result<Value> {
@@ -439,10 +454,16 @@ fn trim_silence(pcm: &[u8], rate: u32) -> &[u8] {
 #[derive(Default)]
 struct Slot {
     worker: Option<Worker>,
-    failed: Option<Instant>,
+    failed: Option<(Instant, &'static str)>,
 }
 
 impl Slot {
+    async fn stop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            worker.stop().await;
+        }
+    }
+
     fn check(&mut self) {
         if self
             .worker
@@ -454,9 +475,19 @@ impl Slot {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct VoiceStudio {
     worker: Arc<Mutex<Slot>>,
+    stopping: watch::Sender<bool>,
+}
+
+impl Default for VoiceStudio {
+    fn default() -> Self {
+        Self {
+            worker: Default::default(),
+            stopping: watch::channel(false).0,
+        }
+    }
 }
 
 pub enum Voice<'a> {
@@ -497,15 +528,22 @@ impl VoiceStudio {
         slot.check();
         if slot.worker.is_some() {
             "ready"
-        } else if slot.failed.is_some() {
-            "failed"
+        } else if let Some((_, status)) = slot.failed {
+            status
         } else {
             "idle"
         }
     }
 
     pub async fn unload(&self) {
-        *self.worker.lock().await = Slot::default();
+        let mut slot = self.worker.lock().await;
+        slot.stop().await;
+        slot.failed = None;
+    }
+
+    pub async fn shutdown(&self) {
+        self.stopping.send_replace(true);
+        self.unload().await;
     }
 
     fn expire_when_idle(&self, pid: Option<u32>) {
@@ -523,7 +561,7 @@ impl VoiceStudio {
                     break;
                 }
                 if current.expires <= Instant::now() {
-                    guard.worker.take();
+                    guard.stop().await;
                     break;
                 }
                 deadline = current.expires;
@@ -543,40 +581,61 @@ impl VoiceStudio {
         let installation = Installation::discover(target.runtime, target.model)
             .ok_or_else(|| io::Error::other("VoiceStudio is not installed"))?;
         let request = voice.request(target.model, text, language, seed);
+        self.run_request(installation, request, probe).await
+    }
+
+    async fn run_request(
+        &self,
+        installation: Installation,
+        request: Value,
+        probe: bool,
+    ) -> io::Result<Vec<u8>> {
         let mut slot = self.worker.lock().await;
         slot.check();
         if !probe
             && slot
                 .failed
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(5))
+                .is_some_and(|(t, _)| t.elapsed() < Duration::from_secs(5))
         {
             return Err(io::Error::other("VoiceStudio is recovering"));
         }
-        let mut current = slot
+        if slot
             .worker
-            .take()
-            .filter(|w| w.installation == installation);
+            .as_ref()
+            .is_some_and(|w| w.installation != installation)
+        {
+            slot.stop().await;
+        }
+        let mut current = slot.worker.take();
+        let mut stopping = self.stopping.subscribe();
         for attempt in 0..=1 {
-            let result = async {
-                let mut worker = match current.take() {
-                    Some(worker) => worker,
-                    None => {
-                        let worker = timeout(
-                            Duration::from_secs(30),
-                            Worker::start(&installation, attempt != 0),
-                        )
-                        .await??;
-                        self.expire_when_idle(worker.child.id());
-                        worker
-                    }
-                };
-                let wav = timeout(Duration::from_secs(180), worker.generate(&request)).await??;
-                worker.expires = Instant::now() + IDLE;
-                slot.worker = Some(worker);
-                slot.failed = None;
-                Ok::<_, io::Error>(wav)
+            let mut failure = "startup_failed";
+            let result = tokio::select! {
+                biased;
+                _ = stopping.wait_for(|stop| *stop) => {
+                    Err(io::Error::new(io::ErrorKind::Interrupted, "VoiceStudio shutting down"))
+                }
+                result = async {
+                    let worker = match current.as_mut() {
+                        Some(worker) => worker,
+                        None => {
+                            let worker = current.insert(Worker::spawn(&installation, attempt != 0)?);
+                            timeout(Duration::from_secs(30), worker.ready()).await??;
+                            self.expire_when_idle(worker.child.id());
+                            worker
+                        }
+                    };
+                    failure = "failed";
+                    let wav = timeout(Duration::from_secs(180), worker.generate(&request)).await??;
+                    worker.expires = Instant::now() + IDLE;
+                    Ok::<_, io::Error>(wav)
+                } => result,
+            };
+            if result.is_err() {
+                if let Some(worker) = current.take() {
+                    worker.stop().await;
+                }
             }
-            .await;
             match result {
                 Err(error)
                     if attempt == 0
@@ -593,11 +652,16 @@ impl VoiceStudio {
                 {
                     tracing::warn!(%error, "Restarting disconnected VoiceStudio worker");
                 }
+                Err(error) if *stopping.borrow() => return Err(error),
                 Err(error) => {
-                    slot.failed = Some(Instant::now());
+                    slot.failed = Some((Instant::now(), failure));
                     return Err(error);
                 }
-                Ok(wav) => return Ok(wav),
+                Ok(wav) => {
+                    slot.worker = current;
+                    slot.failed = None;
+                    return Ok(wav);
+                }
             }
         }
         unreachable!()
@@ -607,6 +671,85 @@ impl VoiceStudio {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mock_installation(root: &Path) -> Installation {
+        Installation {
+            project: root.into(),
+            environment: root.into(),
+            weights: root.into(),
+            model: Model::OmniVoice,
+        }
+    }
+
+    #[tokio::test]
+    async fn distinguishes_launch_errors_and_does_not_restart_after_shutdown() {
+        let root = tempfile::tempdir().unwrap();
+        let studio = VoiceStudio::default();
+        let installation = mock_installation(root.path());
+        assert!(studio
+            .run_request(installation.clone(), json!({}), true)
+            .await
+            .is_err());
+        assert_eq!(studio.status(), "startup_failed");
+        studio.shutdown().await;
+        let err = studio
+            .run_request(installation, json!({}), true)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(studio.status(), "idle");
+    }
+
+    #[tokio::test]
+    async fn shutdown_interrupts_an_active_worker() {
+        let root = tempfile::tempdir().unwrap();
+        let studio = VoiceStudio::default();
+        let installation = mock_installation(root.path());
+        #[cfg(windows)]
+        let mut cmd = Command::new("powershell.exe");
+        #[cfg(windows)]
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Start-Sleep -Seconds 30",
+        ]);
+        #[cfg(unix)]
+        let mut cmd = Command::new("sleep");
+        #[cfg(unix)]
+        cmd.arg("30");
+        proc::no_window(&mut cmd);
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        studio.worker.lock().await.worker = Some(Worker {
+            installation: installation.clone(),
+            tree: proc::ProcessTree::attach(child.id().unwrap()),
+            input: child.stdin.take().unwrap(),
+            output: child.stdout.take().unwrap(),
+            child,
+            expires: Instant::now() + IDLE,
+        });
+        let client = studio.clone();
+        let request =
+            tokio::spawn(async move { client.run_request(installation, json!({}), true).await });
+        timeout(Duration::from_secs(4), async {
+            while studio.status() != "busy" {
+                tokio::task::yield_now().await;
+            }
+            studio.shutdown().await;
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            request.await.unwrap().unwrap_err().kind(),
+            io::ErrorKind::Interrupted
+        );
+        assert_eq!(studio.status(), "idle");
+    }
 
     #[test]
     fn accepts_runtime_root_and_project_but_not_an_incomplete_installation() {

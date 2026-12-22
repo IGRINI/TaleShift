@@ -21,12 +21,35 @@ $StopFile = Join-Path $ControlDir "stop"
 $ProcessFile = Join-Path $ControlDir "process.json"
 $RepoKey = [System.IO.Path]::GetFullPath($RepoRoot).ToLowerInvariant()
 
+function Test-RestrictedServer($Process, $Record) {
+    if ($Process.ProcessName -ne 'gml-app' -or ($Process.Path -and $Process.Path -ne $Executable)) {
+        return $false
+    }
+    try {
+        $info = Get-CimInstance Win32_Process -Filter "ProcessId=$($Process.Id)" -ErrorAction Stop
+        if ($info -and $info.CreationDate) {
+            return [Math]::Abs($info.CreationDate.ToFileTimeUtc() - [long]$Record.started) -lt 10
+        }
+    } catch [Microsoft.Management.Infrastructure.CimException] {
+    }
+    $url = (Get-TaleShiftServerEndpoints).Local
+    if ($url -notmatch '^http://(?:127\.0\.0\.1|\[::1\]):(\d+)$') { return $false }
+    $port = $Matches[1]
+    $listener = & "$env:SystemRoot\System32\netstat.exe" -ano |
+        Select-String "^\s*TCP\s+\S+:$port\s+\S+:0\s+\S+\s+$($Process.Id)\s*$"
+    return $listener -and (Test-ServerReady $url)
+}
+
 function Get-TaleShiftServer {
     if (Test-Path -LiteralPath $ProcessFile -PathType Leaf) {
         try {
             $record = Get-Content -LiteralPath $ProcessFile -Raw | ConvertFrom-Json
             $process = Get-Process -Id $record.pid -ErrorAction Stop
-            if ($process.Path -eq $Executable -and $process.StartTime.ToFileTimeUtc() -eq $record.started) {
+            if ($process.Path -and $process.StartTime) {
+                if ($process.Path -eq $Executable -and $process.StartTime.ToFileTimeUtc() -eq $record.started) {
+                    return $process
+                }
+            } elseif (Test-RestrictedServer $process $record) {
                 return $process
             }
         } catch {
@@ -133,7 +156,15 @@ function Stop-TaleShiftServer {
     New-Item -ItemType File -Path $StopFile -Force | Out-Null
     try {
         foreach ($process in $servers) {
-            if (-not $process.WaitForExit(5000)) {
+            if (-not $process.Path -or -not $process.StartTime) {
+                $deadline = [DateTime]::UtcNow.AddSeconds(5)
+                while (Get-Process -Id $process.Id -ErrorAction SilentlyContinue) {
+                    if ([DateTime]::UtcNow -ge $deadline) {
+                        throw "TaleShift PID $($process.Id) did not stop. Retry from the account that started it."
+                    }
+                    Start-Sleep -Milliseconds 100
+                }
+            } elseif (-not $process.WaitForExit(5000)) {
                 & (Join-Path $env:SystemRoot "System32\taskkill.exe") /PID $process.Id /T /F | Out-Null
                 if (-not $process.WaitForExit(5000)) {
                     throw "TaleShift server PID $($process.Id) did not stop."

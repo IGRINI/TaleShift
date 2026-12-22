@@ -987,10 +987,19 @@ impl Sidecar {
             let healthy = self.probe_health().await;
             let new_state = {
                 let mut g = self.inner().lock().unwrap();
+                if let Some(message) = reap_exited_child(&mut g) {
+                    return Err(SidecarError::Exited(message));
+                }
+                if g.sm.state() == SidecarState::Failed && g.child.is_none() {
+                    if let Some(message) = &g.last_error {
+                        return Err(SidecarError::Exited(message.clone()));
+                    }
+                }
                 g.sm.on_health(Instant::now(), healthy)
             };
             match new_state {
                 SidecarState::Ready => return Ok(()),
+                SidecarState::Disabled => return Err(SidecarError::Disabled),
                 SidecarState::Failed => {
                     let message = format!(
                         "sidecar did not become ready within {:?}",
@@ -1002,7 +1011,7 @@ impl Sidecar {
                     }
                     return Err(SidecarError::Timeout(self.cfg.ready_timeout));
                 }
-                _ => tokio::time::sleep(HEALTH_POLL_INTERVAL).await,
+                SidecarState::Starting => tokio::time::sleep(HEALTH_POLL_INTERVAL).await,
             }
         }
     }

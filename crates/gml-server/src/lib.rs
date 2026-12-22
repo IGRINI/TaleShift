@@ -5640,8 +5640,8 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
     let stt_enabled = stt_requested && stt_available;
     let tts_requested = state.settings.tts_enabled(Some(&retrieval));
     let tts_status = role_tts::availability(state, &retrieval);
-    let studio_failed =
-        retrieval["tts_provider"] == "voicestudio" && state.voice_studio.status() == "failed";
+    let studio_failed = retrieval["tts_provider"] == "voicestudio"
+        && matches!(state.voice_studio.status(), "failed" | "startup_failed");
     let tts_available = tts_status.is_ok() && !studio_failed;
     let tts_enabled = state.settings.local_tts_enabled(Some(&retrieval)) && tts_available;
     let image_enabled = image_generation_enabled(state);
@@ -6096,7 +6096,7 @@ fn sidecar_components(
             } else {
                 component_field(health, "tts", "voices").cloned().unwrap_or_else(|| json!([]))
             },
-            "error": if tts_enabled && settings["tts_provider"] == "voicestudio" && studio_status == "failed" {
+            "error": if tts_enabled && settings["tts_provider"] == "voicestudio" && matches!(studio_status, "failed" | "startup_failed") {
                 "VoiceStudio worker failed"
             } else if tts_enabled { tts_status.err().unwrap_or_default() } else { "" },
         },

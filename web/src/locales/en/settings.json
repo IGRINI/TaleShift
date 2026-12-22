@@ -52,7 +52,8 @@
       "idle": "VoiceStudio will start on the first line.",
       "busy": "VoiceStudio is loading the model or generating speech.",
       "ready": "VoiceStudio is ready.",
-      "failed": "VoiceStudio failed. Check the runtime path and free GPU memory. TaleShift will try again on the next request.",
+      "startup_failed": "The VoiceStudio engine failed to start. Restart TaleShift from your Windows account and check the VoiceStudio runtime folder.",
+      "failed": "VoiceStudio could not generate speech. TaleShift will retry on the next request.",
       "missing": "Check the runtime folder containing project/.venv and the selected model installation in VoiceStudio."
     },
     "studioCasting": "Describe gender, age and pitch, for example “Mature male voice, low baritone”. Add “whisper” for a whispered delivery.",
