@@ -1,3 +1,4 @@
+mod ammunition;
 mod catalog;
 mod trade;
 use crate::{
@@ -11,6 +12,8 @@ pub use catalog::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+
+pub(crate) use ammunition::AmmunitionUse;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -90,6 +93,9 @@ impl Good {
     pub fn view(&self, id: &str) -> Result<Value, String> {
         let mut data = json!(self);
         data["id"] = json!(id);
+        if ammunition::is_ammunition(&self.spec.kind) {
+            data["ammunition"] = json!(true);
+        }
         data["material_ru"] = json!(material(&self.spec.material)?.ru);
         data["estimate"] = json!(self.estimate()?);
         Ok(data)
@@ -203,6 +209,10 @@ impl World {
         data.validate()?;
         self.economy = data;
         self.reconcile_goods();
+        let ids: Vec<_> = self.economy.items.keys().cloned().collect();
+        for id in ids {
+            self.normalize_ammunition_name(&id);
+        }
         Ok(())
     }
 

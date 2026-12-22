@@ -20,7 +20,7 @@ struct Request {
     preview: bool,
 }
 
-fn index(list: &[String], name: &str) -> Result<usize, String> {
+pub(super) fn index(list: &[String], name: &str) -> Result<usize, String> {
     let mut found = list
         .iter()
         .enumerate()
@@ -41,7 +41,7 @@ fn valid_name(name: &str) -> bool {
         && Wallet::parse(name).is_none()
 }
 
-fn split_value(value: u64, quantity: u64, total: u64) -> u64 {
+pub(super) fn split_value(value: u64, quantity: u64, total: u64) -> u64 {
     (u128::from(value) * u128::from(quantity) / u128::from(total)) as u64
 }
 
@@ -62,7 +62,7 @@ impl World {
         }
     }
 
-    fn check_name(&self, name: &str) -> Result<(), String> {
+    pub(super) fn check_name(&self, name: &str) -> Result<(), String> {
         if !valid_name(name) {
             return Err("Provide a distinct non-currency name without an em dash separator".into());
         }
@@ -122,9 +122,9 @@ impl World {
         }
         good.estimate()?;
         let id = self.next_good_id()?;
-        let view = good.view(&id)?;
-        self.economy.items.insert(id, good);
-        Ok(view)
+        self.economy.items.insert(id.clone(), good);
+        self.normalize_ammunition_name(&id);
+        self.economy.items[&id].view(&id)
     }
 
     fn check_slot(&self, good: &Good) -> Result<(), String> {
@@ -167,8 +167,6 @@ impl World {
             }
             let ru = self.world_canon.content_locale == ContentLocale::Russian;
             let name = match (g.spec.kind.as_str(), ru) {
-                ("arrow", true) => "Стрелы",
-                ("arrow", false) => "Arrows",
                 ("paper_scrap", true) => "Бумажные обрезки",
                 ("paper_scrap", false) => "Paper scraps",
                 _ => g.name.split(" × ").next().unwrap_or(&g.name),
@@ -325,6 +323,9 @@ impl World {
             }
             "consume" => {
                 let amount = req.quantity.unwrap_or(1);
+                if ammunition::is_ammunition(&g.spec.kind) {
+                    return self.consume_ammunition(id, amount);
+                }
                 self.spend_good(id, &g, amount)?;
                 return Ok(json!({"consumed":amount,"remaining":g.spec.quantity-amount}));
             }

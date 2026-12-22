@@ -6,7 +6,7 @@ pub(super) fn execute(session: &mut Session, args: &Value, sink: &Sink) -> ToolE
     let before = world.player_character_export(true);
     match world.economy_action(args) {
         Ok(value) => {
-            if value.get("op").is_some() && value["replayed"] != true {
+            if value.get("op").is_some() && value["replayed"] != true && value["ammunition"] != true {
                 let sheet = world.player_character_export(true);
                 let mut fields = vec![];
                 let mut changes = vec![];

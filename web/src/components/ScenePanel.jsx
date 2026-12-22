@@ -77,17 +77,23 @@ function Inventory({ inventory, wallet, goods }) {
       <MaterialCatalog />
       {items.length ? (
         <ul>
-          {items.map(({ name, description }, index) => (
-            <li key={name + index}>
-              {description || known.has(name) ? (
-                <details>
-                  <summary>{name}<Icon name="chevron-down" size={13} /></summary>
-                  {description && <p>{description}</p>}
-                  <GoodDetails good={known.get(name)} />
-                </details>
-              ) : name}
-            </li>
-          ))}
+          {items.map(({ name, description }, index) => {
+            const good = known.get(name);
+            return (
+              <li key={name + index}>
+                {description || good ? (
+                  <details>
+                    <summary>
+                      {name}{good?.ammunition && ` × ${good.spec.quantity}`}
+                      <Icon name="chevron-down" size={13} />
+                    </summary>
+                    {description && <p>{description}</p>}
+                    <GoodDetails good={good} />
+                  </details>
+                ) : name}
+              </li>
+            );
+          })}
         </ul>
       ) : <p>{t("scenePanel.noItems")}</p>}
       {goods?.filter(g => g.location === "equipment").map(g =>

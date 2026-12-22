@@ -2549,12 +2549,13 @@ async fn post_save_character(
         move || -> Result<Option<LiveCharacterSnapshot>, gml_persistence::StoreError> {
             store.with_runtime(&scope2, &chat_id2, |rt| {
                 let mode = rt.session.world.ruleset();
-                let pc = match mode {
+                let mut pc = match mode {
                     Ruleset::Narrative => rt.session.world.narrative_character_package(),
                     Ruleset::DndLegacy => gml_orchestrator::session_payload::player_character_payload(
                         &rt.session.world.player_character,
                     ),
                 };
+                pc["inventory"] = json!(rt.session.world.inventory_for_character_package());
                 // The session's launch provenance becomes the saved character's base
                 // refs: the world/story this hero was actually played in.
                 let to_base = |r: &Option<gml_world::PackageRef>| {

@@ -551,6 +551,19 @@ impl World {
         }
         let revision = state.revision.checked_add(1).ok_or("revision overflow")?;
         let mut action = args.clone();
+        let ammunition = action.as_object_mut().unwrap().remove("ammo");
+        let ammunition = if let Some(ammunition) = ammunition {
+            if !matches!(op, "resolve" | "practice" | "use_skill")
+                || action.get("actor").is_some_and(|actor| actor != "player")
+            {
+                return Err("ammo is available for player resolve, practice and use_skill actions".into());
+            }
+            let request: crate::economy::AmmunitionUse =
+                serde_json::from_value(ammunition).map_err(|error| error.to_string())?;
+            Some(self.prepare_ammunition(request)?)
+        } else {
+            None
+        };
         let charge = state.prepare_costs(self, op, &mut action, turn)?;
         let mut next = self.narrative.take().unwrap();
         let previous_reserves = next.reserves.clone();
@@ -565,6 +578,10 @@ impl World {
             }
         };
         next.apply_costs(self, charge, &mut result);
+        if let Some(spend) = ammunition {
+            result["ammo"] = self.spend_ammunition(spend);
+            self.player_character.card_revision += 1;
+        }
         next.revision = revision;
         result["revision"] = json!(next.revision);
         next.receipts.insert(

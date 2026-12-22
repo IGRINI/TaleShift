@@ -170,22 +170,68 @@ fn consuming_arrows_preserves_the_lot_and_does_not_restore_spent_ammunition() {
     let mut w = world();
     let item = action(
         &mut w,
-        json!({"op":"buy","spec":{"kind":"arrow","material":"wood","quantity":5},"name":"Five arrows","details":"Black feathers","request_id":"buy"}),
+        json!({"op":"buy","spec":{"kind":"arrow","material":"wood","quantity":5},"name":"Arrows","details":"Black feathers","request_id":"buy"}),
     );
     let id = &item["item"]["id"];
-    for (number, left) in [(1, 4), (2, 3)] {
-        let reply = action(
-            &mut w,
-            json!({"op":"consume","id":id,"request_id":format!("shoot{number}")}),
-        );
-        assert_eq!(reply["remaining"], left);
-        assert!(w
-            .player_character
-            .inventory
-            .iter()
-            .any(|entry| entry.ends_with(&format!("× {left} — Black feathers"))));
-    }
+    let shot = json!({"op":"consume","id":id,"request_id":"shoot","quantity":2});
+    assert_eq!(action(&mut w, shot.clone())["remaining"], 3);
+    assert_eq!(action(&mut w, shot)["replayed"], true);
+    assert_eq!(w.player_character.inventory.last().unwrap(), "Arrows — Black feathers");
+    assert_eq!(
+        w.inventory_for_character_package().last().unwrap(),
+        "Arrows × 3 — Black feathers"
+    );
     assert_eq!(w.goods_view()[0]["id"], *id);
+    assert_eq!(w.goods_view()[0]["spec"]["quantity"], 3);
+}
+
+#[test]
+fn legacy_ammunition_loads_with_a_stable_name_and_the_saved_count() {
+    let mut w = world();
+    let lot = action(
+        &mut w,
+        json!({"op":"buy","spec":{"kind":"arrow","material":"wood","quantity":4},"name":"Arrows","request_id":"buy"}),
+    );
+    let id = lot["item"]["id"].as_str().unwrap();
+    let mut saved = json!(w.economy);
+    saved["items"][id]["name"] = json!("Arrows × 4");
+    w.player_character.inventory = vec!["Arrows × 4 — Black feathers".into()];
+    w.restore_economy(&saved).unwrap();
+    assert_eq!(w.player_character.inventory, ["Arrows — Black feathers"]);
+    assert_eq!(w.goods_view()[0]["id"], id);
+    assert_eq!(w.goods_view()[0]["spec"]["quantity"], 4);
+}
+
+#[test]
+fn narrative_shots_spend_ammo_on_misses_and_reject_invalid_actions_without_spending() {
+    let mut w = world();
+    w.activate_narrative(&json!({"player_character":{"name":"Reed","inventory":["Bolts × 3"]}}))
+        .unwrap();
+    let lot = action(
+        &mut w,
+        json!({"op":"appraise","name":"Bolts × 3","spec":{"kind":"bolt","material":"wood","quantity":3},"request_id":"register"}),
+    );
+    let id = &lot["item"]["id"];
+    let shot = json!({"ability":"dex","intent":"Hit","approach":"Shoot","difficulty":"legendary",
+        "obstacle":"A tiny mark", "ammo":{"id":id,"quantity":2}});
+    let mut invalid = shot.clone();
+    invalid["ability"] = json!("unknown");
+    assert!(w.narrative_action("resolve", "first", &invalid, 1).is_err());
+    assert_eq!(w.goods_view()[0]["spec"]["quantity"], 3);
+
+    let result = w.narrative_action("resolve", "first", &shot, 1).unwrap();
+    assert_eq!(result["outcome"], "failure");
+    assert_eq!(result["ammo"]["remaining"], 1);
+    assert_eq!(w.narrative_action("resolve", "first", &shot, 1).unwrap(), result);
+    assert!(w.narrative_action("resolve", "too_many", &shot, 2).is_err());
+    assert_eq!(w.goods_view()[0]["spec"]["quantity"], 1);
+
+    let mut last = shot;
+    last["ammo"] = json!({"id":id});
+    assert_eq!(w.narrative_action("resolve", "last", &last, 2).unwrap()["ammo"]["remaining"], 0);
+    assert!(w.player_character.inventory.is_empty());
+    assert_eq!(w.goods_view(), json!([]));
+    assert!(w.narrative_action("resolve", "empty", &last, 3).is_err());
 }
 
 #[test]

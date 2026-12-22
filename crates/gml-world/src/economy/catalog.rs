@@ -112,6 +112,8 @@ pub const RECIPES: &[Recipe] = &[
     ),
     recipe("bow", &["wood", "bone"], 900, 4, 28, "hand", BOWS),
     recipe("arrow", &["wood"], 25, 1, 0, "", &[]),
+    recipe("bolt", &["wood"], 35, 1, 0, "", &[]),
+    recipe("sling_bullet", &["metal", "stone"], 30, 0, 0, "", &[]),
     recipe(
         "staff",
         &["wood", "bone"],
