@@ -53,6 +53,15 @@ test("the character and nearby cast remain readable before any pictures arrive",
   assert.doesNotMatch(html, /Offscreen|<img|Illustrate this moment/);
 });
 
+test("the wallet is on the hero card and the item list follows the quest journal", () => {
+  const html = render(Panel, {
+    playerCharacter: { name: "Courier", inventory: ["3 gp", "Letter — sealed", "5 gp"] },
+    children: createElement("section", null, "Find the bell"),
+  });
+  assert.match(html, /scene-wallet.*8 gp.*Character sheet.*Find the bell.*scene-inventory.*Letter.*sealed/);
+  assert.doesNotMatch(html, /3 gp|5 gp/);
+});
+
 test("the narrative sheet shows specialties and techniques but hides facts for other readers", () => {
   const html = render(Sheet, {
     pc: { name: "Courier", inventory: ["Letter"], equipment: ["Coat"] },

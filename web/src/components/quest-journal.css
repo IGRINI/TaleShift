@@ -26,10 +26,6 @@
   color: var(--brand-text);
   font-variant-numeric: tabular-nums;
 }
-@container scene-panel (min-width: 840px) {
-  .scene-quests { border: 0; padding-top: 0; }
-}
-
 .quest-journal {
   position: fixed;
   inset: 12px 12px 12px auto;

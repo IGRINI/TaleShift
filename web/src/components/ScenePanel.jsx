@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sceneVisualKey } from "../sceneVisualKey.js";
+import { sceneInventory } from "../sceneInventory.js";
 import Icon from "./Icon.jsx";
 import { ZoomableImage } from "./ImagePreview.jsx";
 import NpcTooltip from "./NpcTooltip.jsx";
@@ -42,7 +43,50 @@ function Portrait({ src, name, hero, creature, regenerate }) {
   );
 }
 
-function HeroCard({ character, name, hpText, onOpen, saveCharacterControl, onRegenerate }) {
+function Wallet({ money }) {
+  const { t } = useTranslation("game");
+  const title = t("scenePanel.money");
+  return (
+    <Tooltip pinnable className="scene-wallet" tipClassName="ui-tip-wrap" content={
+      <TipContent title={title} subtitle={money.join(" · ") || t("scenePanel.noAmount")} />
+    }>
+      <Icon name="coins" size={15} />
+      <span className="visually-hidden-input">{title}</span>
+      <span className="scene-balance">{money.join(" · ") || "—"}</span>
+      {money.length > 1 && <Icon name="chevron-down" size={12} />}
+    </Tooltip>
+  );
+}
+
+function Inventory({ items }) {
+  const { t } = useTranslation("game");
+  return (
+    <details className="scene-inventory" open>
+      <summary>
+        <Icon name="bag" size={15} />
+        {t("studio:worldDetail.character.inventory")}
+        <span>{items.length}</span>
+        <Icon name="chevron-down" size={14} />
+      </summary>
+      {items.length ? (
+        <ul>
+          {items.map(({ name, description }, index) => (
+            <li key={name + index}>
+              {description ? (
+                <details>
+                  <summary>{name}<Icon name="chevron-down" size={13} /></summary>
+                  <p>{description}</p>
+                </details>
+              ) : name}
+            </li>
+          ))}
+        </ul>
+      ) : <p>{t("scenePanel.noItems")}</p>}
+    </details>
+  );
+}
+
+function HeroCard({ character, name, hpText, money, onOpen, saveCharacterControl, onRegenerate }) {
   const { t } = useTranslation("game");
   const hp = character?.hp;
   const role = [
@@ -56,6 +100,7 @@ function HeroCard({ character, name, hpText, onOpen, saveCharacterControl, onReg
       <div className="scene-cover">
         <Portrait hero src={txt(character?.portrait_url)} name={name}
           regenerate={onRegenerate && (() => onRegenerate({ kind: "portrait", key: "player" }))} />
+        <Wallet money={money} />
         <div className="scene-identity">
           <button type="button" className="scene-link" onClick={onOpen} title={name}>{name}</button>
           <div className="scene-meta">
@@ -143,6 +188,7 @@ export default function ScenePanel({
   const date = [txt(time?.calendar_name), dateLabel, timeOfDay].filter(Boolean).join(" · ");
   const sceneTitle = txt(scene?.title);
   const pcName = txt(playerCharacter?.name);
+  const { items, money } = sceneInventory(playerCharacter?.inventory ?? narrativeSheet?.inventory);
   const sceneFacts = narrativeFacts.filter(f => f.subject !== "player");
   const presentIds = new Set(arr(scene?.present_npcs).map(String));
   const present = arr(npcs).filter(n => n && presentIds.has(String(n.id)));
@@ -166,7 +212,7 @@ export default function ScenePanel({
         </button>
         <div className="scene-content">
           {(pcName || saveCharacterControl) && (
-            <HeroCard character={playerCharacter} name={pcName || t("scene.characterFallback")} hpText={hpText}
+            <HeroCard character={playerCharacter} name={pcName || t("scene.characterFallback")} hpText={hpText} money={money}
               onOpen={() => setDetail("character")} onRegenerate={onRegenerate} saveCharacterControl={saveCharacterControl} />
           )}
           {(sceneClickable || date) && (
@@ -193,7 +239,12 @@ export default function ScenePanel({
             </section>
           )}
           <Nearby present={present} creatures={creatures} onRegenerate={onRegenerate} />
-          {children}
+          {(children || playerCharacter) && (
+            <div className="scene-log">
+              {children}
+              {playerCharacter && <Inventory items={items} />}
+            </div>
+          )}
         </div>
       </aside>
 

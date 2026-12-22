@@ -57,6 +57,8 @@ const P = {
   target: <><circle cx="12" cy="12" r="8.6" /><circle cx="12" cy="12" r="4.6" /><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" /></>,
   paw: <><ellipse cx="5" cy="10" rx="1.7" ry="2.4" transform="rotate(-23 5 10)" /><ellipse cx="9.5" cy="6.1" rx="1.6" ry="2.4" /><ellipse cx="14.8" cy="6.1" rx="1.6" ry="2.4" /><ellipse cx="19" cy="10" rx="1.7" ry="2.4" transform="rotate(23 19 10)" /><path d="M7.2 14.6c1.6-2 2.6-4 4.8-4s3.2 2 4.8 4c2.4 3.1.1 5.9-2.8 4.9a5.8 5.8 0 0 0-4 0c-2.9 1-5.2-1.8-2.8-4.9Z" /></>,
   shield: <path d="M12 3l7 2.6v5.1c0 4.6-2.9 7.9-7 9.8-4.1-1.9-7-5.2-7-9.8V5.6L12 3Z" />,
+  coins: <><ellipse cx="9" cy="7" rx="6.5" ry="3" /><path d="M2.5 7v4c0 1.7 2.9 3 6.5 3m6.5-7v3M2.5 11v4c0 1.7 2.9 3 6.5 3"/><circle cx="16.5" cy="15.5" r="5" /></>,
+  bag: <><rect x="4" y="6" width="16" height="15" rx="4" /><path d="M9 6V5a3 3 0 0 1 6 0v1M8 21v-6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v6M9 9.5h6" /></>,
   walk: <><circle cx="13" cy="4.5" r="1.8" /><path d="M12.5 8l-3 4 2.5 2.5V20M9.5 12l-2.5 6M12.5 8l3.5 2.5 2.5 1M12 14.5l3 2 1 3.5" /></>,
   image: <><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="8.7" cy="10" r="1.6" /><path d="M20.5 14.8l-4.3-4.3L6.5 19" /></>,
   message: <path d="M4 6.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9.5L4.5 21V6.5Z" />,
