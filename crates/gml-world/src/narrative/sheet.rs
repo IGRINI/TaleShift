@@ -33,6 +33,8 @@ pub struct Technique {
     pub name: String,
     pub school: String,
     pub effect: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unique: bool,
     #[serde(default)]
     pub aliases: BTreeSet<String>,
 }
@@ -138,9 +140,16 @@ impl Sheet {
 
     pub(super) fn learn(&mut self, mut new: Technique) -> Result<()> {
         new.validate()?;
+        new.school = self.skill_key(&new.school);
+        if std::iter::once(&new.name).chain(&new.aliases).any(|name| {
+            let key = self.school_key(name);
+            self.skills.contains_key(&key) || key == new.school
+        }) {
+            return Err("a technique needs a distinct name from the skill".into());
+        }
         let existing = self.techniques.iter().position(|t| {
             normalized(&t.effect) == normalized(&new.effect)
-                && normalized(&t.school) == normalized(&new.school)
+                && self.school_key(&t.school) == new.school
         });
         for (index, t) in self.techniques.iter().enumerate() {
             if Some(index) != existing
@@ -153,6 +162,7 @@ impl Sheet {
         }
         if let Some(index) = existing {
             let mut current = self.techniques[index].clone();
+            current.unique |= new.unique;
             new.aliases.insert(new.name);
             for alias in new.aliases {
                 if !current.has_name(&alias) {
@@ -167,6 +177,7 @@ impl Sheet {
             }
             new.aliases
                 .retain(|a| normalized(a) != normalized(&new.name));
+            self.skills.entry(new.school.clone()).or_default();
             self.techniques.push(new);
         }
         Ok(())

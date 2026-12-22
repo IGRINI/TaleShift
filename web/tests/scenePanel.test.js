@@ -10,11 +10,12 @@ import { createServer } from "vite";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const en = {};
+const ru = { narrative: JSON.parse(await readFile(new URL("../src/locales/ru/narrative.json", import.meta.url), "utf8")) };
 for (const name of ["game", "studio", "narrative"]) {
   en[name] = JSON.parse(await readFile(new URL(`../src/locales/en/${name}.json`, import.meta.url), "utf8"));
 }
 const i18n = createInstance();
-await i18n.init({ lng: "en", resources: { en }, interpolation: { escapeValue: false } });
+await i18n.init({ lng: "en", resources: { en, ru }, interpolation: { escapeValue: false } });
 const vite = await createServer({
   root,
   configFile: false,
@@ -22,8 +23,9 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true },
 });
 const load = async name => (await vite.ssrLoadModule(`/src/components/${name}.jsx`)).default;
-const [Panel, Sheet, Detail] = await Promise.all([
+const [Panel, Sheet, Detail, { SkillGain, NarrativeSkills }] = await Promise.all([
   load("ScenePanel"), load("CharacterSheet"), load("WorldDetailModal"),
+  vite.ssrLoadModule("/src/components/NarrativeSkills.jsx"),
 ]).finally(() => vite.close());
 
 function render(component, props) {
@@ -87,4 +89,32 @@ test("the DnD sheet preserves zero HP, signed bonuses and spell details", () => 
   assert.match(html, /Strength.*Dexterity/);
   assert.match(html, /Stealth.*\+5/);
   assert.match(html, /-1.*Fog Cloud.*Obscure the pier/);
+});
+
+test("school progress keeps the skill name, nests exercises and announces mastery with the exact turn", () => {
+  const gain = { skill: "air magic", previous_rank: 9, rank: 10, evolved: true, turn: 32, day: 2, time: "15:10" };
+  const html = render(Sheet, { narrativeSheet: {
+    skills: { "air magic": 10, fencing: 4 },
+    skill_progress: { "air magic": { last_gain: gain }, fencing: { practice_turns: 2, needed: 3 } },
+    specialties: { fencing: "Distance control" },
+    techniques: [
+      { name: "Gust", school: "air magic", effect: "Move a leaf" },
+      { name: "Wind letter", school: "air magic", effect: "Carry a message", unique: true },
+    ],
+  } });
+  assert.match(html, /Advanced air magic.*Skill evolved 9 → 10 · Turn 32 · Day 2, 15:10/);
+  assert.match(html, /<details><summary>Applications · 1.*Gust.*<\/details>.*Fencing.*2 of 3.*Distance control/);
+  assert.match(html, /Techniques.*Wind letter.*Carry a message/);
+  assert.equal(html.match(/Gust/g).length, 1);
+  assert.match(render(SkillGain, { gain }), /Skill evolved.*Advanced air magic.*Turn 32 · Day 2, 15:10.*9 → 10\/10/);
+});
+
+test("Russian magic titles and gain history follow the same discipline", () => {
+  const russian = i18n.cloneInstance({ lng: "ru" });
+  const renderRu = (component, props) => renderToStaticMarkup(createElement(I18nextProvider, { i18n: russian }, createElement(component, props)));
+  const sheet = { skills: { "огненные чары": 1, "магия воздуха": 10 },
+    skill_progress: { "огненные чары": { discipline: "магия огня", practice_turns: 1, needed: 3 } } };
+  assert.match(renderRu(NarrativeSkills, { sheet }), /Основы магии огня.*1 из 3.*Продвинутая магия воздуха/);
+  const gain = { skill: "магия воздуха", previous_rank: 0, rank: 1, turn: 7, day: 1, time: "21:15" };
+  assert.match(renderRu(SkillGain, { gain }), /Навык повышен.*Основы магии воздуха.*Ход 7 · День 1, 21:15.*0 → 1\/10/);
 });

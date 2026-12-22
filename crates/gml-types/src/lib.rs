@@ -135,7 +135,8 @@ mod tests {
     #[test]
     fn event_kind_all_contains_done_and_emitted() {
         // All streamed event kinds plus the server-pushed terminal `done`.
-        assert_eq!(event_kind::ALL.len(), 31);
+        assert_eq!(event_kind::ALL.len(), 32);
+        assert!(event_kind::ALL.contains(&event_kind::SKILL_GAIN));
         assert!(event_kind::ALL.contains(&event_kind::DONE));
         assert!(event_kind::ALL.contains(&event_kind::STATE_SYNC));
         assert!(event_kind::ALL.contains(&event_kind::NPC_SPEECH));

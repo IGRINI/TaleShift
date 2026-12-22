@@ -118,6 +118,46 @@ async fn request(state: &AppState, path: &str, data: Value) -> Value {
 }
 
 #[tokio::test]
+async fn narrative_training_announces_a_gain_once_and_saves_it_in_the_chat() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    let spy = install_identity_spy(&mut state);
+    let start = request(&state, "/chats", json!({"story_id":"narrative-ferry","activate":true})).await;
+    let chat = start["chat"]["id"].as_str().unwrap();
+    for (i, focus) in ["direction", "precision", "range"].iter().enumerate() {
+        let args = json!({"op":"practice","args":{
+            "request_id":"wind", "skill":"air magic", "focus":focus, "reason":"GM-only training detail"
+        }});
+        let call = || ParsedCall::new("narrative_action", args.as_object().unwrap().clone(), "train");
+        spy.lock().unwrap().scripted_calls.push_back(call());
+        if i == 2 {
+            spy.lock().unwrap().scripted_calls.push_back(call());
+        }
+        let (_, turn) = post_turn_request(&state, focus, Some(&format!("lesson-{i}"))).await;
+        assert_successful_done(&turn);
+        let events = sse_payloads(&turn);
+        let gains: Vec<_> = events.iter().filter(|e| e["kind"] == "skill_gain").collect();
+        assert_eq!(gains.len(), usize::from(i == 2), "{events:?}");
+        if let Some(event) = gains.first() {
+            assert_eq!(event["data"]["previous_rank"], 0);
+            assert_eq!(event["data"]["rank"], 1);
+            assert_eq!(event["data"]["turn"], 3);
+            assert!(!event.to_string().contains("GM-only"));
+        }
+    }
+    let (_, turn) = post_turn_request(&state, "range", Some("lesson-2")).await;
+    assert_eq!(sse_payloads(&turn).last().unwrap()["replayed"], true);
+    let restored = state.store.load_chat("shared", chat).unwrap();
+    let sheet = restored.session.world.narrative_character_export();
+    assert_eq!(sheet["skills"]["air magic"], 1);
+    assert_eq!(sheet["skill_progress"]["air magic"]["last_gain"]["turn"], 3);
+    let (_, bytes) = get(&state, "/transcript").await;
+    let transcript = String::from_utf8(bytes).unwrap();
+    assert_eq!(transcript.matches("\"skill_gain\"").count(), 1);
+    assert!(!transcript.contains("GM-only"));
+}
+
+#[tokio::test]
 async fn narrative_library_launches_comparative_encounters_and_restores_the_decision() {
     let tmp = tempfile::tempdir().unwrap();
     let mut state = mock_state(&tmp);

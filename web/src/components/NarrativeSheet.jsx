@@ -48,7 +48,7 @@ export function NarrativeEditor({ sheet = {}, update, disabled }) {
       }} /></label>)}</div>
     <fieldset><legend>{t("skills")}</legend>
       {Object.entries(sheet.skills || {}).map(([key,val]) => <div className="bestiary-actions" key={key}>
-        <label>{sheet.specialties?.[key] || key}<input type="number" min="0" max="10" value={val} onChange={e => setSkillRank(key,Number(e.target.value))} /></label>
+        <label>{[key, sheet.specialties?.[key]].filter(Boolean).join(" · ")}<input type="number" min="0" max="10" value={val} onChange={e => setSkillRank(key,Number(e.target.value))} /></label>
         <button type="button" className="btn" onClick={() => setSkillRank(key,null)}>{t("remove")}</button>
       </div>)}
       <div className="bestiary-actions"><label>{t("skillName")}<input value={skill} onChange={e => setSkill(e.target.value)} /></label>

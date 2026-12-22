@@ -152,39 +152,44 @@ fn narrative_school_advances_after_distinct_turns_and_synonyms_share_a_technique
     let mut s = session();
     let w = &mut s.world;
     let c = json!({"intent":"Cross against the current","approach":"Use ferrying expertise","skill":"ferrying","ability":"dex","obstacle":"Turbulent river","difficulty":"demanding"});
-    let upgrade = json!({"skill":"ferrying","title":"Master of the Rapids","reason":"Recovered three difficult crossings"});
     for i in 0..3 {
         w.narrative_action("resolve", &format!("attempt{i}"), &c, 1)
             .unwrap();
     }
-    assert!(w.narrative_action("evolve", "early", &upgrade, 1).is_err());
+    assert_eq!(
+        w.narrative_character_export()["skill_progress"]["ferrying"]["practice_turns"],
+        1
+    );
     for i in 2..4 {
         w.narrative_action("resolve", &format!("advance{i}"), &c, i)
             .unwrap();
     }
-    assert!(w.narrative_action("evolve", "repeat", &upgrade, 3).is_err());
+    assert_eq!(w.narrative_character_export()["skills"]["ferrying"], 6);
     for (turn, difficulty) in [(4, "formidable"), (5, "legendary")] {
         let mut fresh = c.clone();
         fresh["difficulty"] = json!(difficulty);
-        w.narrative_action("resolve", &format!("new{turn}"), &fresh, turn)
+        let result = w
+            .narrative_action("resolve", &format!("new{turn}"), &fresh, turn)
             .unwrap();
+        assert_eq!(result["assessment"]["actor"]["training"], 6);
+        assert_eq!(result.get("skill_gain").is_some(), turn == 5);
     }
-    let done = w.narrative_action("evolve", "master", &upgrade, 5).unwrap();
-    assert_eq!(done["rank"], 7);
     for name in ["Eddy turn", "Water hook"] {
         w.narrative_action(
             "learn_technique",
             name,
             &json!({"reason":"Learned a maneuver",
-            "technique":{"name":name,"school":"ferrying","effect":"Turn inside a strong current"}}),
-            4,
+            "technique":{"name":name,"school":"ferrying","effect":"Cross a waterfall upstream","unique":true}}),
+            6,
         )
         .unwrap();
     }
     let hero = w.narrative_character_export();
     assert_eq!(hero["techniques"].as_array().unwrap().len(), 1);
     assert_eq!(hero["techniques"][0]["aliases"][0], "Water hook");
-    assert_eq!(hero["specialties"]["ferrying"], "Master of the Rapids");
+    assert_eq!(hero["skills"]["ferrying"], 7);
+    assert_eq!(hero["skill_progress"]["ferrying"]["last_gain"]["turn"], 5);
+    assert!(hero["specialties"].get("ferrying").is_none());
     assert!(hero.get("hp").is_none() && hero.get("aspects").is_none());
 }
 

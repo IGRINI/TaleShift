@@ -2,11 +2,27 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createTimeline } from "../src/timelineStore.js";
+import { computeVisibility, isMessageVisible } from "../src/devSettings.js";
 
 globalThis.requestAnimationFrame = (callback) => {
   callback();
   return 1;
 };
+
+test("skill gains are visible in normal play, roll back with retries and survive transcript restore", () => {
+  const event = { kind: "skill_gain", data: { skill: "air magic", turn: 12, previous_rank: 1, rank: 2 } };
+  const store = createTimeline();
+  store.beginTurn();
+  store.dispatch(event);
+  const live = store.getSnapshot();
+  assert.equal(live.length, 1);
+  assert.equal(live[0].type, "skill_gain");
+  assert.equal(isMessageVisible(live[0], computeVisibility({})), true);
+  store.rollbackTurn();
+  assert.equal(store.getSnapshot().length, 0);
+  store.dispatchMany([event]);
+  assert.deepEqual(store.getSnapshot(), live);
+});
 
 test("rollbackTurn restores the exact pre-turn timeline and id sequence", () => {
   const store = createTimeline();

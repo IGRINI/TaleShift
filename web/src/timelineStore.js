@@ -235,6 +235,10 @@ export function createTimeline() {
       toolResult("get_npc_profile", d, { callId });
     } else if (k === "time") {
       toolResult("advance_time", d, { callId });
+    } else if (k === "skill_gain") {
+      if (typeof d?.skill === "string" && Number.isInteger(d.rank) && Number.isInteger(d.previous_rank)) {
+        push({ type: "skill_gain", gain: d });
+      }
     } else if (k === "character_update") {
       // The generic event/tool pair supersedes the player-only one. The alias
       // keeps a restored legacy call attachable if its result was saved under

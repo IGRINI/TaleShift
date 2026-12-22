@@ -27,7 +27,8 @@ fn fields(kind: NativeStudio) -> Value {
         "recovery":{"type":"string","description":"How an established condition ends. Required for a magic_fatigue fact. Omit for a lasting gift or skill."},"portable":{"type":"boolean"}
     }});
     let facts = json!({"type":"array","items":fact});
-    let technique = json!({"type":"object","properties":{"name":text,"school":text,"effect":text,"aliases":strings},"required":["name","school","effect"]});
+    let technique = json!({"type":"object","properties":{"name":text,"school":text,"effect":text,"aliases":strings,
+        "unique":{"type":"boolean","const":true,"description":"An exceptional capability with an independent effect."}},"required":["name","school","effect","unique"]});
     let sheet = json!({"name":text,"pronouns":text,"background":text,"origin_site_id":crate::architect_map::origin_schema(),"age":text,"physical_type":text,
         "current_appearance":text,"distinctive_features":text,"personality":text,"values":text,"equipment":strings,"inventory":strings,
         "abilities":{"type":"object","properties":{"str":ability,"dex":ability,"con":ability,"int":ability,"wis":ability,"cha":ability},"additionalProperties":false},

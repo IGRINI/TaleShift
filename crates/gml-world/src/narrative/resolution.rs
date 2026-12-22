@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{
-    sheet::{normalized, prose, Sheet, ABILITIES},
+    sheet::{normalized, prose, token, Sheet, ABILITIES},
     Fact, NarrativeState, Result,
 };
 use crate::World;
@@ -50,6 +50,7 @@ struct Check {
     approach: String,
     ability: String,
     skill: Option<String>,
+    focus: Option<String>,
     technique: Option<String>,
     requires: Option<String>,
     opponent: Option<String>,
@@ -94,6 +95,31 @@ pub(super) struct Decision {
 }
 
 impl Decision {
+    fn practice_signature(&self) -> String {
+        let factors = |s: &Side| {
+            s.factors
+                .iter()
+                .map(|f| json!([f.subject, f.key, f.edge]))
+                .collect::<Vec<_>>()
+        };
+        json!([
+            self.place,
+            self.actor.ability,
+            self.resistance,
+            self.opponent
+                .as_ref()
+                .map(|s| (&s.actor, &s.ability, &s.skill)),
+            factors(&self.actor),
+            self.opponent.as_ref().map(factors).unwrap_or_default()
+        ])
+        .to_string()
+    }
+
+    pub(super) fn player_practice_turn(&self, skill: &str) -> Option<u64> {
+        (self.visible && self.actor.actor == "player" && self.actor.skill.as_deref() == Some(skill))
+            .then_some(self.turn)
+    }
+
     pub(super) fn project(&self, reader: &str) -> Option<Value> {
         let gm = reader == "gm";
         if !gm && (reader != "player" || !self.visible) {
@@ -172,7 +198,7 @@ impl NarrativeState {
             return Err("invalid skill name".into());
         }
         let sheet = self.sheet(world, actor)?;
-        let skill = skill.map(normalized);
+        let skill = skill.map(|name| sheet.skill_key(name));
         let training = skill
             .as_ref()
             .and_then(|s| sheet.skills.get(s))
@@ -189,7 +215,7 @@ impl NarrativeState {
                 }
                 let applies = f.applies_to.iter().any(|tag| {
                     let tag = normalized(tag);
-                    tag == ability || skill.as_ref() == Some(&tag)
+                    tag == ability || skill.as_ref().is_some_and(|s| *s == sheet.skill_key(&tag))
                 });
                 if !applies || f.subject == actor {
                     return applies;
@@ -232,7 +258,6 @@ impl NarrativeState {
                 return Err("required capability has not been established".into());
             }
         }
-        let actor = self.side(world, &c.actor, &c.ability, c.skill.as_deref())?;
         if let Some(technique) = &c.technique {
             let sheet = self.sheet(world, &c.actor)?;
             let known = sheet
@@ -240,10 +265,22 @@ impl NarrativeState {
                 .iter()
                 .find(|t| t.has_name(technique))
                 .ok_or("unknown technique")?;
-            if actor.skill.as_deref() != Some(&normalized(&known.school)) {
+            let school = sheet.school_key(&known.school);
+            if c.skill
+                .as_deref()
+                .is_some_and(|key| sheet.skill_key(key) != school)
+            {
                 return Err("technique must use its recorded school".into());
             }
+            c.skill = Some(school);
         }
+        if c.focus
+            .as_deref()
+            .is_some_and(|f| !token(f) || c.actor != "player" || c.skill.is_none())
+        {
+            return Err("a practice focus requires a player skill and a specific exercise".into());
+        }
+        let actor = self.side(world, &c.actor, &c.ability, c.skill.as_deref())?;
         let (opponent,resistance) = match (c.opponent.as_deref(), c.difficulty) {
             (Some(id), None) if id != c.actor && c.obstacle.is_none() => {
                 let opposition_ability = c.opposition_ability.as_deref().ok_or("opposition_ability required")?;
@@ -302,31 +339,6 @@ impl NarrativeState {
             }
             self.facts.insert(id, f.clone());
         }
-        if let Some(skill) = actor.skill.as_ref().filter(|_| actor.training > 0) {
-            if actor.actor == "player" && (opponent.is_some() || resistance >= 1) {
-                let signature = json!([
-                    place,
-                    &actor.ability,
-                    resistance,
-                    opponent.as_ref().map(|s| (&s.actor, &s.ability, &s.skill)),
-                    actor
-                        .factors
-                        .iter()
-                        .map(|f| (&f.subject, &f.key, f.edge))
-                        .collect::<Vec<_>>(),
-                    opponent
-                        .iter()
-                        .flat_map(|s| &s.factors)
-                        .map(|f| (&f.subject, &f.key, f.edge))
-                        .collect::<Vec<_>>()
-                ])
-                .to_string();
-                let practice = self.practice.entry(skill.clone()).or_default();
-                if !practice.turns.contains(&turn) && practice.situations.insert(signature) {
-                    practice.turns.insert(turn);
-                }
-            }
-        }
         let visible_actor = |subject: &str| {
             if let Some(creature) = world.present_creature(subject) {
                 return creature.visible;
@@ -350,7 +362,19 @@ impl NarrativeState {
             consequences,
             visible,
         };
-        let view = decision.project("gm").unwrap();
+        let mut view = decision.project("gm").unwrap();
+        if let Some(skill) = &decision.actor.skill {
+            if visible
+                && decision.actor.actor == "player"
+                && (c.focus.is_some() || decision.opponent.is_some() || resistance >= 1)
+            {
+                let signature = c
+                    .focus
+                    .as_deref()
+                    .map_or_else(|| decision.practice_signature(), Self::drill);
+                self.credit(world, skill, turn, signature, c.focus.is_some(), &mut view);
+            }
+        }
         self.history.push(decision);
         Ok(view)
     }

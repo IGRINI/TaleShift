@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { playerCanReadFact } from "../narrativeVisibility.js";
 import CharacterReference from "./CharacterReference.jsx";
+import { NarrativeSkills } from "./NarrativeSkills.jsx";
 import Icon from "./Icon.jsx";
 import { ZoomableImage } from "./ImagePreview.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
@@ -177,7 +178,8 @@ function Spells({ pc }) {
 
 function NarrativeNotes({ sheet }) {
   const { t } = useTranslation("narrative");
-  const techniques = arr(sheet.techniques).filter(technique => txt(technique?.name));
+  const techniques = arr(sheet.techniques).filter(technique =>
+    txt(technique?.name) && (technique.unique || !Object.hasOwn(sheet.skills || {}, technique.school)));
   const facts = arr(sheet.facts).filter(fact => playerCanReadFact(fact, true) && txt(fact.text));
   return (
     <>
@@ -315,10 +317,8 @@ function Biography({ pc }) {
 export default function CharacterSheet({ pc, narrativeSheet, onRegenerate, basePortraitActions, saveCharacterControl }) {
   const { t } = useTranslation("studio");
   const hero = pc || narrativeSheet || {};
-  const stats = narrativeSheet || hero;
-  const skills = statEntries(stats.skills).map(([key, value]) => [
-    narrativeSheet ? txt(narrativeSheet.specialties?.[key]) || key : skillLabel(key, t),
-    !narrativeSheet && typeof value === "number" ? fmtMod(value) : txt(value),
+  const skills = statEntries(hero.skills).map(([key, value]) => [
+    skillLabel(key, t), typeof value === "number" ? fmtMod(value) : txt(value),
   ]);
   const saves = statEntries(hero.saving_throws).map(([key, value]) => [
     abilityLabel(key, t, "short"), typeof value === "number" ? fmtMod(value) : txt(value),
@@ -337,7 +337,8 @@ export default function CharacterSheet({ pc, narrativeSheet, onRegenerate, baseP
         <Vitals pc={hero} />
         <Abilities pc={hero} narrative={narrativeSheet} />
         <div className="sheet-columns">
-          <Ratings title={t("worldDetail.character.skills")} rows={skills} />
+          {narrativeSheet ? <NarrativeSkills sheet={narrativeSheet} />
+            : <Ratings title={t("worldDetail.character.skills")} rows={skills} />}
           <div className="sheet-extra">
             {narrativeSheet && <NarrativeNotes sheet={narrativeSheet} />}
             <Ratings title={t("worldDetail.character.savingThrows")} rows={saves} />

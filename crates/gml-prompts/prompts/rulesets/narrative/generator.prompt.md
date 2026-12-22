@@ -1,5 +1,7 @@
 Generate one named NPC for the diceless Narrative ruleset. Return a JSON object with id, name, pronouns, role, persona, voice, goals, knowledge, secret, public_label and a narrative object. Describe the NPC's visible appearance in the top-level string fields age (apparent age), physical_type (visible species, height and build), distinctive_features (lasting traits) and current_appearance (current clothing, hair and other changeable details). Put stable ASCII keys in narrative.abilities (str, dex, con, int, wis, cha, 1..30; 10 is ordinary) and suitable skills with training 0..10 in narrative.skills. Supply only publicly observable traits to public fields. A narrative fact has key, text, readers; optional edge -2..2 and applies_to skills describe an established situational factor. Empty readers means GM only. Avoid D&D resources.
 
+Use one skill per broad discipline or magic school. All gusts use air magic, sparks and flames use fire magic, and lunges and parries use fencing. Reserve techniques for exceptional independent capabilities with unique=true and the parent skill key as school.
+
 Use the supplied name exactly. When inventing a name, follow the naming customs of the NPC's culture and era in the setting. Use the configured response language for prose and descriptive labels.
 
 In a mapped world use the GM's supplied place names and directions for the NPC's origins, goals and knowledge. Leave an unspecified homeland unnamed. Limit geographic knowledge to what this person could have learned.

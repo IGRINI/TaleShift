@@ -1,5 +1,6 @@
 mod facts;
 mod geography;
+mod progression;
 mod resolution;
 mod sheet;
 
@@ -10,9 +11,10 @@ use serde_json::{json, Value};
 
 use crate::World;
 pub use facts::Fact;
+use progression::Practice;
 use resolution::Decision;
 pub use resolution::Outcome;
-use sheet::{normalized, prose, sheet_facts, token, Sheet};
+use sheet::{prose, sheet_facts, token, Sheet};
 pub use sheet::{validate_sheet, Technique, ABILITIES};
 
 type Result<T> = std::result::Result<T, String>;
@@ -22,12 +24,6 @@ struct Receipt {
     op: String,
     args: Value,
     result: Value,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-struct Practice {
-    turns: BTreeSet<u64>,
-    situations: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -106,6 +102,7 @@ impl NarrativeState {
                 }
             }
         }
+        state.prepare_schools();
         Ok(state)
     }
 
@@ -142,7 +139,7 @@ impl NarrativeState {
     }
 
     pub fn from_payload(v: Value) -> Result<Self> {
-        let state: Self = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        let mut state: Self = serde_json::from_value(v).map_err(|e| e.to_string())?;
         if state.version != 1
             || !state.actors.contains_key("player")
             || state.revision != state.receipts.len() as u64
@@ -161,11 +158,16 @@ impl NarrativeState {
                 return Err("invalid narrative fact id".into());
             }
         }
+        state.restore_legacy_gains();
+        state.prepare_schools();
         Ok(state)
     }
 
     fn sheet_view(&self, sheet: &Sheet, subject: &str, reader: &str) -> Value {
         let mut view = json!(sheet);
+        if subject == "player" {
+            view["skill_progress"] = self.skill_progress();
+        }
         view["facts"] = json!(self
             .facts
             .values()
@@ -218,7 +220,7 @@ impl NarrativeState {
         if let Some(site) = world.hero_origin_site() {
             hero["origin"] = json!({"place_id":site.place_id, "name":site.name});
         }
-        json!({"place":place(world),"player_character":hero,"practice_turns":self.practice.iter().map(|(k,practice)|(k,practice.turns.len())).collect::<BTreeMap<_,_>>(),
+        json!({"place":place(world),"player_character":hero,
             "present_npcs":actors,"scene_facts":self.scene_facts(world,"gm"),"last_decision":self.history.last().and_then(|d|d.project("gm"))})
     }
 
@@ -332,6 +334,7 @@ impl NarrativeState {
     ) -> Result<Value> {
         match op {
             "resolve" => self.resolve(world, id, args.clone(), turn),
+            "practice" => self.train(world, args.clone(), turn),
             "record_fact" => {
                 let mut fact: Fact =
                     serde_json::from_value(args.get("fact").cloned().ok_or("fact required")?)
@@ -395,34 +398,15 @@ impl NarrativeState {
                 )
                 .map_err(|e| e.to_string())?;
                 text(args, "reason")?;
+                if !technique.unique {
+                    return Err("Only a unique capability with an independent effect may set technique.unique=true. Use practice with the main skill and focus for a drill or ordinary variation.".into());
+                }
                 let sheet = self.actors.get_mut(actor).ok_or("unknown character")?;
                 sheet.learn(technique)?;
                 Ok(json!({"techniques":sheet.techniques}))
             }
             "evolve" => {
-                let skill = normalized(text(args, "skill")?);
-                let title = text(args, "title")?;
-                if !token(title) {
-                    return Err("invalid specialization title".into());
-                }
-                let reason = text(args, "reason")?;
-                if self.practice.get(&skill).map_or(0, |p| p.turns.len()) < 3 {
-                    return Err(
-                        "needs three distinct consequential practice turns in this skill".into(),
-                    );
-                }
-                let sheet = self.actors.get_mut("player").ok_or("missing player")?;
-                let rating = sheet
-                    .skills
-                    .get_mut(&skill)
-                    .ok_or("unknown practiced skill")?;
-                if *rating >= 10 {
-                    return Err("skill at maximum rank".into());
-                }
-                *rating += 1;
-                sheet.specialties.insert(skill.clone(), title.into());
-                self.practice.remove(&skill);
-                Ok(json!({"skill":skill,"rank":rating,"title":title,"reason":reason}))
+                Err("Skill levels and evolution are automatic. Inspect skill_progress.".into())
             }
             _ => Err("unknown narrative operation".into()),
         }

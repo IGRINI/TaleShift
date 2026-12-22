@@ -96,22 +96,28 @@ fn narrative_tool() -> Value {
     json!({"type":"function","function":{"name":"narrative_action","strict":false,
         "description":"Inspect narrative facts, resolve a diceless exchange against stored comparable stats, or persist established changes. Supply request_id per change for retries. For record_fact send args.fact and args.reason describing what established the fact. Read actual ids with inspect.",
         "parameters":{"type":"object","additionalProperties":false,"required":["op","args"],"properties":{
-            "op":{"type":"string","enum":["inspect","resolve","record_fact","close_fact","learn_technique","evolve"]},
+            "op":{"type":"string","enum":["inspect","resolve","practice","record_fact","close_fact","learn_technique"]},
             "args":{"type":"object","additionalProperties":false,"properties":{
-                "request_id":text,"actor":text,"subject":text,"intent":text,"approach":text,"ability":ability,"skill":text,
+                "request_id":text,"actor":text,"subject":text,"intent":text,"approach":text,"ability":ability,
+                "skill":{"type":"string","description":"Use the main discipline key from skill_progress. Reuse the same school for all its spells and exercises. For a new discipline use a broad name such as air magic or fencing."},
+                "focus":{"type":"string","description":"Short, stable exercise goal, e.g. range or precision. Required for practice (deliberate training without a check). Include on resolve for a training challenge instead of calling practice again."},
                 "opponent":text,"opposition_ability":ability,"opposition_skill":text,"obstacle":text,
                 "difficulty":{"type":"string","enum":["routine","tricky","demanding","formidable","legendary"]},
                 "requires":{"type":"string","description":"Optional exact capability fact key required on the actor."},
-                "technique":{"anyOf":[text,{"type":"object","required":["name","school","effect"],"properties":{
-                        "name":text,"school":text,"effect":text,"aliases":strings}}]},
+                "technique":{"anyOf":[text,{"type":"object","required":["name","school","effect","unique"],"properties":{
+                        "name":text,"school":text,"effect":text,"aliases":strings,
+                        "unique":{"type":"boolean","const":true,"description":"Only for a distinct, exceptional capability with an independent effect. Training variations use the main skill."}}}]},
                 "stakes":{"type":"object","properties":{"success":consequences,"partial":consequences,
                         "stalemate":consequences,"setback":consequences,"failure":consequences},"additionalProperties":false},
                 "fact":fact,"replaces":{"type":"string","description":"Exact previous fact text if replacing."},
-                "key":text,"title":text,"reason":{"type":"string","minLength":1,"description":"Required for record_fact, close_fact, learn_technique and evolve. State what happened in the fiction."}
+                "key":text,"reason":{"type":"string","minLength":1,"description":"State what happened. For practice describe the completed work. For learn_technique explain which independent capability was gained."}
             }}
         },"allOf":[{
-            "if":{"properties":{"op":{"enum":["record_fact","close_fact","learn_technique","evolve"]}}},
+            "if":{"properties":{"op":{"enum":["record_fact","close_fact","learn_technique","practice"]}}},
             "then":{"properties":{"args":{"required":["reason"]}}}
+        },{
+            "if":{"properties":{"op":{"const":"practice"}}},
+            "then":{"properties":{"args":{"required":["skill","focus"]}}}
         }]}
     }})
 }

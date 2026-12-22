@@ -118,6 +118,7 @@ pub mod event_kind {
     pub const NPC_WHEREABOUTS: &str = "npc_whereabouts";
     /// Scene replaced/updated (agent `"scene_sync"` for auto-applied deltas).
     pub const SCENE_UPDATE: &str = "scene_update";
+    pub const SKILL_GAIN: &str = "skill_gain";
     /// An NPC sub-agent turn is starting.
     pub const NPC_START: &str = "npc_start";
     /// NPC sub-agent recent-history context.
@@ -164,6 +165,7 @@ pub mod event_kind {
         PLAYER_CHARACTER_UPDATE,
         PLAYER_OPTIONS,
         SCENE_UPDATE,
+        SKILL_GAIN,
         STATE_SYNC,
         TIME,
         TOOL_RESULT,

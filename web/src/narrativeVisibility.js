@@ -42,6 +42,7 @@ export function narrativePlayerSheet(sheet = {}) {
   if (Array.isArray(sheet.techniques)) {
     result.techniques = sheet.techniques.filter(row => row && typeof row === "object").map(technique => {
       const row = textFields(technique, ["name", "school", "effect"]);
+      if (technique.unique === true) row.unique = true;
       if (Array.isArray(technique.aliases)) row.aliases = strings(technique.aliases);
       return row;
     });
