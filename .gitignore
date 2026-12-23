@@ -68,6 +68,7 @@ docs/LIVING_WORLD_*.md
 docs/LIVING_WORLD_*.html
 
 .codex/
+.bb/
 /.codegraph/
 
 # MemPalace local memory
