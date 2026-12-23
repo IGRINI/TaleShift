@@ -125,6 +125,15 @@
     "inProgressEllipsis": "Searching…",
     "unavailable": "Search is temporarily unavailable"
   },
+  "rewind": {
+    "title": "Replay a scene",
+    "guide": "The new branch starts just before the selected message. Your original chat stays intact.",
+    "from": "Which turn should the branch start from?",
+    "choose": "Choose a message",
+    "hint": "This will be the first message in the branch. Add instructions for the GM in square brackets.",
+    "empty": "There are no turns available to rewind in this chat.",
+    "send": "Send without rewinding"
+  },
   "history": {
     "untitled": "New game",
     "emptyPreview": "Empty game",

@@ -3,8 +3,9 @@ use std::sync::Arc;
 use gml_llm::Backend;
 use gml_mock::MockClient;
 use gml_orchestrator::memory_crystals::maybe_consolidate_memory_semantic;
-use gml_orchestrator::Session;
+use gml_orchestrator::{run_tool_collect, Session};
 use gml_world::{MemoryInjectionState, MemoryTier, MemoryTruthStatus, MemoryUnit};
+use serde_json::{json, Value};
 
 fn session() -> Session {
     let client: Arc<dyn Backend> = Arc::new(MockClient::new());
@@ -32,6 +33,102 @@ fn memory(id: &str, truth_status: MemoryTruthStatus, visibility: &[&str]) -> Mem
         topic_tags: vec!["semantic".to_string()],
         ..Default::default()
     }
+}
+
+#[tokio::test]
+async fn rejected_rewrites_preserve_sources_and_report_only_the_failed_tool() {
+    let mut s = session();
+    for (id, truth, scopes) in [
+        (
+            "paid",
+            MemoryTruthStatus::Actual,
+            vec!["player", "place:shop"],
+        ),
+        (
+            "claim",
+            MemoryTruthStatus::Claim,
+            vec!["player", "place:shop"],
+        ),
+        ("private", MemoryTruthStatus::Actual, vec![]),
+        (
+            "exam",
+            MemoryTruthStatus::Actual,
+            vec!["place:shop", "player"],
+        ),
+    ] {
+        let mut unit = memory(id, truth, &scopes);
+        unit.owner_scope = "gm_private".into();
+        s.world.add_memory_unit(unit);
+    }
+
+    let (_, recall) = run_tool_collect(
+        &mut s,
+        "get_memory",
+        &json!({
+            "scope": "gm", "query": "semantic", "max_results": 10
+        }),
+    )
+    .await;
+    assert!(
+        recall
+            .model
+            .contains(r#"visibility_scopes=["player","place:shop"]"#),
+        "{}",
+        recall.model
+    );
+    assert!(recall.model.contains("visibility_scopes=[]"));
+    let payload: Value = serde_json::from_str(&recall.full).unwrap();
+    assert!(
+        !gml_orchestrator::model_text::model_world_query_text(&payload)
+            .contains("visibility_scopes")
+    );
+
+    let before = serde_json::to_value(&s.world.world_canon.memory).unwrap();
+    for (patch, reason) in [
+        (json!({"owner_scope":"player"}), "owner_scope"),
+        (
+            json!({"source_memory_ids":["paid","claim"]}),
+            "truth_status",
+        ),
+        (
+            json!({"source_memory_ids":["paid","private"]}),
+            "visibility scope set",
+        ),
+        (json!({"visibility_scopes":[]}), "visibility_scopes"),
+    ] {
+        let mut args = json!({
+            "owner_scope":"gm_private", "summary":"Undo the scene", "source_memory_ids":["paid"]
+        });
+        args.as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        let (events, result) = run_tool_collect(&mut s, "consolidate_memory", &args).await;
+        assert!(result.model.contains(reason), "{}", result.model);
+        assert!(result.model.contains("ok: no"));
+        assert!(!result.model.contains("marked cold"));
+        assert!(!events.iter().any(|e| e.kind == "error"));
+        assert!(events
+            .iter()
+            .any(|e| e.kind == "world_state_update" && e.data["ok"] == false));
+        assert_eq!(
+            serde_json::to_value(&s.world.world_canon.memory).unwrap(),
+            before
+        );
+    }
+
+    let (_, result) = run_tool_collect(&mut s, "note_memory", &json!({})).await;
+    assert!(result.model.contains("ok: no"));
+    assert!(!result.model.contains("Memory was stored"));
+
+    let (_, result) = run_tool_collect(&mut s, "consolidate_memory", &json!({
+        "owner_scope":"gm_private", "summary":"Paid examination", "source_memory_ids":["paid","exam"]
+    })).await;
+    assert!(result.model.contains("marked cold"), "{}", result.model);
+    let stored: Value = serde_json::from_str(&result.full).unwrap();
+    assert_eq!(
+        stored["result"]["visibility_scopes"],
+        json!(["player", "place:shop"])
+    );
 }
 
 #[tokio::test]

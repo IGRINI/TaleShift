@@ -1311,7 +1311,11 @@ pub fn build_memory_gm_tools() -> Vec<Value> {
             "Create a higher-tier memory crystal from existing source memory ids. Source \
     memories are NOT deleted: they are marked cold/consumed_by the crystal and remain \
     available for explicit debug/drill-down. Use when several raw/episode memories \
-    should stop being injected separately and become one short stable recollection.",
+    should stop being injected separately and become one short stable recollection. \
+    Preserve established events. Never use this to undo a scene. All sources must \
+    share owner_scope, truth_status and the same set of visibility_scopes. Copy the \
+    owner_scope and omit truth_status and visibility_scopes to inherit them. Leave \
+    incompatible memories separate.",
         "parameters": {"type": "object", "properties": {
             "source_memory_ids": {"type": "array", "items": {"type": "string"},
                                   "description": "Existing memories to consume into the crystal."},

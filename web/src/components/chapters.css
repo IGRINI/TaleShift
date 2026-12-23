@@ -23,6 +23,12 @@
 .compact-progress progress::-moz-progress-bar { background: var(--brand); }
 .chapter-dialog .dbg-modal-head { position: sticky; top: 0; background: var(--surface-1); }
 .chapter-dialog .dbg-modal-foot { flex-wrap: wrap; }
+.rewind-dialog .field { margin-top: 12px; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.rewind-dialog select { min-width: 0; text-overflow: ellipsis; }
+.rewind-dialog blockquote {
+  margin: 12px 0; padding-left: 12px; border-left: 2px solid var(--brand-line);
+  max-height: 15dvh; overflow-y: auto; white-space: pre-wrap;
+}
 .chapter-note, .chapter-list { margin: 0; padding: 16px 20px; }
 .chapter-list, .chapter-note, .chapter-recap {
   line-height: 1.6; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere;

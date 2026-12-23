@@ -1,5 +1,7 @@
 import Icon from "./Icon.jsx";
 import PlayerTextInput from "./PlayerTextInput.jsx";
+import RewindDialog from "./RewindDialog.jsx";
+import { requestsRewind } from "../rewind.js";
 import { chapterBudget } from "../chapterBudget.js";
 import { CompactProgress } from "./Chapters.jsx";
 import { useRef, useState, useEffect, useCallback, useContext } from "react";
@@ -310,6 +312,9 @@ function QuickReplies({ playerOptions, busy, onPick }) {
 
 export default function Composer({
   onSend,
+  chatId,
+  messages,
+  onBranchFrom,
   onStop,
   busy,
   generating = false,
@@ -326,6 +331,8 @@ export default function Composer({
 }) {
   const { t } = useTranslation("game");
   const [value, setValue] = useState("");
+  const [rewind, setRewind] = useState(null);
+  useEffect(() => setRewind(null), [chatId]);
   const ref = useRef(null);
   const softKeyboard = useSoftKeyboard();
   const vis = useContext(VisibilityContext);
@@ -529,21 +536,15 @@ export default function Composer({
     setVoiceError("");
   }, [stopStream]);
 
-  const submit = () => {
-    const t = value.trim();
+  const submit = (message = value, asMessage = false) => {
+    const t = message.trim();
     if (!t || busy) return;
+    if (!asMessage && onBranchFrom && requestsRewind(t)) {
+      setRewind({ chatId, text: t });
+      return;
+    }
+    setRewind(null);
     onSend(t);
-    setValue("");
-    requestAnimationFrame(() => {
-      resize();
-      ref.current?.focus();
-    });
-  };
-
-  const sendQuickReply = (message) => {
-    const text = String(message || "").trim();
-    if (!text || busy) return;
-    onSend(text);
     setValue("");
     requestAnimationFrame(() => {
       resize();
@@ -581,10 +582,24 @@ export default function Composer({
 
   return (
     <footer>
+      {rewind && rewind.chatId === chatId && (
+        <RewindDialog
+          messages={messages}
+          request={rewind.text}
+          busy={busy}
+          onCancel={() => setRewind(null)}
+          onSend={() => submit(rewind.text, true)}
+          onBranch={async (turn, text) => {
+            await onBranchFrom(turn, text);
+            setRewind(null);
+            setValue(current => current.trim() === rewind.text ? "" : current);
+          }}
+        />
+      )}
       <div className={"footer-main" + (vis.tokenCards ? "" : " no-usage")}>
         {vis.tokenCards ? <ContextUsage context={contextUsage} modelWindow={modelWindow} /> : null}
         <div className="composer-zone">
-          <QuickReplies playerOptions={playerOptions} busy={busy} onPick={sendQuickReply} />
+          <QuickReplies playerOptions={playerOptions} busy={busy} onPick={message => submit(String(message || ""))} />
           {showVoice ? (
             <div className={"voice-pending voice-" + voiceState} role="status">
               <span className="voice-ico" aria-hidden="true">
@@ -691,7 +706,7 @@ export default function Composer({
                       id="send"
                       className="send-btn"
                       data-mode={generating ? "stop" : "send"}
-                      onClick={generating ? onStop : submit}
+                      onClick={generating ? onStop : () => submit()}
                       disabled={generating ? typeof onStop !== "function" : busy || !value.trim()}
                       aria-label={generating ? t("composer.stopAria") : t("composer.send")}
                     >

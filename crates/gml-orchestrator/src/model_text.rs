@@ -376,6 +376,14 @@ pub fn compact_world_query_payload(payload: &Value) -> Value {
 }
 
 pub fn model_world_query_text(payload: &Value) -> String {
+    format_world_query(payload, false)
+}
+
+pub fn model_gm_memory_text(payload: &Value) -> String {
+    format_world_query(payload, true)
+}
+
+fn format_world_query(payload: &Value, show_visibility: bool) -> String {
     let compact = compact_world_query_payload(payload);
     let mut lines = vec![
         kv("status", get(&compact, "status")),
@@ -420,6 +428,13 @@ pub fn model_world_query_text(payload: &Value) -> String {
                     "status",
                 ],
             );
+            if show_visibility && row["kind"] == "memory" {
+                summary.push_str(" visibility_scopes=");
+                match row.get("visibility_scopes") {
+                    Some(scopes) => summary.push_str(&scopes.to_string()),
+                    None => summary.push_str("[]"),
+                }
+            }
             let text = clip_text(get(row, "text"), 500);
             if !text.is_empty() {
                 summary = if summary.is_empty() {

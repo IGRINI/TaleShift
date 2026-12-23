@@ -37,10 +37,10 @@ use crate::helpers::{
 use crate::helpers::{model_player_options_text, model_roll_text};
 use crate::memory_crystals::maybe_consolidate_memory_semantic;
 use crate::model_text::{
-    apply_scene_move, model_ask_npc_text, model_character_update_text, model_npc_profile_text,
-    model_player_character_update_text, model_presence_text, model_scene_text, model_time_text,
-    model_whereabouts_text, model_world_query_text, model_world_state_update_text,
-    normalize_tool_args, player_options_payload,
+    apply_scene_move, model_ask_npc_text, model_character_update_text, model_gm_memory_text,
+    model_npc_profile_text, model_player_character_update_text, model_presence_text,
+    model_scene_text, model_time_text, model_whereabouts_text, model_world_query_text,
+    model_world_state_update_text, normalize_tool_args, player_options_payload,
 };
 use crate::session::Session;
 
@@ -1625,7 +1625,7 @@ fn run_get_memory(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecu
     }
     tool_result(
         &json_compact(&payload),
-        Some(&model_world_query_text(&payload)),
+        Some(&model_gm_memory_text(&payload)),
         Some(tool_reminder("get_memory")),
         false,
     )
@@ -1633,42 +1633,15 @@ fn run_get_memory(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecu
 
 fn run_note_memory(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecutionResult {
     let payload = crate::worldstate::note_memory(session, args);
-    if let Some(err) = payload.get("error").and_then(Value::as_str) {
-        if !err.is_empty() {
-            sink.emit(ev(
-                event_kind::ERROR,
-                Some("GM"),
-                Value::String(err.to_string()),
-                None,
-            ));
-        }
-    }
-    sink.emit(ev(
-        event_kind::WORLD_STATE_UPDATE,
-        Some("GM"),
-        payload.clone(),
-        None,
-    ));
-    tool_result(
-        &json_compact(&payload),
-        Some(&model_world_state_update_text(&payload)),
-        Some(tool_reminder("note_memory")),
-        false,
-    )
+    memory_write_result("note_memory", payload, sink)
 }
 
 fn run_consolidate_memory(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecutionResult {
     let payload = crate::worldstate::consolidate_memory(session, args);
-    if let Some(err) = payload.get("error").and_then(Value::as_str) {
-        if !err.is_empty() {
-            sink.emit(ev(
-                event_kind::ERROR,
-                Some("GM"),
-                Value::String(err.to_string()),
-                None,
-            ));
-        }
-    }
+    memory_write_result("consolidate_memory", payload, sink)
+}
+
+fn memory_write_result(tool: &str, payload: Value, sink: &Sink) -> ToolExecutionResult {
     sink.emit(ev(
         event_kind::WORLD_STATE_UPDATE,
         Some("GM"),
@@ -1678,7 +1651,7 @@ fn run_consolidate_memory(session: &mut Session, args: &Value, sink: &Sink) -> T
     tool_result(
         &json_compact(&payload),
         Some(&model_world_state_update_text(&payload)),
-        Some(tool_reminder("consolidate_memory")),
+        (payload["ok"] == true).then(|| tool_reminder(tool)),
         false,
     )
 }
@@ -5945,7 +5918,7 @@ fn run_npc_tool(
             tool_result(
                 &json_compact(&public_payload),
                 Some(&json_compact(&model_payload)),
-                Some(tool_reminder("note_memory")),
+                (model_payload["ok"] == true).then(|| tool_reminder("note_memory")),
                 false,
             )
         }

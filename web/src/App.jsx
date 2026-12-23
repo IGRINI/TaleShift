@@ -2937,6 +2937,9 @@ export default function App() {
                 playerName={srv.playerCharacter?.name} npcs={srv.npcs} />}
               <Composer
                 onSend={send}
+                chatId={activeChatId}
+                messages={messages}
+                onBranchFrom={branchFromTurn}
                 onStop={stopTurn}
                 busy={interactionBusy || !!initialGameError}
                 generating={turnGenerating}

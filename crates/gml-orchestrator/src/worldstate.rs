@@ -2458,6 +2458,7 @@ fn validate_consolidation_sources(
     }
     unit.owner_scope = owner;
 
+    let visibility: BTreeSet<_> = first.visibility_scopes.iter().collect();
     for source in &sources {
         if source.owner_scope != first.owner_scope {
             return Err("source memories must share one owner_scope".to_string());
@@ -2465,7 +2466,7 @@ fn validate_consolidation_sources(
         if source.truth_status != first.truth_status {
             return Err("source memories must share one truth_status".to_string());
         }
-        if source.visibility_scopes != first.visibility_scopes {
+        if source.visibility_scopes.iter().collect::<BTreeSet<_>>() != visibility {
             return Err("source memories must share one visibility scope set".to_string());
         }
     }
@@ -2484,7 +2485,7 @@ fn validate_consolidation_sources(
             .map(|scope| gml_world::canon::canonical_scope(scope, ""))
             .filter(|scope| !scope.is_empty())
             .collect();
-        if unit.visibility_scopes != first.visibility_scopes {
+        if unit.visibility_scopes.iter().collect::<BTreeSet<_>>() != visibility {
             return Err("crystal visibility_scopes must match its source memories".to_string());
         }
     }

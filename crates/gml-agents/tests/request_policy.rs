@@ -31,7 +31,9 @@ fn both_rulesets_receive_the_player_notation_as_system_guidance() {
         let messages = messages.as_array().unwrap();
         assert!(messages.iter().any(|message| message["role"] == "system"
             && content(message).contains("character's exact speech")
-            && content(message).contains("out-of-character request")));
+            && content(message).contains("out-of-character request")
+            && content(message).contains("Only the app can rewind committed turns")
+            && content(message).contains("Branch on the original player message")));
         assert_eq!(messages.last().unwrap()["content"], format!("PLAYER ACTION:\n{input}"));
     }
 }
