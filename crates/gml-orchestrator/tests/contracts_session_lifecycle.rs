@@ -752,6 +752,8 @@ async fn ask_npc_sends_committed_replies_in_thread_order_after_loading_an_old_sa
         Session::from_payload(&save, s.client.clone(), Arc::new(move || child.clone())).unwrap();
     restored.commit_turn();
     let saved = &restored.npc_messages["borin"];
+    let saved_replies: Vec<_> = saved.iter().filter(|m| m["role"] == "assistant").collect();
+    assert_eq!(saved_replies, [&first, &second]);
     assert!(saved
         .iter()
         .all(|m| !m["content"].as_str().unwrap().contains("YOUR MEMORY")));
@@ -763,7 +765,15 @@ async fn ask_npc_sends_committed_replies_in_thread_order_after_loading_an_old_sa
         .iter()
         .filter(|m| m["role"] == "assistant")
         .collect();
-    assert_eq!(replies, [&first, &second]);
+    assert_eq!(replies.len(), 2);
+    for (reply, original) in replies.iter().zip([&first, &second]) {
+        let sent: Value = serde_json::from_str(reply["content"].as_str().unwrap()).unwrap();
+        let full: Value = serde_json::from_str(original["content"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            sent,
+            json!({"response": full["response"], "claims": full["claims"]})
+        );
+    }
     let briefs: Vec<_> = messages
         .iter()
         .filter(|m| m["role"] == "user")
