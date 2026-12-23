@@ -650,12 +650,7 @@ async fn english_atlas_export_downloads_without_calling_a_model_and_reports_tran
 
 const CHART_COLOR: [u8; 4] = [41, 96, 142, 255];
 
-async fn assert_chart_pixels_match_visible_hexes(
-    state: &AppState,
-    view: &Value,
-    map_url: &str,
-    known_sites_only: bool,
-) {
+async fn assert_chart_pixels_match_visible_hexes(state: &AppState, view: &Value, map_url: &str) {
     let url = view["art_url"].as_str().unwrap();
     assert!(
         url.starts_with(&format!("{map_url}/illustration?")),
@@ -676,13 +671,12 @@ async fn assert_chart_pixels_match_visible_hexes(
     let atlas = &view["atlas"];
     let width = atlas["width"].as_u64().unwrap();
     let height = atlas["height"].as_u64().unwrap();
-    let exposed: std::collections::BTreeSet<_> = atlas
-        [if known_sites_only { "sites" } else { "tiles" }]
-    .as_array()
-    .unwrap()
-    .iter()
-    .map(|tile| (tile["x"].as_u64().unwrap(), tile["y"].as_u64().unwrap()))
-    .collect();
+    let exposed: std::collections::BTreeSet<_> = atlas["tiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tile| (tile["x"].as_u64().unwrap(), tile["y"].as_u64().unwrap()))
+        .collect();
     for y in 0..height {
         for x in 0..width {
             let px = (x as f64 + 0.5 + (y % 2) as f64 * 0.5) / (width as f64 + 0.5);
@@ -743,7 +737,9 @@ async fn studio_and_campaign_serve_only_discovered_art_pixels() {
     .await;
     assert!(preview["atlas"]["tiles"].as_array().unwrap().len() < map.tiles.len());
     assert!(!preview.to_string().contains(&dungeon.place_id));
-    assert_chart_pixels_match_visible_hexes(&state, &preview, &studio, true).await;
+    assert!(preview["atlas"]["tiles"].as_array().unwrap().len() > 1);
+    assert!(preview["atlas"]["sites"].as_array().unwrap().is_empty());
+    assert_chart_pixels_match_visible_hexes(&state, &preview, &studio).await;
 
     let city = map.sites.iter().find(|s| s.kind == SiteKind::City).unwrap();
     let location = format!(
@@ -763,7 +759,7 @@ async fn studio_and_campaign_serve_only_discovered_art_pixels() {
                 .any(|s| s["place_id"] == city.place_id),
             known
         );
-        assert_chart_pixels_match_visible_hexes(&state, &view, &studio, true).await;
+        assert_chart_pixels_match_visible_hexes(&state, &view, &studio).await;
     }
 
     let character = create_test_character(&state).await;
@@ -784,7 +780,7 @@ async fn studio_and_campaign_serve_only_discovered_art_pixels() {
     let player = image_log(&state, &campaign).await;
     assert!(player["atlas"]["tiles"].as_array().unwrap().len() < map.tiles.len());
     assert!(!player.to_string().contains(&dungeon.place_id));
-    assert_chart_pixels_match_visible_hexes(&state, &player, &campaign, true).await;
+    assert_chart_pixels_match_visible_hexes(&state, &player, &campaign).await;
 
     let charted = image_log(&state, &format!("{campaign}?fog=false&dungeon_fog=true")).await;
     assert_eq!(
@@ -792,7 +788,7 @@ async fn studio_and_campaign_serve_only_discovered_art_pixels() {
         map.tiles.len()
     );
     assert!(!charted.to_string().contains(&dungeon.place_id));
-    assert_chart_pixels_match_visible_hexes(&state, &charted, &campaign, false).await;
+    assert_chart_pixels_match_visible_hexes(&state, &charted, &campaign).await;
 
     let village = map
         .sites
@@ -875,5 +871,5 @@ async fn studio_and_campaign_serve_only_discovered_art_pixels() {
             .len()
             > 1
     );
-    assert_chart_pixels_match_visible_hexes(&state, &all_public_sites_known, &studio, false).await;
+    assert_chart_pixels_match_visible_hexes(&state, &all_public_sites_known, &studio).await;
 }

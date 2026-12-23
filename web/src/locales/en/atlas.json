@@ -192,7 +192,7 @@
     "exporting": "Preparing the prompt and reference…"
   },
   "artHint": "The reference marks places, roads and bridges. The map adds city and region names over the finished illustration.",
-  "artFogHint": "Turn off both fog settings to draw, upload or export the full map. With terrain fog on, artwork appears at discovered places.",
+  "artFogHint": "Turn off both fog settings to draw, upload or export the full map. Terrain fog hides artwork only on unexplored hexes.",
   "artDisabled": "Enable image generation in Settings to draw a map within TaleShift.",
   "legend": "Map legend",
   "geography": {

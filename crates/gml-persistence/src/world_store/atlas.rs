@@ -275,14 +275,15 @@ impl WorldStore {
         let mut env = self.envelope_with_atlas(id)?;
         let mut saved = SavedAtlas::from_record(env.atlas.clone())?;
         let key = map.cartography_key();
-        if !saved.campaign_art.contains_key(&key) && saved.map.same_cartography(map) {
-            self.register_campaign_art(&mut env, &mut saved, key.clone())?;
+        if let Some(name) = saved.campaign_art.get(&key).filter(|name| !name.is_empty()) {
+            return Ok(Some(name.clone()));
         }
-        Ok(saved
-            .campaign_art
-            .get(&key)
-            .filter(|name| !name.is_empty())
-            .cloned())
+        if !saved.map.same_landscape(map) {
+            return Ok(None);
+        }
+        let source_key = saved.map.cartography_key();
+        self.register_campaign_art(&mut env, &mut saved, source_key)?;
+        Ok((!saved.art.is_empty()).then_some(saved.art))
     }
 
     pub fn generate_architect_atlas(
@@ -366,7 +367,7 @@ impl WorldStore {
         if map == saved.map {
             return Ok(Some((saved, version, version)));
         }
-        if !saved.map.same_cartography(&map) {
+        if !saved.map.same_cartography(&map) && !map.only_added_adventure_sites(&saved.map) {
             saved.art.clear();
         }
         saved.map = map;
@@ -514,6 +515,52 @@ mod tests {
         store
             .generate_architect_atlas(id, plan, &current.revision(), false)
             .unwrap()
+    }
+
+    #[test]
+    fn new_ruins_and_dungeons_keep_existing_art_and_discoveries_can_diverge() {
+        use gml_world::atlas::{AtlasSiteChange, SiteKind};
+        let tmp = tempfile::tempdir().unwrap();
+        let store = WorldStore::new(tmp.path()).unwrap();
+        let row = store
+            .create_world(serde_json::json!({"title":"Marshes"}))
+            .unwrap();
+        let id = row["id"].as_str().unwrap();
+        let (_, _, original) = store.launch_content(id).unwrap();
+        let art = store
+            .save_atlas_art(id, &original, "png", b"chart")
+            .unwrap()
+            .unwrap()
+            .art;
+        for kind in [SiteKind::Dungeon, SiteKind::Ruin] {
+            let map = store.world_atlas(id).unwrap().map;
+            let (edits, _) = map
+                .site_edits(
+                    true,
+                    AtlasSiteChange {
+                        kind: Some(kind),
+                        name: Some(format!("New {}", kind.as_str())),
+                        reason: "Exploration".into(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let next = store
+                .edit_atlas(id, &map.revision(), edits)
+                .unwrap()
+                .unwrap();
+            assert_eq!(next.art, art);
+            assert_eq!(
+                store.campaign_atlas_art(id, &original).unwrap().as_deref(),
+                Some(art.as_str())
+            );
+            assert_eq!(
+                store.campaign_atlas_art(id, &next.map).unwrap().as_deref(),
+                Some(art.as_str())
+            );
+        }
+        let other = WorldAtlas::generate(original.seed.wrapping_add(1), original.settings).unwrap();
+        assert_eq!(store.campaign_atlas_art(id, &other).unwrap(), None);
     }
 
     #[test]

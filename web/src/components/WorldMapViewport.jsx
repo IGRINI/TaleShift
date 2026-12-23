@@ -24,8 +24,10 @@ const Terrain = memo(function Terrain({ atlas, geography, showGeography, grid, m
   const colors = useMemo(() => new Map((atlas.biomes || []).map(row => [row.id, row.color])), [atlas.biomes]);
   const factions = useMemo(() => new Map((atlas.factions || []).map(row => [row.id, row.name])), [atlas.factions]);
   const { w, h } = mapBounds(atlas.width, atlas.height);
+  const clipArt = artUrl && atlas.tiles.length < atlas.width * atlas.height;
   return <>
     <defs>
+      {clipArt && <clipPath id={id + "-explored"}><path d={layers.map(layer => layer.cells).join("")} /></clipPath>}
       <pattern id={id + "-fog"} width="10" height="10" patternUnits="userSpaceOnUse">
         <rect width="10" height="10" fill="#26353b" />
         <path d="M-1,1l2,-2M0,10 10,0m-1,11 2,-2" stroke="#304147" strokeWidth=".55" />
@@ -43,7 +45,8 @@ const Terrain = memo(function Terrain({ atlas, geography, showGeography, grid, m
     {layers.map(({ biome, terrain, cells }) => <path key={biome} d={cells} fill={colors.get(biome) || biomeColors[terrain]}
       stroke={colors.get(biome) || biomeColors[terrain]} strokeWidth=".35" />)}
     {layers.map(({ biome, marks: d }) => <path key={biome} d={d} fill="none" stroke="#233f41" strokeWidth=".85" opacity=".38" strokeLinecap="round" />)}
-    {artUrl && <image href={artUrl} width={w} height={h} preserveAspectRatio="none" />}
+    {artUrl && <image href={artUrl} width={w} height={h} preserveAspectRatio="none"
+      clipPath={clipArt ? "url(#" + id + "-explored)" : undefined} />}
     {grid && layers.map(({ biome, cells }) => <path key={biome} d={cells} fill="none" stroke="#263c40" strokeWidth=".52" opacity=".43" />)}
     {showGeography && <g pointerEvents="none" strokeLinecap="round" strokeLinejoin="round" opacity={artUrl ? ".85" : "1"}>
       {geography.lakePath && <g>
@@ -242,10 +245,10 @@ export default function WorldMapViewport({ atlas, geography, showGeography, grid
       {showLabels && <MapLabels atlas={atlas} labels={labels} geography={geography} markers={symbols}
         bounds={bounds} scale={fitScale * zoom} camera={camera} viewport={viewport} />}
       {strokePath && <path d={strokePath} fill={paintColor} fillOpacity=".85" stroke="white" strokeWidth=".45" pointerEvents="none" />}
-      {currentHex && <path d={hexPath(currentHex.x, currentHex.y)} fill="none" stroke="#a8e8fd" strokeWidth="2.2" strokeDasharray="4 1.5">
+      {currentHex && <path d={hexPath(currentHex.x, currentHex.y)} fill="none" stroke="#a8e8fd" strokeWidth="2.2" strokeDasharray="4 1.5" vectorEffect="non-scaling-stroke">
         <title>{t("currentHex")}</title>
       </path>}
-      {selected && <path d={hexPath(selected.x, selected.y)} fill="none" stroke="#ffe8aa" strokeWidth="2" />}
+      {selected && <path d={hexPath(selected.x, selected.y)} fill="none" stroke="#ffe8aa" strokeWidth="2" vectorEffect="non-scaling-stroke" />}
     </svg>
     {anchor && <div className="atlas-selection-action" style={{
       left: `clamp(0px, ${anchor.left}px - 100px, 100% - 200px)`,

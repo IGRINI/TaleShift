@@ -4,7 +4,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use gml_persistence::{StoreError, WorldStore};
-use gml_world::atlas::{AtlasDiscovery, AtlasHex, AtlasSettings, SiteKind, WorldAtlas};
+use gml_world::atlas::{AtlasDiscovery, AtlasHex, AtlasSettings, WorldAtlas};
 use gml_world::World;
 
 pub(super) fn url(world: &str, chat: Option<&str>, name: &str, query: &MapQuery) -> String {
@@ -58,28 +58,14 @@ impl ImageMask {
         discovery: &AtlasDiscovery,
         fog: bool,
     ) -> Self {
-        let visible = if !fog {
-            map.tiles.iter().map(|t| t.hex()).collect()
-        } else if map
-            .sites
-            .iter()
-            .filter(|s| s.kind != SiteKind::Dungeon)
-            .all(|s| discovery.known_sites.contains(&s.place_id))
-        {
+        let visible = if fog {
             discovery
                 .known_tiles
                 .union(&discovery.visited_tiles)
                 .copied()
                 .collect()
         } else {
-            map.sites
-                .iter()
-                .filter(|s| discovery.known_sites.contains(&s.place_id))
-                .map(|s| s.hex())
-                .filter(|hex| {
-                    discovery.known_tiles.contains(hex) || discovery.visited_tiles.contains(hex)
-                })
-                .collect()
+            map.tiles.iter().map(|t| t.hex()).collect()
         };
         Self {
             world,

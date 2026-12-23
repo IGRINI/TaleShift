@@ -85,6 +85,11 @@ async fn atlas_brief_creates_its_missing_site_on_the_campaign_copy() {
     let world = create_saved_world(&state, "Tidewater").await;
     let hero = create_test_character(&state).await;
     let original = state.world_store.world_atlas(&world).unwrap().map;
+    state
+        .world_store
+        .save_atlas_art(&world, &original, "png", STUB_PNG)
+        .unwrap()
+        .unwrap();
     let town = original
         .sites
         .iter()
@@ -141,6 +146,7 @@ async fn atlas_brief_creates_its_missing_site_on_the_campaign_copy() {
     );
     let site = site_by_id(&view, &json!(dock)).unwrap();
     assert_eq!(site["name"], "Dry Dock");
+    assert!(!view["art_url"].as_str().unwrap().is_empty());
     assert_eq!(view["current_hex"], json!({"x":site["x"], "y":site["y"]}));
     assert_eq!(state.world_store.world_atlas(&world).unwrap().map, original);
 }

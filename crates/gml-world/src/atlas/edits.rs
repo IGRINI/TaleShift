@@ -90,6 +90,30 @@ impl WorldAtlas {
         self.cartography() == other.cartography()
     }
 
+    pub fn same_landscape(&self, other: &Self) -> bool {
+        self.seed == other.seed
+            && self.settings.width == other.settings.width
+            && self.settings.height == other.settings.height
+            && self.tiles == other.tiles
+            && self.biomes == other.biomes
+            && self.geography.lakes == other.geography.lakes
+            && self.geography.rivers == other.geography.rivers
+            && self.geography.islands == other.geography.islands
+            && self.regions == other.regions
+    }
+
+    pub fn only_added_adventure_sites(&self, previous: &Self) -> bool {
+        self.sites.len() > previous.sites.len()
+            && self.sites.starts_with(&previous.sites)
+            && self.sites[previous.sites.len()..]
+                .iter()
+                .all(|site| matches!(site.kind, SiteKind::Dungeon | SiteKind::Ruin))
+            && self.same_landscape(previous)
+            && self.geography.roads == previous.geography.roads
+            && self.geography.bridges == previous.geography.bridges
+            && self.factions == previous.factions
+    }
+
     pub fn edited(&self, edits: AtlasEdits) -> Result<Self, String> {
         let mut next = self.clone();
         let mut painted = BTreeSet::new();
