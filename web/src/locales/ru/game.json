@@ -313,6 +313,7 @@
     "destination": "Куда идти",
     "difficulty": "Сложность",
     "reward": "Награда",
+    "travelBonus": "Из них за дорогу",
     "objectives": "Цели",
     "visited": "Место посещено",
     "done": "Выполнено",

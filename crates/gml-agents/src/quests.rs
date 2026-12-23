@@ -18,7 +18,7 @@ pub(crate) fn tool() -> Value {
                     "giver":{"type":"string","description":"For offer: public name of the commissioning guild or NPC."},
                     "difficulty":{"type":"string","enum":["easy","moderate","hard","extreme"]},
                     "reward_coins":crate::rules::coin_schema(),
-                    "reward":{"type":"string","description":"For offer: a non-monetary item for the inventory. For money supply only reward_coins, e.g. {\"silver\":2}."},
+                    "reward":{"type":"string","description":"For offer: a non-monetary item for the inventory. For money supply only the base reward_coins before automatic travel pay, e.g. {\"silver\":2}."},
                     "destination":{"type":"string","description":"For offer: the player-facing name or recognizable description of the destination."},
                     "destination_hex":{"type":"object","additionalProperties":false,"required":["x","y"],"properties":{"x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0}},"description":"For offer: exact land hex from world_atlas when the whole area is the target. Reveals these coordinates to the player. Omit destination_id. Arrival is automatic on entering the hex."},
                     "destination_id":{"type":"string","description":"For offer: an existing exact place id when known. Omit for an uncharted destination. For arrive: the actual current place id, after reaching the previously uncharted destination. Bound destinations register arrival automatically."},

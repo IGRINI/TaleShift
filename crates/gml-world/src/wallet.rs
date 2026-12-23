@@ -100,6 +100,13 @@ impl Wallet {
             .join(", ")
     }
 
+    pub(crate) fn percentage_rounded_up(self, percent: u64) -> Result<Self, String> {
+        let amount = (u128::from(self.0) * u128::from(percent)).div_ceil(100);
+        u64::try_from(amount)
+            .map(Self)
+            .map_err(|_| "Wallet overflow".into())
+    }
+
     pub(crate) fn receive(self, amount: Self) -> Result<Self, String> {
         self.0
             .checked_add(amount.0)

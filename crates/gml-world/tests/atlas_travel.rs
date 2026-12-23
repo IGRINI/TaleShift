@@ -414,3 +414,56 @@ fn journal_routes_to_a_remote_site_only_after_its_location_is_public() {
     assert!(view.get("destination_id").is_none());
     assert_eq!(view["arrived"], false);
 }
+
+#[test]
+fn travel_pay_is_fixed_at_offer_and_paid_once() {
+    let (mut world, from, to) = campaign(0);
+    world.player_character.wallet = Default::default();
+    let origin = world.encounter_place_id().to_owned();
+    let mut offer = json!({"id":"local","title":"Scout","giver":"Guild","description":"Scout the area",
+        "destination":"Fields","destination_hex":from,"difficulty":"easy","reward_coins":{"silver":20},"objectives":["Report"]});
+    let local = world.offer_quest(&offer).unwrap();
+    assert_eq!(local["reward_coins"]["silver"], 20);
+    assert!(local.get("travel_bonus").is_none());
+    offer["id"] = json!("trip");
+    offer["destination_hex"] = json!(to);
+    let view = world.offer_quest(&offer).unwrap();
+    assert_eq!(view["reward_coins"]["silver"], 25);
+    assert_eq!(view["travel_bonus"]["silver"], 5);
+    world.accept_quest("trip").unwrap();
+    world.travel_atlas(&origin, to, 1).unwrap();
+    world.restore_quests(&json!(world.quests)).unwrap();
+    assert_eq!(
+        world.offer_quest(&offer).unwrap()["reward_coins"],
+        view["reward_coins"]
+    );
+    world
+        .update_quest(&json!({"action":"advance","id":"trip","objective_index":0}))
+        .unwrap();
+    for _ in 0..2 {
+        world
+            .update_quest(&json!({"action":"complete","id":"trip"}))
+            .unwrap();
+        assert_eq!(json!(world.player_character.wallet), view["reward_coins"]);
+    }
+}
+
+#[test]
+fn remote_site_bonus_scales_with_distance_and_rounds_up_in_bronze() {
+    let (mut world, from, _) = campaign(0);
+    let atlas = world.world_canon.atlas.as_ref().unwrap();
+    let site = atlas
+        .sites
+        .iter()
+        .find(|site| site.hex().distance(from) > 2)
+        .unwrap();
+    let distance = u64::from(site.hex().distance(from));
+    let mut offer = json!({"id":"parcel","title":"Delivery","giver":"Guild","description":"Deliver the parcel",
+        "destination":"Outpost","destination_id":site.place_id,"difficulty":"easy","reward_coins":{"bronze":1},"objectives":["Deliver"]});
+    let view = world.offer_quest(&offer).unwrap();
+    assert_eq!(view["travel_bonus"]["bronze"], distance.div_ceil(4) % 20);
+    offer["id"] = json!("overflow");
+    offer["reward_coins"] = json!({"bronze":u64::MAX});
+    assert!(world.offer_quest(&offer).is_err());
+    assert_eq!(world.quests.len(), 1);
+}

@@ -30,6 +30,7 @@ function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, on
           </dd></div>
           <div><dt>{t("difficulty")}</dt><dd>{t("difficulties." + quest.difficulty)}</dd></div>
           <div><dt>{t("reward")}</dt><dd>{quest.reward_coins ? <CoinBalance wallet={quest.reward_coins} /> : quest.reward}</dd></div>
+          {quest.travel_bonus && <div><dt>{t("travelBonus")}</dt><dd><CoinBalance wallet={quest.travel_bonus} /></dd></div>}
         </dl>
         <div>
           <h3>{t("objectives")}</h3>

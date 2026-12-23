@@ -64,6 +64,8 @@ pub struct Quest {
     pub status: QuestStatus,
     pub arrived: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    travel_bonus: Option<Wallet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     acceptance_place_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     arrival_place_id: Option<String>,
@@ -134,6 +136,14 @@ impl Quest {
         }
         if terms.destination_id.is_some() && terms.destination_hex.is_some() {
             return Err("Choose either destination_id or destination_hex".into());
+        }
+        if let Some(bonus) = self.travel_bonus {
+            let total = terms
+                .reward_coins
+                .ok_or("Travel bonus requires a monetary reward")?;
+            if bonus.is_empty() || total.spend(bonus)?.is_empty() {
+                return Err("Invalid travel bonus".into());
+            }
         }
         let mut texts = BTreeSet::new();
         if self.objectives.is_empty()
@@ -328,7 +338,33 @@ impl World {
         offer
             .terms
             .normalize_reward(self.world_canon.content_locale)?;
+        let existing = self.quests.iter().find(|q| q.terms.id == offer.terms.id);
+        let mut travel_bonus = None;
+        if let Some(base) = offer.terms.reward_coins {
+            travel_bonus = match existing {
+                Some(quest) => quest.travel_bonus,
+                None => {
+                    let canon = &self.world_canon;
+                    let origin = canon.atlas_hex_for_place(self.encounter_place_id());
+                    let target = offer.terms.destination_hex.or_else(|| {
+                        canon.atlas_hex_for_place(offer.terms.destination_id.as_deref()?)
+                    });
+                    origin
+                        .zip(target)
+                        .map(|(from, to)| from.distance(to))
+                        .filter(|distance| *distance > 0)
+                        .map(|distance| base.percentage_rounded_up(25 * u64::from(distance)))
+                        .transpose()?
+                }
+            };
+            if let Some(bonus) = travel_bonus {
+                let total = base.receive(bonus)?;
+                offer.terms.reward_coins = Some(total);
+                offer.terms.reward = total.label(self.world_canon.content_locale);
+            }
+        }
         let quest = Quest {
+            travel_bonus,
             terms: offer.terms,
             objectives: offer
                 .objectives
@@ -342,7 +378,7 @@ impl World {
             reason: None,
         };
         self.validate_quest(&quest)?;
-        if let Some(existing) = self.quests.iter().find(|q| q.terms.id == quest.terms.id) {
+        if let Some(existing) = existing {
             if existing.terms == quest.terms
                 && existing
                     .objectives

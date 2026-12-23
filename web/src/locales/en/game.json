@@ -313,6 +313,7 @@
     "destination": "Destination",
     "difficulty": "Difficulty",
     "reward": "Reward",
+    "travelBonus": "Travel pay included",
     "objectives": "Objectives",
     "visited": "Reached",
     "done": "Done",
