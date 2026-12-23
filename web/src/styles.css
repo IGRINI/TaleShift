@@ -1849,6 +1849,8 @@
 /* Mobile / compact layout — последним, чтобы победить широкие брейкпоинты. */
 @media (max-width: 700px) {
   body { font-size: 14px; }
+}
+@media (max-width: 700px), (max-width: 1220px) and (orientation: portrait) {
   .app > .app-body:has(.chat-sidebar.is-open) { z-index: 6; }
 
   .chat-sidebar-backdrop {
@@ -1866,6 +1868,8 @@
   .chat-sidebar-close { display: inline-flex; flex: none; }
   .chat-list { min-height: 100px; }
   .chat-sidebar-head { padding-top: calc(13px + env(safe-area-inset-top)); }
+}
+@media (max-width: 700px) {
 
   /* хедер: телефонный порядок элементов (flex-раскладка приходит с ≤1150) */
   .app > header { padding: 8px 10px; gap: 8px; }
@@ -1936,7 +1940,7 @@
 }
 
 /* desktop: chat sidebar is a collapsible docked column */
-@media (min-width: 701px) {
+@media (min-width: 1221px), (min-width: 701px) and (orientation: landscape) {
   .chat-sidebar { transition: width var(--dur-2) var(--ease); }
   .app-body.chats-collapsed .chat-sidebar { width: 0; overflow: hidden; border-right-width: 0; }
   /* вне игры на десктопе ни докнутый сайдбар, ни его тогл не нужны */

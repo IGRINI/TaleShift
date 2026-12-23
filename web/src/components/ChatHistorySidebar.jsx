@@ -1,3 +1,4 @@
+import { drawerQuery } from "../useGameSidebar.js";
 import Icon from "./Icon.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
@@ -182,7 +183,7 @@ export default function ChatHistorySidebar({
   // sidebar is a docked, collapsible column.
   useEffect(() => {
     if (!open || typeof document === "undefined") return undefined;
-    if (typeof window !== "undefined" && !window.matchMedia("(max-width: 700px)").matches) {
+    if (typeof window !== "undefined" && !window.matchMedia(drawerQuery).matches) {
       return undefined;
     }
     const previousFocus = document.activeElement;

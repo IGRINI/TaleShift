@@ -1,0 +1,72 @@
+﻿.tablet-scene-label, .tablet-action, .tablet-clock, .quest-launch .tablet-book { display: none; }
+
+@media (min-width: 701px) and (max-width: 1220px) and (orientation: portrait) {
+  .tablet-clock {
+    display: flex; align-items: center; gap: 9px; color: var(--text-2);
+    font: 500 12px/1.3 var(--font-ui); font-variant-numeric: tabular-nums;
+    max-width: 26vw; overflow-wrap: anywhere;
+  }
+  .tablet-clock strong, .tablet-clock .ico { display: block; color: var(--warn); font-size: 17px; }
+  .chat-pane-body:has(.scene-panel:not(.is-open) .tablet-action) .game-context-map { display: none; }
+  .scene-panel:not(.is-open) {
+    .scene-content { display: contents; }
+    .scene-content > :not(.scene-log), .scene-inventory, .quest-preview, .scene-group-kicker,
+    .scene-summary-meta, :is(.notes-launch, .quest-launch) > .ico:last-child { display: none; }
+    .scene-log {
+      order: -1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+      gap: 0; margin: 6px 14px 0; padding: 6px 0; border: 1px solid var(--border-1);
+      background: var(--surface-1); border-radius: var(--r-lg);
+    }
+    .scene-log > .scene-group, .quest-heading { display: contents; }
+    :is(.tablet-action, .quest-launch, .notes-launch) {
+      display: flex; position: relative; flex-direction: column; align-items: center; justify-content: center;
+      min-height: 52px; width: 100%; gap: 5px; background: transparent; padding: 2px 4px;
+      border: 0; border-left: 1px solid var(--border-1); color: var(--text-1); cursor: pointer;
+      font: 500 13px/1.2 var(--font-ui); text-align: center;
+      &:hover, &:active { color: var(--brand-text); }
+      &:disabled { color: var(--text-3); cursor: default; }
+      > .ico:first-child { display: block; width: 21px; height: 21px; }
+    }
+    .quest-launch { border: 0; }
+    .quest-count { position: absolute; left: calc(50% + 17px); top: 1px; margin: 0; }
+    .scene-panel-summary { min-height: 44px; padding-block: 6px; }
+  }
+  .chat .chat-inner { max-width: none; padding-inline: 14px; }
+  .chat-pane-body > footer { padding-inline: 14px; }
+  .chat-pane-body .footer-main.no-usage .composer-zone { max-width: none; }
+  .chat .chat-scroller { scrollbar-gutter: auto; }
+  .chat .row { padding-block: 5px; }
+  .chat .scene-update-card { width: 100%; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .chat .scene-update-art-placeholder { display: none; }
+  .chat .scene-update-art { height: clamp(180px, 26dvh, 360px); border: 0; }
+  .chat .scene-update-title { font-size: 19px; }
+  .chat .scene-update-card:has(.zoomable-image.scene-update-art) {
+    .scene-update-copy { display: contents; }
+    .scene-update-art { grid-area: 1 / 1; }
+    .scene-update-kicker { display: none; }
+    .scene-update-title {
+      grid-area: 1 / 1; align-self: end; position: relative; width: 100%; color: white;
+      padding: 46px 16px 14px; font-size: 21px; background: linear-gradient(transparent, rgb(0 0 0 / 85%));
+    }
+    .tablet-scene-label { display: inline; color: var(--ok); font-size: 15px; }
+    .scene-update-description { margin: 12px 16px 0; }
+    .scene-update-present { margin: 10px 16px; }
+  }
+  .chat .scene-update-title span { white-space: normal; }
+  .chat .scene-update-description { font-size: 14px; -webkit-line-clamp: 3; }
+  .chat .play-card.time {
+    width: auto; padding: 5px 10px; min-height: 0; border: 0; background: transparent;
+    .play-main { flex-direction: row; gap: 10px; align-items: center; }
+    .play-main b, .play-sub { font-size: 12px; color: var(--text-3); }
+  }
+  .chat .previous-scene {
+    display: flex; align-items: center; background: var(--surface-1); box-shadow: none;
+    .scene-update-copy { flex: 1; padding: 0 14px; }
+    .scene-update-title { width: 100%; justify-content: space-between; font-size: 15px; min-height: 46px; }
+    .scene-update-title span { white-space: nowrap; }
+    .scene-update-kicker, .scene-update-description, .scene-update-present { display: none; }
+    .play-card.time { flex: none; max-width: 38%; overflow-wrap: anywhere; padding-right: 0; }
+    .play-card.time .play-main { flex-direction: column-reverse; gap: 1px; }
+    .play-card.time .play-sub { color: var(--warn); font-weight: 600; }
+  }
+}

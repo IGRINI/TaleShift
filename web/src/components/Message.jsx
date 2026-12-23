@@ -507,8 +507,9 @@ function Message({
         const imageUrl = sceneSnapshot.image_url || "";
         const canOpen = typeof onOpenScene === "function";
         return (
-          <div className="scene-update-card">
-            {imageUrl ? (
+          <div className={m.previousScene ? "scene-update-card previous-scene" : "scene-update-card"}>
+            {m.arrival && <ToolCard name="advance_time" result={m.arrival} mode="player" />}
+            {m.previousScene ? null : imageUrl ? (
               <ZoomableImage
                 className="scene-update-art"
                 src={imageUrl}
@@ -530,7 +531,10 @@ function Message({
                   onClick={() => onOpenScene(sceneSnapshot)}
                   aria-label={t("message.sceneUpdate.openLocation", { title: sceneTitle })}
                 >
-                  <span>{sceneTitle}</span>
+                  <span>
+                    <span className="tablet-scene-label">{t("message.sceneUpdate.prefix")} </span>
+                    {sceneTitle}
+                  </span>
                   <Icon name="chevron-right" size={16} />
                 </button>
               ) : (

@@ -52,6 +52,7 @@ import { normalizeEntities } from "./entityContext.js";
 import { useDevSettings, computeVisibility, VisibilityContext, isMessageVisible } from "./devSettings.js";
 import { setSpeechMuted, useInterfaceSettings } from "./interfaceSettings.js";
 import useMainView from "./useMainView.js";
+import { tabletTimeline } from "./tabletTimeline.js";
 import useGameSidebar from "./useGameSidebar.js";
 import {
   createLocationTransition,
@@ -297,9 +298,13 @@ export default function App() {
   const dev = useDevSettings();
   const interfaceSettings = useInterfaceSettings();
   const visibility = useMemo(() => computeVisibility(dev), [dev]);
+  const { mobile, tablet, open: chatsOpen, toggle: toggleChats, closeDrawer: closeChatsOnMobile } = useGameSidebar();
   const visibleMessages = useMemo(
-    () => messages.filter((m) => isMessageVisible(m, visibility)),
-    [messages, visibility]
+    () => {
+      const visible = messages.filter((m) => isMessageVisible(m, visibility));
+      return tablet ? tabletTimeline(visible, visibility.toolCalls) : visible;
+    },
+    [messages, visibility, tablet]
   );
 
   // Bottom-right toast stack replaces the old error-into-transcript channel for
@@ -365,7 +370,7 @@ export default function App() {
   useEffect(() => {
     activeChatIdRef.current = activeChatId;
   }, [activeChatId]);
-  const { mobile, open: chatsOpen, toggle: toggleChats, closeDrawer: closeChatsOnMobile } = useGameSidebar();
+
   const [chatsLoading, setChatsLoading] = useState(true);
   const [chatsError, setChatsError] = useState("");
   const [worlds, setWorlds] = useState([]);
@@ -2877,6 +2882,7 @@ export default function App() {
           <main className="chat-pane">
             <div className="chat-pane-body">
               <GameContextBar
+                time={srv.time}
                 onToggleChats={mobile ? undefined : toggleChats}
                 chatsOpen={chatsOpen}
                 story={contextStory}
@@ -2902,6 +2908,8 @@ export default function App() {
                 locked={interactionBusy}
               />
               <ScenePanel
+                mapAvailable={locationMapAvailable}
+                onOpenMap={openLocationMap}
                 key={`scene-panel-${activeChatId}`}
                 time={srv.time}
                 scene={srv.scene}

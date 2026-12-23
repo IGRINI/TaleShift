@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sceneVisualKey } from "../sceneVisualKey.js";
 import { sceneInventory } from "../sceneInventory.js";
@@ -11,6 +11,7 @@ import RegenerateButton from "./RegenerateButton.jsx";
 import Tooltip, { TipContent } from "./Tooltip.jsx";
 import WorldDetailModal from "./WorldDetailModal.jsx";
 import "./scene-panel.css";
+import "./portrait-tablet.css";
 
 function txt(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -61,12 +62,12 @@ function Wallet({ wallet, money }) {
   );
 }
 
-function Inventory({ inventory, wallet, goods }) {
+function Inventory({ inventory, wallet, goods, inventoryRef }) {
   const { t } = useTranslation("game");
   const { items, money } = sceneInventory(inventory, wallet);
   const known = new Map((goods || []).map(good => [good.name, good]));
   return (
-    <details className="scene-inventory" open>
+    <details ref={inventoryRef} className="scene-inventory" open>
       <summary>
         <Icon name="bag" size={15} />
         {t("studio:worldDetail.character.inventory")}
@@ -185,6 +186,8 @@ function Nearby({ present, creatures, onRegenerate }) {
 
 export default function ScenePanel({
   time,
+  mapAvailable,
+  onOpenMap,
   scene,
   narrativeSheet,
   narrativeFacts = [],
@@ -201,6 +204,19 @@ export default function ScenePanel({
   const { t } = useTranslation("game");
   const [detail, setDetail] = useState(null);
   const [expanded, setExpanded] = useState(false);
+  const inventoryRef = useRef(null);
+
+  function showInventory() {
+    setExpanded(true);
+    requestAnimationFrame(() => {
+      const inventory = inventoryRef.current;
+      if (!inventory) return;
+      inventory.open = true;
+      inventory.querySelector("summary").focus({ preventScroll: true });
+      inventory.scrollIntoView({ block: "start" });
+    });
+  }
+
   const dateLabel = txt(time?.current_date_label) || (time?.day_number ? t("scenePanel.day", { count: time.day_number }) : "");
   const timeOfDay = txt(time?.time_of_day);
   const date = [txt(time?.calendar_name), dateLabel, timeOfDay].filter(Boolean).join(" · ");
@@ -259,7 +275,16 @@ export default function ScenePanel({
           {(children || playerCharacter) && (
             <div className="scene-log">
               {children}
-              {playerCharacter && <Inventory inventory={playerCharacter.inventory ?? narrativeSheet?.inventory} goods={playerCharacter.goods} wallet={playerCharacter.wallet ?? narrativeSheet?.wallet} />}
+              <button type="button" className="tablet-action" disabled={!mapAvailable} onClick={onOpenMap}>
+                <Icon name="map" size={21} />{t("locationMap.title")}
+              </button>
+              <button type="button" className="tablet-action" disabled={!playerCharacter} onClick={() => setDetail("character")}>
+                <Icon name="user" size={21} />{t("scenePanel.characterSheet")}
+              </button>
+              <button type="button" className="tablet-action" disabled={!playerCharacter} onClick={showInventory}>
+                <Icon name="bag" size={21} />{t("studio:worldDetail.character.inventory")}
+              </button>
+              {playerCharacter && <Inventory inventoryRef={inventoryRef} inventory={playerCharacter.inventory ?? narrativeSheet?.inventory} goods={playerCharacter.goods} wallet={playerCharacter.wallet ?? narrativeSheet?.wallet} />}
             </div>
           )}
         </div>

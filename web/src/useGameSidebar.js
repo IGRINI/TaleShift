@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 
 const storageKey = "gmlab.chatsOpen";
-const breakpoint = "(max-width: 700px)";
+const portraitTablet = "(min-width: 701px) and (max-width: 1220px) and (orientation: portrait)";
+export const drawerQuery = "(max-width: 700px), " + portraitTablet;
 
 function readDesktopPreference() {
   try {
@@ -12,18 +13,25 @@ function readDesktopPreference() {
 }
 
 export default function useGameSidebar() {
-  const [mobile, setMobile] = useState(() => window.matchMedia(breakpoint).matches);
+  const [tablet, setTablet] = useState(() => window.matchMedia(portraitTablet).matches);
+  const [mobile, setMobile] = useState(() => window.matchMedia(drawerQuery).matches);
   const [desktopOpen, setDesktopOpen] = useState(readDesktopPreference);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   useEffect(() => {
-    const query = window.matchMedia(breakpoint);
+    const query = window.matchMedia(drawerQuery);
+    const portrait = window.matchMedia(portraitTablet);
     const onChange = () => {
+      setTablet(portrait.matches);
       setDrawerOpen(false);
       setMobile(query.matches);
     };
     query.addEventListener("change", onChange);
-    return () => query.removeEventListener("change", onChange);
+    portrait.addEventListener("change", onChange);
+    return () => {
+      query.removeEventListener("change", onChange);
+      portrait.removeEventListener("change", onChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -38,5 +46,5 @@ export default function useGameSidebar() {
     setOpen(open => !open);
   }, [mobile]);
 
-  return { mobile, open: mobile ? drawerOpen : desktopOpen, toggle, closeDrawer };
+  return { mobile, tablet, open: mobile ? drawerOpen : desktopOpen, toggle, closeDrawer };
 }
