@@ -446,7 +446,9 @@
       "modelContext": "Контекст модели",
       "compact": "лимит {{value}}",
       "window": "окно {{value}}",
-      "gmContext": "ГМ контекст"
+      "gmContext": "ГМ контекст",
+      "ringTitle": "Контекст мастера · {{percent}}%",
+      "ringTokens": "{{used}} из {{limit}} токенов"
     }
   },
   "tts": {

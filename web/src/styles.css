@@ -1406,7 +1406,10 @@
 .footer-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 720px) minmax(0, 1fr); align-items: end; gap: 14px; }
 .footer-main.no-usage { grid-template-columns: minmax(0, 1fr); }
 .footer-main.no-usage .composer-zone { grid-column: 1; margin-inline: auto; width: 100%; max-width: 720px; }
-.composer-zone { grid-column: 2; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.composer-zone {
+  --send-size: 34px; --send-inset: 8px;
+  grid-column: 2; display: flex; flex-direction: column; gap: 8px; min-width: 0;
+}
 
 .quick-replies {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center;
@@ -1452,10 +1455,10 @@
   resize: none; max-height: var(--composer-max); overflow-y: auto;
 }
 #inp::placeholder { color: var(--text-3); opacity: 0.8; }
-.composer-actions { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 6px; align-items: center; }
+.composer-actions { position: absolute; right: var(--send-inset); bottom: var(--send-inset); display: flex; gap: 6px; align-items: center; }
 #send {
   flex: none; background: var(--brand); color: var(--brand-ink); border: 0; border-radius: var(--r-sm);
-  width: 34px; height: 34px; padding: 0; cursor: pointer;
+  width: var(--send-size); height: var(--send-size); padding: 0; cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center;
   transition: background var(--dur-1) var(--ease), opacity var(--dur-1) var(--ease);
 }
@@ -1518,7 +1521,17 @@
 }
 .context-usage-grid b, .run-usage-grid b { color: var(--text-2); font-weight: 600; font-variant-numeric: tabular-nums; }
 .composer-hint { max-width: 780px; margin: 6px auto 0; font-size: 11px; color: var(--text-3); opacity: 0.7; }
-#status { max-width: 760px; margin: 6px auto 0; padding: 0 6px; font-size: 12px; color: var(--text-3); min-height: 16px; }
+#status {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start;
+  min-height: 16px; margin-top: -2px; padding: 0 calc(var(--send-inset) + 1px) 0 6px;
+  font-size: 12px; line-height: 16px; color: var(--text-3); overflow-wrap: anywhere;
+}
+.context-ring {
+  display: grid; place-items: center; width: var(--send-size); height: 24px; margin-block: -4px;
+  border-radius: var(--r-sm); color: color-mix(in srgb, var(--brand) 80%, var(--text-3));
+}
+.context-ring [data-tone="warn"] { color: var(--warn); }
+.context-ring [data-tone="danger"] { color: var(--danger); }
 .pulse { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--brand); margin-right: 7px; animation: p 1s infinite; }
 @keyframes p { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
 
@@ -1535,7 +1548,7 @@
 .tip.show { opacity: 1; }
 .tip.interactive { pointer-events: auto; }
 .tooltip-pinnable { cursor: pointer; }
-.tip-arrow { position: absolute; width: 9px; height: 9px; background: var(--surface-3); border-left: 1px solid var(--border-1); border-top: 1px solid var(--border-1); transform: rotate(45deg); }
+.tip-arrow { position: absolute; width: 9px; height: 9px; background: var(--surface-3); border-left: 1px solid var(--border-1); border-top: 1px solid var(--border-1); }
 .tip b { color: var(--brand-text); }
 .tip.tool-tip { max-width: 360px; }
 .tip.conn-tip-wrap { width: min(332px, 100vw - 20px); max-width: none; box-sizing: border-box; padding: 12px 14px; white-space: normal; line-height: 1.4; }
@@ -1891,13 +1904,13 @@
   .run-usage { order: 2; }
   .context-usage-grid, .run-usage-grid { display: none; }
   .context-usage-main b, .run-usage-main b { font-size: 17px; }
-  .composer-zone { order: 3; flex: 1 1 100%; width: 100%; }
+  .composer-zone { --send-size: 36px; --send-inset: 6px; order: 3; flex: 1 1 100%; width: 100%; }
   .composer { gap: 8px; }
   .quick-replies-list { max-height: 38vh; }
   .inp-wrap .player-input-layer { font-size: 16px; padding: 11px 90px 11px 14px; }
-  .composer-actions { right: 6px; bottom: 6px; gap: 6px; }
-  #send, .mic-btn { width: 36px; height: 36px; }
-  .composer-hint, #status { margin-top: 5px; }
+  .mic-btn { width: 36px; height: 36px; }
+  .composer-hint { margin-top: 5px; }
+  #status { margin-top: -3px; }
 
   .debug-tab {
     top: 40%; bottom: auto; right: 0; transform: translateY(-50%) rotate(-90deg);

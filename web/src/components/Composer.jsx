@@ -86,6 +86,38 @@ function percent(used, limit) {
   return Math.max(0, Math.min(100, Math.round((u / l) * 100)));
 }
 
+function ContextRing({ context, modelWindow }) {
+  const { t, i18n } = useTranslation("game");
+  const { active, limit, check, compact } = chapterBudget(context, modelWindow);
+  if (!limit) return null;
+
+  const used = percent(active, limit);
+  const tone = active >= compact ? "danger" : active >= check ? "warn" : "normal";
+  const title = t("usage.context.ringTitle", { percent: used });
+  const locale = i18n.resolvedLanguage || i18n.language;
+  const tokens = t("usage.context.ringTokens", {
+    used: active.toLocaleString(locale),
+    limit: limit.toLocaleString(locale),
+  });
+  return (
+    <Tooltip
+      className="context-ring"
+      placement="left"
+      pinnable
+      content={<div className="ui-tip-head"><b>{title}</b><span>{tokens}</span></div>}
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" strokeWidth="2"
+        role="img" aria-label={title} data-tone={tone}>
+        <circle cx="8" cy="8" r="6.75" stroke="var(--border-2)" />
+        {used > 0 && (
+          <circle cx="8" cy="8" r="6.75" stroke="currentColor" strokeLinecap="round"
+            transform="rotate(-90 8 8)" pathLength="100" strokeDasharray={`${used} 100`} />
+        )}
+      </svg>
+    </Tooltip>
+  );
+}
+
 function Meter({ value }) {
   return (
     <div className="context-detail-meter" aria-hidden="true">
@@ -671,11 +703,14 @@ export default function Composer({
               </div>
             </div>
           </div>
+          <div id="status">
+            <div>{compaction ? <CompactProgress value={compaction} /> :
+              status ? <><span className="pulse" />{status}</> : null}</div>
+            <ContextRing context={contextUsage} modelWindow={modelWindow} />
+          </div>
         </div>
         {vis.tokenCards ? <RunUsage run={runUsage} /> : null}
       </div>
-      <div id="status">{compaction ? <CompactProgress value={compaction} /> :
-        status ? <><span className="pulse" />{status}</> : null}</div>
     </footer>
   );
 }

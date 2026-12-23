@@ -12,7 +12,9 @@ test("the model window caps the selected budget and both chapter thresholds", ()
 
 test("chapter checks use the smaller budget, total request and deferred scene boundary", () => {
   const gm = { limit: 100000, history: 42000, active: 48000, request: 55000 };
-  assert.deepEqual(chapterBudget({ gm }, 80000), { active: 55000, limit: 80000, untilCheck: 5000 });
+  assert.deepEqual(chapterBudget({ gm }, 80000), {
+    active: 55000, limit: 80000, check: 60000, compact: 72000, untilCheck: 5000,
+  });
   assert.equal(chapterBudget({ gm }, 200000).untilCheck, 20000);
   assert.equal(chapterBudget({ gm }, 64000).untilCheck, 0);
   assert.equal(chapterBudget({ gm: { ...gm, chapter_pending: true } }).untilCheck, 0);

@@ -40,6 +40,7 @@ export default function Tooltip({
   children,
   className,
   tipClassName = "",
+  placement = "top",
   as = "span",
   style,
   focusable = true,
@@ -94,26 +95,28 @@ export default function Tooltip({
     const arr = arrowEl.current;
     const update = () =>
       computePosition(ref, tip, {
-        placement: "top",
+        placement,
         middleware: [offset(9), flip({ padding: 8 }), shift({ padding: 8 }), arrow({ element: arr })],
-      }).then(({ x, y, placement, middlewareData }) => {
+      }).then(({ x, y, placement: resolvedPlacement, middlewareData }) => {
         Object.assign(tip.style, { left: `${x}px`, top: `${y}px`, visibility: "visible" });
         const ad = middlewareData.arrow;
         if (ad && arr) {
-          const side = placement.split("-")[0];
+          const side = resolvedPlacement.split("-")[0];
           const staticSide = { top: "bottom", right: "left", bottom: "top", left: "right" }[side];
+          const rotation = { top: 45, right: 135, bottom: 225, left: 315 }[staticSide];
           Object.assign(arr.style, {
             left: ad.x != null ? `${ad.x}px` : "",
             top: ad.y != null ? `${ad.y}px` : "",
             right: "",
             bottom: "",
             [staticSide]: "-5px",
+            transform: `rotate(${rotation}deg)`,
           });
         }
       });
     const stop = autoUpdate(ref, tip, update);
     return stop;
-  }, [open]);
+  }, [open, placement]);
 
   useLayoutEffect(() => {
     if (!disabled) return;

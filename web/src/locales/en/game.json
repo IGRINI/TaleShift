@@ -446,7 +446,9 @@
       "modelContext": "Model context",
       "compact": "limit {{value}}",
       "window": "window {{value}}",
-      "gmContext": "GM context"
+      "gmContext": "GM context",
+      "ringTitle": "GM context · {{percent}}%",
+      "ringTokens": "{{used}} of {{limit}} tokens"
     }
   },
   "tts": {

@@ -6,8 +6,8 @@ export function contextThresholds(selected, modelWindow) {
 
 export function chapterBudget(context, modelWindow) {
   const gm = context?.gm || {};
-  const { limit, check } = contextThresholds(gm.limit, modelWindow);
+  const { limit, check, compact } = contextThresholds(gm.limit, modelWindow);
   const active = gm.request ?? gm.active ?? context?.current ?? 0;
   const untilCheck = gm.chapter_pending ? 0 : Math.max(0, check - active);
-  return { active, limit, untilCheck };
+  return { active, limit, check, compact, untilCheck };
 }
