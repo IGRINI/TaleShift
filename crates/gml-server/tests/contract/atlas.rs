@@ -9,6 +9,56 @@ fn body(response: (StatusCode, Vec<u8>)) -> Value {
 }
 
 #[tokio::test]
+async fn atlas_reads_the_committed_map_while_a_turn_is_streaming() {
+    use super::{assert_successful_done, gated_turn_state, post_turn_request};
+    use gml_world::atlas::WorldAtlas;
+    use tokio::time::{timeout, Duration};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, gate) = gated_turn_state(&tmp);
+    let chat = state.store.get_active("shared").unwrap();
+    let mut runtime = state.store.load_chat("shared", &chat).unwrap();
+    let map = WorldAtlas::generate(42, Default::default()).unwrap();
+    let start = map.start_hex();
+    let end = map
+        .tiles
+        .iter()
+        .find(|t| t.biome.is_land() && t.hex().distance(start) == 1)
+        .unwrap()
+        .hex();
+    runtime.session.world.restore_legacy_atlas(map);
+    state.store.save_owned(runtime).unwrap();
+    let path = format!("/chats/{chat}/atlas");
+    let preview = format!("{path}/travel?x={}&y={}", end.x, end.y);
+    let trip = body(get(&state, &preview).await);
+    let command = format!(
+        "/atlas {}",
+        json!({"origin":trip["trip"]["origin"],"destination":end,"label":"Walk"})
+    );
+    let other = state.clone();
+    let pending = tokio::spawn(async move {
+        post_turn_request(&other, &command, Some("atlas-while-streaming")).await
+    });
+    timeout(Duration::from_secs(3), gate.started.notified())
+        .await
+        .unwrap();
+    let reads = timeout(Duration::from_secs(3), async {
+        let current = body(get(&state, &path).await);
+        assert_eq!(current["current_hex"], json!(start));
+        assert_eq!(body(get(&state, &preview).await), trip);
+        assert_eq!(
+            get(&state, &format!("{path}/illustration")).await.0,
+            StatusCode::NOT_FOUND
+        );
+    })
+    .await;
+    gate.release.notify_one();
+    reads.expect("atlas reads waited for the pending GM response");
+    assert_successful_done(&pending.await.unwrap().1);
+    assert_eq!(body(get(&state, &path).await)["current_hex"], json!(end));
+}
+
+#[tokio::test]
 async fn atlas_travel_preview_and_turn_share_the_route_and_charge_time_once() {
     use super::{assert_successful_done, install_identity_spy, post_turn_request, sse_payloads};
     use gml_world::atlas::WorldAtlas;

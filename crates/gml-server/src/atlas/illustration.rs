@@ -1,5 +1,5 @@
 use super::{error, reference, stored, studio_discovery, MapQuery};
-use crate::{with_chat, AppState};
+use crate::{with_cached_chat, AppState};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -140,7 +140,7 @@ pub(super) async fn campaign(
     Query(query): Query<MapQuery>,
 ) -> Result<Response, Response> {
     let store = state.world_store.clone();
-    let mask = with_chat(&state, id, move |rt| {
+    let mask = with_cached_chat(&state, id, move |rt| {
         let world = &rt.session.world;
         let canon = &world.world_canon;
         let atlas = canon.atlas.as_ref()?;

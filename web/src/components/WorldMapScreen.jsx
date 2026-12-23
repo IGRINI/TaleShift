@@ -129,7 +129,8 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
   const [actionError, setActionError] = useState("");
   const [conflict, setConflict] = useState(false);
   const [generationEdit, setGenerationEdit] = useState(null);
-  const requestKey = JSON.stringify([id, scope, fog, dungeonFog, preview, revision, isWorld ? null : turnRevision]);
+  const campaignRevision = isWorld ? null : (travel?.busy ? "pending" : turnRevision);
+  const requestKey = JSON.stringify([id, scope, fog, dungeonFog, preview, revision]);
   const current = result?.key === requestKey ? result : null;
   const data = current?.data;
   const savedRecipe = useMemo(() => isWorld ? atlasGeneration({ ...data, seed: "" }, imageEnabled) : null, [data, isWorld, imageEnabled]);
@@ -143,18 +144,20 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
   const atlas = data?.atlas;
   const geography = useMemo(() => atlasGeography(atlas), [atlas]);
   const full = !fog && !dungeonFog;
-  const artUrl = showArt ? data?.art_url : "";
+  const artUrl = showArt && data?.art_url && !isWorld && fog
+    ? data.art_url + "&turn=" + encodeURIComponent(current.campaignRevision)
+    : showArt ? data?.art_url : "";
   const editing = isWorld && Boolean(draft);
   useEffect(() => {
     if (editing) return;
     const controller = new AbortController();
     api.worldAtlas(scope, id, { fog, dungeonFog, preview }, controller.signal).then(data => {
-      if (!controller.signal.aborted) setResult({ key: requestKey, data: data.ok ? data : null, error: data.ok ? "" : data.error });
+      if (!controller.signal.aborted) setResult({ key: requestKey, campaignRevision, data: data.ok ? data : null, error: data.ok ? "" : data.error });
     }).catch(error => {
       if (!controller.signal.aborted) setResult({ key: requestKey, error: error.message });
     });
     return () => controller.abort();
-  }, [scope, id, fog, dungeonFog, preview, requestKey, editing]);
+  }, [scope, id, fog, dungeonFog, preview, requestKey, editing, campaignRevision]);
   const rendering = artPending(data?.art_status);
   useEffect(() => {
     if (!isWorld || !rendering || editing) return;
@@ -276,7 +279,8 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
         {data?.art_url && <Toggle checked={showArt} onChange={setShowArt}>{t("illustration")}</Toggle>}
       </details>
       {atlas && <Inspector atlas={atlas} geography={geography} selected={selected} onFocus={cell => { setSelected(cell); setFocus(cell); }}
-        travel={isWorld ? null : travel} onPreview={isWorld && !pending ? previewDiscovery : null} />}
+        travel={!isWorld && current.campaignRevision === campaignRevision ? travel : null}
+        onPreview={isWorld && !pending ? previewDiscovery : null} />}
       <details className="atlas-section" open={isWorld}>
         <summary>{t("debug")}</summary>
         <Toggle checked={fog} disabled={!!pending} onChange={value => changeFog(setFog, value)}>{t("fog")}</Toggle>
@@ -335,7 +339,7 @@ export default function WorldMapScreen({ chatId, chatTitle, chatWorldId, chatWor
     ...(chatId ? [{ key: "chat:" + chatId, id: chatId, scope: "chat", title: t("campaign", { title: chatTitle || t("activeChat") }) }] : []),
     ...mapWorlds.map(world => ({ key: "world:" + world.id, id: world.id, scope: "world", title: t("editor", { title: world.title || world.id }) })),
   ];
-  const source = choices.find(item => item.key === choice) || (!loading && choices[0]);
+  const source = choices.find(item => item.key === choice) || ((!loading || (!choice && chatId)) && choices[0]);
   const sourceKey = source?.key;
   useEffect(() => {
     if (sourceKey && sourceKey !== choice) setChoice(sourceKey);

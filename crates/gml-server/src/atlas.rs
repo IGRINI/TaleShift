@@ -17,7 +17,7 @@ use gml_world::atlas::{AtlasDiscovery, AtlasEdits, AtlasHex, SiteKind, WorldAtla
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::{json_response, ok_json, with_chat, AppState};
+use crate::{json_response, ok_json, with_cached_chat, AppState};
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
@@ -46,7 +46,7 @@ async fn travel_preview(
     Path(id): Path<String>,
     Query(destination): Query<AtlasHex>,
 ) -> Result<Response, Response> {
-    let view = with_chat(&state, id, move |rt| {
+    let view = with_cached_chat(&state, id, move |rt| {
         let world = &rt.session.world;
         match world.plan_atlas_trip(destination) {
             Ok(trip) => json!({"ok":true,"trip":trip}),
@@ -314,7 +314,7 @@ async fn campaign(
     let fog = query.fog.unwrap_or(true);
     let dungeon_fog = query.dungeon_fog.unwrap_or(true);
     let store = state.world_store.clone();
-    let view = with_chat(&state, id.clone(), move |rt| {
+    let view = with_cached_chat(&state, id.clone(), move |rt| {
         let world = &rt.session.world;
         let canon = &world.world_canon;
         let atlas = canon.atlas.as_ref().ok_or("campaign map unavailable")?;
