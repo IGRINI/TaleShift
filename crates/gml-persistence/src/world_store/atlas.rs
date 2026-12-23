@@ -308,7 +308,7 @@ impl WorldStore {
             }
         };
         let starter = starter && saved.campaign_art.is_empty();
-        if !starter && plan.settings.site_density != saved.map.settings.site_density {
+        if !starter && !plan.settings.same_site_densities(&saved.map.settings) {
             return Err(StoreError::Payload("Site density applies only to initial creation. An established map keeps its places.".into()));
         }
         saved.custom_factions |=

@@ -9,7 +9,7 @@ use gml_llm::Backend;
 use gml_prompts::{render_prompt, PromptId};
 use gml_types::{ContentLocale, Ruleset};
 use gml_world::{
-    atlas::{default_biomes, factions_for_lore, WorldAtlas},
+    atlas::{factions_for_lore, AtlasGeneration, WorldAtlas},
     World, WorldLore, WorldSpec,
 };
 use serde_json::{json, Map, Value};
@@ -87,12 +87,11 @@ pub(crate) async fn build(
         ..Default::default()
     };
     let (source, atlas) = if world_id.is_empty() {
-        let atlas = WorldAtlas::generate_with_factions(
-            dice_seed as u32,
-            Default::default(),
-            default_biomes(),
-            factions_for_lore(&WorldLore::default(), locale),
-        )?;
+        let atlas = AtlasGeneration {
+            factions: Some(factions_for_lore(&WorldLore::default(), locale)),
+            ..Default::default()
+        }
+        .build(dice_seed as u32, locale, None)?;
         (None, atlas)
     } else {
         let (lore, version, atlas) = crate::resolve_saved_world_lore(app, world_id, &spec)?;

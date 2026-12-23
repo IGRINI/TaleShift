@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { atlasBiomes, atlasGeneration, generationIssue, generationPayload, worldSpan } from "../src/atlasGeneration.js";
+import { atlasBiomes, atlasGeneration, generationIssue, generationPayload, siteCounts, worldSpan } from "../src/atlasGeneration.js";
 import { computeVisibility } from "../src/devSettings.js";
 import { atlasLayers } from "../src/worldMapGeometry.js";
 import { mapPatch, paintCells, reviseMap, startMapDraft } from "../src/worldMapEdits.js";
@@ -74,4 +74,21 @@ test("generation preserves an explicit faction catalogue and leaves automatic lo
   assert.equal(Object.hasOwn(generationPayload(automatic), "factions"), false);
   assert.equal(generationPayload({ ...automatic, factions: [{ ...raw, name: "Ольховый двор" }] }).factions[0].name, "Ольховый двор");
   assert.equal(Object.hasOwn(generationPayload({ ...automatic, factions: [{ ...raw, name: raw.name.trim() }] }), "factions"), false);
+});
+
+test("settlements and dungeon sites have independent land densities and a live count", () => {
+  const form = atlasGeneration({ settings: { width: 120, height: 80, settlement_density: 3, dungeon_density: 10 } });
+  assert.deepEqual(siteCounts(form), { settlements: 13, dungeons: 22, ruins: 22 });
+  form.settings.dungeon_density = "0";
+  assert.deepEqual(siteCounts(form), { settlements: 13, dungeons: 0, ruins: 0 });
+  assert.equal(generationIssue(form), "");
+  const settings = generationPayload(form).settings;
+  assert.equal(settings.dungeon_density, 0);
+  assert.equal(settings.settlement_density, 3);
+  assert.equal(Object.hasOwn(settings, "site_density"), false);
+  form.settings.dungeon_density = 101;
+  assert.equal(generationIssue(form), "invalidSettings");
+  form.settings.dungeon_density = 1;
+  form.settings.settlement_density = 0;
+  assert.equal(generationIssue(form), "invalidSettings");
 });

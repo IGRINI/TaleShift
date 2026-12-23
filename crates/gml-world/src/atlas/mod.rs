@@ -49,6 +49,10 @@ pub struct AtlasSettings {
     pub continents: u8,
     pub land_percent: u8,
     pub site_density: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settlement_density: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dungeon_density: Option<u8>,
     pub km_per_hex: u16,
     pub river_density: u8,
     pub lake_density: u8,
@@ -63,6 +67,8 @@ impl Default for AtlasSettings {
             continents: 4,
             land_percent: 45,
             site_density: 10,
+            settlement_density: None,
+            dungeon_density: None,
             km_per_hex: 25,
             river_density: 2,
             lake_density: 2,
@@ -72,6 +78,22 @@ impl Default for AtlasSettings {
 }
 
 impl AtlasSettings {
+    fn site_rates(&self) -> Option<(u8, u8)> {
+        if self.settlement_density.is_none() && self.dungeon_density.is_none() {
+            return None;
+        }
+        Some((
+            self.settlement_density.unwrap_or(8),
+            self.dungeon_density.unwrap_or(15),
+        ))
+    }
+
+    pub fn same_site_densities(&self, other: &Self) -> bool {
+        self.site_density == other.site_density
+            && self.settlement_density == other.settlement_density
+            && self.dungeon_density == other.dungeon_density
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         for (name, value, min, max) in [
             ("width", self.width, 16, 160),
@@ -80,6 +102,18 @@ impl AtlasSettings {
             ("continents", self.continents.into(), 1, 8),
             ("land_percent", self.land_percent.into(), 20, 75),
             ("site_density", self.site_density.into(), 1, 30),
+            (
+                "settlement_density",
+                self.settlement_density.unwrap_or(1).into(),
+                1,
+                80,
+            ),
+            (
+                "dungeon_density",
+                self.dungeon_density.unwrap_or(0).into(),
+                0,
+                100,
+            ),
             ("river_density", self.river_density.into(), 0, 3),
             ("lake_density", self.lake_density.into(), 0, 3),
             ("island_density", self.island_density.into(), 0, 3),

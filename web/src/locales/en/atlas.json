@@ -38,6 +38,7 @@
   "setup": {
     "established": "Ask the world architect to reshape the terrain. Existing places keep their names. Redrawing the illustration leaves the map unchanged.",
     "intro": "Saving a new world generates its hex map. The illustrated map follows its terrain, routes and named places.",
+    "densities": "Densities are per 1,000 land hexes. Map totals · Settlements {{settlements}} · Dungeons {{dungeons}} · Ruins {{ruins}}",
     "scale": "{{km}} km between neighboring hex centers · map spans about {{width}} × {{height}} km",
     "extent": "{{width}} × {{height}} km",
     "presets": { "region": "Region", "continent": "Continent", "planet": "Planet" },
@@ -179,7 +180,8 @@
     "height": "Height (hexes)",
     "continents": "Continents",
     "land_percent": "Land (%)",
-    "site_density": "Site density (%)"
+    "settlement_density": "Cities and villages",
+    "dungeon_density": "Dungeons and ruins"
   },
   "drawing": "Drawing the illustrated map…",
   "draw": "Draw illustration",

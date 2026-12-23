@@ -501,7 +501,7 @@ async fn world_architect_operates_the_new_package_map_across_rulesets() {
                 (
                     "generate",
                     json!({"action":"generate","seed":81,
-                        "settings":{"height":30,"river_density":0,"lake_density":3,"island_density":1},"illustrate":false}),
+                        "settings":{"height":30,"river_density":0,"lake_density":3,"island_density":1,"dungeon_density":12},"illustrate":false}),
                 ),
                 ("inspect", json!({"action":"inspect"})),
             ] {
@@ -519,7 +519,7 @@ async fn world_architect_operates_the_new_package_map_across_rulesets() {
         let (status, stream) = post(&state, "/world-architect/chat", json!({
             "ruleset_id":mode, "message":"Make this map thirty rows tall.",
             "draft":{"title":"Glassworld","world_lore":{"name":"Glassworld","public_premise":"Glass under an empty sky."}},
-            "atlas_generation":{"settings":{"width":97,"height":24,"km_per_hex":230},"biomes":palette,"illustrate":false}
+            "atlas_generation":{"settings":{"width":97,"height":24,"km_per_hex":230,"settlement_density":3},"biomes":palette,"illustrate":false}
         })).await;
         assert_eq!(status, StatusCode::OK);
         let result = architect_result(&stream);
@@ -536,6 +536,17 @@ async fn world_architect_operates_the_new_package_map_across_rulesets() {
         assert_eq!(actual["settings"]["height"], 30);
         assert_eq!(actual["settings"]["width"], 97);
         assert_eq!(actual["settings"]["km_per_hex"], 230);
+        assert_eq!(actual["settings"]["settlement_density"], 3);
+        assert_eq!(actual["settings"]["dungeon_density"], 12);
+        let sites = actual["atlas"]["sites"].as_array().unwrap();
+        let count = |kinds: &[&str]| {
+            sites
+                .iter()
+                .filter(|s| kinds.contains(&s["kind"].as_str().unwrap()))
+                .count()
+        };
+        assert_eq!(count(&["city", "village"]), 4);
+        assert_eq!(count(&["dungeon", "ruin"]), 16);
         assert_eq!(actual["settings"]["river_density"], 0);
         assert_eq!(actual["settings"]["lake_density"], 3);
         assert_eq!(actual["settings"]["island_density"], 1);

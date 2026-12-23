@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { atlasLimits, biomeLabel, customFactions, generationIssue, terrainTypes, worldSpan } from "../atlasGeneration.js";
+import { atlasLimits, biomeLabel, customFactions, generationIssue, siteCounts, terrainTypes, worldSpan } from "../atlasGeneration.js";
 import { biomeColors } from "../worldMapGeometry.js";
 
 const presets = {
@@ -54,6 +54,7 @@ export default function AtlasGenerationFields({ value, onChange, disabled, image
       <label>{t("seed")}<input className="control" type="number" min="0" max="4294967295" step="1"
         placeholder={t("randomSeed")} value={value.seed} onChange={event => onChange({ ...value, seed: event.target.value })} /></label>
     </div>
+    {!issue && <p className="atlas-note">{t("setup.densities", siteCounts(value))}</p>}
     <AtlasScale settings={value.settings} />
     <div className="atlas-generator atlas-geography-settings">
       {geographyFields.map(field => <label key={field}>{t("geography." + field)}

@@ -167,7 +167,9 @@ fn layout_properties() -> Map<String, Value> {
             "seed":{"type":"integer","minimum":0,"maximum":4294967295u64,"description":"Terrain seed for generate. Established maps keep their place IDs and names. Omit for a new terrain layout."},
             "settings":{"type":"object","additionalProperties":false,"description":"Generate accepts all settings. Configure accepts km_per_hex.","properties":{
                 "width":count(16,160), "height":count(12,120), "continents":count(1,8),
-                "land_percent":count(20,75), "site_density":{"type":"integer","minimum":1,"maximum":30,"description":"Percentage of land hexes with sites. Set only at initial creation."},
+                "land_percent":count(20,75),
+                "settlement_density":{"type":"integer","minimum":1,"maximum":80,"description":"Cities and villages together per 1000 land hexes. Default 8. Set at initial creation only."},
+                "dungeon_density":{"type":"integer","minimum":0,"maximum":100,"description":"Dungeons and ruins together per 1000 land hexes. Default 15. Zero disables both. Set at initial creation only."},
                 "river_density":density, "lake_density":density, "island_density":density,
                 "km_per_hex":{"type":"integer","minimum":1,"maximum":10000,"description":"Kilometres between adjacent hex centres. Use a larger value for a physically larger world."}
             }},

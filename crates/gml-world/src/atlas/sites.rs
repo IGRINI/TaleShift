@@ -114,6 +114,43 @@ const KINDS: [SiteKind; 14] = [
     SiteKind::Village,
 ];
 
+fn site_kinds(settings: &AtlasSettings, land: usize, capitals: usize) -> Vec<SiteKind> {
+    use SiteKind::*;
+    let Some((town_rate, dungeon_rate)) = settings.site_rates() else {
+        let count = (land * usize::from(settings.site_density)).div_ceil(100);
+        let offset = usize::from(capitals > 0);
+        return (0..count)
+            .map(|i| {
+                if i < capitals {
+                    City
+                } else {
+                    KINDS[(i - capitals + offset) % KINDS.len()]
+                }
+            })
+            .collect();
+    };
+    let per_thousand = |density: u8| (land * usize::from(density)).div_ceil(1000);
+    let settlements = per_thousand(town_rate).max(capitals);
+    let adventures = per_thousand(dungeon_rate);
+    let mut kinds = vec![City; capitals];
+    let towns = [City, Village, Village, Village];
+    kinds.extend(
+        towns
+            .into_iter()
+            .cycle()
+            .skip(usize::from(capitals > 0))
+            .take(settlements - capitals),
+    );
+    kinds.extend(
+        [Forest, Cave, Temple, Shrine, Landmark, Forest, Cave]
+            .into_iter()
+            .cycle()
+            .take(per_thousand(20)),
+    );
+    kinds.extend([Dungeon, Ruin].into_iter().cycle().take(adventures));
+    kinds
+}
+
 fn landmark_name(rng: &mut DetRng, used: &mut BTreeSet<String>) -> String {
     let roots = [
         "Ald", "Bel", "Cor", "Del", "Eld", "Fael", "Gan", "Hal", "Is", "Jor", "Kel", "Lor", "Mer",
@@ -360,26 +397,23 @@ pub(super) fn populate(
         settings.land_percent,
         settings.site_density
     );
-    let count = (land.len() * usize::from(settings.site_density)).div_ceil(100);
     let mut used_names = BTreeSet::new();
     let mut occupied = vec![false; tiles.len()];
     let mut crowding = vec![0_u16; tiles.len()];
-    let mut sites = Vec::with_capacity(count);
     let forests: Vec<_> = palette
         .iter()
         .filter(|b| b.terrain == Biome::Forest)
         .collect();
     let mut capitals: Vec<_> = regions.iter().filter(|r| r.faction_id.is_some()).collect();
     capitals.sort_by_key(|r| &r.id);
-    for ordinal in 0..count {
+    let kinds = site_kinds(settings, land.len(), capitals.len());
+    let mut sites = Vec::with_capacity(kinds.len());
+    let mut settlement_gap = vec![0_u16; tiles.len()];
+    let separation = settings.site_rates().map_or(0, |(density, _)| {
+        (0.65 * (1000.0 / f64::from(density)).sqrt()).round() as u16
+    });
+    for (ordinal, kind) in kinds.into_iter().enumerate() {
         let capital = capitals.get(ordinal);
-        let kind = if capital.is_some() {
-            SiteKind::City
-        } else {
-            let after_capitals = ordinal - capitals.len();
-            let offset = usize::from(!capitals.is_empty());
-            KINDS[(after_capitals + offset) % KINDS.len()]
-        };
         let kind = if kind == SiteKind::Forest
             && (forests.is_empty()
                 || (!regions.is_empty()
@@ -411,6 +445,11 @@ pub(super) fn populate(
             .max_by_key(|&i| {
                 suitability(kind, tiles[i].biome, &water[i]) + rng.below(120) as i32
                     - i32::from(crowding[i])
+                    - if kind.is_settlement() {
+                        i32::from(settlement_gap[i]) * 300
+                    } else {
+                        0
+                    }
             })
             .expect("site count is bounded by the number of land tiles");
         occupied[index] = true;
@@ -424,6 +463,12 @@ pub(super) fn populate(
             crowding[neighbor.index(settings.width)] += 70;
             for outer in neighbor.neighbors(settings.width, settings.height) {
                 crowding[outer.index(settings.width)] += 8;
+            }
+        }
+        if kind.is_settlement() && separation > 0 {
+            for &i in &land {
+                let penalty = separation.saturating_sub(hex.distance(tiles[i].hex()));
+                settlement_gap[i] = settlement_gap[i].max(penalty);
             }
         }
         let salt = format!("{}-{}-{}", hex.x, hex.y, kind.as_str());

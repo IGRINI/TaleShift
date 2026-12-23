@@ -2,11 +2,12 @@ import { biomeColors } from "./worldMapGeometry.js";
 
 export const atlasLimits = {
   width: [16, 160], height: [12, 120], km_per_hex: [1, 10000],
-  continents: [1, 8], land_percent: [20, 75], site_density: [1, 30],
+  continents: [1, 8], land_percent: [20, 75], settlement_density: [1, 80], dungeon_density: [0, 100],
   river_density: [0, 3], lake_density: [0, 3], island_density: [0, 3],
 };
 
-const defaultSettings = { width: 48, height: 32, km_per_hex: 25, continents: 4, land_percent: 45, site_density: 10,
+const defaultSettings = { width: 48, height: 32, km_per_hex: 25, continents: 4, land_percent: 45,
+  settlement_density: 8, dungeon_density: 15,
   river_density: 2, lake_density: 2, island_density: 2 };
 export const terrainTypes = Object.keys(biomeColors);
 const defaultBiomes = terrainTypes.map(terrain => ({ id: terrain, terrain, color: biomeColors[terrain], name: "", description: "" }));
@@ -72,6 +73,14 @@ export function generationIssue(value) {
       (region.faction_id && value.factions && !factions.some(row => row.id === region.faction_id)))) return "regionReferences";
   }
   return "";
+}
+
+export function siteCounts({ settings, regions }) {
+  const land = Math.floor(settings.width * settings.height * settings.land_percent / 100);
+  const capitals = regions?.filter(region => region.faction_id).length || 0;
+  const settlements = Math.max(capitals, Math.ceil(land * settings.settlement_density / 1000));
+  const adventures = Math.ceil(land * settings.dungeon_density / 1000);
+  return { settlements, dungeons: Math.ceil(adventures / 2), ruins: Math.floor(adventures / 2) };
 }
 
 export function worldSpan({ width, height, km_per_hex }) {

@@ -422,3 +422,48 @@ fn manual_edits_reject_ambiguous_and_invalid_batches_but_allow_an_empty_catalog(
     assert!(empty.sites.is_empty());
     assert!(empty.tile(empty.start_hex()).unwrap().biome.is_land());
 }
+
+#[test]
+fn ruins_and_dungeons_do_not_displace_or_rename_settlements() {
+    use gml_types::ContentLocale;
+    let build = |towns, dungeons| {
+        let settings = AtlasSettings {
+            width: 120,
+            height: 80,
+            settlement_density: Some(towns),
+            dungeon_density: Some(dungeons),
+            ..Default::default()
+        };
+        AtlasGeneration {
+            settings,
+            ..Default::default()
+        }
+        .build(126, ContentLocale::Russian, None)
+    };
+    let sparse = build(3, 0).unwrap();
+    let rich = build(3, 10).unwrap();
+    let dense = build(8, 10).unwrap();
+    let count =
+        |map: &WorldAtlas, kind: SiteKind| map.sites.iter().filter(|s| s.kind == kind).count();
+    let town_count = |map: &WorldAtlas| map.sites.iter().filter(|s| s.kind.is_settlement()).count();
+    assert_eq!(town_count(&sparse), 13);
+    assert_eq!(town_count(&rich), 13);
+    assert_eq!(town_count(&dense), 35);
+    assert_eq!(sparse.tiles, rich.tiles);
+    assert_eq!(sparse.geography, rich.geography);
+    assert!(rich.sites.starts_with(&sparse.sites));
+    for kind in [SiteKind::Dungeon, SiteKind::Ruin] {
+        assert_eq!(count(&sparse, kind), 0);
+        assert_eq!(count(&rich, kind), 22);
+        assert_eq!(count(&dense, kind), 22);
+    }
+    assert!(build(0, 10).is_err());
+    assert!(build(81, 10).is_err());
+    assert!(build(1, 101).is_err());
+    let legacy: AtlasSettings = serde_json::from_str(r#"{"site_density":1}"#).unwrap();
+    assert!(!serde_json::to_value(legacy)
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .contains_key("dungeon_density"));
+}
