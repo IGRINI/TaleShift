@@ -21,6 +21,22 @@ pub(super) fn requested(input: &str) -> bool {
             r")\b"
         )).unwrap()
     });
+    explicit_action(input, &FLIGHT)
+}
+
+pub(super) fn teleport_requested(input: &str) -> bool {
+    static TELEPORT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?x)\b(?:телепортируюсь|телепортируемся|телепортироваться|телепортирую\s+себя",
+            r"|телепортом|телепорт(?:ация)?\s+(?:в|на|к|до)",
+            r"|(?:кастую|использую|применяю|активирую|совершаю)\s+(?:заклинание\s+)?телепорт(?:ацию|ации)?",
+            r"|teleport|teleporting|cast\s+teleportation|by\s+teleportation)\b"
+        )).unwrap()
+    });
+    explicit_action(input, &TELEPORT)
+}
+
+fn explicit_action(input: &str, pattern: &regex::Regex) -> bool {
     static EXCLUDED: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(concat!(
             r"(?x)\b(?:не|без|вместо|если|могу\s+ли|можно\s+ли|умею|способен|способна|учусь|научиться",
@@ -36,7 +52,7 @@ pub(super) fn requested(input: &str) -> bool {
         .split_inclusive(['.', ',', ';', '!', '?', '\n'])
         .any(|clause| {
             !clause.ends_with('?')
-                && FLIGHT
+                && pattern
                     .find_iter(clause)
                     .any(|verb| !EXCLUDED.is_match(&clause[..verb.start()]))
         })
@@ -118,6 +134,47 @@ pub(super) fn fly(
         session.world.scene.title,
         session.world.model_time_summary(),
     );
+    TravelToExecution {
+        result: tool_result(&json_compact(&payload), Some(&model), None, false),
+        rejected: false,
+    }
+}
+
+pub(super) fn teleport(
+    session: &mut Session,
+    destination: &str,
+    args: &Value,
+    sink: &Sink,
+) -> TravelToExecution {
+    if !args["network_id"].is_null()
+        || !args["flight_method"].is_null()
+        || args["open_sky_confirmed"] == true
+        || (!args["elapsed_minutes"].is_null() && args["elapsed_minutes"] != 0)
+    {
+        return reject_travel_to(
+            destination,
+            "invalid_teleport",
+            "Teleportation is instantaneous. Omit flight, duration and network fields.",
+            sink,
+        );
+    }
+    let origin = session.world.world_canon.player_place_id.clone();
+    if let Err(message) = session.world.teleport_player(destination, session.turn) {
+        return reject_travel_to(destination, "teleport_unavailable", message, sink);
+    }
+    session.world.time.last_advance_reason = arg_str(args, "reason").to_owned();
+    sink.emit(ev(
+        event_kind::SCENE_UPDATE,
+        Some("GM"),
+        session.world.scene_export(),
+        None,
+    ));
+    let payload = json!({
+        "ok":true, "status":"teleported", "origin_place_id":origin,
+        "destination_place_id":destination, "place_id":destination, "title":session.world.scene.title,
+        "elapsed_minutes":0, "clock_minutes":session.world.world_canon.clock_minutes
+    });
+    let model = format!("Teleported instantly to '{}' ({destination}). No intermediate places visited. Time unchanged.",session.world.scene.title);
     TravelToExecution {
         result: tool_result(&json_compact(&payload), Some(&model), None, false),
         rejected: false,

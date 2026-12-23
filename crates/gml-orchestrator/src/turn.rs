@@ -308,7 +308,7 @@ async fn drive(
         (TurnEntry::Fresh, Some(("/atlas", raw))) => {
             let mut state = TurnToolState::new(session);
             state.travel_attempted = true;
-            state.map_arrival = true;
+            state.exclusive_movement = true;
             journal_turn_state = Some(state);
             map_departure = Some((session.world.time_export(), session.world.world_canon.clock_minutes));
             ("Atlas", atlas::player_input(&mut session.world, session.turn + 1, raw).map(Some))
@@ -1011,7 +1011,7 @@ fn tool_emits_visible_output(name: &str, result: &ToolExecutionResult) -> bool {
 // =========================================================================
 
 struct TurnToolState {
-    map_arrival: bool,
+    exclusive_movement: bool,
     travel_scheduled_in_batch: bool,
     travel_attempted: bool,
     travel_rejected: bool,
@@ -1022,7 +1022,7 @@ struct TurnToolState {
 impl TurnToolState {
     fn new(session: &mut Session) -> Self {
         Self {
-            map_arrival: false,
+            exclusive_movement: false,
             travel_scheduled_in_batch: false,
             travel_attempted: false,
             travel_rejected: false,
@@ -1173,7 +1173,7 @@ async fn run_executable_tool(
     } else {
         name
     });
-    if turn_tool_state.map_arrival && (name == "relocate_player"
+    if turn_tool_state.exclusive_movement && (name == "relocate_player"
         || (name == "generate_location" && args.get("enter_after_commit").is_some_and(crate::truthy))) {
         return movement_blocked_by_travel_to(name, turn_tool_state, sink);
     }
@@ -1217,6 +1217,15 @@ async fn run_executable_tool(
         "set_scene" => run_set_scene(session, args, sink),
         "move_player" => run_move_player(session, args, sink).await,
         "travel_to" => {
+            if args["teleport"] == true && !air_routes::teleport_requested(&session.last_player_action) {
+                return tool_error(
+                    "travel_to",
+                    "No explicit teleport in the current action. Respect the player's chosen movement.",
+                    None,
+                    "teleport_not_requested",
+                    &[],
+                );
+            }
             if !args["flight_method"].is_null()
                 && !air_routes::requested(&session.last_player_action)
             {
@@ -1229,9 +1238,21 @@ async fn run_executable_tool(
                 );
             }
             let outcome = run_travel_to(session, args, sink).await;
+            turn_tool_state.exclusive_movement |= args["teleport"] == true;
             turn_tool_state.travel_attempted = true;
             turn_tool_state.travel_rejected = outcome.rejected;
             outcome.result
+        }
+        "relocate_player" if session.world.narrative.is_some()
+            && air_routes::teleport_requested(&session.last_player_action)
+            && !session.world.relocation_basis(arg_str(args, "destination_place_id"), arg_str(args, "cause_fact_id")) => {
+            tool_error(
+                name,
+                "Use travel_to with teleport=true for personal teleportation.",
+                None,
+                "use_teleport",
+                &[],
+            )
         }
         "relocate_player" => run_relocate_player(session, args, sink),
         "create_passage" => run_create_passage(session, args, sink).await,
@@ -2840,6 +2861,9 @@ async fn run_travel_to(session: &mut Session, args: &Value, sink: &Sink) -> Trav
         );
     };
 
+    if args["teleport"] == true {
+        return air_routes::teleport(session, &destination_place_id, args, sink);
+    }
     if !args["flight_method"].is_null()
         || args["open_sky_confirmed"] == true
         || !args["elapsed_minutes"].is_null()

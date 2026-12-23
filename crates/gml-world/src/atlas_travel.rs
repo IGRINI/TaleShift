@@ -135,6 +135,14 @@ impl World {
     }
 
     pub fn plan_atlas_trip(&self, destination: AtlasHex) -> Result<AtlasTrip, &'static str> {
+        self.plan_trip(destination, true)
+    }
+
+    fn plan_trip(
+        &self,
+        destination: AtlasHex,
+        allow_teleport: bool,
+    ) -> Result<AtlasTrip, &'static str> {
         let canon = &self.world_canon;
         let atlas = canon.atlas.as_ref().ok_or("unmapped")?;
         let from = canon
@@ -158,14 +166,27 @@ impl World {
         {
             return Err("blocked");
         }
+        let target = canon.atlas_gateway(destination);
+        let site = canon.entry_site(destination);
+        if allow_teleport && target.is_some_and(|id| self.can_teleport_to(id)) {
+            return Ok(AtlasTrip {
+                origin: canon.player_place_id.clone(),
+                destination,
+                mode: "teleport",
+                transport: String::new(),
+                kilometers: u32::from(from.distance(destination))
+                    * u32::from(atlas.settings.km_per_hex),
+                minutes: 0,
+                mount: None,
+                path: Vec::new(),
+            });
+        }
         if canon
             .atlas_gateway(from)
             .is_some_and(|id| id != canon.player_place_id)
         {
             return Err("gateway");
         }
-        let target = canon.atlas_gateway(destination);
-        let site = canon.entry_site(destination);
         let can_fly = |method: &str| {
             if let Some(s) = state {
                 !s.restricted("player", "flight")
@@ -281,12 +302,39 @@ impl World {
         destination: AtlasHex,
         turn: i64,
     ) -> Result<AtlasTrip, &'static str> {
+        let trip = self.plan_atlas_trip(destination)?;
+        self.commit_atlas_trip(origin, trip, turn)
+    }
+
+    pub fn travel_atlas_checked(
+        &mut self,
+        origin: &str,
+        destination: AtlasHex,
+        turn: i64,
+        expected_mode: Option<&str>,
+    ) -> Result<AtlasTrip, &'static str> {
+        let trip = self.plan_trip(destination, expected_mode.is_some())?;
+        if expected_mode.is_some_and(|mode| mode != trip.mode) {
+            return Err("stale");
+        }
+        self.commit_atlas_trip(origin, trip, turn)
+    }
+
+    fn commit_atlas_trip(
+        &mut self,
+        origin: &str,
+        trip: AtlasTrip,
+        turn: i64,
+    ) -> Result<AtlasTrip, &'static str> {
         if self.world_canon.player_place_id != origin {
             return Err("stale");
         }
-        let trip = self.plan_atlas_trip(destination)?;
         let canon = &mut self.world_canon;
-        let id = canon.ensure_gateway(destination, turn)?;
+        let id = canon.ensure_gateway(trip.destination, turn)?;
+        if trip.mode == "teleport" {
+            self.teleport_player(&id, turn)?;
+            return Ok(trip);
+        }
         canon
             .atlas_discovery
             .reveal_path(canon.atlas.as_ref().unwrap(), &trip.path);
@@ -298,6 +346,17 @@ impl World {
         }
         self.refresh_scene_from_canon();
         Ok(trip)
+    }
+
+    pub fn teleport_player(&mut self, destination: &str, turn: i64) -> Result<(), &'static str> {
+        if !self.can_teleport_to(destination) {
+            return Err("Teleportation requires a usable ability.teleport and an unrestricted visited destination.");
+        }
+        crate::canon::engine::arrive_atlas(&mut self.world_canon, destination, 0, turn, "teleport");
+        self.time.absolute_minutes = self.world_canon.clock_minutes;
+        self.time.last_advance_minutes = 0;
+        self.refresh_scene_after_teleport();
+        Ok(())
     }
 }
 
@@ -339,7 +398,7 @@ impl WorldCanon {
         None
     }
 
-    fn entry_site(&self, hex: AtlasHex) -> Option<&crate::atlas::AtlasSite> {
+    pub(crate) fn entry_site(&self, hex: AtlasHex) -> Option<&crate::atlas::AtlasSite> {
         self.atlas.as_ref()?.sites.iter().find(|s| {
             s.hex() == hex
                 && (s.kind.is_settlement()

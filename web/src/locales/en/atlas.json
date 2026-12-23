@@ -2,6 +2,10 @@
   "title": "World map",
   "travel": {
     "go": "Travel here",
+    "teleport": "Teleportation",
+    "teleportGo": "Teleport here",
+    "teleportAction": "I teleport to hex ({{x}}, {{y}}).",
+    "instant": "Instant",
     "action": "I travel to hex ({{x}}, {{y}}) by the fastest available means.",
     "planning": "Checking routes…",
     "duration": "{{hours}} h {{minutes}} min",

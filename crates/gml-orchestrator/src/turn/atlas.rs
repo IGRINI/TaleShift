@@ -10,6 +10,8 @@ struct MapAction {
     origin: String,
     destination: AtlasHex,
     label: String,
+    #[serde(default)]
+    mode: Option<String>,
 }
 
 pub(super) fn player_input(
@@ -23,7 +25,7 @@ pub(super) fn player_input(
         return Err("Invalid travel label".into());
     }
     let trip = world
-        .travel_atlas(&action.origin, action.destination, turn)
+        .travel_atlas_checked(&action.origin, action.destination, turn, action.mode.as_deref())
         .map_err(|code| {
             super::content_text(
                 world.world_canon.content_locale,

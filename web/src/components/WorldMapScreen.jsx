@@ -52,14 +52,15 @@ function TravelAction({ chatId, selected, onTravel, onReturn, busy }) {
       onClick={() => onReturn(gateway)}>{t("travel.return", { name: gateway.title })}</button>}
   </>;
   const method = [t("travel." + trip.mode), trip.transport].filter(Boolean).join(" · ");
-  const duration = t("travel.duration", { hours: Math.floor(trip.minutes / 60), minutes: trip.minutes % 60 });
-  const label = t("travel.action", { x, y });
+  const teleport = trip.mode === "teleport";
+  const duration = teleport ? t("travel.instant") : t("travel.duration", { hours: Math.floor(trip.minutes / 60), minutes: trip.minutes % 60 });
+  const label = t(teleport ? "travel.teleportAction" : "travel.action", { x, y });
   return <div className="atlas-trip">
     <strong>{method}</strong>
     <span>{t("travel.distance", { km: trip.kilometers })} · {duration}</span>
     <button type="button" className="btn primary" disabled={busy} onClick={() => onTravel(
-      "/atlas " + JSON.stringify({ origin: trip.origin, destination: trip.destination, label })
-    )}><Icon name={trip.mode === "walk" ? "walk" : "map"} size={15} />{t("travel.go")}</button>
+      "/atlas " + JSON.stringify({ origin: trip.origin, destination: trip.destination, mode: trip.mode, label })
+    )}><Icon name={trip.mode === "walk" ? "walk" : "map"} size={15} />{t(teleport ? "travel.teleportGo" : "travel.go")}</button>
   </div>;
 }
 

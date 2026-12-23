@@ -249,7 +249,8 @@ impl WorldCanon {
     }
 
     pub(crate) fn local_exit(&self, edge: &super::Transition) -> bool {
-        edge.to_place.is_empty()
+        matches!(edge.kind.as_str(), "portal" | "teleport")
+            || edge.to_place.is_empty()
             || self
                 .atlas_hex_for_place(&edge.from_place)
                 .zip(self.atlas_hex_for_place(&edge.to_place))

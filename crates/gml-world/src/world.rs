@@ -4742,6 +4742,14 @@ impl World {
     /// refresh and their staged items are preserved (never clobbered/stashed
     /// under the old id).
     pub fn refresh_scene_from_canon(&mut self) {
+        self.refresh_scene_after_move(true);
+    }
+
+    pub(crate) fn refresh_scene_after_teleport(&mut self) {
+        self.refresh_scene_after_move(false);
+    }
+
+    fn refresh_scene_after_move(&mut self, lead_mounts: bool) {
         if self.world_canon.player_place_id.is_empty()
             || self
                 .world_canon
@@ -4754,7 +4762,9 @@ impl World {
         self.record_quest_arrivals(&anchor_id);
         let old_id = self.scene.location_id.clone();
         if !old_id.is_empty() && old_id != anchor_id {
-            self.lead_local_mounts(&old_id, &anchor_id);
+            if lead_mounts {
+                self.lead_local_mounts(&old_id, &anchor_id);
+            }
             // Genuine place change: park all scene-local state under the place
             // being left, then restore the entered place's state. The canon
             // rebuild below owns structural fields such as title and exits.

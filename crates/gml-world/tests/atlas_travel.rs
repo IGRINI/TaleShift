@@ -53,6 +53,93 @@ fn fact(world: &mut World, key: &str) {
 }
 
 #[test]
+fn teleport_is_instant_and_only_returns_to_an_established_gateway() {
+    let (mut world, from, to) = campaign(0);
+    fact(&mut world, "ability.teleport");
+    assert_eq!(world.plan_atlas_trip(to).unwrap().mode, "walk");
+    let map = world.world_canon.atlas.as_ref().unwrap();
+    let far = map
+        .tiles
+        .iter()
+        .find(|t| t.biome.is_land() && t.hex().distance(from) > 8)
+        .unwrap()
+        .hex();
+    let mut room = Place {
+        place_id: "vault".into(),
+        name: "Vault".into(),
+        kind: "room".into(),
+        ..Default::default()
+    };
+    room.mark_visited();
+    world.world_canon.insert_place(room);
+    world.world_canon.locate_atlas_place("vault", far).unwrap();
+    let origin = world.encounter_place_id().to_owned();
+    let before = world.world_canon.clone();
+    let trip = world.plan_atlas_trip(far).unwrap();
+    assert_eq!((trip.mode, trip.minutes), ("teleport", 0));
+    assert_eq!(
+        world
+            .travel_atlas_checked(&origin, far, 1, Some("walk"))
+            .unwrap_err(),
+        "stale"
+    );
+    assert_eq!(world.world_canon, before);
+    world
+        .travel_atlas_checked(&origin, far, 1, Some("teleport"))
+        .unwrap();
+    assert_eq!(world.scene.location_id, "vault");
+    assert_eq!(world.world_canon.clock_minutes, before.clock_minutes);
+    assert_eq!(world.world_canon.atlas_discovery, before.atlas_discovery);
+    assert!(world
+        .world_canon
+        .event_log
+        .events
+        .last()
+        .unwrap()
+        .effects
+        .contains(&"transport:teleport".into()));
+    assert_eq!(world.plan_atlas_trip(from).unwrap().mode, "teleport");
+    fact(&mut world, "restriction.teleport");
+    assert_ne!(
+        world.plan_atlas_trip(from).ok().map(|plan| plan.mode),
+        Some("teleport")
+    );
+    let before = world.world_canon.clone();
+    assert!(world
+        .travel_atlas_checked("vault", from, 2, Some("teleport"))
+        .is_err());
+    assert_eq!(world.world_canon, before);
+}
+
+#[test]
+fn a_cross_hex_portal_is_a_visible_exit_without_expanding_the_local_map() {
+    let (mut world, from, to) = campaign(0);
+    let origin = world.encounter_place_id().to_owned();
+    world.travel_atlas(&origin, to, 1).unwrap();
+    let other = world.encounter_place_id().to_owned();
+    world.travel_atlas(&other, from, 2).unwrap();
+    world.world_canon.insert_transition(Transition {
+        transition_id: "arch".into(),
+        source_exit_id: "arch".into(),
+        kind: "portal".into(),
+        label: "Arch".into(),
+        from_place: origin,
+        to_place: other,
+        visible: true,
+        passable: true,
+        ..Default::default()
+    });
+    world.refresh_scene_from_canon();
+    let state = world.player_state_export();
+    assert_eq!(state["scene"]["exits"][0]["exit_id"], "arch");
+    assert_eq!(
+        state["location_graph"]["nodes"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(state["location_graph"]["edges"][0]["id"], "arch");
+}
+
+#[test]
 fn mount_ownership_is_local_persistent_and_checked_against_the_rider() {
     let (mut world, from, to) = campaign(0);
     for id in ["dragon", "riding_horse", "signal_raven"] {

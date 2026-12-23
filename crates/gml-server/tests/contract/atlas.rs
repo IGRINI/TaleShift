@@ -59,6 +59,59 @@ async fn atlas_reads_the_committed_map_while_a_turn_is_streaming() {
 }
 
 #[tokio::test]
+async fn atlas_teleport_preview_matches_the_confirmed_turn_without_advancing_time() {
+    use super::{assert_successful_done, install_identity_spy, post_turn_request, sse_payloads};
+    use gml_world::atlas::WorldAtlas;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    let _spy = install_identity_spy(&mut state);
+    let chat = state.store.get_active("shared").unwrap();
+    let mut runtime = state.store.load_chat("shared", &chat).unwrap();
+    let world = &mut runtime.session.world;
+    let map = WorldAtlas::generate(42, Default::default()).unwrap();
+    let start = map.start_hex();
+    let next = map
+        .tiles
+        .iter()
+        .find(|t| t.biome.is_land() && t.hex().distance(start) == 1)
+        .unwrap()
+        .hex();
+    world.restore_legacy_atlas(map);
+    let origin = world.world_canon.player_place_id.clone();
+    world.travel_atlas(&origin, next, 1).unwrap();
+    world
+        .activate_narrative(&json!({"player_character":{"name":"Wren","facts":[
+            {"key":"ability.teleport","text":"Can return to known places","readers":["player"]}
+        ]}}))
+        .unwrap();
+    let before = world.world_canon.clock_minutes;
+    state.store.save_owned(runtime).unwrap();
+    let path = format!("/chats/{chat}/atlas");
+    let preview = body(
+        get(
+            &state,
+            &format!("{path}/travel?x={}&y={}", start.x, start.y),
+        )
+        .await,
+    );
+    let trip = &preview["trip"];
+    assert_eq!(trip["mode"], "teleport", "{preview}");
+    assert_eq!(trip["minutes"], 0);
+    let command = format!(
+        "/atlas {}",
+        json!({"origin":trip["origin"],"destination":start,
+        "mode":trip["mode"],"label":"I teleport home"})
+    );
+    let (_, response) = post_turn_request(&state, &command, Some("teleport-home")).await;
+    assert_successful_done(&response);
+    assert!(!sse_payloads(&response).iter().any(|e| e["kind"] == "time"));
+    let saved = state.store.load_chat("shared", &chat).unwrap();
+    assert_eq!(saved.session.world.world_canon.player_place_id, origin);
+    assert_eq!(saved.session.world.world_canon.clock_minutes, before);
+}
+
+#[tokio::test]
 async fn atlas_travel_preview_and_turn_share_the_route_and_charge_time_once() {
     use super::{assert_successful_done, install_identity_spy, post_turn_request, sse_payloads};
     use gml_world::atlas::WorldAtlas;

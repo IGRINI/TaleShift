@@ -62,6 +62,53 @@ fn flight(destination: &str) -> Value {
 }
 
 #[tokio::test]
+async fn personal_teleport_requires_intent_ability_and_an_unwarded_visited_place() {
+    let mut s = outdoor_session();
+    let request =
+        json!({"destination_place_id":"cellar","teleport":true,"reason":"Return to the cellar"});
+    let before = s.world.world_canon.clone();
+    s.last_player_action = "Телепортируюсь в подвал".into();
+    let (_, result) = run_tool_collect(&mut s, "travel_to", &request).await;
+    assert!(result.model.contains("teleport_unavailable"));
+    fact(&mut s, "teleport", "player", "ability.teleport");
+    for action in [
+        "Иду в подвал",
+        "Лечу",
+        "Не телепортируюсь",
+        "Говорю «телепортируюсь»",
+        "Can I teleport?",
+    ] {
+        s.last_player_action = action.into();
+        let (_, result) = run_tool_collect(&mut s, "travel_to", &request).await;
+        assert!(
+            result.model.contains("teleport_not_requested"),
+            "{}",
+            result.model
+        );
+    }
+    s.last_player_action = "I teleport to the cellar".into();
+    let mut unseen = request.clone();
+    unseen["destination_place_id"] = json!("far");
+    let (_, result) = run_tool_collect(&mut s, "travel_to", &unseen).await;
+    assert!(result.model.contains("invalid_travel_destination"));
+    let mut warded = Session::from_payload(&s.to_payload(), client(), Arc::new(client)).unwrap();
+    fact(&mut warded, "ward", "cellar", "restriction.teleport");
+    let (_, result) = run_tool_collect(&mut warded, "travel_to", &request).await;
+    assert!(result.model.contains("teleport_unavailable"));
+    assert_eq!(warded.world.world_canon, before);
+    assert_eq!(s.world.world_canon, before);
+    let (events, result) = run_tool_collect(&mut s, "travel_to", &request).await;
+    let payload: Value = serde_json::from_str(&result.full).unwrap();
+    assert_eq!(payload["status"], "teleported");
+    assert_eq!(s.world.scene.location_id, "cellar");
+    assert_eq!(s.world.world_canon.clock_minutes, before.clock_minutes);
+    assert!(!events.iter().any(|e| e.kind == "time"));
+    assert!(events.iter().any(|e| e.kind == "scene_update"));
+    let restored = Session::from_payload(&s.to_payload(), client(), Arc::new(client)).unwrap();
+    assert_eq!(restored.world.scene.location_id, "cellar");
+}
+
+#[tokio::test]
 async fn flight_requires_an_explicit_action_even_with_wings() {
     let mut s = outdoor_session();
     fact(&mut s, "gift", "player", "ability.flight.wings");

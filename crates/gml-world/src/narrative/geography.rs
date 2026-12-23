@@ -210,6 +210,38 @@ impl World {
         Ok(())
     }
 
+    pub(crate) fn can_teleport_to(&self, destination: &str) -> bool {
+        let Some(state) = &self.narrative else {
+            return false;
+        };
+        let canon = &self.world_canon;
+        if canon.player_place_id == destination
+            || canon.active_journey.is_some()
+            || state.is_taken_out("player")
+            || state.restricted("player", "movement")
+            || !state.effective_capability(self, "player", "ability.teleport")
+            || state.travel_fact("ability.teleport").is_none()
+        {
+            return false;
+        }
+        [canon.player_place_id.as_str(), destination]
+            .into_iter()
+            .all(|id| {
+                canon.place(id).is_some_and(|p| {
+                    (p.is_visited() || id == canon.player_place_id)
+                        && !p.has_flag("shell")
+                        && !p.has_flag("temporary")
+                }) && self
+                    .narrative_scopes_at(id)
+                    .into_iter()
+                    .all(|scope| !state.restricted(scope, "teleport"))
+                    && canon
+                        .atlas_hex_for_place(id)
+                        .and_then(|hex| canon.entry_site(hex))
+                        .is_none_or(|site| !state.restricted(&site.place_id, "teleport"))
+            })
+    }
+
     pub(crate) fn flight_endpoint_allowed(&self, id: &str, method: &str) -> bool {
         let Some(state) = &self.narrative else {
             return false;
