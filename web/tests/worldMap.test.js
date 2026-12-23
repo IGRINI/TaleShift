@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { api } from "../src/api.js";
-import { clampCamera, extendBrushStroke, hexCenter, hitHex, mapBounds } from "../src/worldMapGeometry.js";
+import { clampCamera, extendBrushStroke, hexCenter, hitHex, mapBounds, selectionAnchor } from "../src/worldMapGeometry.js";
+
+test("the travel action tracks the selected hex through zoom and pan and hides off screen", () => {
+  const cell = { x: 4, y: 3 };
+  const center = hexCenter(cell.x, cell.y);
+  const viewport = { w: 360, h: 300 };
+  assert.deepEqual(selectionAnchor(cell, center, viewport, 2), { left: 180, top: 122, above: true });
+  const camera = { x: center.x + 10, y: center.y + 35 };
+  assert.deepEqual(selectionAnchor(cell, camera, viewport, 4), { left: 140, top: 58, above: false });
+  assert.equal(selectionAnchor(cell, camera, viewport, 5), null);
+  assert.equal(selectionAnchor(null, camera, viewport, 1), null);
+});
 
 test("the hex under the cursor follows the pointy-top odd-row layout even near the coast of the map", () => {
   for (let y = 0; y < 5; y++) {

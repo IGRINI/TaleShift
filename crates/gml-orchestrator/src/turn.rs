@@ -300,6 +300,7 @@ async fn drive(
 ) -> TurnOutcome {
     let mut journal_turn_state = None;
     let mut map_departure = None;
+    let mut map_question = None;
     let (source, selection) = match (entry, player_text.split_once(' ')) {
         (TurnEntry::Fresh, Some(("/quest", raw))) => {
             journal_turn_state = Some(TurnToolState::new(session));
@@ -310,8 +311,16 @@ async fn drive(
             state.travel_attempted = true;
             state.exclusive_movement = true;
             journal_turn_state = Some(state);
-            map_departure = Some((session.world.time_export(), session.world.world_canon.clock_minutes));
-            ("Atlas", atlas::player_input(&mut session.world, session.turn + 1, raw).map(Some))
+            let before = (session.world.time_export(), session.world.world_canon.clock_minutes);
+            let selection = atlas::player_input(&mut session.world, session.turn + 1, raw)
+                .map(|(label, context, question)| {
+                    if question.is_none() {
+                        map_departure = Some(before);
+                    }
+                    map_question = question;
+                    Some((label, context))
+                });
+            ("Atlas", selection)
         }
         _ => ("", Ok(None)),
     };
@@ -398,6 +407,13 @@ async fn drive(
         TurnEntry::Resume { player_event_index } => {
             session.turn_player_event = Some(player_event_index);
         }
+    }
+
+    if let Some(question) = map_question {
+        question.ask(session, sink, include_player_options_tool);
+        finalize_turn_time(session);
+        session.commit_turn_without_memory_consolidation();
+        return TurnOutcome::Completed;
     }
 
     let mut fell_through = true;
@@ -515,9 +531,12 @@ async fn drive(
         }
 
         let calls = normalize_tool_calls(&calls, &format!("gm_{sid}"));
-        turn_tool_state.travel_scheduled_in_batch = calls
-            .iter()
-            .any(|call| call_targets_tool(call, "travel_to"));
+        turn_tool_state.travel_scheduled_in_batch = calls.iter().any(|call| {
+            call_targets_tool(call, "travel_to")
+                || (call_targets_tool(call, "world_atlas")
+                    && (call.arguments.get("op").is_some_and(|op| op == "travel")
+                        || call.arguments.get("arguments").is_some_and(|args| args["op"] == "travel")))
+        });
         let mut assistant_msg = assistant_with_tool_calls(assistant_msg, &calls);
         let mut prelude_text = content.trim().to_string();
         if session.world.narrative.is_some() && calls.iter().any(|c| {
@@ -1177,7 +1196,8 @@ async fn run_executable_tool(
         || (name == "generate_location" && args.get("enter_after_commit").is_some_and(crate::truthy))) {
         return movement_blocked_by_travel_to(name, turn_tool_state, sink);
     }
-    if matches!(name, "move_player" | "travel_to")
+    let atlas_travel = name == "world_atlas" && args["op"] == "travel";
+    if (matches!(name, "move_player" | "travel_to") || atlas_travel)
         && (turn_tool_state.travel_attempted
             || (name == "move_player" && turn_tool_state.travel_scheduled_in_batch))
     {
@@ -1192,6 +1212,13 @@ async fn run_executable_tool(
     match name {
         "bestiary" => bestiary::execute(session,args).await,
         "economy" => economy::execute(session,args,sink),
+        "world_atlas" if atlas_travel => {
+            turn_tool_state.travel_attempted = true;
+            turn_tool_state.exclusive_movement = true;
+            let outcome = atlas::travel(session, args, sink);
+            turn_tool_state.travel_rejected = outcome.rejected;
+            outcome.result
+        }
         "world_atlas" => atlas::execute(&mut session.world, args),
         "recall_chapter" => {
             let chapters = crate::chapters::lookup(session, args).await;

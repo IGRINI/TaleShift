@@ -48,10 +48,10 @@ async fn travel_preview(
 ) -> Result<Response, Response> {
     let view = with_cached_chat(&state, id, move |rt| {
         let world = &rt.session.world;
-        match world.plan_atlas_trip(destination) {
+        let canon = &world.world_canon;
+        let mut preview = match world.plan_atlas_trip(destination) {
             Ok(trip) => json!({"ok":true,"trip":trip}),
             Err(reason) => {
-                let canon = &world.world_canon;
                 let gate = canon
                     .atlas_hex_for_place(&canon.player_place_id)
                     .and_then(|hex| canon.atlas_gateway(hex))
@@ -59,7 +59,14 @@ async fn travel_preview(
                     .map(|p| json!({"id":p.place_id,"title":p.name}));
                 json!({"ok":true,"unavailable":reason,"gateway":gate})
             }
+        };
+        if preview["trip"].is_object() || matches!(preview["unavailable"].as_str(), Some("gateway" | "no_route")) {
+            let site = canon.atlas.as_ref().and_then(|atlas| atlas.sites.iter().find(|site| {
+                site.hex() == destination && canon.atlas_discovery.known_sites.contains(&site.place_id)
+            }));
+            preview["plan"] = json!({"origin":canon.player_place_id,"destination":destination,"site":site.map(|s| &s.name)});
         }
+        preview
     })
     .await?;
     Ok(ok_json(&view))

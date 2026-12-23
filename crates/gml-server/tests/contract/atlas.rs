@@ -112,6 +112,99 @@ async fn atlas_teleport_preview_matches_the_confirmed_turn_without_advancing_tim
 }
 
 #[tokio::test]
+async fn atlas_plan_asks_first_then_travels_once_by_the_chosen_method() {
+    use super::{assert_successful_done, install_identity_spy, post_turn_request, sse_payloads};
+    use gml_world::atlas::WorldAtlas;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    let spy = install_identity_spy(&mut state);
+    state
+        .settings
+        .update(json!({"gm_suggest_options":true}).as_object());
+    let chat = state.store.get_active("shared").unwrap();
+    let mut runtime = state.store.load_chat("shared", &chat).unwrap();
+    let world = &mut runtime.session.world;
+    let map = WorldAtlas::generate(42, Default::default()).unwrap();
+    let start = map.start_hex();
+    let end = map
+        .tiles
+        .iter()
+        .find(|t| t.biome.is_land() && t.hex().distance(start) == 1)
+        .unwrap()
+        .hex();
+    world.restore_legacy_atlas(map);
+    world
+        .activate_narrative(&json!({"player_character":{"name":"Wren","facts":[
+            {"key":"transport.vehicle","text":"Cart","readers":["player"]}
+        ]}}))
+        .unwrap();
+    let before = world.world_canon.clock_minutes;
+    let discoveries = world.world_canon.atlas_discovery.clone();
+    let walking = world.plan_atlas_mode(end, "walk").unwrap();
+    state.store.save_owned(runtime).unwrap();
+    let path = format!("/chats/{chat}/atlas/travel");
+    let preview = body(get(&state, &format!("{path}?x={}&y={}", end.x, end.y)).await);
+    assert_eq!(preview["trip"]["mode"], "vehicle");
+    assert_eq!(preview["plan"]["destination"], json!(end));
+    assert!(
+        body(get(&state, &format!("{path}?x={}&y={}", start.x, start.y)).await)["plan"].is_null()
+    );
+    let command = format!(
+        "/atlas {}",
+        json!({"plan":true,"origin":preview["plan"]["origin"],
+        "destination":end,"label":"I want to go there."})
+    );
+    let (_, response) = post_turn_request(&state, &command, Some("plan")).await;
+    assert_successful_done(&response);
+    let frames = sse_payloads(&response);
+    assert!(
+        frames
+            .iter()
+            .any(|e| e["kind"] == "gm_narration" && e["data"].as_str().unwrap().contains('?')),
+        "{frames:?}"
+    );
+    assert!(frames
+        .iter()
+        .any(|e| e["kind"] == "player_options"
+            && e["data"]["options"].as_array().unwrap().len() >= 4));
+    assert!(!frames
+        .iter()
+        .any(|e| e["kind"] == "time" || e["kind"] == "scene_update"));
+    let saved = state.store.load_chat("shared", &chat).unwrap();
+    let canon = &saved.session.world.world_canon;
+    assert_eq!(canon.planned_destination, Some(end));
+    assert_eq!(canon.player_place_id, walking.origin);
+    assert_eq!(canon.clock_minutes, before);
+    assert_eq!(canon.atlas_discovery, discoveries);
+    spy.lock()
+        .unwrap()
+        .scripted_calls
+        .push_back(gml_types::ParsedCall::new(
+            "world_atlas",
+            json!({"op":"travel","center":end,"mode":"walk"})
+                .as_object()
+                .unwrap()
+                .clone(),
+            "walk",
+        ));
+    let (_, answer) = post_turn_request(&state, "On foot.", Some("answer")).await;
+    assert_successful_done(&answer);
+    assert_eq!(
+        sse_payloads(&answer)
+            .iter()
+            .filter(|e| e["kind"] == "time")
+            .count(),
+        1
+    );
+    let saved = state.store.load_chat("shared", &chat).unwrap();
+    let canon = &saved.session.world.world_canon;
+    assert_eq!(canon.planned_destination, None);
+    assert_eq!(canon.atlas_hex_for_place(&canon.player_place_id), Some(end));
+    assert_eq!(canon.clock_minutes, before + walking.minutes);
+}
+
+#[tokio::test]
 async fn atlas_travel_preview_and_turn_share_the_route_and_charge_time_once() {
     use super::{assert_successful_done, install_identity_spy, post_turn_request, sse_payloads};
     use gml_world::atlas::WorldAtlas;

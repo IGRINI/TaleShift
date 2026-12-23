@@ -112,6 +112,24 @@ fn teleport_is_instant_and_only_returns_to_an_established_gateway() {
 }
 
 #[test]
+fn proposed_travel_requires_a_matching_selection_and_available_method() {
+    let (mut world, from, to) = campaign(0);
+    assert!(world.travel_planned(to, "walk", 1).is_err());
+    world.world_canon.planned_destination = Some(to);
+    let before = world.world_canon.clone();
+    assert!(world.travel_planned(from, "walk", 1).is_err());
+    assert!(world.travel_planned(to, "teleport", 1).is_err());
+    assert!(world.travel_planned(to, "mount", 1).is_err());
+    assert_eq!(world.world_canon, before);
+    world.travel_planned(to, "walk", 1).unwrap();
+    assert!(world.travel_planned(to, "walk", 2).is_err());
+    fact(&mut world, "ability.teleport");
+    assert_eq!(world.plan_atlas_trip(from).unwrap().mode, "teleport");
+    world.world_canon.planned_destination = Some(from);
+    assert!(world.travel_planned(from, "walk", 3).unwrap().minutes > 0);
+}
+
+#[test]
 fn a_cross_hex_portal_is_a_visible_exit_without_expanding_the_local_map() {
     let (mut world, from, to) = campaign(0);
     let origin = world.encounter_place_id().to_owned();

@@ -135,13 +135,14 @@ impl World {
     }
 
     pub fn plan_atlas_trip(&self, destination: AtlasHex) -> Result<AtlasTrip, &'static str> {
-        self.plan_trip(destination, true)
+        self.plan_trip(destination, true, None)
     }
 
     fn plan_trip(
         &self,
         destination: AtlasHex,
         allow_teleport: bool,
+        requested: Option<&str>,
     ) -> Result<AtlasTrip, &'static str> {
         let canon = &self.world_canon;
         let atlas = canon.atlas.as_ref().ok_or("unmapped")?;
@@ -168,7 +169,11 @@ impl World {
         }
         let target = canon.atlas_gateway(destination);
         let site = canon.entry_site(destination);
-        if allow_teleport && target.is_some_and(|id| self.can_teleport_to(id)) {
+        let accepts = |mode: &str| requested.is_none_or(|wanted| wanted == mode);
+        if allow_teleport
+            && accepts("teleport")
+            && target.is_some_and(|id| self.can_teleport_to(id))
+        {
             return Ok(AtlasTrip {
                 origin: canon.player_place_id.clone(),
                 destination,
@@ -209,9 +214,9 @@ impl World {
             }
         };
         let mut air = None;
-        let mut ground = (5u32, "walk", "", None);
+        let mut ground = accepts("walk").then_some((5u32, "walk", "", None));
         let mut consider_air = |speed, mode, name, mount| {
-            if air.as_ref().is_none_or(|&(best, _, _, _)| speed > best) {
+            if accepts(mode) && air.as_ref().is_none_or(|&(best, _, _, _)| speed > best) {
                 air = Some((speed, mode, name, mount));
             }
         };
@@ -229,9 +234,9 @@ impl World {
             }
             if let Some(name) = s
                 .travel_fact("transport.vehicle")
-                .filter(|_| !s.restricted("player", "vehicle"))
+                .filter(|_| accepts("vehicle") && !s.restricted("player", "vehicle"))
             {
-                ground = (25, "vehicle", name, None);
+                ground = Some((25, "vehicle", name, None));
             }
         }
         for c in self.creatures.values().filter(|c| {
@@ -264,15 +269,15 @@ impl World {
                 }
             }
             let speed = 10 + skill("running");
-            if speed > ground.0 {
-                ground = (speed, "mount", &c.name, Some(&c.id));
+            if accepts("mount") && ground.is_none_or(|(best, _, _, _)| speed > best) {
+                ground = Some((speed, "mount", &c.name, Some(&c.id)));
             }
         }
         let (choice, path) = if let Some(air) = air {
             (air, atlas.hex_path(from, destination, false))
         } else {
             (
-                ground,
+                ground.ok_or("mode_unavailable")?,
                 canon
                     .overland_path(atlas, from, destination)
                     .ok_or("no_route")?,
@@ -303,7 +308,7 @@ impl World {
         turn: i64,
     ) -> Result<AtlasTrip, &'static str> {
         let trip = self.plan_atlas_trip(destination)?;
-        self.commit_atlas_trip(origin, trip, turn)
+        self.commit_atlas_trip(Some(origin), trip, turn)
     }
 
     pub fn travel_atlas_checked(
@@ -313,28 +318,51 @@ impl World {
         turn: i64,
         expected_mode: Option<&str>,
     ) -> Result<AtlasTrip, &'static str> {
-        let trip = self.plan_trip(destination, expected_mode.is_some())?;
+        let trip = self.plan_trip(destination, expected_mode.is_some(), None)?;
         if expected_mode.is_some_and(|mode| mode != trip.mode) {
             return Err("stale");
         }
-        self.commit_atlas_trip(origin, trip, turn)
+        self.commit_atlas_trip(Some(origin), trip, turn)
+    }
+
+    pub fn plan_atlas_mode(
+        &self,
+        destination: AtlasHex,
+        mode: &str,
+    ) -> Result<AtlasTrip, &'static str> {
+        self.plan_trip(destination, true, Some(mode))
+    }
+
+    pub fn travel_planned(
+        &mut self,
+        destination: AtlasHex,
+        mode: &str,
+        turn: i64,
+    ) -> Result<AtlasTrip, &'static str> {
+        if self.world_canon.planned_destination != Some(destination) {
+            return Err("no_matching_selection");
+        }
+        let trip = self.plan_atlas_mode(destination, mode)?;
+        self.commit_atlas_trip(None, trip, turn)
     }
 
     fn commit_atlas_trip(
         &mut self,
-        origin: &str,
+        expected_origin: Option<&str>,
         trip: AtlasTrip,
         turn: i64,
     ) -> Result<AtlasTrip, &'static str> {
-        if self.world_canon.player_place_id != origin {
+        if expected_origin.is_some_and(|origin| origin != trip.origin) {
             return Err("stale");
         }
         let canon = &mut self.world_canon;
         let id = canon.ensure_gateway(trip.destination, turn)?;
         if trip.mode == "teleport" {
             self.teleport_player(&id, turn)?;
+            self.world_canon.planned_destination = None;
             return Ok(trip);
         }
+        canon.planned_destination = None;
         canon
             .atlas_discovery
             .reveal_path(canon.atlas.as_ref().unwrap(), &trip.path);

@@ -178,6 +178,8 @@ pub struct WorldCanon {
     #[serde(default, skip_serializing_if = "atlas::undiscovered")]
     pub atlas_discovery: crate::atlas::AtlasDiscovery,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned_destination: Option<crate::atlas::AtlasHex>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub atlas_origin: Option<AtlasOrigin>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub atlas_place_hexes: BTreeMap<String, crate::atlas::AtlasHex>,

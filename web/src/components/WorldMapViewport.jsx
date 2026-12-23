@@ -1,6 +1,6 @@
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { atlasLayers, biomeColors, clampCamera, extendBrushStroke, hexCenter, hexPath, hitHex, mapBounds } from "../worldMapGeometry.js";
+import { atlasLayers, biomeColors, clampCamera, extendBrushStroke, hexCenter, hexPath, hitHex, mapBounds, selectionAnchor } from "../worldMapGeometry.js";
 import { mapSiteKind, siteMarkers } from "../worldMapGeography.js";
 import { knownLabels, layoutLabels } from "../worldMapLabels.js";
 import Icon from "./Icon.jsx";
@@ -99,7 +99,7 @@ function svgPoint(svg, clientX, clientY) {
   return matrix && new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
 }
 
-export default function WorldMapViewport({ atlas, geography, showGeography, grid, markers, showLabels, labels = atlas.labels, artUrl, selected, onSelect, onActivate, onPaintStroke, paintColor, focus, currentHex }) {
+export default function WorldMapViewport({ atlas, geography, showGeography, grid, markers, showLabels, labels = atlas.labels, artUrl, selected, onSelect, onActivate, onPaintStroke, paintColor, focus, currentHex, selectionAction }) {
   const { t } = useTranslation("atlas");
   const id = useId();
   const svg = useRef(null);
@@ -114,6 +114,7 @@ export default function WorldMapViewport({ atlas, geography, showGeography, grid
   const fitScale = Math.min(viewport.w / bounds.w, viewport.h / bounds.h);
   const { zoom, x, y } = camera;
   const viewW = bounds.w / zoom, viewH = bounds.h / zoom;
+  const anchor = selectionAction && selectionAnchor(selected, camera, viewport, fitScale * zoom);
 
   useEffect(() => {
     const node = svg.current;
@@ -246,6 +247,10 @@ export default function WorldMapViewport({ atlas, geography, showGeography, grid
       </path>}
       {selected && <path d={hexPath(selected.x, selected.y)} fill="none" stroke="#ffe8aa" strokeWidth="2" />}
     </svg>
+    {anchor && <div className="atlas-selection-action" style={{
+      left: `clamp(0px, ${anchor.left}px - 100px, 100% - 200px)`,
+      top: anchor.top, transform: anchor.above ? "translateY(-100%)" : undefined,
+    }}>{selectionAction}</div>}
     {!atlas.tiles.length && <span className="atlas-fog-note">{t("uncharted")}</span>}
     <div className="atlas-zoom" role="group" aria-label={t("zoom")}>
       <button className="icon-btn" type="button" aria-label={t("zoomOut")} disabled={zoom <= 1} onClick={() => stepZoom(1 / 1.35)}><Icon name="minus" /></button>

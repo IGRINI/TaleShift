@@ -13,6 +13,17 @@ export function hexCenter(x, y) {
   return { x: (x + (y % 2) / 2) * HEX_WIDTH + HALF_WIDTH, y: y * ROW_STEP + RADIUS };
 }
 
+export function selectionAnchor(cell, camera, viewport, scale) {
+  if (!cell || !scale) return null;
+  const center = hexCenter(cell.x, cell.y);
+  const x = viewport.w / 2 + (center.x - camera.x) * scale;
+  const y = viewport.h / 2 + (center.y - camera.y) * scale;
+  if (x < 0 || y < 0 || x > viewport.w || y > viewport.h) return null;
+  const gap = Math.min(RADIUS * scale + 8, viewport.h / 4);
+  const above = y >= gap + 52;
+  return { left: x, top: above ? y - gap : y + gap, above };
+}
+
 export function mapBounds(width, height) {
   return { w: (width + (height > 1 ? 0.5 : 0)) * HEX_WIDTH, h: (height - 1) * ROW_STEP + 2 * RADIUS };
 }

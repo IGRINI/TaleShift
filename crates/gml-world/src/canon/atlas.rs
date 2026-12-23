@@ -119,6 +119,7 @@ impl World {
         };
         canon.atlas_place_hexes.clear();
         canon.atlas_gateways.clear();
+        canon.planned_destination = None;
         if new_campaign {
             start::bind_generated_geography(canon, &atlas, &mut origin, current_town.as_deref());
         }
@@ -140,6 +141,9 @@ impl WorldCanon {
             hex.y,
             atlas.tile(hex)?.biome_id()
         );
+        if let Some(goal) = self.planned_destination {
+            line.push_str(&format!(" Pending planned_destination ({}, {}).", goal.x, goal.y));
+        }
         if let Some(region) = atlas.region_at(hex) {
             line.push_str(&format!(" Continent {}.", region.name));
             if !region.visual_style.is_empty() {
@@ -409,6 +413,9 @@ impl WorldCanon {
         if let Some(site) = site {
             let id = site.place_id.clone();
             self.atlas_discovery.known_sites.insert(id);
+        }
+        if self.planned_destination == Some(hex) {
+            self.planned_destination = None;
         }
         if let Some(atlas) = &self.atlas {
             self.atlas_discovery.visit_tile(atlas, hex);

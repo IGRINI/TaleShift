@@ -1,7 +1,11 @@
 {
   "title": "World map",
   "travel": {
-    "go": "Travel here",
+    "ask": "Travel here",
+    "askHint": "The GM will ask how you want to get there.",
+    "plan": "I want to reach hex ({{x}}, {{y}}).",
+    "planSite": "I want to reach {{site}} in hex ({{x}}, {{y}}).",
+    "go": "Fast travel",
     "teleport": "Teleportation",
     "teleportGo": "Teleport here",
     "teleportAction": "I teleport to hex ({{x}}, {{y}}).",

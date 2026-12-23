@@ -1,4 +1,7 @@
-use super::{tool_error, tool_result, ToolExecutionResult};
+use super::{
+    air_routes, content_text, ev, event_kind, sync_canon_move_time, tool_error, tool_result,
+    Session, Sink, ToolExecutionResult, TravelToExecution,
+};
 use gml_world::atlas::{AtlasHex, AtlasSiteChange, AtlasSiteQuery, SiteKind};
 use gml_world::{World, WorldCanon};
 use serde::Deserialize;
@@ -12,35 +15,182 @@ struct MapAction {
     label: String,
     #[serde(default)]
     mode: Option<String>,
+    #[serde(default)]
+    plan: bool,
+}
+
+pub(super) struct TravelQuestion {
+    question: String,
+    options: Vec<Value>,
+}
+
+impl TravelQuestion {
+    pub(super) fn ask(self, session: &mut Session, sink: &Sink, suggest: bool) {
+        session
+            .gm_messages
+            .push(json!({"role":"assistant","content":self.question}));
+        sink.emit(ev(
+            event_kind::GM_NARRATION,
+            Some("GM"),
+            json!(self.question),
+            Some(&session.next_sid()),
+        ));
+        if suggest {
+            sink.emit(ev(
+                event_kind::PLAYER_OPTIONS,
+                Some("GM"),
+                json!({
+                    "question": self.question, "options": self.options
+                }),
+                None,
+            ));
+        }
+    }
+}
+
+fn plan(world: &mut World, action: &MapAction) -> Result<(String, TravelQuestion), &'static str> {
+    if action.origin != world.world_canon.player_place_id || action.mode.is_some() {
+        return Err("stale");
+    }
+    let destination = action.destination;
+    let locale = world.world_canon.content_locale;
+    let mut options = Vec::new();
+    let mut routes = Vec::new();
+    let question = match world.plan_atlas_trip(destination) {
+        Ok(_) => {
+            for (mode, ru, en) in [
+                ("walk", "Иду пешком.", "I go on foot."),
+                ("mount", "Еду верхом.", "I ride my mount."),
+                ("vehicle", "Еду на наземном транспорте.", "I take my ground vehicle."),
+                ("wings", "Лечу на своих крыльях.", "I fly on my own wings."),
+                ("magic", "Лечу с помощью магии.", "I fly using magic."),
+                ("flying_mount", "Лечу верхом.", "I fly on my mount."),
+                ("airship", "Лечу на воздушном транспорте.", "I fly by aircraft."),
+                ("teleport", "Телепортируюсь.", "I teleport."),
+            ] {
+                if let Ok(trip) = world.plan_atlas_mode(destination, mode) {
+                    let hours = trip.minutes / 60;
+                    let minutes = trip.minutes % 60;
+                    let duration = match (hours, minutes) {
+                        (0, 0) => content_text(locale, "Мгновенно", "Instant").into(),
+                        (0, m) => format!("{m} {}", content_text(locale, "мин", "min")),
+                        (h, 0) => format!("{h} {}", content_text(locale, "ч", "h")),
+                        (h, m) => format!("{h} {} {m} {}", content_text(locale, "ч", "h"), content_text(locale, "мин", "min")),
+                    };
+                    let detail = if trip.transport.is_empty() { duration } else { format!("{} · {duration}", trip.transport) };
+                    options.push(json!({"label":detail,"message":content_text(locale, ru, en)}));
+                    routes.push(trip);
+                }
+            }
+            content_text(locale, "Как вы хотите туда добраться? Нужно ли что-нибудь подготовить перед дорогой?", "How will you get there? Is there anything you want to do before leaving?")
+        }
+        Err("gateway") => content_text(locale, "Сначала нужно добраться до выхода из этого гекса. Как вы выйдете и как продолжите путь?", "First you need to reach the exit from this hex. How will you get out and travel onward?"),
+        Err("no_route") => content_text(locale, "Известного сухопутного пути туда нет. Как собираетесь добраться до цели?", "There’s no known overland route there. How do you plan to reach it?"),
+        Err(code) => return Err(code),
+    };
+    options.push(json!({"label":content_text(locale, "Маршрут", "Route"),"message":content_text(locale, "Что я знаю о пути туда?", "What do I know about the way there?")}));
+    options.push(json!({"label":content_text(locale, "Отмена", "Cancel"),"message":content_text(locale, "Отменяю поездку. Остаюсь здесь.", "I cancel the trip and stay here.")}));
+    world.world_canon.planned_destination = Some(destination);
+    let context = json!({"planned_destination":destination,"available_routes":routes});
+    Ok((
+        context.to_string(),
+        TravelQuestion {
+            question: question.into(),
+            options,
+        },
+    ))
 }
 
 pub(super) fn player_input(
     world: &mut World,
     turn: i64,
     raw: &str,
-) -> Result<(String, String), String> {
+) -> Result<(String, String, Option<TravelQuestion>), String> {
     let action: MapAction = serde_json::from_str(raw).map_err(|_| "Invalid map selection")?;
     let label = action.label.trim();
     if label.is_empty() || label.chars().count() > 250 {
         return Err("Invalid travel label".into());
     }
+    let locale = world.world_canon.content_locale;
+    let unavailable = |code: &str| {
+        content_text(
+            locale,
+            "Маршрут недоступен. Откройте карту и выберите гекс заново.",
+            "Route unavailable. Reopen the map and select a hex again.",
+        )
+        .to_owned()
+            + " ("
+            + code
+            + ")"
+    };
+    if action.plan {
+        let (context, question) = plan(world, &action).map_err(unavailable)?;
+        return Ok((label.to_owned(), context, Some(question)));
+    }
     let trip = world
-        .travel_atlas_checked(&action.origin, action.destination, turn, action.mode.as_deref())
-        .map_err(|code| {
-            super::content_text(
-                world.world_canon.content_locale,
-                "Маршрут недоступен. Откройте карту и выберите гекс заново.",
-                "Route unavailable. Reopen the map and select a hex again.",
-            )
-            .to_owned()
-                + " ("
-                + code
-                + ")"
-        })?;
+        .travel_atlas_checked(
+            &action.origin,
+            action.destination,
+            turn,
+            action.mode.as_deref(),
+        )
+        .map_err(unavailable)?;
+    Ok((label.to_owned(), arrival(world, trip), None))
+}
+
+fn arrival(world: &World, trip: gml_world::atlas_travel::AtlasTrip) -> String {
     let arrival = json!({"journey":trip,"place_id":world.scene.location_id,"title":world.scene.title,
         "description":world.scene.description,"present_npcs":world.scene.present_npcs,
         "clock_minutes":world.world_canon.clock_minutes});
-    Ok((label.to_owned(), format!("World map travel already completed. Narrate arrival at this hex entrance. Do not move again or charge travel time. Use this place as parent for new local points. {arrival}")))
+    format!("World map travel already completed. Narrate arrival at this hex entrance. Do not move again or charge travel time. Use this place as parent for new local points. {arrival}")
+}
+
+pub(super) fn travel(session: &mut Session, args: &Value, sink: &Sink) -> TravelToExecution {
+    let reject = |reason| TravelToExecution {
+        rejected: true,
+        result: tool_error(
+            "world_atlas",
+            reason,
+            Some("World map"),
+            "invalid_atlas_travel",
+            &[],
+        ),
+    };
+    let Ok(destination) = serde_json::from_value::<AtlasHex>(args["center"].clone()) else {
+        return reject("Use the exact planned_destination as center.");
+    };
+    let mode = args["mode"].as_str().unwrap_or("");
+    if mode == "teleport" && !air_routes::teleport_requested(&session.last_player_action) {
+        return reject("Teleportation requires an explicit request in the current action.");
+    }
+    if matches!(mode, "wings" | "magic" | "airship" | "flying_mount")
+        && !air_routes::requested(&session.last_player_action)
+    {
+        return reject(air_routes::INTENT_REQUIRED);
+    }
+    let before = session.world.time_export();
+    let clock = session.world.world_canon.clock_minutes;
+    let trip = match session.world.travel_planned(destination, mode, session.turn) {
+        Ok(trip) => trip,
+        Err(code) => return reject(&format!("Journey unavailable ({code}). Stay here and explain the obstacle or ask for another choice.")),
+    };
+    let reason = session.last_player_action.clone();
+    sync_canon_move_time(session, sink, before, clock, "", &reason);
+    sink.emit(ev(
+        event_kind::SCENE_UPDATE,
+        Some("GM"),
+        session.world.scene_export(),
+        None,
+    ));
+    TravelToExecution {
+        rejected: false,
+        result: tool_result(
+            "World map",
+            Some(&arrival(&session.world, trip)),
+            None,
+            false,
+        ),
+    }
 }
 
 pub(super) fn point_parent<'a>(
@@ -198,6 +348,10 @@ fn perform(world: &mut World, args: &Value) -> Result<Value, String> {
     let atlas = canon.atlas.as_ref().ok_or("World map unavailable")?;
     let current = canon.atlas_hex_for_place(&canon.player_place_id);
     match args["op"].as_str() {
+        Some("cancel_travel") => {
+            canon.planned_destination = None;
+            Ok(json!({"ok":true,"planned_destination":null}))
+        }
         Some("search") => {
             let filters: AtlasSiteQuery =
                 serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
