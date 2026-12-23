@@ -165,6 +165,7 @@ function LocationCard({
   travelAriaLabel,
   busyLabel,
   currentLabel,
+  gatewayLabel,
 }) {
   const className = [
     "location-map-card",
@@ -190,7 +191,7 @@ function LocationCard({
       </div>
       <div className="location-map-card-copy">
         <strong>{node.title}</strong>
-        {node.description ? <span>{node.description}</span> : null}
+        {node.gateway ? <span>{gatewayLabel}</span> : node.description ? <span>{node.description}</span> : null}
       </div>
     </>
   );
@@ -984,6 +985,7 @@ export default function LocationMapOverlay({
               <LocationCard
                 key={node.id}
                 node={node}
+                gatewayLabel={t("locationMap.gateway")}
                 current={node.id === layout.currentLocationId}
                 routeFrom={isTransition && node.id === fromNode?.id}
                 routeTo={isTransition && node.id === toNode?.id}

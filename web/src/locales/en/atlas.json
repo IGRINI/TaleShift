@@ -1,5 +1,27 @@
 {
   "title": "World map",
+  "travel": {
+    "go": "Travel here",
+    "action": "I travel to hex ({{x}}, {{y}}) by the fastest available means.",
+    "planning": "Checking routes…",
+    "duration": "{{hours}} h {{minutes}} min",
+    "distance": "{{km}} km",
+    "walk": "On foot",
+    "mount": "Riding",
+    "wings": "Flight on wings",
+    "magic": "Magical flight",
+    "airship": "Aircraft",
+    "vehicle": "Ground vehicle",
+    "flying_mount": "Flying mount",
+    "gateway": "Leave this hex via {{name}}.",
+    "return": "Go to {{name}}",
+    "unmapped": "Your location has no map coordinates.",
+    "current": "You are in this hex.",
+    "blocked": "You cannot start a journey right now.",
+    "unseen": "Explore a neighboring hex to reveal this destination.",
+    "water": "Select a landing point on land.",
+    "no_route": "No known land route. Explore the area or find a way to fly."
+  },
   "setup": {
     "intro": "Saving a new world generates its hex map. The illustrated map follows its terrain, routes and named places.",
     "scale": "{{km}} km between neighboring hex centers · map spans about {{width}} × {{height}} km",

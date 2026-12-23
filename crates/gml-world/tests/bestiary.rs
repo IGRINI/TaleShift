@@ -97,7 +97,7 @@ fn starter_catalog_spans_encounter_tiers_and_related_species() {
     let pack = starter_pack();
     pack.validate().unwrap();
     let creatures = &pack.creatures;
-    assert_eq!(creatures.len(), 12);
+    assert_eq!(creatures.len(), 13);
     let original_ids: Vec<_> = creatures[..3].iter().map(|c| c.id.as_str()).collect();
     assert_eq!(original_ids, ["deer", "orc_sentry", "dragon"]);
     let strengths: BTreeSet<_> = creatures.iter().map(|c| c.strength).collect();

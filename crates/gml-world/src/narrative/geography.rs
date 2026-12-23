@@ -6,6 +6,29 @@ use super::{Fact, NarrativeState};
 use crate::World;
 
 impl NarrativeState {
+    pub(crate) fn riding_rank(&self) -> u8 {
+        self.actors.get("player").map_or(0, |hero| {
+            hero.skills
+                .iter()
+                .filter(|(k, _)| crate::atlas_travel::riding_skill(k))
+                .map(|(_, rank)| *rank)
+                .max()
+                .unwrap_or_default()
+        })
+    }
+
+    pub(crate) fn travel_fact(&self, key: &str) -> Option<&str> {
+        self.facts
+            .get(&format!("player/{key}"))
+            .filter(|f| f.visible("player"))
+            .map(|f| f.text.as_str())
+    }
+
+    pub(crate) fn restricted(&self, subject: &str, action: &str) -> bool {
+        self.facts
+            .contains_key(&format!("{subject}/restriction.{action}"))
+    }
+
     pub fn record_air_routes(&mut self, forward: &str, reverse: &str, reason: &str) {
         for id in [forward, reverse].into_iter().filter(|id| !id.is_empty()) {
             let fact = Fact {
@@ -187,14 +210,13 @@ impl World {
         Ok(())
     }
 
-    fn flight_endpoint_allowed(&self, id: &str, method: &str) -> bool {
+    pub(crate) fn flight_endpoint_allowed(&self, id: &str, method: &str) -> bool {
         let Some(state) = &self.narrative else {
             return false;
         };
-        let Some(place) = self.world_canon.place(id) else {
-            return false;
-        };
-        place.sky_access() != Some(false)
+        self.world_canon
+            .place(id)
+            .is_some_and(|place| place.sky_access() != Some(false))
             && self.narrative_scopes_at(id).into_iter().all(|scope| {
                 let key = format!("{scope}/restriction.flight");
                 !state.facts.contains_key(&key)
@@ -226,7 +248,9 @@ impl World {
             self.world_canon
                 .exits_from(place)
                 .into_iter()
-                .filter(|edge| edge.visible || !visible_only),
+                .filter(|edge| {
+                    !visible_only || (edge.visible && self.world_canon.local_exit(edge))
+                }),
         ) {
             if edge.visible
                 && (row["exit_id"] == edge.source_exit_id || row["exit_id"] == edge.transition_id)

@@ -181,6 +181,8 @@ pub struct WorldCanon {
     pub atlas_origin: Option<AtlasOrigin>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub atlas_place_hexes: BTreeMap<String, crate::atlas::AtlasHex>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub atlas_gateways: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub regions: BTreeMap<String, Region>,
     #[serde(default)]

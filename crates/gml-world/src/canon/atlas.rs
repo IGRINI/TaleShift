@@ -118,6 +118,7 @@ impl World {
             site_id,
         };
         canon.atlas_place_hexes.clear();
+        canon.atlas_gateways.clear();
         if new_campaign {
             start::bind_generated_geography(canon, &atlas, &mut origin, current_town.as_deref());
         }
@@ -202,8 +203,13 @@ impl WorldCanon {
             }
             if let Some(hex) = self.atlas_place_hexes.get(current) {
                 let site = self
-                    .settlement(current)
-                    .and_then(|_| atlas.sites.iter().find(|s| s.hex() == *hex));
+                    .place(current)
+                    .and_then(|p| atlas.site(&p.parent))
+                    .filter(|s| s.hex() == *hex)
+                    .or_else(|| {
+                        self.settlement(current)
+                            .and_then(|_| atlas.sites.iter().find(|s| s.hex() == *hex))
+                    });
                 return Some((*hex, site));
             }
             if let Some(origin) = self.atlas_origin.as_ref().filter(|o| o.scope_id == current) {
@@ -231,6 +237,33 @@ impl WorldCanon {
         self.atlas_position(place_id).map(|(hex, _)| hex)
     }
 
+    pub fn atlas_gateway(&self, hex: AtlasHex) -> Option<&str> {
+        self.atlas_gateways
+            .iter()
+            .find(|id| {
+                self.place(id)
+                    .is_some_and(|p| p.is_visited() || p.place_id == self.player_place_id)
+                    && self.atlas_hex_for_place(id) == Some(hex)
+            })
+            .map(String::as_str)
+    }
+
+    pub(crate) fn local_exit(&self, edge: &super::Transition) -> bool {
+        edge.to_place.is_empty()
+            || self
+                .atlas_hex_for_place(&edge.from_place)
+                .zip(self.atlas_hex_for_place(&edge.to_place))
+                .is_none_or(|(a, b)| a == b)
+    }
+
+    pub(super) fn inherit_hex(&mut self, from: &str, to: &str) {
+        if self.atlas_hex_for_place(to).is_none() {
+            if let Some(hex) = self.atlas_hex_for_place(from) {
+                self.atlas_place_hexes.insert(to.to_owned(), hex);
+            }
+        }
+    }
+
     pub fn locate_atlas_place(&mut self, place_id: &str, hex: AtlasHex) -> Result<(), String> {
         let place = self.place(place_id).ok_or("Unknown canonical place")?;
         let visited = place.is_visited() || place_id == self.player_place_id;
@@ -248,11 +281,70 @@ impl WorldCanon {
         self.atlas_place_hexes.insert(place_id.to_owned(), hex);
         if visited {
             self.atlas_discovery.visit_tile(atlas, hex);
+            if self.atlas_gateway(hex).is_none()
+                && self
+                    .place(place_id)
+                    .is_some_and(|p| !p.has_flag("temporary"))
+            {
+                self.atlas_gateways.insert(place_id.to_owned());
+            }
         }
         Ok(())
     }
 
+    fn restore_gateways(&mut self) {
+        let moves: Vec<_> = self
+            .event_log
+            .events
+            .iter()
+            .filter(|e| e.effects.iter().any(|s| s.starts_with("player_at:")))
+            .map(|event| {
+                let via = event
+                    .effects
+                    .iter()
+                    .find_map(|s| s.strip_prefix("via:"))
+                    .and_then(|id| self.transition(id))
+                    .map(|edge| edge.from_place.clone());
+                let from = event
+                    .effects
+                    .iter()
+                    .find_map(|s| s.strip_prefix("relocated_from:"))
+                    .map(str::to_owned);
+                (via, from, event.place_id.clone())
+            })
+            .collect();
+        let mut candidates = Vec::new();
+        candidates.extend(
+            self.atlas_origin
+                .iter()
+                .map(|origin| origin.scope_id.clone()),
+        );
+        for (via, from, to) in moves {
+            if let Some(start) = &via {
+                self.inherit_hex(start, &to);
+            }
+            candidates.extend(via.or(from));
+            candidates.push(to);
+        }
+        candidates.push(self.player_place_id.clone());
+        candidates.extend(self.places.keys().cloned());
+        let mut assigned = BTreeSet::new();
+        for id in candidates {
+            if self.place(&id).is_some_and(|p| {
+                !p.has_flag("temporary") && (p.is_visited() || id == self.player_place_id)
+            }) && self
+                .atlas_hex_for_place(&id)
+                .is_some_and(|hex| assigned.insert(hex))
+            {
+                self.atlas_gateways.insert(id);
+            }
+        }
+    }
+
     pub fn restore_atlas_visibility(&mut self) {
+        if self.atlas.is_some() && self.atlas_gateways.is_empty() {
+            self.restore_gateways();
+        }
         let Some(atlas) = &self.atlas else { return };
         let visited: Vec<_> = self.atlas_discovery.visited_tiles.iter().copied().collect();
         self.atlas_discovery.reveal_path(atlas, &visited);
@@ -319,6 +411,13 @@ impl WorldCanon {
         }
         if let Some(atlas) = &self.atlas {
             self.atlas_discovery.visit_tile(atlas, hex);
+        }
+        if self.atlas_gateway(hex).is_none()
+            && self
+                .place(&self.player_place_id)
+                .is_some_and(|p| !p.has_flag("temporary"))
+        {
+            self.atlas_gateways.insert(self.player_place_id.clone());
         }
     }
 }

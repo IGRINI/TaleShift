@@ -4705,6 +4705,7 @@ impl World {
             if !features.is_empty() {scene["narrative_environment"]=json!(features);}
             self.show_air_exits(&mut scene,self.encounter_place_id(),false);
         }
+        self.scope_atlas_scene(&mut scene);
         scene
     }
 
@@ -4753,6 +4754,7 @@ impl World {
         self.record_quest_arrivals(&anchor_id);
         let old_id = self.scene.location_id.clone();
         if !old_id.is_empty() && old_id != anchor_id {
+            self.lead_local_mounts(&old_id, &anchor_id);
             // Genuine place change: park all scene-local state under the place
             // being left, then restore the entered place's state. The canon
             // rebuild below owns structural fields such as title and exits.

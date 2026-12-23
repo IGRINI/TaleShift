@@ -40,7 +40,8 @@ pub fn schema(campaign: Option<gml_types::Ruleset>) -> Value {
         fields["entire_library"] = json!({"type":"boolean","description":"Search all world libraries for templates to attach to this world."});
         "Build this world's reusable bestiary. Search before inventing. Read creature_types before authoring: reuse the closest existing type, or create a distinct type when none fits. For a requested creature or group, author the templates and publish them. Choose physical size for a typical adult; Medium is roughly an adult human. When placing creatures, allow room for their bodies and movement. Attach copies by id from the shared library. Publishing templates does not start an encounter."
     } else {
-        ops.extend(["spawn", "encounter", "update", "defeat"]);
+        ops.extend(["spawn", "encounter", "update", "defeat", "mount", "release_mount"]);
+        fields["id"] = json!({"type":"string","description":"For mount or release_mount give the visible local individual id. Use mount only after acquisition, consent or successful taming, respecting anatomy and resolving opposition first. A Large or bigger riding animal can carry the hero. Wild or flying species require riding or animal_handling skill. A template alone never grants ownership. Release when sold or freed."});
         fields["loot"] = defeat_loot_schema();
         fields["lost_materials"]=json!({"type":"array","items":{"type":"string"},"description":"On defeat, exclude destroyed parts by material code, e.g. hide. For natural_trophy and material normally omit loot.items to use the automatic per-species trophy planner. Keep world_drop if applicable."});
         fields["instances"] = instances_schema();

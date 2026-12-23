@@ -29,7 +29,41 @@ function Toggle({ checked, onChange, children, disabled }) {
     onChange={e => onChange(e.target.checked)} />{children}</label>;
 }
 
-function Inspector({ atlas, geography, selected, onFocus, onPreview }) {
+function TravelAction({ chatId, selected, onTravel, onReturn, busy }) {
+  const { t } = useTranslation("atlas");
+  const [preview, setPreview] = useState(null);
+  const [retry, setRetry] = useState(0);
+  const { x, y } = selected;
+  useEffect(() => {
+    const controller = new AbortController();
+    api.atlasTravel(chatId, { x, y }, controller.signal).then(result => {
+      if (!controller.signal.aborted) setPreview(result.ok ? result : { error: true });
+    }).catch(() => {
+      if (!controller.signal.aborted) setPreview({ error: true });
+    });
+    return () => controller.abort();
+  }, [chatId, x, y, retry]);
+  if (!preview) return <p className="atlas-note" role="status">{t("travel.planning")}</p>;
+  if (preview.error) return <button className="btn small" onClick={() => { setPreview(null); setRetry(n => n + 1); }}>{t("retry")}</button>;
+  const { trip, unavailable, gateway } = preview;
+  if (!trip) return <>
+    <p className="atlas-note">{t("travel." + unavailable, { name: gateway?.title })}</p>
+    {unavailable === "gateway" && gateway && <button className="btn small" disabled={busy}
+      onClick={() => onReturn(gateway)}>{t("travel.return", { name: gateway.title })}</button>}
+  </>;
+  const method = [t("travel." + trip.mode), trip.transport].filter(Boolean).join(" · ");
+  const duration = t("travel.duration", { hours: Math.floor(trip.minutes / 60), minutes: trip.minutes % 60 });
+  const label = t("travel.action", { x, y });
+  return <div className="atlas-trip">
+    <strong>{method}</strong>
+    <span>{t("travel.distance", { km: trip.kilometers })} · {duration}</span>
+    <button type="button" className="btn primary" disabled={busy} onClick={() => onTravel(
+      "/atlas " + JSON.stringify({ origin: trip.origin, destination: trip.destination, label })
+    )}><Icon name={trip.mode === "walk" ? "walk" : "map"} size={15} />{t("travel.go")}</button>
+  </div>;
+}
+
+function Inspector({ atlas, geography, selected, onFocus, onPreview, travel }) {
   const { t, i18n } = useTranslation("atlas");
   const sites = useMemo(() => [...atlas.sites].sort((a, b) => a.name.localeCompare(b.name, i18n.language)), [atlas.sites, i18n.language]);
   const factions = useMemo(() => new Map((atlas.factions || []).map(row => [row.id, row])), [atlas.factions]);
@@ -53,6 +87,7 @@ function Inspector({ atlas, geography, selected, onFocus, onPreview }) {
         <span><i style={{ backgroundColor: biome?.color }} />{tile ? biomeLabel(t, biome) : t("unseen")}</span>
         {tile && featuresAt(geography, tile).map(feature => <span key={feature}>{t("geography." + feature)}</span>)}
       </div>
+      {travel && <TravelAction key={selected.x + ":" + selected.y} selected={selected} {...travel} />}
       {region && <p>{[region.name, factions.get(region.faction_id)?.name].filter(Boolean).join(" · ")}</p>}
       {biome?.description && <p className="atlas-note">{biome.description}</p>}
       {atCell.map(site => {
@@ -78,7 +113,7 @@ function Inspector({ atlas, geography, selected, onFocus, onPreview }) {
   </section>;
 }
 
-function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpdated, draft, setDraft }) {
+function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpdated, draft, setDraft, travel }) {
   const { t } = useTranslation("atlas");
   const isWorld = scope === "world";
   const [fog, setFog] = useState(!isWorld), [dungeonFog, setDungeonFog] = useState(!isWorld);
@@ -241,7 +276,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
         {data?.art_url && <Toggle checked={showArt} onChange={setShowArt}>{t("illustration")}</Toggle>}
       </details>
       {atlas && <Inspector atlas={atlas} geography={geography} selected={selected} onFocus={cell => { setSelected(cell); setFocus(cell); }}
-        onPreview={isWorld && !pending ? previewDiscovery : null} />}
+        travel={isWorld ? null : travel} onPreview={isWorld && !pending ? previewDiscovery : null} />}
       <details className="atlas-section" open={isWorld}>
         <summary>{t("debug")}</summary>
         <Toggle checked={fog} disabled={!!pending} onChange={value => changeFog(setFog, value)}>{t("fog")}</Toggle>
@@ -288,7 +323,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
 }
 
 export default function WorldMapScreen({ chatId, chatTitle, chatWorldId, chatWorldTitle, worlds, initialWorldId, loading, imageEnabled,
-  turnRevision, onOpenLibrary, binding, onWorldUpdated, drafts, setDrafts }) {
+  turnRevision, onOpenLibrary, binding, onWorldUpdated, drafts, setDrafts, onTravel, onReturn, busy }) {
   const { t } = useTranslation("atlas");
   const [choice, setChoice] = useState(() => {
     const worldId = initialWorldId || drafts.keys().next().value;
@@ -318,6 +353,7 @@ export default function WorldMapScreen({ chatId, chatTitle, chatWorldId, chatWor
       </button>}
     </div>
     {source ? <AtlasPanel key={source.key} scope={source.scope} id={source.id} imageEnabled={imageEnabled}
+      travel={onTravel && { chatId, onTravel, onReturn, busy }}
       turnRevision={turnRevision} binding={binding} onWorldUpdated={onWorldUpdated} draft={source.scope === "world" && drafts.get(source.id)}
       setDraft={update => setDrafts(previous => {
         const next = new Map(previous);

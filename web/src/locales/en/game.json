@@ -225,6 +225,7 @@
     "fitAria": "Fit the whole graph",
     "focusCurrentAria": "Focus the current location",
     "currentMarker": "You are here",
+    "gateway": "Hex entrance and exit",
     "connectionsTitle": "Location connections",
     "connection": "{{from}} — {{label}} — {{to}}",
     "openLocationAria": "Open the {{title}} location card",

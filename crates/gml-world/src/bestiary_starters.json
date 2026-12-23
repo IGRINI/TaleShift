@@ -126,6 +126,17 @@
       "abilities": {"str":22,"dex":17,"con":19,"int":5,"wis":16,"cha":11},
       "skills": {"flight":8,"weather_sense":6,"guarding":5}, "facts": ["Парит на восходящем ветре", "С трудом набирает высоту без воздушного потока"],
       "capabilities":["ability.flight.wings"]
+    },
+    {
+      "id": "riding_horse", "name": "Верховая лошадь", "size": "large",
+      "creature_type":"beast", "loot_quality":"common", "loot_type":"natural_trophy",
+      "description":"Гнедая лошадь с короткой чёрной гривой и белой звёздочкой на лбу.",
+      "groups":["domestic"], "biomes":["plains","meadow","village"],
+      "strength":3, "aggression":0, "initiative":1, "intelligence":"Узнаёт голос хозяина и знакомые дороги.",
+      "can_speak":false, "behavior":"Спокойно принимает седло. Пугается резкого шума и запаха хищников.",
+      "abilities":{"str":16,"dex":12,"con":15,"int":3,"wis":12,"cha":7},
+      "skills":{"running":6}, "facts":["Объезжена", "Приучена к седлу и уздечке"],
+      "capabilities":["ability.mount"]
     }
   ]
 }

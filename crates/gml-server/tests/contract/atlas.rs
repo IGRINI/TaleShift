@@ -9,6 +9,61 @@ fn body(response: (StatusCode, Vec<u8>)) -> Value {
 }
 
 #[tokio::test]
+async fn atlas_travel_preview_and_turn_share_the_route_and_charge_time_once() {
+    use super::{assert_successful_done, install_identity_spy, post_turn_request, sse_payloads};
+    use gml_world::atlas::WorldAtlas;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    let _spy = install_identity_spy(&mut state);
+    let chat = state.store.get_active("shared").unwrap();
+    let mut runtime = state.store.load_chat("shared", &chat).unwrap();
+    let world = &mut runtime.session.world;
+    let map = WorldAtlas::generate(42, Default::default()).unwrap();
+    let start = map.start_hex();
+    let end = map
+        .tiles
+        .iter()
+        .find(|t| t.biome.is_land() && t.hex().distance(start) == 1)
+        .unwrap()
+        .hex();
+    world.restore_legacy_atlas(map);
+    let before = world.world_canon.clock_minutes;
+    state.store.save_owned(runtime).unwrap();
+    let path = format!("/chats/{chat}/atlas");
+    let preview = body(get(&state, &format!("{path}/travel?x={}&y={}", end.x, end.y)).await);
+    let trip = &preview["trip"];
+    assert_eq!(trip["mode"], "walk", "{preview}");
+    let command = format!(
+        "/atlas {}",
+        json!({"origin":trip["origin"],"destination":end,"label":"Walk to the next hex"})
+    );
+    let (_, response) = post_turn_request(&state, &command, Some("walk-hex")).await;
+    assert_successful_done(&response);
+    let frames = sse_payloads(&response);
+    assert_eq!(frames.iter().filter(|e| e["kind"] == "time").count(), 1);
+    assert!(frames
+        .iter()
+        .any(|e| e["kind"] == "player" && e["data"] == "Walk to the next hex"));
+    assert_eq!(body(get(&state, &path).await)["current_hex"], json!(end));
+    let (_, replay) = post_turn_request(&state, &command, Some("walk-hex")).await;
+    assert_eq!(sse_payloads(&replay).last().unwrap()["replayed"], true);
+    let saved = state.store.load_chat("shared", &chat).unwrap();
+    let world = &saved.session.world;
+    assert_eq!(
+        world.time.absolute_minutes,
+        before + trip["minutes"].as_i64().unwrap()
+    );
+    assert_eq!(
+        world.world_canon.atlas_gateway(start),
+        trip["origin"].as_str()
+    );
+    assert_eq!(
+        world.world_canon.atlas_gateway(end),
+        Some(world.scene.location_id.as_str())
+    );
+}
+
+#[tokio::test]
 async fn authored_continents_survive_partial_saves_rerolls_and_import() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);

@@ -192,3 +192,11 @@
   .atlas-heading { gap: 8px; padding: 9px 12px; }
   .atlas-heading h2 { font-size: 16px; }
 }
+.atlas-trip {
+  display: grid;
+  gap: 6px;
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+.atlas-trip > span { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.atlas-trip > button { margin-top: 4px; justify-content: center; }

@@ -4,6 +4,43 @@ use gml_world::{World, WorldCanon};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MapAction {
+    origin: String,
+    destination: AtlasHex,
+    label: String,
+}
+
+pub(super) fn player_input(
+    world: &mut World,
+    turn: i64,
+    raw: &str,
+) -> Result<(String, String), String> {
+    let action: MapAction = serde_json::from_str(raw).map_err(|_| "Invalid map selection")?;
+    let label = action.label.trim();
+    if label.is_empty() || label.chars().count() > 250 {
+        return Err("Invalid travel label".into());
+    }
+    let trip = world
+        .travel_atlas(&action.origin, action.destination, turn)
+        .map_err(|code| {
+            super::content_text(
+                world.world_canon.content_locale,
+                "Маршрут недоступен. Откройте карту и выберите гекс заново.",
+                "Route unavailable. Reopen the map and select a hex again.",
+            )
+            .to_owned()
+                + " ("
+                + code
+                + ")"
+        })?;
+    let arrival = json!({"journey":trip,"place_id":world.scene.location_id,"title":world.scene.title,
+        "description":world.scene.description,"present_npcs":world.scene.present_npcs,
+        "clock_minutes":world.world_canon.clock_minutes});
+    Ok((label.to_owned(), format!("World map travel already completed. Narrate arrival at this hex entrance. Do not move again or charge travel time. Use this place as parent for new local points. {arrival}")))
+}
+
 pub(super) fn point_parent<'a>(
     canon: &'a WorldCanon,
     args: &'a Value,

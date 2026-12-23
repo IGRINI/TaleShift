@@ -13,6 +13,7 @@
 //! - Secret / hidden-canon isolation in [`World::retrieval_documents`].
 
 pub mod atlas;
+pub mod atlas_travel;
 pub mod bestiary;
 pub mod canon;
 pub mod dice;

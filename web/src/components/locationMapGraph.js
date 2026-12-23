@@ -111,6 +111,7 @@ export function normalizeLocationGraph(value, labels = {}) {
       description,
       imageUrl,
       kind: firstText(rawNode.kind, rawNode.type),
+      gateway: rawNode.gateway === true,
       visited: rawNode.visited !== false && rawNode.generated !== false && rawNode.unresolved !== true,
       sourceIndex,
       current: rawNode.current === true,

@@ -299,10 +299,19 @@ async fn drive(
     sink: &Sink,
 ) -> TurnOutcome {
     let mut journal_turn_state = None;
-    let (source, selection) = match (entry, player_text.strip_prefix("/quest ")) {
-        (TurnEntry::Fresh, Some(raw)) => {
+    let mut map_departure = None;
+    let (source, selection) = match (entry, player_text.split_once(' ')) {
+        (TurnEntry::Fresh, Some(("/quest", raw))) => {
             journal_turn_state = Some(TurnToolState::new(session));
             ("Quest", quests::player_input(&mut session.world, raw).map(Some))
+        }
+        (TurnEntry::Fresh, Some(("/atlas", raw))) => {
+            let mut state = TurnToolState::new(session);
+            state.travel_attempted = true;
+            state.map_arrival = true;
+            journal_turn_state = Some(state);
+            map_departure = Some((session.world.time_export(), session.world.world_canon.clock_minutes));
+            ("Atlas", atlas::player_input(&mut session.world, session.turn + 1, raw).map(Some))
         }
         _ => ("", Ok(None)),
     };
@@ -341,6 +350,11 @@ async fn drive(
             session.last_player_action = player_text.to_string();
             session.turn_player_event = None;
             session.turn_time_advances = Vec::new();
+            sink.emit(ev(event_kind::PLAYER, Some("Player"), json!(player_text), None));
+            if let Some((before, clock)) = map_departure {
+                sync_canon_move_time(session, sink, before, clock, "", player_text);
+                sink.emit(ev(event_kind::SCENE_UPDATE, Some("GM"), session.world.scene_export(), None));
+            }
 
             // Snapshot-once: push the full world snapshot into gm_messages ONCE at
             // session start (or lazily for a legacy save whose history predates
@@ -373,12 +387,6 @@ async fn drive(
             if let Some((_, result)) = &decision {
                 session.gm_messages.push(json!({"role":"user","content":result}));
             }
-            sink.emit(ev(
-                event_kind::PLAYER,
-                Some("Player"),
-                Value::String(player_text.to_string()),
-                None,
-            ));
             if let Some(state) = &mut journal_turn_state {
                 emit_state_sync_if_changed(session, sink, state);
             }
@@ -1003,6 +1011,7 @@ fn tool_emits_visible_output(name: &str, result: &ToolExecutionResult) -> bool {
 // =========================================================================
 
 struct TurnToolState {
+    map_arrival: bool,
     travel_scheduled_in_batch: bool,
     travel_attempted: bool,
     travel_rejected: bool,
@@ -1013,6 +1022,7 @@ struct TurnToolState {
 impl TurnToolState {
     fn new(session: &mut Session) -> Self {
         Self {
+            map_arrival: false,
             travel_scheduled_in_batch: false,
             travel_attempted: false,
             travel_rejected: false,
@@ -1163,6 +1173,10 @@ async fn run_executable_tool(
     } else {
         name
     });
+    if turn_tool_state.map_arrival && (name == "relocate_player"
+        || (name == "generate_location" && args.get("enter_after_commit").is_some_and(crate::truthy))) {
+        return movement_blocked_by_travel_to(name, turn_tool_state, sink);
+    }
     if matches!(name, "move_player" | "travel_to")
         && (turn_tool_state.travel_attempted
             || (name == "move_player" && turn_tool_state.travel_scheduled_in_batch))

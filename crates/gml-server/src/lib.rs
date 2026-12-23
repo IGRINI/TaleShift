@@ -8634,13 +8634,14 @@ async fn execute_turn(
                 }
                 let (turn, kind) = history.into_persistence();
                 let prepared = store.prepare_history_turn(&scope, &chat_id, turn, kind)?;
-                let keep_quest_selection = prepared.source_player_text.starts_with("/quest ")
+                let keep_selection = (prepared.source_player_text.starts_with("/quest ")
+                    || prepared.source_player_text.starts_with("/atlas "))
                     && source.transcript.iter().any(|row| {
                         row["turn"].as_i64() == Some(turn)
                             && row["event"]["kind"] == "player"
                             && row["event"]["data"].as_str() == Some(history_text.as_str())
                     });
-                let execution_text = if keep_quest_selection {
+                let execution_text = if keep_selection {
                     prepared.source_player_text
                 } else {
                     history_text

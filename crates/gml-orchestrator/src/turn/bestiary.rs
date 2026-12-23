@@ -15,6 +15,10 @@ async fn perform(session: &mut Session, args: &Value) -> Result<Value, String> {
         .ok_or("The bestiary is unavailable")?;
     let world = session.world.world_ref.as_ref().map(|r| r.id.as_str());
     match args["op"].as_str() {
+        Some(op @ ("mount" | "release_mount")) => {
+            let id = args["id"].as_str().ok_or("Missing creature instance id")?;
+            session.world.set_player_mount(id, op == "mount")
+        }
         Some("defeat") => {
             let id = args["id"].as_str().ok_or("Missing defeated creature id")?;
             defeat(session, id, args).await
@@ -29,7 +33,7 @@ async fn perform(session: &mut Session, args: &Value) -> Result<Value, String> {
                 template.image.clear();
                 return Ok(
                     json!({"id":creature.id,"name":creature.name,"template":template,"visible":creature.visible,
-                    "condition":creature.condition,"place_id":creature.place_id}),
+                    "condition":creature.condition,"place_id":creature.place_id,"player_mount":creature.player_mount}),
                 );
             }
             Ok(

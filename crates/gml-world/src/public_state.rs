@@ -74,7 +74,7 @@ fn historical_location_scene(
     let exits = canon
         .exits_from(&place.place_id)
         .into_iter()
-        .filter(|transition| transition.visible)
+        .filter(|transition| transition.visible && canon.local_exit(transition))
         .map(|transition| {
             let exit_id = if transition.source_exit_id.trim().is_empty() {
                 transition.transition_id.as_str()
@@ -147,13 +147,22 @@ pub fn player_location_graph(canon: &WorldCanon, current_scene: &Value) -> Value
     let player_place_id = canon.player_place_id.trim();
     let current = (!player_place_id.is_empty() && canon.places.contains_key(player_place_id))
         .then(|| player_place_id.to_string());
+    let hex = canon.atlas_hex_for_place(player_place_id);
+    let gateway = hex.and_then(|h| canon.atlas_gateway(h));
     let visible_place_ids: BTreeSet<String> = canon
         .places
         .values()
         .filter(|place| place.is_visited() || current.as_deref() == Some(place.place_id.as_str()))
+        .filter(|place| {
+            canon.atlas.is_none()
+                || place.place_id == player_place_id
+                || hex.is_some() && canon.atlas_hex_for_place(&place.place_id) == hex
+        })
         .map(|place| place.place_id.clone())
         .collect();
-    let root = location_graph_root(canon, &visible_place_ids, current.as_deref());
+    let root = gateway
+        .map(str::to_owned)
+        .or_else(|| location_graph_root(canon, &visible_place_ids, current.as_deref()));
 
     let nodes = visible_place_ids
         .iter()
@@ -172,20 +181,24 @@ pub fn player_location_graph(canon: &WorldCanon, current_scene: &Value) -> Value
             } else {
                 historical_location_scene(canon, place, &visible_place_ids)
             };
-            json!({
+            let mut node = json!({
                 "id": place.place_id,
                 "name": name,
                 "description": description,
                 "kind": place.kind,
                 "scene": scene,
-            })
+            });
+            if gateway == Some(place.place_id.as_str()) {
+                node["gateway"] = json!(true);
+            }
+            node
         })
         .collect::<Vec<_>>();
 
     let mut edges = Vec::new();
     for from_place_id in &visible_place_ids {
         for transition in canon.exits_from(from_place_id) {
-            if !transition.visible {
+            if !transition.visible || !canon.local_exit(transition) {
                 continue;
             }
             let parsed_risk = TravelRisk::parse(&transition.risk);
@@ -261,6 +274,41 @@ pub fn player_location_graph(canon: &WorldCanon, current_scene: &Value) -> Value
 }
 
 impl World {
+    pub(crate) fn scope_atlas_scene(&self, scene: &mut Value) {
+        let canon = &self.world_canon;
+        if canon.atlas.is_none() {
+            return;
+        }
+        let here = canon.atlas_hex_for_place(&canon.player_place_id);
+        if let Some(rows) = scene["npc_whereabouts"].as_object_mut() {
+            rows.retain(|id, row| {
+                if self.scene.present_npcs.contains(id) {
+                    return true;
+                }
+                let reported = row["location_id"].as_str().unwrap_or_default();
+                let actual = canon.actor(id).and_then(|a| a.location.place());
+                let known = canon.atlas_hex_for_place(reported);
+                let physical = actual.and_then(|place| canon.atlas_hex_for_place(place));
+                here.is_some()
+                    && known.or(physical) == here
+                    && physical.is_none_or(|h| Some(h) == here)
+            });
+        }
+        if let Some(exits) = scene["exits"].as_array_mut() {
+            let remote: Vec<_> = canon
+                .exits_from(&canon.player_place_id)
+                .into_iter()
+                .filter(|edge| !canon.local_exit(edge))
+                .collect();
+            exits.retain(|row| {
+                !remote.iter().any(|edge| {
+                    row["exit_id"] == edge.transition_id
+                        || (row["exit_id"] == edge.source_exit_id && row["name"] == edge.label)
+                })
+            });
+        }
+    }
+
     /// Exact player-visible state used by both the regular state endpoint and
     /// transient per-tool synchronization. This intentionally excludes model,
     /// settings and usage metadata, which cannot change inside a tool call.
@@ -268,7 +316,9 @@ impl World {
         let content_locale = self.world_canon.content_locale;
         let scene = self.scene_export();
         let mut location_graph = player_location_graph(&self.world_canon, &scene);
-        if self.narrative.is_some() { self.show_air_edges(&mut location_graph); }
+        if self.narrative.is_some() {
+            self.show_air_edges(&mut location_graph);
+        }
         let entities = self.entity_refs();
         let player_character = self.player_character_export(true);
         let time = self.time_export();

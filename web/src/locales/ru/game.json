@@ -225,6 +225,7 @@
     "fitAria": "Показать весь граф",
     "focusCurrentAria": "Перейти к текущей локации",
     "currentMarker": "Вы здесь",
+    "gateway": "Вход и выход из гекса",
     "connectionsTitle": "Связи локаций",
     "connection": "{{from}} — {{label}} — {{to}}",
     "openLocationAria": "Открыть карточку локации «{{title}}»",

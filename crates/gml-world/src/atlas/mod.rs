@@ -111,7 +111,7 @@ impl AtlasHex {
             .min(i32::from(u16::MAX)) as u16
     }
 
-    pub(super) fn neighbors(self, width: u16, height: u16) -> impl Iterator<Item = Self> {
+    pub(crate) fn neighbors(self, width: u16, height: u16) -> impl Iterator<Item = Self> {
         let x = i32::from(self.x);
         let y = i32::from(self.y);
         let offset = y % 2;

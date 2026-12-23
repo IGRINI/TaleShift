@@ -27,6 +27,7 @@ pub struct CreatureInstance {
     pub visible: bool,
     pub condition: String,
     pub active: bool,
+    pub player_mount: bool,
     loot: Option<DefeatLoot>,
     image_digest: Arc<str>,
     observed: bool,
@@ -136,6 +137,8 @@ struct SavedCreature {
     visible: bool,
     condition: String,
     active: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    player_mount: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loot: Option<DefeatLoot>,
     #[serde(default)]
@@ -197,6 +200,7 @@ impl CreatureInstance {
             observed: visible,
             awaiting_portrait: false,
             active: true,
+            player_mount: false,
             loot: None,
             condition: String::new(),
             image_digest,
@@ -339,6 +343,7 @@ impl World {
             })
             .map(|c| {
                 let mut row = if public { c.public_view() } else { c.summary() };
+                if c.player_mount { row["player_mount"] = json!(true); }
                 if let Some(state) = &self.narrative {
                     let conditions = state.conditions(&c.id, if public { "player" } else { "gm" });
                     if !conditions.is_empty() {
@@ -541,6 +546,7 @@ impl World {
                 visible: creature.visible,
                 condition: creature.condition.clone(),
                 active: creature.active,
+                player_mount: creature.player_mount,
                 loot: creature.loot.clone(),
                 observed: Some(creature.observed),
                 awaiting_portrait: creature.awaiting_portrait,
@@ -608,6 +614,7 @@ impl World {
                 row.awaiting_portrait && creature.template.image.is_empty();
             creature.condition = row.condition;
             creature.active = row.active;
+            creature.player_mount = row.player_mount;
             creature.loot = row.loot;
             instances.insert(row.id, creature);
         }

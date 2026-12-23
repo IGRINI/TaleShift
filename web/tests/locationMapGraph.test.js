@@ -11,6 +11,13 @@ import {
   normalizeLocationGraph,
 } from "../src/components/locationMapGraph.js";
 
+test("the hex gateway remains marked after layout when a different location is current", () => {
+  const graph = normalizeLocationGraph({ root: "square", current: "inn",
+    nodes: [{ id: "square", gateway: true }, { id: "inn" }], edges: [] });
+  const map = createLocationMapLayout(graph);
+  assert.deepEqual(map.nodes.filter(node => node.gateway).map(node => node.id), ["square"]);
+});
+
 const backendGraph = {
   current: "yard",
   root: "kitchen",

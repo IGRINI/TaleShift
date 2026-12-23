@@ -2701,6 +2701,12 @@ export default function App() {
             разделов; на десктопе вне игры прячется CSS'ом (.sidebar-off-game) */}
         {mainView === "atlas" ? (
           <WorldMapScreen chatId={activeChatId} worlds={worlds} initialWorldId={atlasWorldId}
+            busy={interactionBusy} onReturn={requestMappedLocationTravel}
+            onTravel={command => {
+              if (interactionBusy || turnInFlightRef.current) return;
+              setMainView("chat");
+              void sendTurn(command);
+            }}
             drafts={atlasDrafts} setDrafts={setAtlasDrafts}
             loading={worldsLoading || chatsLoading} imageEnabled={settings.image_enabled === true}
             chatTitle={mapChat?.title} chatWorldId={mapChat?.world_id || srv.worldRef?.id} chatWorldTitle={mapChat?.world_title}

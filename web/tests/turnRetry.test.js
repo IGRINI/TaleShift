@@ -182,3 +182,7 @@ test("a successful resume replaces the old tail with one canonical player row", 
   assert.equal(messages.some((message) => message.type === "error"), false);
   assert.equal(historicalFailedTurn(messages, "chat-1"), null);
 });
+test("map travel displays only the player-facing action during retry", () => {
+  const command = '/atlas {"origin":"gate","destination":{"x":4,"y":2},"label":"Go to the valley"}';
+  assert.equal(localPlayerLabel(command), "Go to the valley");
+});

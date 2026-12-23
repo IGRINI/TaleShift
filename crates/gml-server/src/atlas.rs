@@ -38,6 +38,31 @@ pub(super) fn routes() -> Router<AppState> {
             get(illustration::campaign),
         )
         .route("/chats/{id}/atlas", get(campaign))
+        .route("/chats/{id}/atlas/travel", get(travel_preview))
+}
+
+async fn travel_preview(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(destination): Query<AtlasHex>,
+) -> Result<Response, Response> {
+    let view = with_chat(&state, id, move |rt| {
+        let world = &rt.session.world;
+        match world.plan_atlas_trip(destination) {
+            Ok(trip) => json!({"ok":true,"trip":trip}),
+            Err(reason) => {
+                let canon = &world.world_canon;
+                let gate = canon
+                    .atlas_hex_for_place(&canon.player_place_id)
+                    .and_then(|hex| canon.atlas_gateway(hex))
+                    .and_then(|id| canon.place(id))
+                    .map(|p| json!({"id":p.place_id,"title":p.name}));
+                json!({"ok":true,"unavailable":reason,"gateway":gate})
+            }
+        }
+    })
+    .await?;
+    Ok(ok_json(&view))
 }
 
 pub(super) async fn saved_world_response(

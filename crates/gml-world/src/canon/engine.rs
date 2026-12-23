@@ -646,6 +646,7 @@ fn apply_move_player(
         )
     };
     let risk = travel::TravelRisk::parse(&stored_risk).expect("validated travel risk");
+    canon.inherit_hex(&from_place, &to_place);
     execute_player_travel(
         canon,
         PlayerTravel {
@@ -661,6 +662,32 @@ fn apply_move_player(
         turn,
         reason,
     )
+}
+
+pub(crate) fn arrive_atlas(canon: &mut WorldCanon, id: &str, minutes: i64, turn: i64, mode: &str) {
+    let from = std::mem::replace(&mut canon.player_place_id, id.to_owned());
+    canon.clock_minutes += minutes;
+    let now = canon.clock_minutes;
+    canon.place_mut(id).unwrap().mark_visited();
+    canon.record_atlas_visit();
+    event(
+        canon,
+        "atlas_travel",
+        turn,
+        now,
+        id,
+        &[],
+        "world map travel",
+        &[
+            format!("player_at:{id}"),
+            format!("relocated_from:{from}"),
+            format!("transport:{mode}"),
+            format!("elapsed_minutes:{minutes}"),
+        ],
+        &Scope::Player,
+        &[],
+    );
+    tick_offscreen(canon, now, turn);
 }
 
 fn apply_relocate_player(
@@ -1265,7 +1292,7 @@ pub fn player_view(canon: &WorldCanon) -> PlayerView {
     let mut exits = Vec::new();
     let mut known_paths = Vec::new();
     for t in canon.exits_from(&place_id) {
-        if !t.visible {
+        if !t.visible || !canon.local_exit(t) {
             continue;
         }
         known_paths.push(t.label.clone());
