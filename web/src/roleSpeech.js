@@ -65,9 +65,11 @@ function writeLine(item, dispatch) {
 export function createSpokenTurn({ chatId, provider = "openai", dispatch, onError, play = playRoleSegment, request = postTts }) {
   const queue = [];
   const seen = new Set();
+  const spoken = new Map();
   let active = null;
   let draining = Promise.resolve();
   let disabled = false;
+  let notified = false;
 
   function prefetch() {
     let count = 0;
@@ -98,17 +100,28 @@ export function createSpokenTurn({ chatId, provider = "openai", dispatch, onErro
       active = item;
       while (item.parts.length) {
         const part = item.parts[0];
+        const index = item.count - item.parts.length;
         const outcome = await play(item.key, part, () => {
           if (active !== item) return;
+          spoken.set(item.key, index + 1);
           writeLine(item, dispatch);
         });
         if (active !== item) return;
         clearTimeout(item.timer);
-        if (outcome !== "ended") {
-          if (outcome === "error") onError();
+        if (outcome === "stopped") {
           disabled = true;
           flush(true);
           return;
+        }
+        if (outcome !== "ended") {
+          part.abort?.abort();
+          if (!notified) onError(outcome);
+          notified = true;
+          if (!item.shown && index < item.count - 1) {
+            const event = visiblePart(item.event, index, item.count);
+            dispatch(event);
+            item.written = event.data.response?.length || 0;
+          }
         }
         item.parts.shift();
         prefetch();
@@ -133,12 +146,14 @@ export function createSpokenTurn({ chatId, provider = "openai", dispatch, onErro
         dispatch(event);
         return;
       }
-      queue.push({ key, parts, event, count: parts.length, shown: false });
+      const count = parts.length;
+      const skip = spoken.get(key) || 0;
+      queue.push({ key, parts: parts.slice(skip), event, count, shown: false });
       if (parts.length) prefetch();
       if (!active) draining = drain();
     },
     finish: () => draining,
-    reconnect() { flush(false); },
+    reconnect() { flush(false); seen.clear(); },
     cancel() { disabled = true; flush(false); },
     skip() { disabled = true; flush(true); },
   };

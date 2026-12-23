@@ -127,7 +127,7 @@ test("muting aborts current and prefetched generation and releases all pending t
   assert.equal(signals.length, 2);
 });
 
-test("a failed synthesis leaves the turn readable", async () => {
+test("a failed synthesis leaves the turn readable and warns only once", async () => {
   const visible = [];
   let errors = 0;
   const turn = createSpokenTurn({
@@ -139,7 +139,49 @@ test("a failed synthesis leaves the turn readable", async () => {
   turn.accept(npc, roster);
   await turn.finish();
   assert.equal(errors, 1);
-  assert.deepEqual(visible, [gm, npc]);
+  assert.deepEqual(visible, [gm, { ...npc, data: {
+    npc_id: "a", response: "Тише", beats: npc.data.beats.slice(0, 1),
+  } }, npc]);
+});
+
+test("reconnect resumes unplayed beats and requeues prefetched lines without repeating speech", async () => {
+  const starts = [];
+  const visible = [];
+  let release;
+  const turn = createSpokenTurn({
+    chatId: "chat", dispatch: ev => visible.push(ev), onError: assert.fail,
+    request: async () => {},
+    play: async (key, part, start) => {
+      starts.push(part.text);
+      start();
+      if (starts.length === 1) await new Promise(resolve => { release = resolve; });
+      return "ended";
+    },
+  });
+  turn.accept(npc, roster);
+  turn.accept(gm, roster);
+  turn.reconnect();
+  release();
+  turn.accept(npc, roster);
+  turn.accept(gm, roster);
+  await turn.finish();
+  assert.deepEqual(starts, ["Тише", "кивает", gm.data]);
+  assert.deepEqual(visible.slice(-2), [npc, gm]);
+});
+
+test("stopping a line still silences the remaining auto-play queue", async () => {
+  const visible = [];
+  const played = [];
+  const turn = createSpokenTurn({
+    chatId: "chat", dispatch: ev => visible.push(ev), onError: assert.fail,
+    request: async () => {},
+    play: async (_, part) => { played.push(part.text); return "stopped"; },
+  });
+  turn.accept(npc, roster);
+  turn.accept(gm, roster);
+  await turn.finish();
+  assert.deepEqual(played, ["Тише"]);
+  assert.deepEqual(visible, [npc, gm]);
 });
 
 test("stream completion after the last audio buffer ends still advances playback", async t => {

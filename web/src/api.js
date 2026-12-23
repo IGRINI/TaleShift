@@ -130,6 +130,11 @@ export const api = {
   connectors: () => getJSON("/connectors"),
 
   ttsKeyStatus: () => getJSON("/tts/openai/key", { cache: "no-store" }),
+  reportSpeechError: stage => uiFetch("/tts/playback-error", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(stage),
+  }).catch(() => {}),
   updateTtsKey: key => putJSON("/tts/openai/key",
     key === null ? { action: "remove" } : { action: "save", api_key: key }),
 

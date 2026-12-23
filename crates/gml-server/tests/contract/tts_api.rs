@@ -1,6 +1,20 @@
 use super::*;
 
 #[tokio::test]
+async fn speech_diagnostics_only_accept_known_playback_stages() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = mock_state(&dir);
+    for stage in [
+        "context", "network", "service", "decode", "playback", "empty",
+    ] {
+        let response = post(&state, "/tts/playback-error", json!(stage)).await;
+        assert_eq!(response.0, StatusCode::NO_CONTENT);
+    }
+    let response = post(&state, "/tts/playback-error", json!("arbitrary text")).await;
+    assert!(response.0.is_client_error());
+}
+
+#[tokio::test]
 async fn voicestudio_runtime_is_validated_and_only_editable_locally() {
     let dir = tempfile::tempdir().unwrap();
     let state = mock_state(&dir);

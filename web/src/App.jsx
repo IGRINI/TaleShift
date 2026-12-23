@@ -942,7 +942,13 @@ export default function App() {
         chatId: attemptChatId,
         provider,
         dispatch: publishEvent,
-        onError: () => notify(i18n.t(provider === "voicestudio" ? "game:tts.studioUnavailable" : "game:tts.unavailable")),
+        onError: stage => {
+          void api.reportSpeechError(stage);
+          const reason = stage === "service"
+            ? (provider === "voicestudio" ? "studioUnavailable" : "unavailable")
+            : stage;
+          notify(i18n.t(`game:tts.${reason}`));
+        },
       });
       controller.signal.addEventListener("abort", () => activeTurn.speech?.cancel(), { once: true });
       const handleTurnEvent = (ev) => {

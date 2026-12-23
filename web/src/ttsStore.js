@@ -37,7 +37,7 @@ export function setAudioSessionType(type) {
 }
 
 function audioCtx() {
-  if (!ac) {
+  if (!ac || ac.state === "closed") {
     ac = new (window.AudioContext || window.webkitAudioContext)();
     setAudioSessionType("playback"); // force speaker, not earpiece, on iOS
   }
@@ -131,11 +131,13 @@ export async function postTts(seg, { stream, signal }) {
     } catch {
       /* non-JSON error */
     }
-    throw new Error(localizeServerMessage(
+    const error = new Error(localizeServerMessage(
       payload,
       (key, options) => runtimeText(key, options),
       { fallbackCode: "tts_unavailable" }
     ));
+    error.status = r.status;
+    throw error;
   }
   return r;
 }
@@ -155,18 +157,31 @@ function pcmChunkToBuffer(bytes, sr) {
 // Fetch one segment; schedule its audio on the running playhead (live for PCM,
 // whole for a decoded clip). Returns a single AudioBuffer for replay caching.
 async function playSegment(seg, ctrl, schedule, { stream }) {
-  const r = seg.request ? await seg.request : await postTts(seg, { stream, signal: ctrl.abort.signal });
-  const ct = r.headers.get("Content-Type") || "";
-  if (!ct.includes("audio/pcm")) {
-    const buf = await audioCtx().decodeAudioData(await r.arrayBuffer());
-    if (!ctrl.cancelled) schedule(buf);
-    return buf;
-  }
+  const load = async request => {
+    const r = await (request || postTts(seg, { stream, signal: ctrl.abort.signal }));
+    if (ctrl.cancelled) return null;
+    return r.headers.get("Content-Type")?.includes("audio/pcm") ? r : r.arrayBuffer();
+  };
+  ctrl.stage = "network";
+  const audio = await load(seg.request).catch(error => {
+    if (ctrl.cancelled || seg.body.provider !== "voicestudio" || error.name !== "TypeError") throw error;
+    return load();
+  });
+  if (ctrl.cancelled) return null;
+  if (audio instanceof Response) return playPcm(audio, seg, ctrl, schedule);
+  ctrl.stage = "decode";
+  const buf = await audioCtx().decodeAudioData(audio);
+  if (!ctrl.cancelled) schedule(buf);
+  return buf;
+}
+
+async function playPcm(r, seg, ctrl, schedule) {
   const sr = parseInt(r.headers.get("X-Sample-Rate") || "24000", 10);
   const reader = r.body.getReader();
   let leftover = new Uint8Array(0);
   const parts = [];
   for (;;) {
+    ctrl.stage = "network";
     const { value, done } = await reader.read();
     if (done || ctrl.cancelled) {
       if (ctrl.cancelled) try { await reader.cancel(); } catch { /* noop */ }
@@ -298,7 +313,8 @@ async function _play(key, segments, onEnd, role) {
   if (ctrl.cancelled) return;
   if (ctxx.state !== "running") {
     cur = null;
-    onEnd?.("error");
+    setEntry(key, { status: "error", error: ctxx.state });
+    onEnd?.("context");
     return;
   }
   setEntry(key, { status: "playing", error: undefined });
@@ -313,6 +329,7 @@ async function _play(key, segments, onEnd, role) {
   };
   const schedule = (buf) => {
     if (ctrl.cancelled || !buf) return;
+    ctrl.stage = "playback";
     const src = ctxx.createBufferSource();
     src.buffer = buf;
     src.connect(ctxx.destination);
@@ -346,7 +363,7 @@ async function _play(key, segments, onEnd, role) {
     ctrl.onStop = null;
     stopPlayback();
     setEntry(key, { status: "error", error: String(e.message || e) });
-    if (onEnd) onEnd("error");
+    onEnd?.(e.status ? "service" : ctrl.stage || "playback");
     return;
   }
 
@@ -357,7 +374,7 @@ async function _play(key, segments, onEnd, role) {
 export function playRoleSegment(key, segment, onStart) {
   return new Promise(resolve => {
     _play(key, [segment], resolve, { onStart, onStop: () => resolve("stopped") })
-      .catch(() => resolve("error"));
+      .catch(() => resolve("context"));
   });
 }
 
@@ -396,7 +413,7 @@ export function clearSpeechCache() {
 export function ttsUnlock() {
   try {
     setAudioSessionType("playback"); // keep auto-play on the loudspeaker after mic use
-    audioCtx().resume();
+    audioCtx().resume().catch(() => {});
   } catch {
     /* noop */
   }

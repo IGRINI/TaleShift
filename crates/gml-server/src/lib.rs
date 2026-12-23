@@ -849,6 +849,7 @@ pub fn build_router(state: AppState) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(TRANSCRIBE_BODY_LIMIT)),
         )
         .route("/tts", post(post_tts))
+        .route("/tts/playback-error", post(role_tts::playback_error))
         .route("/tts/openai/voice", post(openai_tts::prepare))
         .route("/tts/voicestudio/voice", post(voice_studio::prepare))
         .route("/tts/voicestudio/test", post(voice_studio::test_voice))

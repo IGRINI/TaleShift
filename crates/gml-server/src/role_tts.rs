@@ -4,6 +4,26 @@ use sha2::{Digest, Sha256};
 
 use crate::{body_str, local_tts_available, openai_tts, voice_studio, AppState};
 
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum PlaybackStage {
+    Context,
+    Network,
+    Service,
+    Decode,
+    Playback,
+    Empty,
+}
+
+pub(crate) async fn playback_error(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::Json(stage): axum::Json<PlaybackStage>,
+) -> axum::http::StatusCode {
+    let settings = state.settings.get();
+    tracing::warn!(?stage, provider = %settings["tts_provider"], "Speech playback failed in client");
+    axum::http::StatusCode::NO_CONTENT
+}
+
 pub(crate) fn availability(state: &AppState, settings: &SettingsMap) -> Result<(), &'static str> {
     match settings["tts_provider"].as_str() {
         Some("openai") if !openai_tts::available(state) => Err("OpenAI TTS API key required"),
