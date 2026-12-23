@@ -4,6 +4,55 @@ use super::{
 };
 use gml_world::canon::{engine, Action, CanonEvent, ProposedAction, Rejection};
 use serde_json::{json, Value};
+use std::sync::LazyLock;
+
+pub(super) fn requested(input: &str) -> bool {
+    static FLIGHT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?x)\b(?:",
+            r"(?:по|пере|про|до|при|у|вы|за|под|от|об|вз|в|с)?(?:лечу|летим|лететь|летаю|летаем|летать)",
+            r"|(?:я|мы)\s+(?:по|пере|про|до|при|у|вы|за|под|от|об|вз|в|с)?летел[аи]?",
+            r"|(?:совершаю|начинаю|продолжаю|кастую|использую|активирую)\s+(?:заклинание\s+|магию\s+)?(?:пере|по)лета?",
+            r"|(?:отправляюсь|перехожу)\s+в\s+полет",
+            r"|парю|парим|взмываю|взмываем|пикирую|пикируем|летя|перелетая|пролетая",
+            r"|по\s+воздуху|в\s+полете|на\s+крыльях|воздушным\s+путем",
+            r"|(?:поднимаюсь|взмыть|подняться|взмываю)\s+в\s+(?:небо|воздух)",
+            r"|fly|flying|flew|take\s+(?:flight|to\s+the\s+air)|by\s+air|on\s+my\s+wings|soar|glide",
+            r")\b"
+        )).unwrap()
+    });
+    static EXCLUDED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?x)\b(?:не|без|вместо|если|могу\s+ли|можно\s+ли|умею|способен|способна|учусь|научиться",
+            r"|no|not|never|without|instead\s+of|if|can\s+i|could\s+i|don['’]t|won['’]t|can['’]t)\b"
+        ))
+        .unwrap()
+    });
+    let Some(input) = crate::player_input::PlayerInput::parse(input) else {
+        return false;
+    };
+    let action = input.action.to_lowercase().replace('ё', "е");
+    action
+        .split_inclusive(['.', ',', ';', '!', '?', '\n'])
+        .any(|clause| {
+            !clause.ends_with('?')
+                && FLIGHT
+                    .find_iter(clause)
+                    .any(|verb| !EXCLUDED.is_match(&clause[..verb.start()]))
+        })
+}
+
+pub(super) const INTENT_REQUIRED: &str = "The current player action does not explicitly request flight. Do not fly, charge flight costs or invent a flight ability. Honor the requested ground movement using a normal route, or explain the obstacle.";
+
+pub(super) fn check_passage(session: &Session, id: &str, args: &Value) -> Result<(), String> {
+    let access = session
+        .world
+        .flight_access(id, args["flight_method"].as_str())?;
+    if access.is_some() && !requested(&session.last_player_action) {
+        return Err(INTENT_REQUIRED.into());
+    }
+    Ok(())
+}
 
 pub(super) fn fly(
     session: &mut Session,

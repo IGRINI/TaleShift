@@ -1203,6 +1203,17 @@ async fn run_executable_tool(
         "set_scene" => run_set_scene(session, args, sink),
         "move_player" => run_move_player(session, args, sink).await,
         "travel_to" => {
+            if !args["flight_method"].is_null()
+                && !air_routes::requested(&session.last_player_action)
+            {
+                return tool_error(
+                    "travel_to",
+                    air_routes::INTENT_REQUIRED,
+                    None,
+                    "flight_not_requested",
+                    &[],
+                );
+            }
             let outcome = run_travel_to(session, args, sink).await;
             turn_tool_state.travel_attempted = true;
             turn_tool_state.travel_rejected = outcome.rejected;
@@ -3465,7 +3476,7 @@ from the player's current place.";
                 && route.blocked_by.is_empty()
         })
     {
-        if let Err(reason) = session.world.flight_access(&transition_id,args.get("flight_method").and_then(Value::as_str)) {
+        if let Err(reason) = air_routes::check_passage(session, &transition_id, args) {
             return reject_dynamic_passage_tool("move_player","flight_required",reason,sink,&[("transition_id",json!(transition_id))]);
         }
         let has_exact_risk = gml_world::canon::travel::TravelRisk::parse(&route.risk).is_some();
@@ -5026,7 +5037,7 @@ fn commit_generated_location(
     let mut committed_events = Vec::new();
     for (action, reason) in actions {
         if let Action::MovePlayer { transition_id } = &action {
-            if let Err(reason) = session.world.flight_access(transition_id,args.get("flight_method").and_then(Value::as_str)) {
+            if let Err(reason) = air_routes::check_passage(session, transition_id, args) {
                 return json!({"ok":false,"status":"rejected","committed":false,"code":"flight_required","reason":reason,"place_id":place_id});
             }
         }

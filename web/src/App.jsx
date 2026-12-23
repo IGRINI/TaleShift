@@ -2607,9 +2607,9 @@ export default function App() {
     setLocationTransition(null);
     setLocationMapOpen(true);
   }, []);
-  const requestMappedLocationTravel = useCallback((node, mode) => {
+  const requestMappedLocationTravel = useCallback((node) => {
     const intent = locationTravelIntent(node, (destinationReference) => i18n.t(
-      mode === "flight" ? "locationMap.flightIntent" : "locationMap.travelIntent",
+      "locationMap.travelIntent",
       { ns: "game", destination: destinationReference }
     ));
     if (!intent || turnInFlightRef.current || busy || chatActionBusy) return;

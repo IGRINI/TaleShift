@@ -1090,6 +1090,7 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
             format!("unsupported world payload: world_canon present but malformed: {e}")
         })?,
     };
+    world.world_canon.restore_atlas_visibility();
     world.world_ref = package_ref_from_payload(data.get("world_ref"));
     if data
         .get("world_canon")

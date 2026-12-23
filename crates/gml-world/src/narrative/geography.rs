@@ -180,14 +180,14 @@ impl World {
             .ok_or("Direct flight requires Narrative rules.")?;
         state.flight_source(Some(method))?;
         for id in [self.world_canon.player_place_id.as_str(), destination] {
-            if !self.flight_endpoint_allowed(id, method, "gm") {
+            if !self.flight_endpoint_allowed(id, method) {
                 return Err("Takeoff and landing require open sky and unrestricted flight.".into());
             }
         }
         Ok(())
     }
 
-    fn flight_endpoint_allowed(&self, id: &str, method: &str, reader: &str) -> bool {
+    fn flight_endpoint_allowed(&self, id: &str, method: &str) -> bool {
         let Some(state) = &self.narrative else {
             return false;
         };
@@ -197,11 +197,8 @@ impl World {
         place.sky_access() != Some(false)
             && self.narrative_scopes_at(id).into_iter().all(|scope| {
                 let key = format!("{scope}/restriction.flight");
-                !state.facts.get(&key).is_some_and(|f| f.visible(reader))
-                    && !state
-                        .facts
-                        .get(&format!("{key}.{method}"))
-                        .is_some_and(|f| f.visible(reader))
+                !state.facts.contains_key(&key)
+                    && !state.facts.contains_key(&format!("{key}.{method}"))
             })
     }
 
@@ -212,37 +209,14 @@ impl World {
     }
 
     pub(crate) fn show_air_edges(&self, graph: &mut Value) {
-        let Some(state) = &self.narrative else { return };
-        let origin = &self.world_canon.player_place_id;
-        let methods: Vec<_> = ["wings", "magic"]
-            .into_iter()
-            .filter(|method| {
-                state.flight_source_for(Some(method), "player").is_ok()
-                    && self.flight_endpoint_allowed(origin, method, "player")
-            })
-            .collect();
-        let mut air_passages = BTreeMap::<String, bool>::new();
         for edge in graph["edges"].as_array_mut().into_iter().flatten() {
             if let Some(id) = edge["id"].as_str().map(str::to_owned) {
                 self.show_air_edge(edge, &id);
-                if edge["requires_flight"] == true {
-                    if let Some(to) = edge["to"].as_str() {
-                        *air_passages.entry(to.to_owned()).or_default() |= edge["passable"] == true;
-                    }
-                }
             }
         }
         for node in graph["nodes"].as_array_mut().into_iter().flatten() {
             if let Some(place) = node["id"].as_str().map(str::to_owned) {
                 self.show_air_exits(&mut node["scene"], &place, true);
-                if &place != origin
-                    && methods
-                        .iter()
-                        .any(|method| self.flight_endpoint_allowed(&place, method, "player"))
-                    && air_passages.get(&place) != Some(&false)
-                {
-                    node["can_request_flight"] = json!(true);
-                }
             }
         }
     }

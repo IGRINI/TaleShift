@@ -430,18 +430,6 @@ button.location-map-card-status.is-travel:disabled {
   cursor: wait;
 }
 
-button.location-map-card-status.is-flight {
-  left: 9px;
-  right: auto;
-  color: var(--text-1, #f5f5f5);
-  background: rgba(20, 20, 20, 0.88);
-}
-
-button.location-map-card-status.is-flight:hover:not(:disabled),
-button.location-map-card-status.is-flight:focus-visible {
-  color: var(--brand-ink, #19120f);
-}
-
 .location-map-detail-actions,
 .location-map-detail-status {
   display: flex;
@@ -451,8 +439,6 @@ button.location-map-card-status.is-flight:focus-visible {
 
 .location-map-detail-actions {
   justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .location-map-travel-button {

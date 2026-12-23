@@ -120,6 +120,28 @@ fn connect(atlas: &WorldAtlas) -> Vec<RoadSegment> {
 impl WorldAtlas {
     /// Shortest mapped road distance in kilometers to each connected hex.
     pub fn road_distances_from(&self, hex: AtlasHex) -> BTreeMap<AtlasHex, u32> {
+        self.traverse_roads(hex, |_, _| {})
+    }
+
+    pub(super) fn road_path(&self, from: AtlasHex, to: AtlasHex) -> Option<Vec<AtlasHex>> {
+        let mut next = BTreeMap::new();
+        self.traverse_roads(to, |at, neighbor| {
+            next.insert(neighbor, at);
+        });
+        let mut path = vec![from];
+        let mut current = from;
+        while current != to {
+            current = *next.get(&current)?;
+            path.push(current);
+        }
+        Some(path)
+    }
+
+    fn traverse_roads(
+        &self,
+        hex: AtlasHex,
+        mut discover: impl FnMut(AtlasHex, AtlasHex),
+    ) -> BTreeMap<AtlasHex, u32> {
         let mut neighbors = BTreeMap::<_, Vec<_>>::new();
         for road in &self.geography.roads {
             neighbors.entry(road.from).or_default().push(road.to);
@@ -136,6 +158,7 @@ impl WorldAtlas {
             for &next in &neighbors[&at] {
                 if let Entry::Vacant(entry) = distances.entry(next) {
                     entry.insert(next_km);
+                    discover(at, next);
                     pending.push_back(next);
                 }
             }

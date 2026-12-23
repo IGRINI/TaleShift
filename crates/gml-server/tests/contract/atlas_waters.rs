@@ -79,8 +79,26 @@ async fn waterways_are_clipped_to_charted_hexes_and_survive_in_the_campaign_snap
         .await,
     );
     let campaign = format!("/chats/{}/atlas", chat["active_chat_id"].as_str().unwrap());
-    let player = atlas(&success(get(&app, &campaign).await));
-    assert!(player.geography.rivers.is_empty());
+    let response = success(get(&app, &campaign).await);
+    let player = atlas(&response);
+    let current: AtlasHex = serde_json::from_value(response["current_hex"].clone()).unwrap();
+    let expected: BTreeSet<_> = full
+        .tiles
+        .iter()
+        .map(|t| t.hex())
+        .filter(|hex| hex.distance(current) <= 1)
+        .collect();
+    assert_eq!(
+        player
+            .tiles
+            .iter()
+            .map(|t| t.hex())
+            .collect::<BTreeSet<_>>(),
+        expected
+    );
+    for river in &player.geography.rivers {
+        assert!(expected.contains(&river.from) && expected.contains(&river.to));
+    }
     let simpler = success(
         post(
             &app,

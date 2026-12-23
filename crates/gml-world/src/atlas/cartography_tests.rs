@@ -119,11 +119,13 @@ fn old_maps_gain_the_same_roads_without_moving_known_places_or_inventing_ownersh
     let mut known = AtlasDiscovery::default();
     known.visit_tile(&map, crossing);
     let view = map.view(&known, true, true);
-    assert!(
-        view.geography.roads.is_empty()
-            && view.geography.rivers.is_empty()
-            && view.geography.bridges.is_empty()
-    );
+    assert!(view.geography.bridges.iter().any(|b| b.hex == crossing));
+    for road in &view.geography.roads {
+        assert!(road.from.distance(crossing) <= 1 && road.to.distance(crossing) <= 1);
+    }
+    for river in &view.geography.rivers {
+        assert!(river.from.distance(crossing) <= 1 && river.to.distance(crossing) <= 1);
+    }
     assert_eq!(
         view.surveyed_paths,
         vec![SurveyedPaths {

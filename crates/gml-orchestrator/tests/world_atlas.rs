@@ -15,6 +15,72 @@ fn campaign() -> World {
     World::from_worldgen(&WorldSpec::from_seed("12345"))
 }
 
+#[test]
+fn ground_travel_reveals_only_the_completed_path_and_portals_skip_the_gap() {
+    use gml_world::atlas::AtlasHex;
+    use gml_world::canon::{apply, Action, PassageDirectionality, ProposedAction, Transition};
+    use std::collections::BTreeSet;
+
+    let atlas = WorldAtlas::generate(42, Default::default()).unwrap();
+    let start = atlas.start_hex();
+    let end = AtlasHex {
+        x: start.x + 10,
+        y: start.y,
+    };
+    for (kind, risk) in [("path", "none"), ("path", "certain"), ("portal", "none")] {
+        let mut world = campaign();
+        world.restore_legacy_atlas(atlas.clone());
+        let canon = &mut world.world_canon;
+        canon.insert_place(Place {
+            place_id: "camp".into(),
+            name: "Camp".into(),
+            ..Default::default()
+        });
+        canon.locate_atlas_place("camp", end).unwrap();
+        canon.insert_transition(Transition {
+            transition_id: "journey".into(),
+            passage_id: "journey".into(),
+            from_place: canon.player_place_id.clone(),
+            to_place: "camp".into(),
+            label: "Camp".into(),
+            directionality: PassageDirectionality::OneWay,
+            visible: true,
+            passable: true,
+            kind: kind.into(),
+            time_cost: 100,
+            risk: risk.into(),
+            ..Default::default()
+        });
+        let before = canon.clock_minutes;
+        let action = Action::MovePlayer {
+            transition_id: "journey".into(),
+        };
+        apply(canon, &ProposedAction::new(action, "gm", "Walk"), 1).unwrap();
+        let elapsed = (canon.clock_minutes - before) as u16;
+        assert_eq!(elapsed < 100, risk == "certain");
+        let stop = AtlasHex {
+            x: start.x + elapsed / 10,
+            y: start.y,
+        };
+        assert_eq!(
+            canon.atlas_hex_for_place(&canon.player_place_id),
+            Some(stop)
+        );
+        let expected: BTreeSet<_> = atlas
+            .tiles
+            .iter()
+            .map(|t| t.hex())
+            .filter(|h| {
+                (start.x..=stop.x).any(|x| {
+                    (kind != "portal" || x == start.x || x == stop.x)
+                        && h.distance(AtlasHex { x, y: start.y }) <= 1
+                })
+            })
+            .collect();
+        assert_eq!(canon.atlas_discovery.known_tiles, expected);
+    }
+}
+
 #[tokio::test]
 async fn atlas_learning_hidden_preparation_room_entry_and_restore() {
     let atlas = WorldAtlas::generate(3, Default::default()).unwrap();

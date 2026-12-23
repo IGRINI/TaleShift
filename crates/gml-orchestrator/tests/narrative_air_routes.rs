@@ -52,29 +52,109 @@ fn outdoor_session() -> Session {
         }
         world.world_canon.insert_place(place);
     }
-    Session::with_world(client(), world, Arc::new(client))
+    let mut session = Session::with_world(client(), world, Arc::new(client));
+    session.last_player_action = "Перелетаю через гавань".into();
+    session
 }
 
 fn flight(destination: &str) -> Value {
     json!({"destination_place_id":destination,"flight_method":"wings","elapsed_minutes":7,"reason":"Fly over the harbor"})
 }
 
-fn offers_flight(session: &mut Session, id: &str) -> bool {
-    session.world.player_state_export()["location_graph"]["nodes"]
-        .as_array()
-        .unwrap()
+#[tokio::test]
+async fn flight_requires_an_explicit_action_even_with_wings() {
+    let mut s = outdoor_session();
+    fact(&mut s, "gift", "player", "ability.flight.wings");
+    let before = s.world.world_canon.clone();
+    for action in [
+        "Иду на крышу",
+        "Бегу к башне",
+        "Направляюсь к реке",
+        "Крылья за спиной, иду пешком",
+        "Не лечу, а бегу",
+        "Я хочу перейти в [[loc:roof|Лечу]].",
+        "Говорю «я лечу» и иду",
+        "Могу ли я взлететь?",
+        "Хочу научиться летать",
+        "Иду [летим]",
+        "I walk to the roof",
+        "I don't fly. I run.",
+    ] {
+        s.last_player_action = action.into();
+        let (_, result) = run_tool_collect(&mut s, "travel_to", &flight("roof")).await;
+        assert!(
+            result.model.contains("flight_not_requested"),
+            "{action}: {}",
+            result.model
+        );
+        assert_eq!(s.world.world_canon, before);
+    }
+    for action in [
+        "Лечу к башне",
+        "Взлетаю и направляюсь к крыше",
+        "Добираюсь по воздуху",
+        "Хочу перелететь на крышу",
+        "Использую магию полёта",
+        "I fly to the roof",
+        "I take flight",
+    ] {
+        let mut trial = Session::from_payload(&s.to_payload(), client(), Arc::new(client)).unwrap();
+        trial.last_player_action = action.into();
+        let (_, result) = run_tool_collect(&mut trial, "travel_to", &flight("roof")).await;
+        assert_eq!(
+            trial.world.scene.location_id, "roof",
+            "{action}: {}",
+            result.model
+        );
+    }
+}
+
+#[tokio::test]
+async fn atlas_reveals_the_flight_corridor_without_visiting_the_ground() {
+    use gml_world::atlas::{AtlasHex, WorldAtlas};
+    use std::collections::BTreeSet;
+
+    let mut s = outdoor_session();
+    fact(&mut s, "gift", "player", "ability.flight.wings");
+    let map = WorldAtlas::generate(42, Default::default()).unwrap();
+    let start = map.start_hex();
+    let end = AtlasHex {
+        x: start.x + 10,
+        y: start.y,
+    };
+    s.world.restore_legacy_atlas(map.clone());
+    s.world.world_canon.locate_atlas_place("roof", end).unwrap();
+    let before = s.world.world_canon.atlas_discovery.clone();
+    assert_eq!(before.known_tiles.len(), 14);
+    s.last_player_action = "Иду пешком".into();
+    run_tool_collect(&mut s, "travel_to", &flight("roof")).await;
+    assert_eq!(s.world.world_canon.atlas_discovery, before);
+    s.last_player_action = "Лечу напрямую на крышу".into();
+    let (_, result) = run_tool_collect(&mut s, "travel_to", &flight("roof")).await;
+    assert_eq!(s.world.scene.location_id, "roof", "{}", result.full);
+    let seen = &s.world.world_canon.atlas_discovery;
+    let expected: BTreeSet<_> = map
+        .tiles
         .iter()
-        .any(|node| node["id"] == id && node["can_request_flight"] == true)
+        .map(|t| t.hex())
+        .filter(|h| (start.x..=end.x).any(|x| h.distance(AtlasHex { x, y: start.y }) <= 1))
+        .collect();
+    assert_eq!(seen.known_tiles, expected);
+    assert_eq!(seen.visited_tiles, BTreeSet::from([start, end]));
+    assert!(seen.known_sites.is_empty());
+    let mut old = s.to_payload();
+    old["world"]["world_canon"]["atlas_discovery"]["known_tiles"] = json!([start, end]);
+    let restored = Session::from_payload(&old, client(), Arc::new(client)).unwrap();
+    assert_eq!(&restored.world.world_canon.atlas_discovery, seen);
 }
 
 #[tokio::test]
 async fn direct_flight_lands_once_without_a_route_and_survives_reload() {
     let mut s = outdoor_session();
-    assert!(!offers_flight(&mut s, "roof"));
     fact(&mut s, "gift", "player", "ability.flight.wings.gift");
-    assert!(offers_flight(&mut s, "roof"));
-    assert!(!offers_flight(&mut s, "cellar"));
-    assert!(!offers_flight(&mut s, "far"));
+    assert!(!s.world.player_state_export()["location_graph"]
+        .to_string()
+        .contains("can_request_flight"));
     let before = s.world.world_canon.clock_minutes;
     let (events, result) = run_tool_collect(&mut s, "travel_to", &flight("roof")).await;
     let payload: Value = serde_json::from_str(&result.full).unwrap();
@@ -86,7 +166,7 @@ async fn direct_flight_lands_once_without_a_route_and_survives_reload() {
         events.iter().filter(|e| e.kind == "scene_update").count(),
         1
     );
-    let mut loaded = Session::from_payload(&s.to_payload(), client(), Arc::new(client)).unwrap();
+    let loaded = Session::from_payload(&s.to_payload(), client(), Arc::new(client)).unwrap();
     let canon = &loaded.world.world_canon;
     assert_eq!(canon.player_place_id, "roof");
     assert_eq!(canon.clock_minutes, before + 7);
@@ -101,7 +181,6 @@ async fn direct_flight_lands_once_without_a_route_and_survives_reload() {
         1
     );
     assert!(!canon.place("far").unwrap().is_visited());
-    assert!(offers_flight(&mut loaded, "yard"));
 }
 
 #[tokio::test]
@@ -126,7 +205,6 @@ async fn flight_skips_the_ground_chain_and_cannot_take_off_indoors() {
         .set_open_sky(false);
     let mut request = flight("roof");
     request["open_sky_confirmed"] = json!(true);
-    assert!(!offers_flight(&mut s, "roof"));
     let (_, refused) = run_tool_collect(&mut s, "travel_to", &request).await;
     assert!(refused.model.contains("flight_unavailable"));
     s.world
@@ -169,7 +247,6 @@ async fn direct_flight_respects_live_restrictions_and_legacy_sky_confirmation() 
         run_tool_collect(&mut s, "travel_to", &request).await;
     }
     fact(&mut s, "storm", "roof", "restriction.flight");
-    assert!(!offers_flight(&mut s, "roof"));
     run_tool_collect(&mut s, "travel_to", &flight("roof")).await;
     fact(&mut s, "injury", "player", "restriction.flight.wings");
     let mut request = flight("tower");
@@ -200,6 +277,7 @@ async fn flight_belongs_to_a_local_path_and_live_sources_survive_loading() {
         .unwrap();
     let factory: ClientFactory = Arc::new(client);
     let mut s = Session::with_world(client(), world, factory.clone());
+    s.last_player_action = "I fly to the roof".into();
     let origin = s.world.world_canon.player_place_id.clone();
     let mut roof = Place {
         place_id: "roof".into(),
@@ -299,7 +377,11 @@ async fn flight_belongs_to_a_local_path_and_live_sources_survive_loading() {
     fact(&mut s, "injury", "player", "restriction.flight.wings");
     fact(&mut s, "levitate", "player", "ability.flight.magic");
     let mut loaded = Session::from_payload(&s.to_payload(), client(), factory).unwrap();
-    assert!(offers_flight(&mut loaded, "roof"));
+    loaded.last_player_action = "Иду на крышу".into();
+    let (_, refused) = run_tool_collect(&mut loaded, "move_player", &move_args("air")).await;
+    assert!(refused.model.contains("explicitly request flight"));
+    assert_eq!(loaded.world.world_canon.player_place_id, origin);
+    loaded.last_player_action = "Лечу на крышу".into();
     let view = loaded.world.player_state_export();
     let edges = view["location_graph"]["edges"].as_array().unwrap();
     assert_eq!(

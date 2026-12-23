@@ -111,7 +111,6 @@ export function normalizeLocationGraph(value, labels = {}) {
       description,
       imageUrl,
       kind: firstText(rawNode.kind, rawNode.type),
-      canRequestFlight: (rawNode.can_request_flight ?? rawNode.canRequestFlight) === true,
       visited: rawNode.visited !== false && rawNode.generated !== false && rawNode.unresolved !== true,
       sourceIndex,
       current: rawNode.current === true,

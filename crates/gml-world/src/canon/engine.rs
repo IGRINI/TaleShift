@@ -672,6 +672,9 @@ fn apply_relocate_player(
     flight_method: Option<&str>,
 ) -> Vec<CanonEvent> {
     let origin_place_id = canon.player_place_id.clone();
+    if flight_method.is_some() {
+        canon.reveal_atlas_route(&origin_place_id, destination_place_id, None, None);
+    }
     canon.clock_minutes += elapsed_minutes;
     let now = canon.clock_minutes;
     canon.player_place_id = destination_place_id.to_string();
@@ -847,6 +850,12 @@ fn execute_player_travel(
     let now = canon.clock_minutes;
 
     // Move the player.
+    canon.reveal_atlas_route(
+        &travel.from_place,
+        &travel.to_place,
+        Some(&travel.route_id),
+        None,
+    );
     canon.player_place_id = travel.to_place.clone();
     canon.record_atlas_visit();
     if let Some(p) = canon.places.get_mut(&travel.to_place) {
@@ -1014,6 +1023,7 @@ fn apply_travel_situation(
 
     canon.clock_minutes += situation.elapsed_minutes.max(0);
     let now = canon.clock_minutes;
+    canon.reveal_atlas_route(from_place, to_place, Some(transition_id), Some(situation));
     canon.player_place_id = site_id.clone();
     canon.record_atlas_visit();
 

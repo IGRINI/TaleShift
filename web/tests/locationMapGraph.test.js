@@ -53,14 +53,13 @@ const backendGraph = {
   ],
 };
 
-test("map layout keeps flight requests separate from permanent air passages", () => {
+test("map layout preserves the flight requirement on an air passage", () => {
   const graph = normalizeLocationGraph({
     current: "yard",
-    nodes: [{ id: "yard" }, { id: "roof", can_request_flight: true }, { id: "ledge" }],
+    nodes: [{ id: "yard" }, { id: "ledge" }],
     edges: [{ id: "jump", from: "yard", to: "ledge", requires_flight: true }],
   });
   const layout = createLocationMapLayout(graph);
-  assert.deepEqual(layout.nodes.filter(n => n.canRequestFlight).map(n => n.id), ["roof"]);
   assert.equal(layout.edges.length, 1);
   assert.equal(layout.edges[0].requiresFlight, true);
 });

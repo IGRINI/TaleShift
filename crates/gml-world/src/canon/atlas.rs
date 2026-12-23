@@ -234,12 +234,8 @@ impl WorldCanon {
     pub fn locate_atlas_place(&mut self, place_id: &str, hex: AtlasHex) -> Result<(), String> {
         let place = self.place(place_id).ok_or("Unknown canonical place")?;
         let visited = place.is_visited() || place_id == self.player_place_id;
-        if self
-            .atlas
-            .as_ref()
-            .and_then(|atlas| atlas.tile(hex))
-            .is_none()
-        {
+        let atlas = self.atlas.as_ref().ok_or("World map unavailable")?;
+        if atlas.tile(hex).is_none() {
             return Err("Hex lies outside the map".into());
         }
         if let Some(existing) = self.atlas_hex_for_place(place_id) {
@@ -251,10 +247,66 @@ impl WorldCanon {
         }
         self.atlas_place_hexes.insert(place_id.to_owned(), hex);
         if visited {
-            self.atlas_discovery.known_tiles.insert(hex);
-            self.atlas_discovery.visited_tiles.insert(hex);
+            self.atlas_discovery.visit_tile(atlas, hex);
         }
         Ok(())
+    }
+
+    pub fn restore_atlas_visibility(&mut self) {
+        let Some(atlas) = &self.atlas else { return };
+        let visited: Vec<_> = self.atlas_discovery.visited_tiles.iter().copied().collect();
+        self.atlas_discovery.reveal_path(atlas, &visited);
+        let flights: BTreeSet<_> = self
+            .event_log
+            .events
+            .iter()
+            .filter(|event| event.kind == "fly_player")
+            .filter_map(|event| {
+                let origin = event
+                    .effects
+                    .iter()
+                    .find_map(|s| s.strip_prefix("relocated_from:"))?;
+                let from = self.atlas_hex_for_place(origin)?;
+                let to = self.atlas_hex_for_place(&event.place_id)?;
+                Some((from, to))
+            })
+            .collect();
+        for (from, to) in flights {
+            self.atlas_discovery
+                .reveal_path(atlas, &atlas.hex_path(from, to, false));
+        }
+    }
+
+    pub(super) fn reveal_atlas_route(
+        &mut self,
+        from: &str,
+        to: &str,
+        transition: Option<&str>,
+        stop: Option<&super::travel::TravelSituation>,
+    ) {
+        let Some(atlas) = &self.atlas else { return };
+        let (Some(start), Some(end)) =
+            (self.atlas_hex_for_place(from), self.atlas_hex_for_place(to))
+        else {
+            return;
+        };
+        let kind = transition
+            .and_then(|id| self.transition(id))
+            .map(|edge| edge.kind.as_str());
+        if matches!(kind, Some("portal" | "teleport")) || start == end {
+            return;
+        }
+        let mut path = atlas.hex_path(start, end, matches!(kind, Some("road" | "road_segment")));
+        if let Some(stop) = stop {
+            let duration = i128::from(stop.elapsed_minutes) + i128::from(stop.remaining_minutes);
+            let covered = path.len().saturating_sub(1) as i128 * i128::from(stop.elapsed_minutes)
+                / duration.max(1);
+            path.truncate(covered as usize + 1);
+            if let Some(&hex) = path.last() {
+                self.atlas_place_hexes.insert(stop.site_id.clone(), hex);
+            }
+        }
+        self.atlas_discovery.reveal_path(atlas, &path);
     }
 
     pub(super) fn record_atlas_visit(&mut self) {
@@ -265,7 +317,8 @@ impl WorldCanon {
             let id = site.place_id.clone();
             self.atlas_discovery.known_sites.insert(id);
         }
-        self.atlas_discovery.known_tiles.insert(hex);
-        self.atlas_discovery.visited_tiles.insert(hex);
+        if let Some(atlas) = &self.atlas {
+            self.atlas_discovery.visit_tile(atlas, hex);
+        }
     }
 }

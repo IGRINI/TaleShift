@@ -34,7 +34,20 @@ fn planet_atlas_uses_only_its_palette_and_keeps_unseen_biomes_out_of_player_view
     discovery.visit_tile(&atlas, hex);
     let partial = atlas.view(&discovery, true, true);
     assert_eq!(partial.km_per_hex, 250);
-    assert_eq!(partial.biomes, vec![atlas.biome_at(hex).unwrap().clone()]);
+    let visible: BTreeSet<_> = atlas
+        .tiles
+        .iter()
+        .filter(|t| t.hex().distance(hex) <= 1)
+        .map(AtlasTile::biome_id)
+        .collect();
+    assert_eq!(
+        partial
+            .biomes
+            .iter()
+            .map(|b| b.id.as_str())
+            .collect::<BTreeSet<_>>(),
+        visible
+    );
     let mut plan = AtlasGeneration {
         settings,
         seed: Some(41),

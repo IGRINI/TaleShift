@@ -16,6 +16,7 @@ mod rivers;
 mod roads;
 mod sites;
 mod survey;
+mod visibility;
 
 pub use bends::{AtlasBend, AtlasPathBends};
 pub use biomes::{default_biomes, validate_biomes, AtlasBiome, AtlasGeneration};
@@ -541,7 +542,7 @@ impl AtlasDiscovery {
         if atlas.tile(hex).is_none() {
             return false;
         }
-        let learned = self.known_tiles.insert(hex);
+        let learned = self.reveal_neighborhood(atlas, hex);
         self.visited_tiles.insert(hex) || learned
     }
 
@@ -564,8 +565,8 @@ impl AtlasDiscovery {
             return false;
         };
         let hex = site.hex();
-        let first_visit = self.visited_tiles.insert(hex);
-        self.learn_site(atlas, place_id) || first_visit
+        let changed = self.visit_tile(atlas, hex);
+        self.known_sites.insert(place_id.to_owned()) || changed
     }
 }
 
