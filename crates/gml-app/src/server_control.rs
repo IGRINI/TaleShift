@@ -26,11 +26,14 @@ pub(crate) fn bind_host(host: &str, lan: bool) -> Result<IpAddr, String> {
     Ok(address)
 }
 
-pub(crate) fn print_lan_urls(port: u16) {
+pub(crate) fn print_lan_urls(port: u16, https: bool) {
+    let scheme = if https { "https" } else { "http" };
     let urls: Vec<_> = gml_server::tls::local_ips()
         .into_iter()
         .filter_map(|ip| match ip {
-            IpAddr::V4(address) if is_lan_ipv4(address) => Some(format!("http://{address}:{port}")),
+            IpAddr::V4(address) if is_lan_ipv4(address) => {
+                Some(format!("{scheme}://{address}:{port}"))
+            }
             _ => None,
         })
         .collect();

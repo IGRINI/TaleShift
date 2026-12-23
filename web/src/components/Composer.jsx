@@ -13,6 +13,14 @@ import { setAudioSessionType } from "../ttsStore.js";
 import { useTranslation } from "react-i18next";
 import { localizeServerMessage } from "../serverMessages.js";
 
+function lanHttpsUrl() {
+  const url = new URL(window.location.href);
+  const port = url.port || "80";
+  url.protocol = "https:";
+  url.port = port;
+  return url.href;
+}
+
 // Pick a MediaRecorder MIME the browser actually supports, preferring Opus.
 function pickRecorderMime() {
   if (typeof MediaRecorder === "undefined") return "";
@@ -365,6 +373,7 @@ export default function Composer({
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState("");
+  const [showHttps, setShowHttps] = useState(false);
   const audioFile = useRef(null);
   const request = useRef(null);
   const recRef = useRef(null); // MediaRecorder
@@ -375,12 +384,14 @@ export default function Composer({
     typeof navigator !== "undefined" &&
     !!navigator.mediaDevices?.getUserMedia &&
     typeof MediaRecorder !== "undefined";
-  const insecureContext =
-    typeof window !== "undefined" && window.isSecureContext === false;
-  const useFile = !!localStt && !micApi;
-  const micSupported = speechToTextEnabled && (micApi || insecureContext || useFile);
+  const needsHttps = !micApi && typeof window !== "undefined" &&
+    window.isSecureContext === false && window.location.protocol === "http:";
+  const canUpload = !!localStt && !micApi;
+  const useFile = canUpload && !needsHttps;
+  const micSupported = speechToTextEnabled && (micApi || needsHttps || canUpload);
   const inputLabel = t(useFile ? "voice.audioFile" : "voice.input");
-  const inputNote = useFile ? t("voice.fileNote")
+  const inputNote = needsHttps ? t("voice.httpsRequired")
+    : useFile ? t("voice.fileNote")
     : localStt ? t("voice.localNote", { model: localStt.model || "Whisper" }) : t("voice.inputNote");
 
   const stopStream = useCallback(() => {
@@ -425,6 +436,7 @@ export default function Composer({
       const token = ++attemptRef.current;
       const controller = new AbortController();
       request.current = controller;
+      setShowHttps(false);
       setVoiceError("");
       setTranscribing(true);
       try {
@@ -452,16 +464,16 @@ export default function Composer({
   const startRecording = useCallback(async () => {
     if (recording || transcribing) return;
     setVoiceError("");
+    if (needsHttps) {
+      setShowHttps(true);
+      return;
+    }
     if (useFile) {
       audioFile.current?.click();
       return;
     }
     if (!micApi) {
-      setVoiceError(
-        insecureContext
-          ? t("voice.httpsRequired")
-          : t("voice.unsupported")
-      );
+      setVoiceError(t("voice.unsupported"));
       return;
     }
     try {
@@ -497,7 +509,7 @@ export default function Composer({
       setRecording(false);
       setVoiceError(t("voice.noAccess"));
     }
-  }, [recording, transcribing, sendVoice, stopStream, micApi, insecureContext, useFile, t]);
+  }, [recording, transcribing, sendVoice, stopStream, micApi, needsHttps, useFile, t]);
 
   const stopRecording = useCallback(() => {
     const rec = recRef.current;
@@ -534,6 +546,7 @@ export default function Composer({
     setRecording(false);
     setTranscribing(false);
     setVoiceError("");
+    setShowHttps(false);
   }, [stopStream]);
 
   const submit = (message = value, asMessage = false) => {
@@ -566,7 +579,9 @@ export default function Composer({
     }
   };
 
-  const voiceState = recording
+  const voiceState = showHttps && needsHttps
+    ? "https"
+    : recording
     ? "recording"
     : transcribing
     ? "transcribing"
@@ -605,7 +620,18 @@ export default function Composer({
               <span className="voice-ico" aria-hidden="true">
                 {recording ? "●" : transcribing ? <Icon name="clock" size={14} /> : <Icon name="alert" size={14} />}
               </span>
-              <span className="voice-text">{voiceLabel}</span>
+              {voiceState === "https" ? (
+                <div className="voice-https-options">
+                  <span>{t("voice.httpsRequired")}</span>
+                  <a className="voice-retry" href={lanHttpsUrl()}
+                    target="_blank" rel="noopener noreferrer">{t("voice.openHttps")}</a>
+                  {canUpload && (
+                    <button type="button" className="voice-file" onClick={() => audioFile.current?.click()}>
+                      {t("voice.audioFile")}
+                    </button>
+                  )}
+                </div>
+              ) : <span className="voice-text">{voiceLabel}</span>}
               {voiceState === "error" && blobRef.current ? (
                 <button type="button" className="voice-retry" onClick={retryVoice}>
                   {t("actions.retry")}
@@ -653,7 +679,7 @@ export default function Composer({
                 onKeyDown={onKeyDown}
               />
               <div className="composer-actions">
-                {useFile && <input ref={audioFile} type="file" accept="audio/*" capture="user" hidden
+                {canUpload && <input ref={audioFile} type="file" accept="audio/*" capture="user" hidden
                   onChange={event => {
                     const file = event.target.files?.[0];
                     event.target.value = "";

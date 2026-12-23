@@ -231,6 +231,8 @@ The command prints the localhost URL. Use `.\server.cmd status`, `.\server.cmd r
 
 To open the web UI on a phone or another computer on your local network, run `.\server.cmd start -Lan` and open the printed `LAN` address. This restarts a server running in localhost mode. If Windows Firewall prompts for access, allow it for private networks.
 
+For dictation, use the `https://` address printed under `LAN` and allow microphone access. Your browser may warn about the self-signed certificate on first use. Check the address and certificate fingerprint against `%APPDATA%\gm-lab\data\.tls\lan\gmlab-cert.pem` on the server before accepting it. Existing `http://` links still work on the same port. On HTTP, the microphone button offers to open HTTPS in a new tab.
+
 LAN mode accepts connections from private and link-local IPv4 addresses without a login. Use it on a trusted network. For access over the internet, use a reverse proxy with TLS and authentication.
 
 ## Important limitations

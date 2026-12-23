@@ -11991,20 +11991,17 @@ pub async fn run_https(
     router: Router,
     cert_dir: &std::path::Path,
 ) -> std::io::Result<()> {
-    use tokio_rustls::TlsAcceptor;
-
-    let (cert_path, key_path) =
-        tls::ensure_self_signed(cert_dir).map_err(|e| std::io::Error::other(e.to_string()))?;
-    let certs = load_certs(&cert_path)?;
-    let key = load_key(&key_path)?;
-    let mut tls_config = rustls::ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(certs, key)
-        .map_err(|e| std::io::Error::other(e.to_string()))?;
-    tls_config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    let acceptor = TlsAcceptor::from(Arc::new(tls_config));
-
+    let acceptor = tls::acceptor(tls::ensure_self_signed(cert_dir))?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
+    serve_with_tls(listener, router, acceptor, true).await
+}
+
+async fn serve_with_tls(
+    listener: tokio::net::TcpListener,
+    router: Router,
+    acceptor: tokio_rustls::TlsAcceptor,
+    redirect_http: bool,
+) -> std::io::Result<()> {
     let make_service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
 
     loop {
@@ -12025,11 +12022,10 @@ pub async fn run_https(
                 if let Ok(tls_stream) = acceptor.accept(stream).await {
                     serve_conn(tls_stream, &mut make_service, peer).await;
                 }
-            } else {
-                // Plaintext on the TLS port -> 308 redirect to https. We read the
-                // request to grab the Host header, then write a minimal 308.
-                let _ = first; // consumed below by reading the request line.
+            } else if redirect_http {
                 redirect_plaintext_to_https(stream).await;
+            } else if n > 0 {
+                serve_conn(stream, &mut make_service, peer).await;
             }
         });
     }

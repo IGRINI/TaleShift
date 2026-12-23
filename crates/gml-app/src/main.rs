@@ -154,7 +154,7 @@ USAGE:\n\
 OPTIONS:\n\
     (no flag)       Launch the Tauri desktop window (default).\n\
     --server        Run the headless HTTP/SSE server; play in a browser.\n\
-    --lan           Run the headless server with private IPv4 access.\n\
+    --lan           Serve HTTP and HTTPS on the same port for private IPv4 access.\n\
     -h, --help      Print this help.\n\
     -V, --version   Print the version.\n\
 \n\
@@ -162,7 +162,7 @@ ENVIRONMENT (headless --server):\n\
     GM_HEADLESS=1       Force --server mode.\n\
     GM_HOST             Loopback bind host (default 127.0.0.1), ignored with --lan.\n\
     GM_PORT             HTTP port (default 8000).\n\
-    GM_HTTPS            1=also enable the HTTPS listener (default off).\n\
+    GM_HTTPS            1=also enable a separate HTTPS listener (default off).\n\
     GM_HTTPS_PORT       HTTPS port (default 8443).\n\
     GM_OPEN_BROWSER=1   Open the URL in the default browser.\n\
 \n\
@@ -683,6 +683,13 @@ async fn run_server(lan: bool) {
             std::process::exit(1);
         });
     let port = listener.local_addr().expect("bound address").port();
+    let lan_tls = if lan {
+        gml_server::tls::LanTls::new(&AppDirs::resolve().tls_dir())
+            .inspect_err(|error| eprintln!("LAN HTTPS unavailable, serving HTTP only: {error}"))
+            .ok()
+    } else {
+        None
+    };
 
     let app = match build_app().await {
         Ok(a) => a,
@@ -732,7 +739,7 @@ async fn run_server(lan: bool) {
         default_binding.model_id()
     );
     if lan {
-        server_control::print_lan_urls(port);
+        server_control::print_lan_urls(port, lan_tls.is_some());
     }
     println!("SQLite dialogs: {}", app.state.store.db_path());
     println!("Shared chat scope: {}", gml_server::chat_scope_id());
@@ -743,8 +750,8 @@ async fn run_server(lan: bool) {
     }
     let want_https = env_flag("GM_HTTPS");
 
-    if want_https {
-        let https_port = env_u16("GM_HTTPS_PORT", DEFAULT_HTTPS_PORT);
+    let https_port = env_u16("GM_HTTPS_PORT", DEFAULT_HTTPS_PORT);
+    if want_https && !(lan && https_port == port) {
         let addr = std::net::SocketAddr::new(bind_host, https_port);
         let router = router.clone();
         let dirs = AppDirs::resolve();
@@ -764,10 +771,17 @@ async fn run_server(lan: bool) {
     println!("Ctrl+C to stop.");
 
     let sidecar = app.sidecar.clone();
-    let http = axum::serve(
-        listener,
-        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    );
+    let http = async move {
+        if let Some(tls) = lan_tls {
+            tls.serve(listener, router).await
+        } else {
+            axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+        }
+    };
     let stop_file = std::env::var_os("GM_SERVER_STOP_FILE").map(PathBuf::from);
     tokio::select! {
         res = http => {

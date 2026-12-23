@@ -1494,6 +1494,10 @@
   background: var(--brand); color: var(--brand-ink); border: 0; border-radius: var(--r-sm); padding: 5px 9px;
 }
 .voice-retry:hover { background: var(--brand-hover); }
+.voice-https-options { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.voice-https-options > span { flex-basis: 100%; }
+.voice-https-options a { text-decoration: none; }
+.voice-file { font: inherit; color: var(--text-1); cursor: pointer; background: none; border: 0; text-decoration: underline; }
 .voice-cancel {
   flex: none; cursor: pointer; width: 26px; height: 26px; border-radius: var(--r-sm);
   display: inline-flex; align-items: center; justify-content: center; font-size: 13px;
