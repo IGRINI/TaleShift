@@ -47,6 +47,8 @@ struct Drill {
     skill: String,
     skill_type: Option<SkillType>,
     minutes: NonZeroU32,
+    #[serde(default)]
+    with_teacher: bool,
     spell_power: Option<Power>,
     casts: Option<NonZeroU32>,
     exertion: Option<Power>,
@@ -58,6 +60,7 @@ struct Exercise {
     end_offset: u64,
     cost: Value,
     minutes: NonZeroU32,
+    with_teacher: bool,
     spent: u64,
     result: Value,
 }
@@ -111,6 +114,7 @@ impl NarrativeState {
                 end_offset: offset,
                 cost,
                 minutes,
+                with_teacher: drill.with_teacher,
                 spent: 0,
                 result: json!({"active_minutes": minutes.get() - prior}),
             });
@@ -269,6 +273,7 @@ impl World {
         for mut exercise in schedule {
             let activity = Activity {
                 minutes: Some(exercise.minutes),
+                with_teacher: exercise.with_teacher,
                 challenge: false,
                 spent: exercise.spent,
             };

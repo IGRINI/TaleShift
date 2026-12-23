@@ -59,11 +59,14 @@ struct Training {
     skill: String,
     focus: String,
     training_minutes: NonZeroU32,
+    #[serde(default)]
+    with_teacher: bool,
     reason: String,
 }
 
 pub(super) struct Activity {
     pub minutes: Option<NonZeroU32>,
+    pub with_teacher: bool,
     pub challenge: bool,
     pub spent: u64,
 }
@@ -306,6 +309,7 @@ impl NarrativeState {
             turn,
             Activity {
                 minutes: Some(lesson.training_minutes),
+                with_teacher: lesson.with_teacher,
                 challenge: false,
                 spent,
             },
@@ -372,6 +376,9 @@ impl NarrativeState {
             earned = (u64::from(additional) * 10)
                 .saturating_add(activity.spent)
                 .saturating_mul(u64::from(multiplier));
+            if activity.with_teacher {
+                earned = earned.saturating_mul(2);
+            }
             let mut total = practice.xp_tenths.saturating_add(earned);
             let mut new_rank = rank;
             while new_rank < MAX_RANK {

@@ -26,6 +26,40 @@ fn check(skill: &str) -> Value {
 }
 
 #[test]
+fn teacher_only_doubles_new_training_minutes_and_never_ordinary_checks() {
+    let mut world = game(json!({"name":"Sky"}));
+    let solo = train(&mut world, 1, "wind", "control");
+    assert_eq!(solo["practice"]["xp_earned"], 10.0);
+
+    let mut lesson = check("wind");
+    lesson["difficulty"] = json!("tricky");
+    lesson["with_teacher"] = json!(true);
+    assert!(world
+        .narrative_action("resolve", "check", &lesson, 1)
+        .is_err());
+    lesson["focus"] = json!("control");
+    lesson["training_minutes"] = json!(20);
+    let taught = world
+        .narrative_action("resolve", "guided", &lesson, 1)
+        .unwrap();
+    assert_eq!(taught["practice"]["xp_earned"], 20.0);
+    assert_eq!(taught["skill_gain"]["rank"], 1);
+    assert_eq!(
+        world
+            .narrative_action("resolve", "guided", &lesson, 1)
+            .unwrap(),
+        taught
+    );
+    let mut challenge = check("wind");
+    challenge["difficulty"] = json!("tricky");
+    let result = world
+        .narrative_action("resolve", "ordinary", &challenge, 2)
+        .unwrap();
+    assert_eq!(result["practice"]["xp_earned"], 10.0);
+    assert_eq!(result["practice"]["progress"]["xp"], 10.0);
+}
+
+#[test]
 fn drills_and_checks_advance_one_school_from_zero_and_retries_do_not_repeat_credit() {
     let mut world = game(json!({"name":"Sky"}));
     let mut check_wind = check("Основы магии воздуха");

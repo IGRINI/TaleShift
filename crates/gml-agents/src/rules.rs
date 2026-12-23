@@ -121,6 +121,10 @@ pub(crate) fn resource_schema() -> Value {
         "properties":{"capacity_multiplier":factor,"growth_multiplier":factor,"recovery_multiplier":factor}})
 }
 
+fn with_teacher_schema() -> Value {
+    json!({"type":"boolean","description":"Set true only when a teacher actively instructs the player during this exercise. Doubles training XP automatically. Omit for self-study or ordinary skill use."})
+}
+
 fn downtime_tool() -> Value {
     let count = json!({"type":"integer","minimum":1});
     let exercise = json!({
@@ -128,7 +132,8 @@ fn downtime_tool() -> Value {
         "properties":{
             "skill":{"type":"string","description":"One discipline, using the existing key when known."},
             "skill_type":skill_type_schema(),
-            "minutes":count, "spell_power":power_schema(),"casts":count,
+            "minutes":count, "with_teacher":with_teacher_schema(),
+            "spell_power":power_schema(),"casts":count,
             "exertion":power_schema(),"repetitions":count
         }
     });
@@ -178,6 +183,7 @@ fn narrative_tool() -> Value {
                     "properties":{"id":text,"quantity":{"type":"integer","minimum":1,"description":"Projectiles fired in this action. Defaults to one."}}},
                 "casts":{"type":"integer","minimum":1,"description":"Number of new casts covered by this action. Include each repetition during training."},
                 "focus":{"type":"string","description":"Exercise goal for practice or a training resolve. Repeating the same exercise earns full credit. Pair with training_minutes."},
+                "with_teacher":with_teacher_schema(),
                 "training_minutes":{"type":"integer","minimum":1,"description":"Total active minutes already spent training this skill this turn, including repetitions. Advance time first. Exclude breaks and other activities. Use on practice or a focused resolve."},
                 "opponent":text,"opposition_ability":ability,"opposition_skill":text,"obstacle":text,
                 "difficulty":{"type":"string","enum":["routine","tricky","demanding","formidable","legendary"]},

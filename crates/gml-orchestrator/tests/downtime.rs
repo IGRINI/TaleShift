@@ -39,6 +39,21 @@ fn plan(days: u32) -> Value {
 }
 
 #[tokio::test]
+async fn downtime_doubles_only_the_taught_skill_across_days() {
+    let mut s = campaign();
+    let mut routine = plan(2);
+    routine["training"][1]["with_teacher"] = json!(true);
+    let (_, result) = run_tool_collect(&mut s, "resolve_downtime", &routine).await;
+    let report: Value = serde_json::from_str(&result.model).unwrap();
+    let skills = &report["training"];
+    assert_eq!(skills[0]["xp_earned"], 130.0);
+    assert_eq!(skills[1]["minutes"], 60);
+    assert_eq!(skills[1]["stamina_spent"], 60);
+    assert_eq!(skills[1]["xp_earned"], 132.0);
+    assert_eq!(skills[2]["xp_earned"], 30.0);
+}
+
+#[tokio::test]
 async fn one_dispatch_settles_two_months_and_replays_after_save_without_new_events() {
     for native in [true, false] {
         let tools = gml_agents::rules::tools(Ruleset::Narrative, native, None, false, false);

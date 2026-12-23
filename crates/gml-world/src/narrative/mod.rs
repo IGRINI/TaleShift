@@ -380,6 +380,7 @@ impl NarrativeState {
                 let mut result = json!({});
                 let activity = progression::Activity {
                     minutes: None,
+                    with_teacher: false,
                     challenge: false,
                     spent,
                 };

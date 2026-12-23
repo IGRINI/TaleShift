@@ -81,6 +81,25 @@ fn mage_sees_effective_mana_without_the_hidden_gift_or_its_growth_modifiers() {
 }
 
 #[test]
+fn taught_practice_stacks_with_gifts_without_changing_resource_costs() {
+    let mut w = mage(json!([{"key":"study","text":"Double XP","xp_multiplier":2}]));
+    let mut spell = json!({"skill":"wind","focus":"aim","training_minutes":5,"spell_power":"minor",
+        "casts":3,"reason":"Guided practice","with_teacher":true});
+    let taught = w.narrative_action("practice", "guided", &spell, 1).unwrap();
+    assert_eq!(taught["mana_spent"], 3);
+    assert_eq!(taught["practice"]["xp_earned"], 21.2);
+    assert_eq!(taught["practice"]["progress"]["xp_multiplier"], 2);
+
+    spell["with_teacher"] = json!(false);
+    spell["training_minutes"] = json!(10);
+    spell["reason"] = json!("Solo practice");
+    let solo = w.narrative_action("practice", "solo", &spell, 1).unwrap();
+    assert_eq!(solo["mana_spent"], 3);
+    assert_eq!(solo["practice"]["xp_earned"], 10.6);
+    assert_eq!(solo["practice"]["progress"]["xp"], 1.8);
+}
+
+#[test]
 fn undiscovered_gift_alone_does_not_reveal_mana() {
     let w = game(json!({
         "name":"Sky","skills":{"run":1},"skill_types":{"run":"physical"},

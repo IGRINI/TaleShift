@@ -53,6 +53,8 @@ struct Check {
     skill: Option<String>,
     focus: Option<String>,
     training_minutes: Option<NonZeroU32>,
+    #[serde(default)]
+    with_teacher: bool,
     technique: Option<String>,
     requires: Option<String>,
     opponent: Option<String>,
@@ -280,6 +282,9 @@ impl NarrativeState {
             }
             c.skill = Some(school);
         }
+        if c.with_teacher && c.training_minutes.is_none() {
+            return Err("with_teacher requires a training session".into());
+        }
         if c.focus.is_some() != c.training_minutes.is_some() {
             return Err("training requires both focus and training_minutes".into());
         }
@@ -379,6 +384,7 @@ impl NarrativeState {
             if spent > 0 || challenge || visible && c.focus.is_some() {
                 let activity = super::progression::Activity {
                     minutes: c.training_minutes,
+                    with_teacher: c.with_teacher,
                     challenge,
                     spent,
                 };
