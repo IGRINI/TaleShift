@@ -139,7 +139,7 @@ fn downtime_tool() -> Value {
     });
     json!({"type":"function","function":{
         "name":"resolve_downtime","strict":false,
-        "description":"Commit a whole time skip once per turn. Give ONE typical day repeated for days. Every quantity except days is PER DAY. Work first, then training in order, then rest. The clock, wallet, ammunition, resources and XP settle together. May stop at a scheduled event. No travel or quest payout. On error nothing changed, correct the plan and retry.",
+        "description":"Commit a whole time skip once per turn. Give ONE typical day repeated for days. Every quantity except days is PER DAY. Work first, then training in order, then rest. The clock, wallet, ammunition, resources and XP settle together. Apply the resulting ranks to the player's training goals in this turn. May stop at a scheduled event. No travel or quest payout. On error nothing changed, correct the plan and retry.",
         "parameters":{"type":"object","additionalProperties":false,"required":["days","reason"],
             "properties":{
                 "days":{"type":"integer","minimum":1,"maximum":366},
@@ -169,11 +169,14 @@ fn narrative_tool() -> Value {
             "portable":{"type":"boolean","description":"Allow an enduring personal fact to travel when saving the hero. Temporary conditions stay in the campaign."}}});
     let consequences = json!({"type":"array","maxItems":3,"items":fact});
     json!({"type":"function","function":{"name":"narrative_action","strict":false,
-        "description":"Inspect narrative facts, resolve a diceless exchange against stored comparable stats, or persist established changes. Supply request_id per change for retries. For record_fact send args.fact and args.reason describing what established the fact. Read actual ids with inspect.",
+        "description":"Use the full discipline rank even for a first application. Call use_skill for routine resource costs, practice for a training session, resolve once for the whole goal if contested or genuinely uncertain. Supply request_id per change for retries. For record_fact send args.fact and args.reason for lasting changes only. Omit drill logs and untested limits. Read actual ids with inspect.",
         "parameters":{"type":"object","additionalProperties":false,"required":["op","args"],"properties":{
             "op":{"type":"string","enum":["inspect","resolve","practice","use_skill","classify_skill","record_fact","close_fact","learn_technique"]},
             "args":{"type":"object","additionalProperties":false,"properties":{
-                "request_id":text,"actor":text,"subject":text,"intent":text,"approach":text,"ability":ability,
+                "request_id":text,"actor":text,"subject":text,
+                "intent":{"type":"string","description":"The player's whole intended result at the requested scale, range, control and duration. Success achieves this in full."},
+                "approach":{"type":"string","description":"How the actor pursues the whole intent at their current rank. Preserve the requested scope even on a first attempt."},
+                "ability":ability,
                 "skill":{"type":"string","description":"Use the main discipline key from skill_progress. Reuse the same school for all its spells and exercises. For a new discipline use a broad name such as air magic or fencing."},
                 "skill_type":skill_type_schema(),
                 "spell_power":power_schema(),"exertion":power_schema(),
@@ -182,16 +185,16 @@ fn narrative_tool() -> Value {
                     "description":"Player resolve, practice or use_skill that spends ammunition. Use the existing economy lot ID. The engine deducts projectiles once, even on a miss.",
                     "properties":{"id":text,"quantity":{"type":"integer","minimum":1,"description":"Projectiles fired in this action. Defaults to one."}}},
                 "casts":{"type":"integer","minimum":1,"description":"Number of new casts covered by this action. Include each repetition during training."},
-                "focus":{"type":"string","description":"Exercise goal for practice or a training resolve. Repeating the same exercise earns full credit. Pair with training_minutes."},
+                "focus":{"type":"string","description":"End goal of the full session. Pair with training_minutes. Repeats earn full credit. Unopposed training uses the final rank."},
                 "with_teacher":with_teacher_schema(),
                 "training_minutes":{"type":"integer","minimum":1,"description":"Total active minutes already spent training this skill this turn, including repetitions. Advance time first. Exclude breaks and other activities. Use on practice or a focused resolve."},
                 "opponent":text,"opposition_ability":ability,"opposition_skill":text,"obstacle":text,
                 "difficulty":{"type":"string","enum":["routine","tricky","demanding","formidable","legendary"]},
-                "requires":{"type":"string","description":"Optional exact capability fact key required on the actor."},
+                "requires":{"type":"string","description":"Only an independent, established prerequisite. Omit for the capability being developed."},
                 "technique":{"anyOf":[text,{"type":"object","required":["name","school","effect","unique"],"properties":{
                         "name":text,"school":text,"effect":text,"aliases":strings,"spell_power":power_schema(),"exertion":power_schema(),
                         "unique":{"type":"boolean","const":true,"description":"Only for a distinct, exceptional capability with an independent effect. Training variations use the main skill."}}}]},
-                "stakes":{"type":"object","properties":{"success":consequences,"partial":consequences,
+                "stakes":{"type":"object","description":"Optional lasting consequences only. Success must support the full player goal. Omit exercise benchmarks, speculative limits and progress notes.","properties":{"success":consequences,"partial":consequences,
                         "stalemate":consequences,"setback":consequences,"failure":consequences},"additionalProperties":false},
                 "fact":fact,"replaces":{"type":"string","description":"Exact previous fact text if replacing."},
                 "key":text,"reason":{"type":"string","minLength":1,"description":"State what happened. For practice describe the completed work. For learn_technique explain which independent capability was gained."}

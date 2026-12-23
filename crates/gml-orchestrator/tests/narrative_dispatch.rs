@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
+use gml_config::{Config, RuntimeSettings};
 use gml_llm::Backend;
 use gml_mock::MockClient;
-use gml_orchestrator::{run_tool_collect, ClientFactory, Session};
+use gml_orchestrator::{run_tool_collect, run_turn, ClientFactory, Session};
 use gml_types::Ruleset;
 use gml_world::{bestiary::starter_pack, encounters::CreatureInstance, World, WorldSpec};
 use serde_json::{json, Value};
@@ -38,6 +39,109 @@ async fn action(session: &mut Session, op: &str, mut args: Value, id: &str) -> V
     let (_, result) =
         run_tool_collect(session, "narrative_action", &json!({"op":op,"args":args})).await;
     serde_json::from_str(&result.model).unwrap_or_else(|_| panic!("{}", result.model))
+}
+
+fn mage() -> Session {
+    let mut world = World::from_seed_with_dice_seed(&json!({}), 12);
+    world.activate_narrative(&json!({"player_character":{
+        "name":"Sky","abilities":{"wis":12},
+        "skills":{"магия воды":29,"магия воздуха":50},
+        "skill_types":{"магия воды":"magical","магия воздуха":"magical"},
+        "facts":[
+            {"key":"gift","text":"Quick learner","xp_multiplier":2,"mana":{"capacity_multiplier":10}},
+            {"key":"early_trial","text":"Once made a droplet. Longer range untested."}
+        ],
+        "techniques":[{"name":"Сбор влаги","school":"магия воды","unique":true,
+            "effect":"Collected a drop over a palm","spell_power":"simple"}]
+    }})).unwrap();
+    Session::with_world(client(), world, factory())
+}
+
+#[tokio::test]
+async fn one_water_session_uses_the_earned_expert_rank_and_charges_only_once() {
+    let mut s = mage();
+    let _ = run_tool_collect(
+        &mut s,
+        "advance_time",
+        &json!({"minutes":154,"reason":"Water practice"}),
+    )
+    .await;
+    let lesson = json!({"skill":"магия воды","technique":"Сбор влаги","ability":"wis",
+        "intent":"Form and launch a sphere of water at range","approach":"Shape water from air",
+        "obstacle":"Hot crosswind","difficulty":"demanding","focus":"Ranged shaping",
+        "training_minutes":154,"casts":77});
+    let report = action(&mut s, "resolve", lesson.clone(), "water").await;
+    assert_eq!(report["outcome"], "success");
+    assert_eq!(report["assessment"]["actor"]["training"], 30);
+    assert_eq!(report["assessment"]["actor"]["stage"], "expert");
+    assert_eq!(report["assessment"]["margin"], 27);
+    assert_eq!(report["mana_spent"], 231);
+    assert_eq!(report["practice"]["xp_earned"], 354.2);
+    assert_eq!(report, action(&mut s, "resolve", lesson, "water").await);
+    let view = s.world.player_state_export()["narrative"].clone();
+    assert_eq!(view["history"].as_array().unwrap().len(), 1);
+    assert_eq!(view["history"][0]["assessment"]["actor"]["training"], 30);
+    assert!(view["history"][0]["assessment"].get("margin").is_none());
+    assert_eq!(view["player_character"]["skills"]["магия воды"], 30);
+}
+
+#[tokio::test]
+async fn a_first_flight_can_establish_control_in_one_exchange() {
+    let mut s = mage();
+    let flight = json!({"skill":"магия воздуха","ability":"dex",
+        "intent":"Take off and steer in sustained flight","approach":"Balance on air currents",
+        "obstacle":"Strong downdraft","difficulty":"formidable","spell_power":"standard","casts":3,
+        "stakes":{"success":[{"subject":"player","key":"ability.flight.magic",
+            "text":"Can fly on air currents","readers":["player"]}]}});
+    let report = action(&mut s, "resolve", flight, "flight").await;
+    assert_eq!(report["outcome"], "success");
+    assert_eq!(report["assessment"]["actor"]["training"], 50);
+    assert_eq!(report["assessment"]["actor"]["stage"], "archmage");
+    assert_eq!(report["mana_spent"], 30);
+    assert!(s.world.narrative.as_ref().unwrap().effective_capability(
+        &s.world,
+        "player",
+        "ability.flight.magic"
+    ));
+}
+
+#[tokio::test]
+async fn current_skill_ranks_precede_each_action_even_after_legacy_trials_and_reload() {
+    let mut s = mage();
+    s.gm_summary = "Old lessons produced droplets. Only a small lift was tested.".into();
+    let dir = tempfile::tempdir().unwrap();
+    let settings = RuntimeSettings::new(&Config::from_env(), dir.path().join("settings.json"));
+    let mut prefix = Vec::new();
+    for text in ["Поднимаюсь на потоке воздуха", "Создаю шар воды вдалеке"]
+    {
+        run_turn(&mut s, &settings, text).await;
+        let messages = gml_agents::gm_request_messages(&s.world, &s.gm_messages, &s.gm_summary);
+        assert!(messages.starts_with(&prefix));
+        let pos = messages
+            .iter()
+            .rposition(|m| m == &gml_agents::gm_user_message(text))
+            .unwrap();
+        let note = &messages[pos - 1];
+        let body = note["content"].as_str().unwrap();
+        let ranks: Value = serde_json::from_str(
+            body.lines()
+                .next()
+                .unwrap()
+                .strip_prefix("CURRENT PLAYER skill_progress ")
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            ranks["магия воздуха"],
+            json!({"rank":50,"stage":"archmage","skill_type":"magical"})
+        );
+        assert_eq!(ranks["магия воды"]["rank"], 29);
+        assert!(body.contains("whole goal") && body.contains("Old trials"));
+        assert!(!body.contains("xp_multiplier"));
+        assert!(gml_orchestrator::compact::msg_text_for_summary(note).is_empty());
+        prefix = messages;
+        s = Session::from_payload(&s.to_payload(), client(), factory()).unwrap();
+    }
 }
 
 #[tokio::test]

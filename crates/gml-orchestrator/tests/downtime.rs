@@ -47,6 +47,8 @@ async fn downtime_doubles_only_the_taught_skill_across_days() {
     let report: Value = serde_json::from_str(&result.model).unwrap();
     let skills = &report["training"];
     assert_eq!(skills[0]["xp_earned"], 130.0);
+    assert_eq!(skills[0]["rank"], 8);
+    assert_eq!(skills[0]["stage"], "basic");
     assert_eq!(skills[1]["minutes"], 60);
     assert_eq!(skills[1]["stamina_spent"], 60);
     assert_eq!(skills[1]["xp_earned"], 132.0);
@@ -72,6 +74,8 @@ async fn one_dispatch_settles_two_months_and_replays_after_save_without_new_even
     assert_eq!(report["resources"]["mana"]["current"], 130);
     assert_eq!(report["resources"]["stamina"]["maximum"], 118);
     assert_eq!(report["training"][0]["xp_earned"], 3900.0);
+    assert_eq!(report["training"][0]["rank"], 30);
+    assert_eq!(report["training"][0]["stage"], "expert");
     assert_eq!(report["training"][1]["xp_earned"], 1980.0);
     assert_eq!(report["training"][2]["xp_earned"], 900.0);
     assert_eq!(s.world.time.absolute_minutes, 86400);

@@ -46,6 +46,39 @@ fn same_place_sends_only_changes_without_rewriting_persisted_messages_or_the_pre
 }
 
 #[test]
+fn changing_places_keeps_the_full_scene_without_repeating_old_skill_trials() {
+    let player = |key: &str, text: &str| json!({"subject":"player","key":key,"text":text});
+    let trial = player("trial", &"Only a droplet was tested. ".repeat(100));
+    let npc = fact("companion", "Traveling together");
+    let before = scene(
+        "inn",
+        vec![
+            trial.clone(),
+            npc.clone(),
+            player("condition", "wet"),
+            player("injury", "sprain"),
+        ],
+    );
+    let after = scene(
+        "bridge",
+        vec![
+            trial,
+            npc,
+            player("condition", "dry"),
+            player("ability.flight.magic", "Flight"),
+        ],
+    );
+    let history = [before, after.clone()];
+    let projected = gm_history_projection(&history).collect::<Vec<_>>();
+    let moved = projected[1]["content"].as_str().unwrap();
+    assert!(moved.contains("bridge") && moved.contains("Traveling together"));
+    assert!(moved.contains("dry") && moved.contains("ability.flight.magic"));
+    assert!(moved.contains("no_longer_in_view") && moved.contains("injury"));
+    assert!(!moved.contains("droplet"));
+    assert_eq!(*gm_history_projection(&history[1..]).next().unwrap(), after);
+}
+
+#[test]
 fn npc_projection_keeps_visible_changes_corrections_and_claims() {
     let stable = fact("title", &"stable ".repeat(70));
     let first = |facts: Vec<Value>| {

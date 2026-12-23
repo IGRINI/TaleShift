@@ -16,11 +16,17 @@ fn indexed(rows: &[Value]) -> Option<BTreeMap<(&str, &str), &Value>> {
 }
 
 pub(crate) fn fact_changes(old: &[Value], current: &[Value]) -> Option<Value> {
+    condition_changes(old, current, false)
+}
+
+fn condition_changes(old: &[Value], current: &[Value], moved: bool) -> Option<Value> {
     let previous = indexed(old)?;
     let next = indexed(current)?;
     let changed = next
         .iter()
-        .filter_map(|(id, row)| (previous.get(id) != Some(row)).then_some(row))
+        .filter_map(|(id, row)| {
+            (moved && id.0 != "player" || previous.get(id) != Some(row)).then_some(row)
+        })
         .collect::<Vec<_>>();
     let removed = previous
         .keys()
@@ -49,18 +55,22 @@ pub fn gm_history_projection(history: &[Value]) -> impl Iterator<Item = Cow<'_, 
         let (Some(old), Some(new)) = (old, previous.as_ref()) else {
             return Cow::Borrowed(message);
         };
-        if old["place"] != new["place"] {
-            return Cow::Borrowed(message);
-        }
-        let Some(changes) = fact_changes(
+        let moved = old["place"] != new["place"];
+        let Some(changes) = condition_changes(
             old["facts"].as_array().unwrap(),
             new["facts"].as_array().unwrap(),
+            moved,
         ) else {
             return Cow::Borrowed(message);
         };
-        let text = format!(
-            "NARRATIVE CONDITION CHANGES (same place; unchanged facts still apply) {changes}"
-        );
+        let text = if moved {
+            format!(
+                "NARRATIVE CONDITION CHANGES (now at {}. Full scene and player changes. Unchanged player facts still apply) {changes}",
+                new["place"]
+            )
+        } else {
+            format!("NARRATIVE CONDITION CHANGES (same place; unchanged facts still apply) {changes}")
+        };
         if text.len() >= raw.len() {
             return Cow::Borrowed(message);
         }

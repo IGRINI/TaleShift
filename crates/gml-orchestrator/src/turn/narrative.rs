@@ -1,4 +1,5 @@
 use super::{arg_str, ev, event_kind, tool_error, tool_result, Session, Sink, ToolExecutionResult};
+use gml_prompts::{render_prompt, PromptId};
 use serde_json::{json, Value};
 
 pub(super) fn note_conditions(session: &mut Session) {
@@ -17,21 +18,23 @@ pub(super) fn note_conditions(session: &mut Session) {
         "place": session.world.encounter_place_id(),
         "facts": state.scene_facts(&session.world, "gm")
     });
-    note_change(
-        &mut session.gm_messages,
-        gml_agents::CONDITIONS,
-        current,
-    );
+    note_change(&mut session.gm_messages, gml_agents::CONDITIONS, current);
     note_change(
         &mut session.gm_messages,
         "CURRENT PLAYER resources ",
         state.resource_view(&session.world, "gm"),
     );
-    note_change(
-        &mut session.gm_messages,
-        "CURRENT PLAYER skill_progress ",
-        state.skill_progress(),
-    );
+    let ratings = state.skill_ratings();
+    if ratings.as_object().is_some_and(|skills| !skills.is_empty()) {
+        let content = render_prompt(
+            PromptId::NarrativeSkillRanks,
+            json!({"ratings":ratings.to_string()}),
+        )
+        .expect("embedded skill ranks prompt must render");
+        session
+            .gm_messages
+            .push(json!({"role":"user","content":content}));
+    }
 }
 
 fn note_change(messages: &mut Vec<Value>, prefix: &str, data: Value) {
@@ -152,7 +155,8 @@ pub(super) fn downtime(session: &mut Session, args: &Value, sink: &Sink) -> Tool
         active += row["active_minutes"].as_u64().unwrap_or_default();
         skills.push(json!({
             "skill":practice["skill"], "minutes":row["active_minutes"],
-            "rank":practice["progress"]["rank"], "xp_earned":practice["xp_earned"],
+            "rank":practice["progress"]["rank"], "stage":practice["progress"]["stage"],
+            "xp_earned":practice["xp_earned"],
             "mana_spent":row["mana_spent"], "stamina_spent":row["stamina_spent"]
         }));
     }

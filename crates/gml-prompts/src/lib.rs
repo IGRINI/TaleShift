@@ -27,6 +27,7 @@ use serde::Serialize;
 pub enum PromptId {
     GmSystem,
     NarrativeGmSystem,
+    NarrativeSkillRanks,
     NarrativeNpcGenerator,
     GmCompactSystem,
     ChapterBoundary,
@@ -133,6 +134,7 @@ impl PromptId {
     pub const ALL: &'static [Self] = &[
         Self::GmSystem,
         Self::NarrativeGmSystem,
+        Self::NarrativeSkillRanks,
         Self::NarrativeNpcGenerator,
         Self::GmCompactSystem,
         Self::ChapterBoundary,
@@ -239,6 +241,7 @@ impl PromptId {
         match self {
             Self::GmSystem => "gm/system.prompt.md",
             Self::NarrativeGmSystem => "rulesets/narrative/gm.prompt.md",
+            Self::NarrativeSkillRanks => "rulesets/narrative/skill_ranks.prompt.md",
             Self::NarrativeNpcGenerator => "rulesets/narrative/generator.prompt.md",
             Self::GmCompactSystem => "gm/compact_system.prompt.md",
             Self::ChapterBoundary => "gm/chapter_boundary.prompt.md",

@@ -174,12 +174,8 @@ impl NarrativeState {
         if subject == "player" {
             view["skill_progress"] = self.progress_for(reader);
         }
-        view["facts"] = json!(self
-            .facts
-            .values()
-            .filter(|f| f.subject == subject)
-            .filter_map(|f| f.view(reader))
-            .collect::<Vec<_>>());
+        let facts = self.facts.values().filter(|f| f.subject == subject);
+        view["facts"] = Value::Array(self.fact_views(facts, reader));
         view
     }
 
@@ -189,18 +185,15 @@ impl NarrativeState {
 
     pub fn scene_facts(&self, world: &World, reader: &str) -> Vec<Value> {
         let scopes = world.narrative_scopes();
-        self.facts
-            .values()
-            .filter(|f| {
-                f.subject == "player"
-                    || scopes.contains(&f.subject.as_str())
-                    || world.scene.present_npcs.contains(&f.subject)
-                    || world
-                        .present_creature(&f.subject)
-                        .is_some_and(|c| reader == "gm" || c.visible)
-            })
-            .filter_map(|f| f.view(reader))
-            .collect()
+        let facts = self.facts.values().filter(|f| {
+            f.subject == "player"
+                || scopes.contains(&f.subject.as_str())
+                || world.scene.present_npcs.contains(&f.subject)
+                || world
+                    .present_creature(&f.subject)
+                    .is_some_and(|c| reader == "gm" || c.visible)
+        });
+        self.fact_views(facts, reader)
     }
 
     pub fn player_view(&self, world: &World) -> Value {

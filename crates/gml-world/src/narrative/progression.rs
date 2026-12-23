@@ -23,6 +23,10 @@ fn stage(rank: u8) -> usize {
     usize::from(rank / 10).min(STAGES.len() - 1)
 }
 
+pub(super) fn stage_name(rank: u8) -> &'static str {
+    STAGES[stage(rank)]
+}
+
 fn threshold(rank: u8) -> u32 {
     XP_PER_LEVEL * 3u32.pow(stage(rank) as u32)
 }
@@ -64,6 +68,7 @@ struct Training {
     reason: String,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Activity {
     pub minutes: Option<NonZeroU32>,
     pub with_teacher: bool,
@@ -243,21 +248,36 @@ impl NarrativeState {
             .fold(1, |total, factor| total.saturating_mul(factor.get()))
     }
 
+    fn rating(&self, key: &str, rank: u8) -> Value {
+        let mut row = json!({"rank":rank, "stage":stage_name(rank)});
+        if let Some(kind) = self.actors["player"].skill_types.get(key) {
+            row["skill_type"] = json!(kind);
+        }
+        row
+    }
+
+    pub fn skill_ratings(&self) -> Value {
+        self.actors["player"]
+            .skills
+            .iter()
+            .map(|(key, &rank)| (key.clone(), self.rating(key, rank)))
+            .collect()
+    }
+
     fn progress(&self, key: &str, multiplier: u32) -> Value {
         let rank = self.actors["player"].skills.get(key).copied().unwrap_or(0);
         let practice = self.practice.get(key);
         let tenths = practice.map_or(0, |p| p.xp_tenths);
         let required = threshold(rank);
-        let mut row = json!({
-            "discipline":discipline(key), "rank":rank,
-            "stage":STAGES[stage(rank)], "stage_level":rank - stage(rank) as u8 * 10, "max_rank":MAX_RANK,
-            "practice_turns":tenths / (10 * u64::from(XP_PER_PRACTICE)),
-            "xp":tenths as f64 / 10.0, "xp_per_level":required, "xp_multiplier":multiplier,
-            "needed":required / XP_PER_PRACTICE
-        });
-        if let Some(kind) = self.actors["player"].skill_types.get(key) {
-            row["skill_type"] = json!(kind);
-        }
+        let mut row = self.rating(key, rank);
+        row["discipline"] = json!(discipline(key));
+        row["stage_level"] = json!(rank - stage(rank) as u8 * 10);
+        row["max_rank"] = json!(MAX_RANK);
+        row["practice_turns"] = json!(tenths / (10 * u64::from(XP_PER_PRACTICE)));
+        row["xp"] = json!(tenths as f64 / 10.0);
+        row["xp_per_level"] = json!(required);
+        row["xp_multiplier"] = json!(multiplier);
+        row["needed"] = json!(required / XP_PER_PRACTICE);
         if let Some(gain) = practice.and_then(|p| p.last_gain.as_ref()) {
             row["last_gain"] = json!(gain);
         }
@@ -404,7 +424,7 @@ impl NarrativeState {
                 event["skill"] = json!(skill);
                 event["discipline"] = json!(discipline(skill));
                 event["evolved"] = json!(stage(rank) != stage(new_rank));
-                event["stage"] = json!(STAGES[stage(new_rank)]);
+                event["stage"] = json!(stage_name(new_rank));
                 event["max_rank"] = json!(MAX_RANK);
                 result["skill_gain"] = event;
                 practice.last_gain = Some(gain);

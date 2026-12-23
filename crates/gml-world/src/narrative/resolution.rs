@@ -117,6 +117,9 @@ impl Decision {
                 view["training"] = json!(s.training);
                 view["score"] = json!(s.score);
             }
+            if gm && s.skill.is_some() {
+                view["stage"] = json!(super::progression::stage_name(s.training));
+            }
             view
         };
         let disclosed = gm
@@ -129,6 +132,9 @@ impl Decision {
         if gm || self.opponent.is_none() && disclosed {
             assessment["resistance"] = json!(self.resistance);
         }
+        if gm {
+            assessment["margin"] = json!(self.actor.score - self.resistance);
+        }
         Some(
             json!({"id":if gm {self.id.clone()} else {format!("exchange_{}",self.sequence)},"actor":self.actor.actor,"opponent":self.opponent.as_ref().map(|o|&o.actor),
             "intent":disclosed.then_some(&self.intent),"approach":disclosed.then_some(&self.approach),"place":self.place,"turn":self.turn,"outcome":self.outcome,
@@ -138,6 +144,41 @@ impl Decision {
 }
 
 impl NarrativeState {
+    pub(super) fn fact_views<'a>(
+        &self,
+        facts: impl Iterator<Item = &'a Fact>,
+        reader: &str,
+    ) -> Vec<Value> {
+        if reader != "gm" {
+            return facts.filter_map(|fact| fact.view(reader)).collect();
+        }
+        let mut checks = BTreeMap::new();
+        for decision in &self.history {
+            let Some(skill) = decision.actor.skill.as_deref() else {
+                continue;
+            };
+            if decision.actor.actor != "player" || decision.opponent.is_some() {
+                continue;
+            }
+            for fact in &decision.consequences {
+                if fact.subject == "player" {
+                    checks.insert(fact.key.as_str(), (fact, skill, decision.actor.training));
+                }
+            }
+        }
+        facts
+            .map(|fact| {
+                let mut view = json!(fact);
+                if let Some(&(recorded, skill, rank)) = checks.get(fact.key.as_str()) {
+                    if recorded == fact {
+                        view["skill_at_check"] = json!({skill:rank});
+                    }
+                }
+                view
+            })
+            .collect()
+    }
+
     pub(super) fn sheet(&self, world: &World, id: &str) -> Result<Sheet> {
         if id == "player" {
             return self
@@ -294,7 +335,7 @@ impl NarrativeState {
         {
             return Err("a practice focus requires a player skill and a specific exercise".into());
         }
-        let actor = self.side(world, &c.actor, &c.ability, c.skill.as_deref())?;
+        let mut actor = self.side(world, &c.actor, &c.ability, c.skill.as_deref())?;
         let (opponent,resistance) = match (c.opponent.as_deref(), c.difficulty) {
             (Some(id), None) if id != c.actor && c.obstacle.is_none() => {
                 let opposition_ability = c.opposition_ability.as_deref().ok_or("opposition_ability required")?;
@@ -336,6 +377,33 @@ impl NarrativeState {
                 }
             }
         }
+        let visible_actor = |subject: &str| {
+            if let Some(creature) = world.present_creature(subject) {
+                return creature.visible;
+            }
+            subject == "player" || world.scene.presence.get(subject).is_some_and(|p| p.visible)
+        };
+        let visible = visible_actor(&actor.actor)
+            && opponent.as_ref().is_none_or(|s| visible_actor(&s.actor));
+        let challenge =
+            visible && actor.actor == "player" && (opponent.is_some() || resistance >= 1);
+        let activity = super::progression::Activity {
+            minutes: c.training_minutes,
+            with_teacher: c.with_teacher,
+            challenge,
+            spent,
+        };
+        let mut award = json!({});
+        let session_skill = actor
+            .skill
+            .as_deref()
+            .filter(|_| c.training_minutes.is_some() && opponent.is_none());
+        if let Some(skill) = session_skill {
+            self.credit(world, skill, turn, activity, &mut award);
+            let rank = self.actors["player"].skills[skill];
+            actor.score += i64::from(rank) - i64::from(actor.training);
+            actor.training = rank;
+        }
         let outcome = match actor.score - resistance {
             3.. => Outcome::Success,
             1..=2 => Outcome::Partial,
@@ -353,14 +421,11 @@ impl NarrativeState {
             }
             self.facts.insert(id, f.clone());
         }
-        let visible_actor = |subject: &str| {
-            if let Some(creature) = world.present_creature(subject) {
-                return creature.visible;
+        if session_skill.is_none() && (spent > 0 || challenge || visible && c.focus.is_some()) {
+            if let Some(skill) = &actor.skill {
+                self.credit(world, skill, turn, activity, &mut award);
             }
-            subject == "player" || world.scene.presence.get(subject).is_some_and(|p| p.visible)
-        };
-        let visible = visible_actor(&actor.actor)
-            && opponent.as_ref().is_none_or(|s| visible_actor(&s.actor));
+        }
         let decision = Decision {
             id: id.into(),
             sequence: self.history.len() + 1,
@@ -377,20 +442,9 @@ impl NarrativeState {
             visible,
         };
         let mut view = decision.project("gm").unwrap();
-        if let Some(skill) = &decision.actor.skill {
-            let challenge = visible
-                && decision.actor.actor == "player"
-                && (decision.opponent.is_some() || resistance >= 1);
-            if spent > 0 || challenge || visible && c.focus.is_some() {
-                let activity = super::progression::Activity {
-                    minutes: c.training_minutes,
-                    with_teacher: c.with_teacher,
-                    challenge,
-                    spent,
-                };
-                self.credit(world, skill, turn, activity, &mut view);
-            }
-        }
+        view.as_object_mut()
+            .unwrap()
+            .append(award.as_object_mut().unwrap());
         self.history.push(decision);
         Ok(view)
     }

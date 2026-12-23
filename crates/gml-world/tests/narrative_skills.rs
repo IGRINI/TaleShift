@@ -170,7 +170,8 @@ fn second_stage_at_ten_keeps_the_key_and_training_across_saves_and_hero_transfer
     let result = world
         .narrative_action("resolve", "duel", &strike, 3)
         .unwrap();
-    assert_eq!(result["assessment"]["actor"]["training"], 9);
+    assert_eq!(result["assessment"]["actor"]["training"], 10);
+    assert_eq!(result["assessment"]["actor"]["stage"], "standard");
     assert_eq!(result["skill_gain"]["evolved"], true);
     assert_eq!(result["skill_gain"]["rank"], 10);
     assert_eq!(
@@ -192,6 +193,132 @@ fn second_stage_at_ten_keeps_the_key_and_training_across_saves_and_hero_transfer
         .narrative_action("resolve", "next", &check("advanced fencing"), 1)
         .unwrap();
     assert_eq!(next["assessment"]["actor"]["training"], 10);
+}
+
+#[test]
+fn a_session_resolves_its_end_goal_at_the_final_rank_and_commits_only_that_branch() {
+    let mut world = game(json!({"name":"Sky","skills":{"fencing":6}}));
+    let mut session = check("fencing");
+    session["difficulty"] = json!("demanding");
+    session["focus"] = json!("Parry and riposte");
+    session["training_minutes"] = json!(30);
+    session["stakes"] = json!({
+        "success":[{"subject":"player","key":"qualification","text":"Qualified","readers":["player"]}],
+        "partial":[{"subject":"player","key":"retry","text":"Retry","readers":["player"]}]
+    });
+    let mut invalid = session.clone();
+    invalid["stakes"]["success"][0]["subject"] = json!("absent");
+    let before = json!(world.narrative);
+    assert!(world
+        .narrative_action("resolve", "lesson", &invalid, 1)
+        .is_err());
+    assert_eq!(json!(world.narrative), before);
+    let result = world
+        .narrative_action("resolve", "lesson", &session, 1)
+        .unwrap();
+    assert_eq!(result["outcome"], "success");
+    assert_eq!(result["assessment"]["actor"]["training"], 7);
+    assert_eq!(result["assessment"]["margin"], 3);
+    assert_eq!(result["practice"]["xp_earned"], 30.0);
+    assert_eq!(result["consequences"][0]["key"], "qualification");
+    world.narrative = Some(NarrativeState::from_payload(json!(world.narrative)).unwrap());
+    assert_eq!(
+        world
+            .narrative_action("resolve", "lesson", &session, 1)
+            .unwrap(),
+        result
+    );
+    let sheet = world.narrative_character_export();
+    assert_eq!(sheet["facts"].as_array().unwrap().len(), 1);
+    assert_eq!(sheet["facts"][0]["key"], "qualification");
+    assert_eq!(sheet["skills"]["fencing"], 7);
+}
+
+#[test]
+fn ordinary_checks_and_opposed_training_still_use_the_starting_rank() {
+    let mut world = game(json!({"name":"Sky","skills":{"fencing":6}}));
+    train(&mut world, 1, "fencing", "timing");
+    train(&mut world, 2, "fencing", "guard");
+    let mut attempt = check("fencing");
+    attempt["difficulty"] = json!("demanding");
+    let single = world
+        .narrative_action("resolve", "single", &attempt, 3)
+        .unwrap();
+    assert_eq!(single["assessment"]["actor"]["training"], 6);
+    assert_eq!(single["outcome"], "partial");
+    assert_eq!(single["skill_gain"]["rank"], 7);
+
+    world
+        .narrative
+        .as_mut()
+        .unwrap()
+        .add_npc("tutor", &json!({"name":"Tutor","skills":{"fencing":5}}))
+        .unwrap();
+    world.scene.present_npcs.insert("tutor".into());
+    world.scene.presence.insert(
+        "tutor".into(),
+        serde_json::from_value(json!({"npc_id":"tutor","location":"courtyard"})).unwrap(),
+    );
+    let lesson = json!({"skill":"fencing","intent":"Disarm the tutor","approach":"Counterattack",
+        "ability":"dex","opponent":"tutor","opposition_ability":"dex","opposition_skill":"fencing",
+        "focus":"Sparring","training_minutes":15,"with_teacher":true});
+    let duel = world
+        .narrative_action("resolve", "duel", &lesson, 4)
+        .unwrap();
+    assert_eq!(duel["assessment"]["actor"]["training"], 7);
+    assert_eq!(duel["outcome"], "partial");
+    assert_eq!(duel["skill_gain"]["rank"], 8);
+}
+
+#[test]
+fn past_observations_keep_the_rank_at_the_time_in_gm_context_only() {
+    let mut world = game(json!({"name":"Sky","skills":{"water magic":3}}));
+    let mut trial = check("water magic");
+    let mut fact =
+        json!({"subject":"player","key":"first_trial","text":"Lifted a drop","readers":["player"]});
+    trial["stakes"] = json!({"success":[fact]});
+    world
+        .narrative_action("resolve", "trial", &trial, 1)
+        .unwrap();
+    world.narrative_action("practice","study",&json!({
+        "skill":"water magic","focus":"Range","training_minutes":3810,"reason":"Extended training"
+    }),3).unwrap();
+    let saved = json!(world.narrative);
+    world.narrative = Some(NarrativeState::from_payload(saved.clone()).unwrap());
+    let inspect = world
+        .narrative_action("inspect", "", &json!({"subject":"player"}), 4)
+        .unwrap();
+    assert_eq!(inspect["skill_progress"]["water magic"]["rank"], 30);
+    assert_eq!(
+        inspect["facts"][0]["skill_at_check"],
+        json!({"water magic":3})
+    );
+    let state = world.narrative.as_ref().unwrap();
+    assert_eq!(
+        state.scene_facts(&world, "gm")[0]["skill_at_check"],
+        json!({"water magic":3})
+    );
+    assert!(!state
+        .player_view(&world)
+        .to_string()
+        .contains("skill_at_check"));
+    assert_eq!(saved, json!(world.narrative));
+
+    fact["text"] = json!("A new observation");
+    world
+        .narrative_action(
+            "record_fact",
+            "updated",
+            &json!({
+                "replaces":"Lifted a drop","fact":fact,"reason":"Updated observation"
+            }),
+            4,
+        )
+        .unwrap();
+    let updated = world
+        .narrative_action("inspect", "", &json!({"subject":"player"}), 4)
+        .unwrap();
+    assert!(updated["facts"][0].get("skill_at_check").is_none());
 }
 
 #[test]
