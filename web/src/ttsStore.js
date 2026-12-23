@@ -13,6 +13,7 @@ import { createContext, useSyncExternalStore } from "react";
 import { uiFetch } from "./api.js";
 import { runtimeText } from "./i18n/runtime.js";
 import { localizeServerMessage } from "./serverMessages.js";
+import { omniVoiceParts } from "./omniVoice.js";
 
 const cache = new Map(); // key -> { status, buffers?: AudioBuffer[], priming?: bool, error? }
 export const SpeechContext = createContext({});
@@ -92,6 +93,12 @@ export function npcSegments({ response, beats, speech, action, voice, chatId, np
 }
 function usable(segments) {
   return (segments || []).filter((s) => s && s.text && s.text.trim());
+}
+
+export function speechParts(segments, model = "omnivoice") {
+  const parts = model === "omnivoice" && segments[0]?.body.provider === "voicestudio"
+    ? omniVoiceParts(segments) : segments;
+  return parts.filter(part => stripMarkup(part.text));
 }
 
 // Strip chat markup (entity refs + markdown) to spoken prose before synthesis.
@@ -379,14 +386,14 @@ export function playRoleSegment(key, segment, onStart) {
 }
 
 // Speaker button: play this message (streaming on a miss), or stop if playing/paused.
-export async function ttsToggle(key, segments) {
+export async function ttsToggle(key, segments, model) {
   const cs = cache.get(key)?.status;
   if (cs === "playing" || cs === "paused") {
     ttsStop(key);
     return;
   }
   autoQueue = []; // a manual play overrides the auto-chain
-  await _play(key, segments, null);
+  await _play(key, speechParts(usable(segments), model), null);
 }
 
 // ---- sequential auto-play: messages play one after another until done/stop ----

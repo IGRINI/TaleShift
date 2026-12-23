@@ -1,6 +1,6 @@
 import { uiFetch } from "./api.js";
 import {
-  characterVoice, gmSegments, npcSegments, playRoleSegment, postTts, stripMarkup, ttsStop,
+  characterVoice, gmSegments, npcSegments, playRoleSegment, postTts, speechParts, ttsStop,
 } from "./ttsStore.js";
 
 export function prepareCast(chatId, scene, roster, prepared, signal, provider = "openai") {
@@ -32,27 +32,45 @@ function partsFor(event, chatId, roster, provider) {
   return npcSegments({ ...data, npc, chatId, provider });
 }
 
-function visiblePart(event, index, count) {
-  if (index === count - 1) return event;
+function visiblePart({ event, parts, count }) {
+  if (parts.length === 1) return event;
+  const { segmentIndex = count - parts.length, end } = parts[0];
   const data = event.data;
-  const beats = data.beats?.length ? data.beats.slice(0, index + 1) : [];
-  const response = beats.length ? beats.map(beat => beat.text).join(" ") : data.speech;
+  if (event.kind === "gm_narration") return { ...event, data: data.slice(0, end).trimEnd() };
+  const beats = data.beats?.slice(0, segmentIndex + 1) || [];
+  const prefix = text => text.trim().slice(0, end).trimEnd();
+  if (beats.length && end != null) {
+    const last = beats.at(-1);
+    beats[beats.length - 1] = { ...last, text: prefix(last.text) };
+  }
+  const response = beats.length ? beats.map(beat => beat.text).join(" ")
+    : [data.speech || (!data.action && data.response), data.action].filter(Boolean)
+      .slice(0, segmentIndex + 1).map((text, i) => i === segmentIndex ? prefix(text) : text).join(" ");
   return { ...event, data: { npc_id: data.npc_id, beats, response } };
 }
 
+function lineText(event) {
+  return event.kind === "gm_narration" ? event.data : event.data.response || "";
+}
+
+function showPart(item, dispatch, event = visiblePart(item)) {
+  dispatch(event);
+  item.shown = event === item.event;
+  item.written = lineText(event).length;
+  item.timer = null;
+}
+
 function writeLine(item, dispatch) {
-  const index = item.count - item.parts.length;
-  const event = visiblePart(item.event, index, item.count);
+  const event = visiblePart(item);
+  const text = lineText(event);
   const gm = event.kind === "gm_narration";
-  const text = gm ? event.data : event.data.response || "";
   let length = item.written || 0;
-  const step = Math.max(4, Math.ceil((text.length - length) / 80));
+  const remaining = text.length - length;
+  const step = Math.max(4, Math.ceil(remaining / 80));
   function write() {
     length += step;
-    if (text.length <= 24 || length >= text.length) {
-      dispatch(event);
-      item.shown = index === item.count - 1;
-      item.written = text.length;
+    if (remaining <= 24 || length >= text.length) {
+      showPart(item, dispatch, event);
       return;
     }
     const partial = text.slice(0, length);
@@ -62,7 +80,7 @@ function writeLine(item, dispatch) {
   write();
 }
 
-export function createSpokenTurn({ chatId, provider = "openai", dispatch, onError, play = playRoleSegment, request = postTts }) {
+export function createSpokenTurn({ chatId, provider = "openai", model = "omnivoice", dispatch, onError, play = playRoleSegment, request = postTts }) {
   const queue = [];
   const seen = new Set();
   const spoken = new Map();
@@ -72,10 +90,12 @@ export function createSpokenTurn({ chatId, provider = "openai", dispatch, onErro
   let notified = false;
 
   function prefetch() {
+    const waitForStart = provider === "voicestudio" && model === "omnivoice" && !active?.parts[0]?.started;
+    const limit = waitForStart ? 1 : 2;
     let count = 0;
     for (const item of queue) {
       for (const part of item.parts) {
-        if (++count > 2) return;
+        if (++count > limit) return;
         if (part.request) continue;
         part.abort = new AbortController();
         part.request = request(part, { stream: true, signal: part.abort.signal });
@@ -103,8 +123,10 @@ export function createSpokenTurn({ chatId, provider = "openai", dispatch, onErro
         const index = item.count - item.parts.length;
         const outcome = await play(item.key, part, () => {
           if (active !== item) return;
+          part.started = true;
           spoken.set(item.key, index + 1);
           writeLine(item, dispatch);
+          prefetch();
         });
         if (active !== item) return;
         clearTimeout(item.timer);
@@ -117,12 +139,8 @@ export function createSpokenTurn({ chatId, provider = "openai", dispatch, onErro
           part.abort?.abort();
           if (!notified) onError(outcome);
           notified = true;
-          if (!item.shown && index < item.count - 1) {
-            const event = visiblePart(item.event, index, item.count);
-            dispatch(event);
-            item.written = event.data.response?.length || 0;
-          }
         }
+        if (item.parts.length > 1 && (item.timer != null || !part.started)) showPart(item, dispatch);
         item.parts.shift();
         prefetch();
       }
@@ -140,7 +158,7 @@ export function createSpokenTurn({ chatId, provider = "openai", dispatch, onErro
       }
       if (event.kind === "delta" && ["npc_speech", "gm_narration"].includes(event.data?.channel)) return;
       const key = event.sid + (event.kind === "npc_speech" ? ":npc" : ":narration");
-      const parts = seen.has(key) ? [] : partsFor(event, chatId, roster, provider).filter(part => stripMarkup(part.text));
+      const parts = seen.has(key) ? [] : speechParts(partsFor(event, chatId, roster, provider), model);
       if (parts.length) seen.add(key);
       if (!parts.length && !queue.length) {
         dispatch(event);
@@ -148,7 +166,9 @@ export function createSpokenTurn({ chatId, provider = "openai", dispatch, onErro
       }
       const count = parts.length;
       const skip = spoken.get(key) || 0;
-      queue.push({ key, parts: parts.slice(skip), event, count, shown: false });
+      const written = skip && skip < count
+        ? lineText(visiblePart({ event, parts: parts.slice(skip - 1), count })).length : 0;
+      queue.push({ key, parts: parts.slice(skip), event, count, shown: false, written });
       if (parts.length) prefetch();
       if (!active) draining = drain();
     },

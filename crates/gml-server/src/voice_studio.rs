@@ -7,7 +7,7 @@ use std::{
 use axum::{body::Bytes, extract::State, http::StatusCode, response::Response};
 use gml_audio::{
     tts,
-    voice_studio::{Model, Target, Voice},
+    voice_studio::{Delivery, Model, Target, Voice},
 };
 use gml_config::SettingsMap;
 use serde_json::{json, Map, Value};
@@ -360,11 +360,21 @@ async fn synthesize(
         Ok(profile) => profile,
         Err(error) => return unavailable(error),
     };
-    let cache_id = format!(
+    let delivery = if target.model == Model::OmniVoice && !role_tts::narrator(data) {
+        data.get("delivery")
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
+            .unwrap_or_default()
+    } else {
+        Delivery::Normal
+    };
+    let mut cache_id = format!(
         "voicestudio:{}:{}:{language}",
         target.model.id(),
         profile.fingerprint
     );
+    if target.model == Model::OmniVoice {
+        cache_id.push_str(&format!(":mastered-v1:{delivery:?}"));
+    }
     let key = tts::cache_key(&cache_id, &text);
     let lock = state.resource_lock(format!("tts-clip:{key}"));
     let _guard = lock.lock().await;
@@ -381,6 +391,7 @@ async fn synthesize(
             let voice = Voice::Reference {
                 wav: &profile.wav,
                 transcript: profile.transcript,
+                delivery,
             };
             let wav = match state
                 .voice_studio

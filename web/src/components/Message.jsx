@@ -47,6 +47,7 @@ function npcFromRoster(roster, npc_id, name) {
 // NPC cards prefer ordered visible beats and fall back to older speech/action rows.
 function TtsButton({ msgKey, segments }) {
   const { t } = useTranslation("game");
+  const speech = useContext(SpeechContext);
   const st = useTtsState(msgKey);
   if (!(segments || []).some((s) => s && s.text && s.text.trim())) return null;
   const status = st.status;
@@ -90,7 +91,7 @@ function TtsButton({ msgKey, segments }) {
         <button
           type="button"
           className="tts-btn"
-          onClick={() => ttsToggle(msgKey, segments)}
+          onClick={() => ttsToggle(msgKey, segments, speech?.model)}
           aria-label={title}
         >
           {icon}

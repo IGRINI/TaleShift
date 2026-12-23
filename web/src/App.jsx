@@ -432,13 +432,14 @@ export default function App() {
     ? settings.tts_provider : "";
   const speechContext = useMemo(() => speechMuted ? null : {
     chatId: roleProvider ? activeChatId : "", provider: roleProvider,
-  }, [activeChatId, roleProvider, speechMuted]);
+    model: settings.voicestudio_model,
+  }, [activeChatId, roleProvider, speechMuted, settings.voicestudio_model]);
   const cast = useRef(null);
   const speechRef = useRef({});
   useEffect(() => {
-    speechRef.current = { enabled: speechEnabled, roleProvider, autoplay: settings.tts_autoplay };
+    speechRef.current = { enabled: speechEnabled, roleProvider, autoplay: settings.tts_autoplay, model: settings.voicestudio_model };
     if (!roleProvider) activeTurnRef.current?.speech?.skip();
-  }, [speechEnabled, roleProvider, settings.tts_autoplay]);
+  }, [speechEnabled, roleProvider, settings.tts_autoplay, settings.voicestudio_model]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -948,6 +949,7 @@ export default function App() {
       const startSpeech = provider => createSpokenTurn({
         chatId: attemptChatId,
         provider,
+        model: speechRef.current.model,
         dispatch: publishEvent,
         onError: stage => {
           void api.reportSpeechError(stage);

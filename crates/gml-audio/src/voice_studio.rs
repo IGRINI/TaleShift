@@ -273,18 +273,18 @@ impl Worker {
         let data = tts::cache_dir().join("voicestudio-worker");
         fs::create_dir_all(&data)?;
         let mut cmd = interpreter(&installation.environment, fallback);
+        cmd.current_dir(project).args(["-s", "-u"]);
         match installation.model {
             Model::OmniVoice => cmd
                 .env("OMNIVOICE_MODEL", &installation.weights)
-                .env("PYTHONPATH", project),
+                .env("PYTHONPATH", project)
+                .args(["-c", include_str!("voice_studio/omnivoice_worker.py")]),
             Model::VoxCpm2 => cmd
                 .env("OMNIVOICE_VOXCPM_MODEL", &installation.weights)
                 .env("NUMBA_CACHE_DIR", std::path::absolute(data.join("numba"))?)
                 .env_remove("PYTHONPATH"),
         };
-        cmd.current_dir(project)
-            .args(["-s", "-u"])
-            .env_remove("PYTHONHOME")
+        cmd.env_remove("PYTHONHOME")
             .env_remove("PYTHONEXECUTABLE")
             .arg(project.join(installation.model.script()))
             .env("OMNIVOICE_DATA_DIR", data.canonicalize()?)
@@ -490,9 +490,42 @@ impl Default for VoiceStudio {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Delivery {
+    #[default]
+    Normal,
+    Whisper,
+    Hurried,
+    Slow,
+    Sigh,
+    Laughter,
+    Surprise,
+    Grumble,
+}
+
+impl Delivery {
+    fn apply(self, request: &mut Value) {
+        match self {
+            Self::Normal => {}
+            Self::Whisper => request["instruct"] = json!("whisper"),
+            Self::Hurried => request["speed"] = json!(1.10),
+            Self::Slow => request["speed"] = json!(0.90),
+            Self::Sigh => request["reaction"] = json!("[sigh]"),
+            Self::Laughter => request["reaction"] = json!("[laughter]"),
+            Self::Surprise => request["reaction"] = json!("[surprise-ah]"),
+            Self::Grumble => request["reaction"] = json!("[dissatisfaction-hnn]"),
+        }
+    }
+}
+
 pub enum Voice<'a> {
     Design(&'a str),
-    Reference { wav: &'a Path, transcript: &'a str },
+    Reference {
+        wav: &'a Path,
+        transcript: &'a str,
+        delivery: Delivery,
+    },
 }
 
 impl Voice<'_> {
@@ -511,9 +544,16 @@ impl Voice<'_> {
                 };
                 request[field] = json!(description);
             }
-            Self::Reference { wav, transcript } => {
+            Self::Reference {
+                wav,
+                transcript,
+                delivery,
+            } => {
                 request["ref_audio"] = json!(wav);
                 request["ref_text"] = json!(transcript);
+                if model == Model::OmniVoice {
+                    delivery.apply(&mut request);
+                }
             }
         }
         request
@@ -771,6 +811,35 @@ mod tests {
     }
 
     #[test]
+    fn omnivoice_delivery_only_changes_the_spoken_line() {
+        for (delivery, reaction, instruct, speed) in [
+            (Delivery::Normal, None, None, None),
+            (Delivery::Whisper, None, Some("whisper"), None),
+            (Delivery::Slow, None, None, Some(0.9)),
+            (Delivery::Hurried, None, None, Some(1.1)),
+            (Delivery::Sigh, Some("[sigh]"), None, None),
+            (Delivery::Laughter, Some("[laughter]"), None, None),
+            (Delivery::Surprise, Some("[surprise-ah]"), None, None),
+            (Delivery::Grumble, Some("[dissatisfaction-hnn]"), None, None),
+        ] {
+            let request = Voice::Reference {
+                wav: Path::new("reference.wav"),
+                transcript: "Образец.",
+                delivery,
+            }
+            .request(Model::OmniVoice, "Успели.", "ru", 8);
+            assert_eq!(request["text"], "Успели.");
+            assert_eq!(request["reaction"].as_str(), reaction);
+            assert_eq!(request["ref_text"], "Образец.");
+            assert_eq!(request["ref_audio"], "reference.wav");
+            assert_eq!(request["instruct"].as_str(), instruct);
+            assert_eq!(request["speed"].as_f64(), speed);
+            assert_eq!(request["seed"], 8);
+            assert_eq!(request["num_step"], 16);
+        }
+    }
+
+    #[test]
     fn voxcpm2_uses_description_and_reference_modes_at_48khz() {
         let model = Model::VoxCpm2;
         let design = Voice::Design("Warm baritone").request(model, "Hello", "en", 3);
@@ -779,11 +848,13 @@ mod tests {
         let reference = Voice::Reference {
             wav: Path::new("reference.wav"),
             transcript: "Hello",
+            delivery: Delivery::Whisper,
         }
         .request(model, "Good morning", "en", 4);
         assert_eq!(reference["ref_text"], "Hello");
         assert_eq!(reference["ref_audio"], "reference.wav");
         assert!(reference.get("description").is_none());
+        assert!(reference.get("instruct").is_none());
         let frame = json!({"audio_pcm_b64":"AAE=", "sample_rate":48000, "audio_format":"s16le", "n_samples":1});
         let wav = decode_audio(&frame, model).unwrap();
         assert_eq!(wav[24..28], 48000_u32.to_le_bytes());

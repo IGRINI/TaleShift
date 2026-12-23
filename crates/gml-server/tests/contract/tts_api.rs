@@ -168,6 +168,16 @@ async fn check_local_synthesis(model: &str, rate: u32) {
     assert_eq!(prepare.0, StatusCode::OK);
     assert_eq!(line.0, StatusCode::OK);
     assert!(line.1.len() > 2000);
+    if model == "omnivoice" {
+        let mut acted = npc.clone();
+        acted["delivery"] = json!("sigh");
+        let sighed = post(&state, "/tts", acted.clone()).await;
+        assert_eq!(sighed.0, StatusCode::OK);
+        assert_ne!(sighed.1, line.1);
+        assert_eq!(post(&state, "/tts", acted.clone()).await, sighed);
+        acted["delivery"] = json!("unknown");
+        assert_eq!(post(&state, "/tts", acted).await, line);
+    }
     let narration = post(&state, "/tts", gm).await;
     assert_eq!(narration.0, StatusCode::OK);
     assert!(narration.1.len() > 2000);
@@ -178,6 +188,17 @@ async fn check_local_synthesis(model: &str, rate: u32) {
     assert_eq!(probe.0, StatusCode::OK);
     assert!(probe.1.starts_with(b"RIFF"));
     assert_eq!(probe.1[24..28], rate.to_le_bytes());
+    if model == "omnivoice" {
+        let peak = probe.1[44..]
+            .chunks_exact(2)
+            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs())
+            .max()
+            .unwrap();
+        assert!(
+            (26025..=26030).contains(&peak),
+            "expected -2 dBFS, got {peak}"
+        );
+    }
     assert_eq!(state.voice_studio.status(), "ready");
     state.voice_studio.unload().await;
     npc["current_appearance"] = json!("Дорожный плащ");
