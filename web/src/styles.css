@@ -7,6 +7,15 @@
 
 /* ---- app shell: header / body(sidebar + chat-pane) ---- */
 .app { position: relative; isolation: isolate; display: flex; flex-direction: column; height: 100%; }
+.app.composer-viewport {
+  position: fixed; inset: var(--visible-top) 0 auto; height: var(--visible-height);
+  container: composer-screen / size;
+  --composer-max: clamp(52px, calc(var(--visible-height) * .28), 168px);
+}
+.app.composer-viewport .chat-pane-body > footer { padding-bottom: 6px; }
+@container composer-screen (max-height: 300px) {
+  .app.composer-viewport > header, .composer-viewport .chat-pane-body > :is(.game-context-bar, .scene-panel) { display: none; }
+}
 .scene-background {
   position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
   background: var(--surface-0);
@@ -1455,6 +1464,9 @@
   resize: none; max-height: var(--composer-max); overflow-y: auto;
 }
 #inp::placeholder { color: var(--text-3); opacity: 0.8; }
+@media (any-pointer: coarse) {
+  .inp-wrap .player-input-layer, .player-message-editor .player-input-layer { font-size: 16px; }
+}
 .composer-actions { position: absolute; right: var(--send-inset); bottom: var(--send-inset); display: flex; gap: 6px; align-items: center; }
 #send {
   flex: none; background: var(--brand); color: var(--brand-ink); border: 0; border-radius: var(--r-sm);

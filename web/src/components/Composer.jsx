@@ -1,5 +1,6 @@
 import Icon from "./Icon.jsx";
 import PlayerTextInput from "./PlayerTextInput.jsx";
+import { trackComposerViewport } from "../composerViewport.js";
 import RewindDialog from "./RewindDialog.jsx";
 import { requestsRewind } from "../rewind.js";
 import { chapterBudget } from "../chapterBudget.js";
@@ -345,6 +346,8 @@ export default function Composer({
   const ref = useRef(null);
   const softKeyboard = useSoftKeyboard();
   const vis = useContext(VisibilityContext);
+
+  useEffect(() => trackComposerViewport(ref.current), []);
 
   // Auto-grow: reset to content height; CSS max-height caps it and switches to
   // an inner scroll once the limit is reached.
