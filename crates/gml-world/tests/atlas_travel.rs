@@ -313,6 +313,80 @@ fn newly_visited_local_place_inherits_the_hex_and_keeps_its_gateway() {
     assert_eq!(canon.atlas_hex_for_place("stable"), Some(from));
     assert_eq!(canon.atlas_gateway(from), Some(origin.as_str()));
     assert_eq!(world.plan_atlas_trip(to).unwrap_err(), "gateway");
+    fact(&mut world, "ability.flight.magic");
+    assert_eq!(world.plan_atlas_trip(to).unwrap_err(), "gateway");
+    world
+        .world_canon
+        .place_mut("stable")
+        .unwrap()
+        .set_open_sky(true);
+    assert_eq!(world.plan_atlas_trip(to).unwrap().mode, "magic");
+    assert_eq!(world.plan_atlas_mode(to, "walk").unwrap_err(), "gateway");
+    fact(&mut world, "restriction.flight");
+    assert_eq!(world.plan_atlas_trip(to).unwrap_err(), "gateway");
+}
+
+#[test]
+fn flight_leaves_a_road_stop_and_lands_beyond_a_closed_gateway() {
+    let (mut world, from, to) = campaign(0);
+    fact(&mut world, "ability.flight.magic");
+    let canon = &mut world.world_canon;
+    for (id, hex, open, visited) in [
+        ("stop", from, true, true),
+        ("hall", to, false, true),
+        ("market", to, true, true),
+        ("hidden", to, true, false),
+    ] {
+        let mut place = Place {
+            place_id: id.into(),
+            name: id.into(),
+            ..Default::default()
+        };
+        place.set_open_sky(open);
+        if visited {
+            place.mark_visited();
+        }
+        canon.insert_place(place);
+        canon.locate_atlas_place(id, hex).unwrap();
+    }
+    canon
+        .place_mut("stop")
+        .unwrap()
+        .state_flags
+        .insert("temporary".into());
+    canon.player_place_id = "stop".into();
+    canon.active_journey = Some(Default::default());
+    canon.planned_destination = Some(to);
+    let before = canon.clone();
+    let sites = world.atlas_landings(to);
+    assert_eq!(sites.len(), 1);
+    assert_eq!(sites[0]["place_id"], "market");
+    for (id, mode) in [
+        ("hall", "magic"),
+        ("hidden", "magic"),
+        ("stop", "magic"),
+        ("market", "walk"),
+        ("market", "wings"),
+        ("missing", "magic"),
+    ] {
+        assert!(world.travel_atlas_flight(None, to, id, mode, 1).is_err());
+    }
+    assert!(world
+        .travel_atlas_flight(Some("old"), to, "market", "magic", 1)
+        .is_err());
+    assert_eq!(world.world_canon, before);
+    let trip = world
+        .travel_atlas_flight(None, to, "market", "magic", 1)
+        .unwrap();
+    assert_eq!(world.scene.location_id, "market");
+    assert_eq!(world.world_canon.atlas_gateway(to), Some("hall"));
+    assert_eq!(world.world_canon.active_journey, None);
+    assert_eq!(world.world_canon.planned_destination, None);
+    assert_eq!(
+        world.world_canon.clock_minutes,
+        before.clock_minutes + trip.minutes
+    );
+    assert_eq!(sites[0]["minutes"], trip.minutes);
 }
 
 #[test]

@@ -666,6 +666,7 @@ fn apply_move_player(
 
 pub(crate) fn arrive_atlas(canon: &mut WorldCanon, id: &str, minutes: i64, turn: i64, mode: &str) {
     let from = std::mem::replace(&mut canon.player_place_id, id.to_owned());
+    canon.active_journey = None;
     canon.clock_minutes += minutes;
     let now = canon.clock_minutes;
     canon.place_mut(id).unwrap().mark_visited();

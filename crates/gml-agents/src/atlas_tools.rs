@@ -38,6 +38,7 @@ pub fn schema() -> Value {
     let mut properties = site_properties();
     properties.insert("op".into(), json!({"type":"string","enum":["search","inspect","learn","locate","create_site","update_site","travel","cancel_travel"]}));
     properties.insert("mode".into(), json!({"type":"string","enum":["walk","mount","vehicle","wings","magic","flying_mount","airship","teleport"],"description":"For travel only. Use the player's chosen method to reach the selected center hex."}));
+    properties.insert("landing_place_id".into(), json!({"type":"string","description":"For flight only, pass the exact place_id from landings for the player's chosen open-air location in the destination hex. Omit for the normal hex entrance."}));
     properties.insert(
         "source".into(),
         json!({"type":"string","enum":["map","directions","sighting"]}),

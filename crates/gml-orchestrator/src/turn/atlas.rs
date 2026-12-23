@@ -16,6 +16,8 @@ struct MapAction {
     #[serde(default)]
     mode: Option<String>,
     #[serde(default)]
+    landing_place_id: Option<String>,
+    #[serde(default)]
     plan: bool,
 }
 
@@ -49,13 +51,14 @@ impl TravelQuestion {
 }
 
 fn plan(world: &mut World, action: &MapAction) -> Result<(String, TravelQuestion), &'static str> {
-    if action.origin != world.world_canon.player_place_id || action.mode.is_some() {
+    if action.origin != world.world_canon.player_place_id || action.mode.is_some() || action.landing_place_id.is_some() {
         return Err("stale");
     }
     let destination = action.destination;
     let locale = world.world_canon.content_locale;
     let mut options = Vec::new();
     let mut routes = Vec::new();
+    let landings = world.atlas_landings(destination);
     let question = match world.plan_atlas_trip(destination) {
         Ok(_) => {
             for (mode, ru, en) in [
@@ -84,14 +87,15 @@ fn plan(world: &mut World, action: &MapAction) -> Result<(String, TravelQuestion
             }
             content_text(locale, "Как вы хотите туда добраться? Нужно ли что-нибудь подготовить перед дорогой?", "How will you get there? Is there anything you want to do before leaving?")
         }
-        Err("gateway") => content_text(locale, "Сначала нужно добраться до выхода из этого гекса. Как вы выйдете и как продолжите путь?", "First you need to reach the exit from this hex. How will you get out and travel onward?"),
+        Err(_) if !landings.is_empty() => content_text(locale, "Можно долететь прямо до знакомого места. Где хотите приземлиться?", "You can fly directly to a familiar place. Where would you like to land?"),
+        Err("gateway") => content_text(locale, "Для наземного пути нужно добраться до выхода из гекса. Для полёта нужно открытое небо. Как продолжите путь?", "Ground travel requires the hex exit. Flight requires open sky. How will you continue?"),
         Err("no_route") => content_text(locale, "Известного сухопутного пути туда нет. Как собираетесь добраться до цели?", "There’s no known overland route there. How do you plan to reach it?"),
         Err(code) => return Err(code),
     };
     options.push(json!({"label":content_text(locale, "Маршрут", "Route"),"message":content_text(locale, "Что я знаю о пути туда?", "What do I know about the way there?")}));
     options.push(json!({"label":content_text(locale, "Отмена", "Cancel"),"message":content_text(locale, "Отменяю поездку. Остаюсь здесь.", "I cancel the trip and stay here.")}));
     world.world_canon.planned_destination = Some(destination);
-    let context = json!({"planned_destination":destination,"available_routes":routes});
+    let context = json!({"planned_destination":destination,"available_routes":routes,"landings":landings});
     Ok((
         context.to_string(),
         TravelQuestion {
@@ -127,14 +131,22 @@ pub(super) fn player_input(
         let (context, question) = plan(world, &action).map_err(unavailable)?;
         return Ok((label.to_owned(), context, Some(question)));
     }
-    let trip = world
-        .travel_atlas_checked(
+    let trip = if let Some(landing) = action.landing_place_id.as_deref() {
+        world.travel_atlas_flight(
+            Some(&action.origin),
+            action.destination,
+            landing,
+            action.mode.as_deref().unwrap_or_default(),
+            turn,
+        )
+    } else {
+        world.travel_atlas_checked(
             &action.origin,
             action.destination,
             turn,
             action.mode.as_deref(),
         )
-        .map_err(unavailable)?;
+    }.map_err(unavailable)?;
     Ok((label.to_owned(), arrival(world, trip), None))
 }
 
@@ -142,7 +154,7 @@ fn arrival(world: &World, trip: gml_world::atlas_travel::AtlasTrip) -> String {
     let arrival = json!({"journey":trip,"place_id":world.scene.location_id,"title":world.scene.title,
         "description":world.scene.description,"present_npcs":world.scene.present_npcs,
         "clock_minutes":world.world_canon.clock_minutes});
-    format!("World map travel already completed. Narrate arrival at this hex entrance. Do not move again or charge travel time. Use this place as parent for new local points. {arrival}")
+    format!("World map travel already completed. Narrate arrival at the exact returned place using the journey mode. Do not move again or charge travel time. Use this place as parent for new local points. {arrival}")
 }
 
 pub(super) fn travel(session: &mut Session, args: &Value, sink: &Sink) -> TravelToExecution {
@@ -163,14 +175,14 @@ pub(super) fn travel(session: &mut Session, args: &Value, sink: &Sink) -> Travel
     if mode == "teleport" && !air_routes::teleport_requested(&session.last_player_action) {
         return reject("Teleportation requires an explicit request in the current action.");
     }
-    if matches!(mode, "wings" | "magic" | "airship" | "flying_mount")
-        && !air_routes::requested(&session.last_player_action)
-    {
-        return reject(air_routes::INTENT_REQUIRED);
-    }
     let before = session.world.time_export();
     let clock = session.world.world_canon.clock_minutes;
-    let trip = match session.world.travel_planned(destination, mode, session.turn) {
+    let journey = match args.get("landing_place_id") {
+        Some(Value::String(id)) => session.world.travel_atlas_flight(None, destination, id, mode, session.turn),
+        None | Some(Value::Null) => session.world.travel_planned(destination, mode, session.turn),
+        _ => return reject("Use an exact landing_place_id from landings."),
+    };
+    let trip = match journey {
         Ok(trip) => trip,
         Err(code) => return reject(&format!("Journey unavailable ({code}). Stay here and explain the obstacle or ask for another choice.")),
     };

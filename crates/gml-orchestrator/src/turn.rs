@@ -1213,6 +1213,9 @@ async fn run_executable_tool(
         "bestiary" => bestiary::execute(session,args).await,
         "economy" => economy::execute(session,args,sink),
         "world_atlas" if atlas_travel => {
+            if let Some(error) = air_routes::check_atlas_mode(session, args) {
+                return error;
+            }
             turn_tool_state.travel_attempted = true;
             turn_tool_state.exclusive_movement = true;
             let outcome = atlas::travel(session, args, sink);
@@ -1253,16 +1256,8 @@ async fn run_executable_tool(
                     &[],
                 );
             }
-            if !args["flight_method"].is_null()
-                && !air_routes::requested(&session.last_player_action)
-            {
-                return tool_error(
-                    "travel_to",
-                    air_routes::INTENT_REQUIRED,
-                    None,
-                    "flight_not_requested",
-                    &[],
-                );
+            if let Some(error) = air_routes::check_direct_mode(session, args) {
+                return error;
             }
             let outcome = run_travel_to(session, args, sink).await;
             turn_tool_state.exclusive_movement |= args["teleport"] == true;

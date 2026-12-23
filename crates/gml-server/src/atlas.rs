@@ -60,7 +60,9 @@ async fn travel_preview(
                 json!({"ok":true,"unavailable":reason,"gateway":gate})
             }
         };
-        if preview["trip"].is_object() || matches!(preview["unavailable"].as_str(), Some("gateway" | "no_route")) {
+        let landings = world.atlas_landings(destination);
+        if !landings.is_empty() || preview["trip"].is_object() || matches!(preview["unavailable"].as_str(), Some("gateway" | "no_route")) {
+            preview["landings"] = json!(landings);
             let site = canon.atlas.as_ref().and_then(|atlas| atlas.sites.iter().find(|site| {
                 site.hex() == destination && canon.atlas_discovery.known_sites.contains(&site.place_id)
             }));

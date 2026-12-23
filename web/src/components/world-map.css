@@ -213,3 +213,5 @@
 }
 .atlas-trip > span { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .atlas-trip > button { margin-top: 4px; justify-content: center; }
+.atlas-landing { display: grid; min-width: 0; gap: 5px; }
+.atlas-landing select { min-width: 0; width: 100%; text-overflow: ellipsis; }

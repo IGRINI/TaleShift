@@ -157,6 +157,52 @@ async fn flight_requires_an_explicit_action_even_with_wings() {
 }
 
 #[tokio::test]
+async fn flight_intent_never_starts_a_ground_journey_without_flight_parameters() {
+    let mut s = outdoor_session();
+    fact(&mut s, "gift", "player", "ability.flight.magic");
+    let before = s.world.world_canon.clone();
+    let args = json!({"destination_place_id":"roof","reason":"Летит прямо на крышу"});
+    for action in [
+        "Полечу",
+        "Я туда ЛЕЧУ",
+        "С утра я улетаю от города",
+        "Перелёт.",
+        "I fly home",
+    ] {
+        s.last_player_action = action.into();
+        let (events, result) = run_tool_collect(&mut s, "travel_to", &args).await;
+        assert!(
+            result.model.contains("flight_parameters_required"),
+            "{action}: {}",
+            result.model
+        );
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e.kind.as_str(), "time" | "scene_update")));
+        assert_eq!(s.world.world_canon, before);
+    }
+    for action in [
+        "Иду пешком",
+        "Не лечу, иду",
+        "Говорю «полечу» и иду",
+        "Иду [летим]",
+    ] {
+        s.last_player_action = action.into();
+        let (_, result) = run_tool_collect(
+            &mut s,
+            "travel_to",
+            &json!({"destination_place_id":"missing"}),
+        )
+        .await;
+        assert!(
+            result.model.contains("invalid_travel_destination"),
+            "{action}: {}",
+            result.model
+        );
+    }
+}
+
+#[tokio::test]
 async fn atlas_reveals_the_flight_corridor_without_visiting_the_ground() {
     use gml_world::atlas::{AtlasHex, WorldAtlas};
     use std::collections::BTreeSet;

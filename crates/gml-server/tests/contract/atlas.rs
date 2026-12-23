@@ -205,6 +205,112 @@ async fn atlas_plan_asks_first_then_travels_once_by_the_chosen_method() {
 }
 
 #[tokio::test]
+async fn atlas_flight_can_correct_ground_calls_in_the_same_turn() {
+    use super::{assert_successful_done, install_identity_spy, post_turn_request, sse_payloads};
+    use gml_world::atlas::WorldAtlas;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    let spy = install_identity_spy(&mut state);
+    let chat = state.store.get_active("shared").unwrap();
+    let mut runtime = state.store.load_chat("shared", &chat).unwrap();
+    let world = &mut runtime.session.world;
+    let map = WorldAtlas::generate(42, Default::default()).unwrap();
+    let start = map.start_hex();
+    let end = map
+        .tiles
+        .iter()
+        .find(|t| t.biome.is_land() && t.hex().distance(start) == 1)
+        .unwrap()
+        .hex();
+    world.restore_legacy_atlas(map);
+    world
+        .activate_narrative(&json!({"player_character":{"name":"Wren","facts":[
+            {"key":"ability.flight.magic","text":"Wind","readers":["player"]}
+        ]},"scene":{"open_sky":true}}))
+        .unwrap();
+    let origin = world.world_canon.player_place_id.clone();
+    world
+        .world_canon
+        .place_mut(&origin)
+        .unwrap()
+        .set_open_sky(true);
+    for id in ["gate", "market"] {
+        let mut place = gml_world::Place {
+            place_id: id.into(),
+            name: id.into(),
+            kind: "square".into(),
+            ..Default::default()
+        };
+        place.mark_visited();
+        world.world_canon.insert_place(place);
+        world.world_canon.locate_atlas_place(id, end).unwrap();
+    }
+    world.world_canon.planned_destination = Some(end);
+    let before = world.world_canon.clock_minutes;
+    let flight = world.plan_atlas_mode(end, "magic").unwrap();
+    state.store.save_owned(runtime).unwrap();
+    for (name, args, id) in [
+        (
+            "travel_to",
+            json!({"destination_place_id":"market","reason":"Летит прямо на рынок"}),
+            "missing_method",
+        ),
+        (
+            "world_atlas",
+            json!({"op":"travel","center":end,"mode":"walk"}),
+            "wrong_mode",
+        ),
+        (
+            "world_atlas",
+            json!({"op":"travel","center":end,"mode":"magic","landing_place_id":"market"}),
+            "fly",
+        ),
+    ] {
+        spy.lock()
+            .unwrap()
+            .scripted_calls
+            .push_back(gml_types::ParsedCall::new(
+                name,
+                args.as_object().unwrap().clone(),
+                id,
+            ));
+    }
+    let (_, answer) = post_turn_request(&state, "Полечу", Some("departure")).await;
+    assert_successful_done(&answer);
+    let frames = sse_payloads(&answer);
+    assert_eq!(frames.iter().filter(|e| e["kind"] == "time").count(), 1);
+    let saved = state.store.load_chat("shared", &chat).unwrap();
+    let canon = &saved.session.world.world_canon;
+    assert_eq!(canon.atlas_hex_for_place(&canon.player_place_id), Some(end));
+    assert_eq!(canon.clock_minutes, before + flight.minutes);
+    assert_eq!(canon.planned_destination, None);
+    assert_eq!(canon.player_place_id, "market");
+    let path = format!("/chats/{chat}/atlas/travel?x={}&y={}", start.x, start.y);
+    let preview = body(get(&state, &path).await);
+    let landing = preview["landings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["place_id"] == origin)
+        .unwrap();
+    let command = format!(
+        "/atlas {}",
+        json!({"origin":"market","destination":start,
+        "mode":landing["mode"],"landing_place_id":origin,"label":"Лечу обратно."})
+    );
+    let (_, response) = post_turn_request(&state, &command, Some("return")).await;
+    assert_successful_done(&response);
+    let saved = state.store.load_chat("shared", &chat).unwrap();
+    let canon = &saved.session.world.world_canon;
+    assert_eq!(canon.player_place_id, origin);
+    assert_eq!(
+        canon.clock_minutes,
+        before + flight.minutes + landing["minutes"].as_i64().unwrap()
+    );
+}
+
+#[tokio::test]
 async fn atlas_travel_preview_and_turn_share_the_route_and_charge_time_once() {
     use super::{assert_successful_done, install_identity_spy, post_turn_request, sse_payloads};
     use gml_world::atlas::WorldAtlas;
