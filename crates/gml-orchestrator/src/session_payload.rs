@@ -809,6 +809,9 @@ fn world_to_payload(world: &World) -> Value {
     m.insert("story_title".into(), json!(world.story_title));
     m.insert("story_brief".into(), json!(world.story_brief));
     m.insert("dice_seed".into(), json!(world.dice_seed as u64));
+    if let Some(branch) = &world.loot_branch {
+        m.insert("loot_branch".into(), json!(branch));
+    }
     m.insert(
         "forced_die_next".into(),
         world
@@ -1114,6 +1117,10 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
         .and_then(|v| v.as_u64())
         .map(|n| n as u128)
         .unwrap_or(0);
+    world.loot_branch = data
+        .get("loot_branch")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     world.forced_die_next = int_or_none(data.get("forced_die_next"));
     world.forced_die_all = int_or_none(data.get("forced_die_all"));
     world.story_ref = package_ref_from_payload(data.get("story_ref"));

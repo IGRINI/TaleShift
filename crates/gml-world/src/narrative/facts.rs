@@ -33,6 +33,12 @@ pub struct Fact {
 }
 
 impl Fact {
+    pub(super) fn normalize_defeat_key(&mut self) {
+        if self.key == "condition.taken_out" {
+            self.key = "taken_out".into();
+        }
+    }
+
     pub(super) fn validate(&self) -> Result<()> {
         if !token(&self.subject)
             || !token(&self.key)

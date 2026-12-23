@@ -7,6 +7,9 @@
 
 use std::sync::Arc;
 
+#[path = "roundtrip/branch_loot.rs"]
+mod branch_loot;
+
 use serde_json::{json, Map, Value};
 
 use gml_config::Config;
@@ -454,7 +457,11 @@ fn rewind_and_branch_restore_exact_state_and_keep_only_ten_turns() {
     let branch = store.load_chat(guest, &branch_id).expect("load branch");
     assert_eq!(
         without_provider_identities(&branch.payload_json()),
-        without_provider_identities(&pre_turn_payloads[3])
+        {
+            let mut expected = without_provider_identities(&pre_turn_payloads[3]);
+            expected["session"]["world"]["loot_branch"] = json!(branch_id);
+            expected
+        }
     );
     assert_eq!(branch.turn_count, 3);
     assert_eq!(branch.rewindable_turns, vec![3]);
@@ -484,7 +491,11 @@ fn rewind_and_branch_restore_exact_state_and_keep_only_ten_turns() {
         .expect("load rewound branch");
     assert_eq!(
         without_provider_identities(&branch_rewound.payload_json()),
-        without_provider_identities(&pre_turn_payloads[2])
+        {
+            let mut expected = without_provider_identities(&pre_turn_payloads[2]);
+            expected["session"]["world"]["loot_branch"] = json!(branch_id);
+            expected
+        }
     );
     assert_ne!(
         branch_rewound.session.client_session_id,

@@ -103,6 +103,11 @@ pub struct DialogRuntime {
 }
 
 impl DialogRuntime {
+    fn initialize_branch(&mut self) {
+        self.session.rotate_provider_identities_for_branch();
+        self.session.world.loot_branch = Some(self.chat_id.clone());
+    }
+
     /// `_runtime_to_payload(runtime)` -> `{schema_version, turn_count, session,
     /// transcript}`.
     pub fn to_payload(&self) -> Value {
@@ -1226,7 +1231,7 @@ impl DialogStore {
             .filter(|checkpoint_turn| *checkpoint_turn < turn)
             .collect();
         if matches!(prepared_kind, PreparedHistoryKind::Branch { .. }) {
-            runtime.session.rotate_provider_identities_for_branch();
+            runtime.initialize_branch();
         }
 
         Ok(PreparedHistoryTurn {
@@ -1349,9 +1354,7 @@ impl DialogStore {
                         String::new(),
                         prepared.turn.saturating_sub(1),
                     )?;
-                    checkpoint_runtime
-                        .session
-                        .rotate_provider_identities_for_branch();
+                    checkpoint_runtime.initialize_branch();
                     insert_inherited_checkpoint(
                         &tx,
                         &runtime.guest_id,
@@ -1627,7 +1630,7 @@ impl DialogStore {
             String::new(),
             source_turn_count,
         )?;
-        runtime.session.rotate_provider_identities_for_branch();
+        runtime.initialize_branch();
 
         let inherited_checkpoints =
             load_inherited_branch_checkpoints(&tx, guest_id, source_chat_id, turn)?;
@@ -1645,9 +1648,7 @@ impl DialogStore {
                 String::new(),
                 source_turn_count,
             )?;
-            checkpoint_runtime
-                .session
-                .rotate_provider_identities_for_branch();
+            checkpoint_runtime.initialize_branch();
             insert_inherited_checkpoint(
                 &tx,
                 guest_id,

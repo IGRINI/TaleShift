@@ -164,6 +164,7 @@ impl NarrativeState {
                 return Err("invalid narrative fact id".into());
             }
         }
+        state.restore_legacy_defeats();
         state.restore_legacy_gains();
         state.prepare_schools();
         Ok(state)
@@ -401,6 +402,7 @@ impl NarrativeState {
                 let mut fact: Fact =
                     serde_json::from_value(args.get("fact").cloned().ok_or("fact required")?)
                         .map_err(|e| e.to_string())?;
+                fact.normalize_defeat_key();
                 fact.validate()?;
                 if fact.key == "taken_out" {
                     return Err("resolve the opposed exchange to take a participant out".into());

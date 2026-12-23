@@ -1,7 +1,6 @@
 use super::World;
 use crate::{
     bestiary::{CreatureSize, LootType},
-    canon::ids::DetRng,
     economy::MATERIALS,
 };
 use serde::Deserialize;
@@ -132,7 +131,7 @@ impl World {
         if usable.is_empty() {
             return Ok(json!({"unavailable_reason":"All suitable parts were lost"}));
         }
-        let mut rng = DetRng::from_parts(&[&self.dice_seed.to_string(), "trophy_part", id, &t.id]);
+        let mut rng = self.loot_rng("trophy_part", id, &t.id);
         let index = rng.range(1, usable.len()) - 1;
         Ok(json!({"items":[usable.swap_remove(index)]}))
     }

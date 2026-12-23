@@ -66,6 +66,13 @@ struct Check {
     stakes: BTreeMap<Outcome, Vec<Fact>>,
 }
 
+fn decisive_loss(outcome: Outcome, actor: &str, opponent: Option<&str>, subject: &str) -> bool {
+    opponent.is_some_and(|target| {
+        outcome == Outcome::Success && target == subject
+            || outcome == Outcome::Failure && actor == subject
+    })
+}
+
 fn player() -> String {
     "player".into()
 }
@@ -144,6 +151,40 @@ impl Decision {
 }
 
 impl NarrativeState {
+    pub(super) fn restore_legacy_defeats(&mut self) {
+        let aliases: Vec<_> = self
+            .facts
+            .iter()
+            .filter(|(id, f)| f.key == "condition.taken_out" && self.resolved_facts.contains(*id))
+            .map(|(id, f)| (id.clone(), f.clone()))
+            .collect();
+        for (id, mut fact) in aliases {
+            let Some(decision) = self.history.iter().rev().find(|d| {
+                d.consequences.iter().any(|f| {
+                    f.subject == fact.subject
+                        && matches!(f.key.as_str(), "taken_out" | "condition.taken_out")
+                })
+            }) else {
+                continue;
+            };
+            if !decision.consequences.contains(&fact)
+                || !decisive_loss(
+                    decision.outcome,
+                    &decision.actor.actor,
+                    decision.opponent.as_ref().map(|side| side.actor.as_str()),
+                    &fact.subject,
+                )
+            {
+                continue;
+            }
+            fact.normalize_defeat_key();
+            self.facts.remove(&id);
+            self.resolved_facts.remove(&id);
+            self.resolved_facts.insert(fact.id());
+            self.facts.entry(fact.id()).or_insert(fact);
+        }
+    }
+
     pub(super) fn fact_views<'a>(
         &self,
         facts: impl Iterator<Item = &'a Fact>,
@@ -357,11 +398,10 @@ impl NarrativeState {
                 if f.subject == "scene" {
                     f.subject = place.into();
                 }
+                f.normalize_defeat_key();
                 f.validate()?;
                 if f.key == "taken_out"
-                    && !(c.opponent.is_some()
-                        && (*branch == Outcome::Success && c.opponent.as_ref() == Some(&f.subject)
-                            || *branch == Outcome::Failure && f.subject == c.actor))
+                    && !decisive_loss(*branch, &c.actor, c.opponent.as_deref(), &f.subject)
                 {
                     return Err("taken_out requires a decisive opposed result for its loser".into());
                 }

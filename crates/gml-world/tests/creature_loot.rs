@@ -172,3 +172,90 @@ fn world_chance_can_change_the_species_yield_and_never_duplicates_the_same_hide(
     assert_eq!(second_defeat["loot"]["items"], json!([]));
     assert_eq!(world.scene.items.len(), 2);
 }
+
+#[test]
+fn defeat_alias_requires_a_decisive_exchange_and_restores_verified_legacy_victories() {
+    let mut world = world();
+    spawn(
+        &mut world,
+        "doe",
+        4,
+        LootQuality::Rare,
+        LootType::NaturalTrophy,
+    );
+    world.activate_narrative(&json!({"player_character":{"name":"Scout","abilities":{"str":30},"skills":{"push":10}}})).unwrap();
+    let fact = json!({"subject":"doe","key":"condition.taken_out","text":"Defeated"});
+    let check = json!({"intent":"Defeat the doe","approach":"Cast a net","ability":"str","skill":"push",
+        "opponent":"doe","opposition_ability":"str","stakes":{"success":[fact]}});
+    assert!(world
+        .narrative_action(
+            "record_fact",
+            "free",
+            &json!({"fact":fact,"reason":"Automatic"}),
+            1
+        )
+        .is_err());
+    let mut invalid = check.clone();
+    invalid["stakes"] = json!({"partial":[fact]});
+    assert!(world
+        .narrative_action("resolve", "partial", &invalid, 1)
+        .is_err());
+    invalid["stakes"] =
+        json!({"success":[{"subject":"player","key":"condition.taken_out","text":"Lost"}]});
+    assert!(world
+        .narrative_action("resolve", "winner", &invalid, 1)
+        .is_err());
+    let result = world.narrative_action("resolve", "net", &check, 1).unwrap();
+    assert_eq!(result["consequences"][0]["key"], "taken_out");
+    assert_eq!(
+        world.narrative_action("resolve", "net", &check, 1).unwrap(),
+        result
+    );
+    assert!(world.trophy_context("doe").is_some());
+    let mut saved = json!(world.narrative);
+    let mut old = saved["facts"]
+        .as_object_mut()
+        .unwrap()
+        .remove("doe/taken_out")
+        .unwrap();
+    old["key"] = json!("condition.taken_out");
+    saved["facts"]["doe/condition.taken_out"] = old.clone();
+    saved["resolved_facts"] = json!(["doe/condition.taken_out"]);
+    saved["history"][0]["consequences"][0] = old;
+    let restore = gml_world::narrative::NarrativeState::from_payload;
+    let mut partial = saved.clone();
+    partial["history"][0]["outcome"] = json!("partial");
+    assert!(!restore(partial).unwrap().is_taken_out("doe"));
+    world.narrative = Some(restore(saved).unwrap());
+    assert!(world.trophy_context("doe").is_some());
+    world
+        .defeat_creature("doe", &json!({"items":[hide()]}))
+        .unwrap();
+}
+
+#[test]
+fn unsettled_loot_uses_the_branch_but_is_stable_within_it() {
+    let rolls = |branch: Option<&str>| {
+        let mut world = world();
+        world.loot_branch = branch.map(str::to_owned);
+        let proposal = json!({"items":[hide()]});
+        (0..16)
+            .map(|n| {
+                let id = format!("doe_{n}");
+                spawn(
+                    &mut world,
+                    &id,
+                    6,
+                    LootQuality::Rare,
+                    LootType::NaturalTrophy,
+                );
+                let result = world.defeat_creature(&id, &proposal).unwrap();
+                !result["loot"]["items"].as_array().unwrap().is_empty()
+            })
+            .collect::<Vec<_>>()
+    };
+    let fork = rolls(Some("branch"));
+    assert_eq!(fork, rolls(Some("branch")));
+    assert_ne!(fork, rolls(None));
+    assert_ne!(fork, rolls(Some("sibling")));
+}

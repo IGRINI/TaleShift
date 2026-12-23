@@ -221,6 +221,14 @@ impl LootProposal {
 }
 
 impl World {
+    pub(super) fn loot_rng(&self, purpose: &str, id: &str, species: &str) -> DetRng {
+        let seed = self.dice_seed.to_string();
+        match self.loot_branch.as_deref() {
+            Some(branch) => DetRng::from_parts(&[&seed, branch, purpose, id, species]),
+            None => DetRng::from_parts(&[&seed, purpose, id, species]),
+        }
+    }
+
     pub fn defeat_creature(&mut self, id: &str, proposal: &Value) -> Result<Value, String> {
         let creature = self
             .creatures
@@ -246,8 +254,7 @@ impl World {
             .loot_quality
             .unwrap_or_else(|| legacy_quality(card.strength));
         let (species_chance, world_chance) = proposal.chances(card, quality)?;
-        let mut rng =
-            DetRng::from_parts(&[&self.dice_seed.to_string(), "bestiary_loot", id, &card.id]);
+        let mut rng = self.loot_rng("bestiary_loot", id, &card.id);
         let species_hit = rng.range(1, 100) <= usize::from(species_chance);
         let world_hit = rng.range(1, 100) <= usize::from(world_chance);
         let mut names: BTreeSet<_> = self
