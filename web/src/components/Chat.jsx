@@ -133,13 +133,14 @@ export default function Chat({
   }, []);
 
   const context = useMemo(() => ({ storyBrief, scene, npcs, lastChapter }), [storyBrief, scene, npcs, lastChapter]);
+  const registry = useMemo(() => ({ ...entities, scene }), [entities, scene]);
   const visualActions = useMemo(
     () => ({ regenerate: typeof onRegenerateVisual === "function" ? onRegenerateVisual : null }),
     [onRegenerateVisual]
   );
   return (
     <ChatScrollContext.Provider value={scrollCtx}>
-      <EntityRegistryContext.Provider value={entities}>
+      <EntityRegistryContext.Provider value={registry}>
       <NpcRosterContext.Provider value={npcs}>
       <VisualActionsContext.Provider value={visualActions}>
       <StatusLabelsContext.Provider value={statusLabels || {}}>

@@ -111,10 +111,6 @@ function hasTextBoundary(src, start, end) {
   return !isWordChar(src[start - 1]) && !isWordChar(src[end]);
 }
 
-function entityLabel(entity) {
-  return String(entity?.label || entity?.title || entity?.name || "").trim();
-}
-
 function addUniqueName(rows, value) {
   const clean = String(value || "").trim();
   if (clean) rows.push(clean);
@@ -160,36 +156,46 @@ function addRussianNameForms(rows, name) {
   addUniqueName(rows, `${clean}е`);
 }
 
-function entityAliases(entity) {
-  const names = [entityLabel(entity), entity?.title, entity?.name, ...(Array.isArray(entity?.aliases) ? entity.aliases : [])]
-    .map((value) => String(value || "").trim())
-    .filter(Boolean);
-  const main = names[0] || "";
-  const words = main.match(/[\p{L}\p{N}_-]+/gu) || [];
-  if (words.length > 1) {
-    const last = words[words.length - 1];
-    if (last && last.length >= 3) names.push(last);
+function entityAliases(entity, local) {
+  const names = [];
+  const known = entity.known_name ?? (entity.public_label ? "" : entity.name);
+  const visible = known || entity.label || entity.name || entity.title || "";
+  const name = visible.split(/[,;(]|\s+[—–-]\s+/u, 1)[0].trim();
+  const parts = name.split(/\s+/);
+  if (parts.length === 2 && parts.every(part => /^\p{Lu}[\p{L}'’-]+$/u.test(part))) {
+    names.push(name, ...parts);
+  } else if (known || local) {
+    addUniqueName(names, name);
+  }
+  if (local) {
+    const aliases = Array.isArray(entity.aliases) ? entity.aliases : [];
+    for (const label of [entity.label, entity.title, entity.name, entity.public_label, ...aliases]) {
+      addUniqueName(names, label);
+    }
   }
   for (const name of [...names]) addRussianNameForms(names, name);
   return names;
 }
 
 function autoEntityCandidates(registry) {
-  const byKey = registry?.byKey || {};
-  const seen = new Set();
-  const rows = [];
-  for (const entity of Object.values(byKey)) {
+  const scene = registry?.scene;
+  const present = new Set(scene?.present_npcs || []);
+  const matches = new Map();
+  for (const entity of Object.values(registry?.byKey || {})) {
     const kind = canonicalKind(entity?.kind || entity?.type);
     if (kind !== "npc") continue;
-    for (const label of entityAliases(entity)) {
+    const where = scene?.npc_whereabouts?.[entity.id];
+    const local = present.has(entity.id) || (
+      scene?.location_id && where?.location_id === scene.location_id && where.status === "known"
+    );
+    for (const label of entityAliases(entity, local)) {
       if (label.length < 3) continue;
-      const dedupeKey = `${kind}:${label.toLocaleLowerCase(interfaceLocale())}`;
-      if (seen.has(dedupeKey)) continue;
-      seen.add(dedupeKey);
-      rows.push({ entity, kind, label, needle: label.toLocaleLowerCase(interfaceLocale()) });
+      const needle = label.toLocaleLowerCase(interfaceLocale());
+      if (!matches.has(needle)) matches.set(needle, { entity, kind, label, needle });
+      else if (matches.get(needle)?.entity !== entity) matches.set(needle, null);
     }
   }
-  return rows.sort((a, b) => b.label.length - a.label.length);
+  return [...matches.values()].filter(Boolean).sort((a, b) => b.label.length - a.label.length);
 }
 
 function findNextEntityMatch(line, start, candidates) {

@@ -19,11 +19,60 @@ const [{ default: MarkdownText, MarkdownInline }, { default: Message }, { Archit
 
 await setUiLanguage("ru");
 const registry = normalizeEntities([{ kind: "npc", id: "ada", name: "Ада", color: "#abc" }]);
-const render = (component, props) => renderToStaticMarkup(
+const render = (component, props, entities = registry) => renderToStaticMarkup(
   createElement(SpeechContext.Provider, { value: null },
-    createElement(EntityRegistryContext.Provider, { value: registry }, createElement(component, props)))
+    createElement(EntityRegistryContext.Provider, { value: entities }, createElement(component, props)))
 );
 const md = children => render(MarkdownText, { children });
+
+function playerMessage(text, npcs, scene) {
+  const refs = npcs.map(({ id, name, color }) => ({ kind: "npc", id, label: name, title: name, color }));
+  return render(Message, { m: { type: "player", text } }, { ...normalizeEntities(refs, npcs), scene });
+}
+
+test("a merchant's description never makes her the tanner, but her visible name works anywhere", () => {
+  const name = "Веса Марен, торговка дорожным снаряжением у кожевника";
+  const merchant = { id: "vesa", name, known_name: "", public_label: name, color: "#abc" };
+  const market = { location_id: "market", present_npcs: ["vesa"] };
+  const port = { location_id: "port", npc_whereabouts: { vesa: { location_id: "market", status: "known" } } };
+  for (const scene of [market, port]) {
+    assert.doesNotMatch(playerMessage("Подхожу к кожевнику", [merchant], scene), /entity-ref-npc/);
+  }
+  const html = playerMessage("Веса Марен и торговка. Пишу Весе.", [merchant], port);
+  assert.equal(html.match(/entity-ref-npc/g)?.length, 2);
+  assert.match(html, />Веса Марен<\/span>/);
+  assert.match(html, />Весе<\/span>/);
+  assert.match(playerMessage("[[npc:vesa|торговка]]", [merchant], port), /entity-ref-npc.*#abc/);
+});
+
+test("a learned name stays global while the public occupation stays local", () => {
+  const npc = { id: "borin", name: "Борин", known_name: "Борин", public_label: "Кожевник" };
+  const text = "Передаю Борину письмо кожевнику";
+  const local = playerMessage(text, [npc], { present_npcs: ["borin"] });
+  assert.equal(local.match(/entity-ref-npc/g)?.length, 2);
+  const distant = playerMessage(text, [npc], { location_id: "port" });
+  assert.equal(distant.match(/entity-ref-npc/g)?.length, 1);
+  assert.match(distant, />Борину<\/span>/);
+});
+
+test("occupations follow confirmed locations and never select an arbitrary NPC", () => {
+  const tanner = { id: "old", name: "Кожевник", public_label: "Кожевник", known_name: "", color: "#aaa" };
+  const other = { ...tanner, id: "new", color: "#bbb" };
+  const text = "Подхожу к кожевнику";
+  const npcs = [tanner, other];
+  const scene = {
+    location_id: "port",
+    npc_whereabouts: {
+      old: { location_id: "market", location_name: "Рынок", status: "known" },
+      new: { location_id: "port", location_name: "Рынок", status: "known" },
+    },
+  };
+  assert.match(playerMessage(text, npcs, scene), /entity-ref-npc.*#bbb/);
+  assert.match(playerMessage(text, npcs, { present_npcs: ["old"] }), /entity-ref-npc.*#aaa/);
+  assert.doesNotMatch(playerMessage(text, npcs, { present_npcs: ["old", "new"] }), /entity-ref-npc/);
+  assert.doesNotMatch(playerMessage(text, npcs, { ...scene, location_id: "inn" }), /entity-ref-npc/);
+  assert.doesNotMatch(playerMessage(text, npcs, undefined), /entity-ref-npc/);
+});
 
 const table = [
   "| Кто | Действие | Цена |",
