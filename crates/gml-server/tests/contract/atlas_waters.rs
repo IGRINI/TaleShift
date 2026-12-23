@@ -20,17 +20,14 @@ async fn waterways_are_clipped_to_charted_hexes_and_survive_in_the_campaign_snap
     let app = mock_state(&tmp);
     let id = create_saved_world(&app, "Salt and tributaries").await;
     let path = format!("/worlds/{id}/atlas");
-    let initial = success(
-        post(
-            &app,
-            &format!("{path}/regenerate"),
-            json!({
-                "seed":42, "settings":{"river_density":3,"lake_density":3,"island_density":3},
-                "illustrate":false
-            }),
-        )
-        .await,
+    super::atlas::architect_layout(
+        &app,
+        &id,
+        json!({
+            "seed":42,"settings":{"river_density":3,"lake_density":3,"island_density":3}
+        }),
     );
+    let initial = success(get(&app, &path).await);
     let full = atlas(&initial);
     assert!(!full.geography.lakes.is_empty() && !full.geography.islands.is_empty());
     let river = full.geography.rivers.first().unwrap();
@@ -99,18 +96,14 @@ async fn waterways_are_clipped_to_charted_hexes_and_survive_in_the_campaign_snap
     for river in &player.geography.rivers {
         assert!(expected.contains(&river.from) && expected.contains(&river.to));
     }
-    let simpler = success(
-        post(
-            &app,
-            &format!("{path}/regenerate"),
-            json!({
-                "seed":42,"base_revision":initial["revision"],
-                "settings":{"river_density":0,"lake_density":0,"island_density":0},
-                "illustrate":false
-            }),
-        )
-        .await,
+    super::atlas::architect_layout(
+        &app,
+        &id,
+        json!({
+            "seed":42,"settings":{"river_density":0,"lake_density":0,"island_density":0}
+        }),
     );
+    let simpler = success(get(&app, &path).await);
     let dry = atlas(&simpler).geography;
     assert!(dry.rivers.is_empty() && dry.lakes.is_empty() && dry.islands.is_empty());
     assert_eq!(

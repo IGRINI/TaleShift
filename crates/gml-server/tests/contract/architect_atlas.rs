@@ -634,3 +634,69 @@ async fn world_architect_can_order_illustration_without_replacing_terrain() {
     assert!(!reported["illustration"].is_null());
     assert_eq!(state.world_store.world_atlas(id).unwrap().map, previous);
 }
+
+#[tokio::test]
+async fn architect_moves_an_established_catalog_without_replacing_or_duplicating_places() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    let spy = install_identity_spy(&mut state);
+    state
+        .settings
+        .update(json!({"image_enabled":false,"response_language":"ru-RU"}).as_object());
+    let id = super::create_saved_world(&state, "Архипелаг").await;
+    let saved = state.world_store.world_atlas(&id).unwrap();
+    let mut town = saved.map.sites[0].clone();
+    town.name = "Северная Гавань".into();
+    town.description = "Город на скале".into();
+    town.notes = vec!["Тайный ход".into()];
+    let before = state
+        .world_store
+        .edit_atlas(
+            &id,
+            &saved.revision(),
+            gml_world::atlas::AtlasEdits {
+                sites: vec![town],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .map;
+    for seed in [149, 215] {
+        spy.lock()
+            .unwrap()
+            .scripted_calls
+            .push_back(ParsedCall::new(
+                "world_map",
+                json!({"action":"generate","seed":seed,"settings":{"width":64,"height":48}})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                "generate",
+            ));
+        let (_, stream) = post(
+            &state,
+            "/world-architect/chat",
+            json!({
+                "world_id":id, "message":"Перенеси места на новую карту."
+            }),
+        )
+        .await;
+        assert_eq!(architect_result(&stream)["ok"], true);
+        let after = state.world_store.world_atlas(&id).unwrap().map;
+        assert_eq!(after.seed, seed);
+        assert_eq!(after.sites.len(), before.sites.len());
+        for site in &before.sites {
+            let placed = after.site(&site.place_id).unwrap();
+            assert_eq!(
+                placed,
+                &gml_world::atlas::AtlasSite {
+                    x: placed.x,
+                    y: placed.y,
+                    ..site.clone()
+                }
+            );
+        }
+        after.validate().unwrap();
+    }
+}

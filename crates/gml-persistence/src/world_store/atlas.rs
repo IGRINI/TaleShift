@@ -1,9 +1,6 @@
 use super::{now_timestamp, token_urlsafe, StoreError, WorldEnvelope, WorldStore};
 use gml_types::ContentLocale;
-use gml_world::atlas::{
-    default_biomes, factions_for_lore, AtlasEdits, AtlasFaction, AtlasGeneration, AtlasSettings,
-    WorldAtlas,
-};
+use gml_world::atlas::{factions_for_lore, AtlasEdits, AtlasFaction, AtlasGeneration, WorldAtlas};
 use gml_world::canon::ids::hash_parts;
 use gml_world::{World, WorldLore};
 use serde::{Deserialize, Serialize};
@@ -54,18 +51,20 @@ pub(crate) fn default_campaign_atlas(world: &World) -> Result<WorldAtlas, StoreE
             }
         });
     let canon = &world.world_canon;
-    let locale = if world.world_ref.is_some() {
-        ContentLocale::English
-    } else {
-        canon.content_locale
-    };
-    WorldAtlas::generate_with_factions(
-        map_seed(&identity),
-        AtlasSettings::default(),
-        default_biomes(),
-        factions_for_lore(&canon.world_lore, locale),
-    )
+    AtlasGeneration {
+        factions: Some(factions_for_lore(&canon.world_lore, canon.content_locale)),
+        ..Default::default()
+    }
+    .build(map_seed(&identity), canon.content_locale, None)
     .map_err(StoreError::Payload)
+}
+
+fn atlas_locale(payload: &Value) -> ContentLocale {
+    let language = payload["atlas_content_locale"]
+        .as_str()
+        .or_else(|| payload["response_language"].as_str())
+        .unwrap_or("en");
+    ContentLocale::from_language_tag(language)
 }
 
 fn setting_factions(payload: &Value) -> Vec<AtlasFaction> {
@@ -80,12 +79,7 @@ fn setting_factions(payload: &Value) -> Vec<AtlasFaction> {
             .unwrap_or_default()
             .into();
     }
-    let language = payload["atlas_content_locale"]
-        .as_str()
-        .or_else(|| payload["response_language"].as_str())
-        .unwrap_or("en");
-    let locale = ContentLocale::from_language_tag(language);
-    factions_for_lore(&lore, locale)
+    factions_for_lore(&lore, atlas_locale(payload))
 }
 
 pub(super) fn configured_record(
@@ -121,6 +115,7 @@ pub(super) fn configured_record(
             _ => setting_factions(payload),
         });
     }
+    let illustrate = plan.illustrate;
     let mut saved = if let Some(mut saved) = prior {
         let map = saved.map.reconfigured(&plan).map_err(StoreError::Payload)?;
         if !saved.map.same_cartography(&map) {
@@ -131,22 +126,17 @@ pub(super) fn configured_record(
     } else {
         let seed = plan.seed.unwrap_or_else(|| map_seed(id));
         SavedAtlas {
-            map: WorldAtlas::generate_with_regions(
-                seed,
-                plan.settings,
-                plan.biomes,
-                plan.factions.unwrap_or_default(),
-                plan.regions,
-            )
-            .map_err(StoreError::Payload)?,
+            map: plan
+                .build(seed, atlas_locale(payload), None)
+                .map_err(StoreError::Payload)?,
             art: String::new(),
             upload_revision: String::new(),
-            illustrate: plan.illustrate,
+            illustrate,
             custom_factions: custom,
             campaign_art: BTreeMap::new(),
         }
     };
-    saved.illustrate = plan.illustrate;
+    saved.illustrate = illustrate;
     saved.custom_factions = custom;
     if raw.is_some() {
         payload["atlas_generation"] = serde_json::json!(saved.generation());
@@ -295,81 +285,19 @@ impl WorldStore {
             .cloned())
     }
 
-    pub fn regenerate_atlas(
+    pub fn generate_architect_atlas(
         &self,
         id: &str,
-        seed: u32,
-        settings: AtlasSettings,
+        mut plan: AtlasGeneration,
+        expected: &str,
+        starter: bool,
     ) -> Result<SavedAtlas, StoreError> {
-        self.regenerate_atlas_if_current(id, seed, settings, None)?
-            .ok_or_else(|| StoreError::Other("unexpected world atlas conflict".into()))
-    }
-
-    pub fn regenerate_atlas_if_current(
-        &self,
-        id: &str,
-        seed: u32,
-        settings: AtlasSettings,
-        expected: Option<&str>,
-    ) -> Result<Option<SavedAtlas>, StoreError> {
-        let plan = AtlasGeneration {
-            settings,
-            seed: Some(seed),
-            ..Default::default()
-        };
-        self.regenerate(id, &plan, expected, true)
-    }
-
-    pub fn generate_atlas(
-        &self,
-        id: &str,
-        plan: &AtlasGeneration,
-        expected: Option<&str>,
-    ) -> Result<Option<SavedAtlas>, StoreError> {
-        self.regenerate(id, plan, expected, false)
-    }
-
-    fn regenerate(
-        &self,
-        id: &str,
-        plan: &AtlasGeneration,
-        expected: Option<&str>,
-        preserve_palette: bool,
-    ) -> Result<Option<SavedAtlas>, StoreError> {
         let _guard = self.write_lock.lock().expect("world write lock poisoned");
-        let mut env = if expected.is_some() {
-            self.envelope_with_atlas(id)?
-        } else {
-            self.atlas_envelope(id)?
-        };
-        let mut plan = plan.clone();
-        if let Some(revision) = expected {
-            if SavedAtlas::from_record(env.atlas.clone())?.revision() != revision {
-                return Ok(None);
-            }
+        let mut env = self.envelope_with_atlas(id)?;
+        let mut saved = SavedAtlas::from_record(env.atlas.clone())?;
+        if saved.revision() != expected {
+            return Err(StoreError::AtlasChanged);
         }
-        let previous = SavedAtlas::from_record(env.atlas.clone()).ok();
-        let mut campaign_art = BTreeMap::new();
-        let mut upload_revision = String::new();
-        let previous_custom = previous.as_ref().is_some_and(|s| s.custom_factions);
-        if let Some(saved) = previous {
-            campaign_art = saved.campaign_art;
-            upload_revision = saved.upload_revision;
-            if preserve_palette {
-                plan.biomes = saved.map.biomes;
-                plan.regions = saved.map.regions;
-                plan.illustrate = saved.illustrate;
-            }
-            if plan.factions.is_none() && saved.custom_factions {
-                plan.factions = Some(saved.map.factions);
-            }
-        }
-        let custom = previous_custom
-            || plan.factions.is_some()
-            || plan
-                .regions
-                .iter()
-                .any(|region| region.faction_id.is_some());
         let seed = match plan.seed {
             Some(seed) => seed,
             None => {
@@ -378,27 +306,36 @@ impl WorldStore {
                 u32::from_le_bytes(raw)
             }
         };
-        let factions = plan
-            .factions
-            .unwrap_or_else(|| setting_factions(&env.payload));
-        let map = WorldAtlas::generate_with_regions(
-            seed,
-            plan.settings,
-            plan.biomes,
-            factions,
-            plan.regions,
-        )
+        let starter = starter && saved.campaign_art.is_empty();
+        if !starter && plan.settings.site_density != saved.map.settings.site_density {
+            return Err(StoreError::Payload("Site density applies only to initial creation. An established map keeps its places.".into()));
+        }
+        saved.custom_factions |=
+            plan.factions.is_some() || plan.regions.iter().any(|r| r.faction_id.is_some());
+        if plan.factions.is_none() {
+            plan.factions = Some(saved.map.factions.clone());
+        }
+        saved.illustrate = plan.illustrate;
+        let map = if !starter
+            && seed == saved.map.seed
+            && plan.settings == saved.map.settings
+            && gml_world::atlas::AtlasRegion::same_layout(&saved.map.regions, &plan.regions)
+        {
+            saved.map.reconfigured(&plan)
+        } else {
+            plan.build(
+                seed,
+                atlas_locale(&env.payload),
+                (!starter).then_some(&saved.map),
+            )
+        }
         .map_err(StoreError::Payload)?;
-        let saved = SavedAtlas {
-            map,
-            art: String::new(),
-            upload_revision,
-            illustrate: plan.illustrate,
-            custom_factions: custom,
-            campaign_art,
-        };
+        if !saved.map.same_cartography(&map) {
+            saved.art.clear();
+        }
+        saved.map = map;
         env.payload["atlas_generation"] = serde_json::json!(saved.generation());
-        self.write_changed_atlas(env, saved).map(Some)
+        self.write_changed_atlas(env, saved)
     }
 
     pub fn edit_atlas(
@@ -570,6 +507,49 @@ mod tests {
     use super::*;
     use gml_world::atlas::{AtlasTile, Biome};
 
+    fn relayout(store: &WorldStore, id: &str, seed: u32) -> SavedAtlas {
+        let current = store.world_atlas(id).unwrap();
+        let mut plan = current.generation();
+        plan.seed = Some(seed);
+        store
+            .generate_architect_atlas(id, plan, &current.revision(), false)
+            .unwrap()
+    }
+
+    #[test]
+    fn failed_relayout_cannot_replace_the_catalog_or_invalidate_the_illustration() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = WorldStore::new(dir.path()).unwrap();
+        let world = store
+            .create_world(serde_json::json!({"title":"Shore"}))
+            .unwrap();
+        let id = world["id"].as_str().unwrap();
+        let saved = store.world_atlas(id).unwrap();
+        let with_art = store
+            .save_atlas_art(id, &saved.map, "png", b"chart")
+            .unwrap()
+            .unwrap();
+        let version = store.world_version(id).unwrap();
+        let mut plan = saved.generation();
+        plan.settings.width = 16;
+        plan.settings.height = 12;
+        plan.settings.land_percent = 20;
+        assert!(matches!(
+            store.generate_architect_atlas(id, plan, &saved.revision(), false),
+            Err(StoreError::Payload(_))
+        ));
+        let mut sparse = saved.generation();
+        sparse.settings.site_density = 1;
+        assert!(matches!(
+            store.generate_architect_atlas(id, sparse, &saved.revision(), false),
+            Err(StoreError::Payload(_))
+        ));
+        let current = store.world_atlas(id).unwrap();
+        assert_eq!(current.map, saved.map);
+        assert_eq!(current.art, with_art.art);
+        assert_eq!(store.world_version(id).unwrap(), version);
+    }
+
     #[test]
     fn manual_atlas_uploads_reject_old_maps_and_supersede_only_older_image_requests() {
         let dir = tempfile::tempdir().unwrap();
@@ -581,9 +561,7 @@ mod tests {
         let (old, world) = store.atlas_art_source(id).unwrap();
         assert_eq!(world["title"], "Salt Road");
         store.launch_content(id).unwrap();
-        let current = store
-            .regenerate_atlas(id, old.map.seed.wrapping_add(1), old.map.settings)
-            .unwrap();
+        let current = relayout(&store, id, old.map.seed.wrapping_add(1));
         assert!(store
             .save_uploaded_atlas_art(id, &old.revision(), "png", b"stale upload")
             .unwrap()
@@ -638,9 +616,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(scaled["atlas_generation"]["settings"]["km_per_hex"], 70);
-        let new_map = store
-            .regenerate_atlas(id, original.seed.wrapping_add(1), original.settings)
-            .unwrap();
+        let new_map = relayout(&store, id, original.seed.wrapping_add(1));
         assert!(!new_map.map.same_cartography(&original));
         assert!(store
             .save_atlas_art(id, &original, "png", b"first")
@@ -750,7 +726,7 @@ mod tests {
                 serde_json::json!({"world_lore":{"power_centers":["New Order"]}}),
             )
             .unwrap();
-        let next = store.regenerate_atlas(id, 74, Default::default()).unwrap();
+        let next = relayout(&store, id, 74);
         assert!(next.custom_factions);
         assert_eq!(serde_json::json!(next.map.factions), custom);
         assert_eq!(next.map.sites[0].faction_id.as_deref(), Some("spire"));
@@ -793,10 +769,10 @@ mod tests {
         assert!(saved.art.is_empty());
         assert!(!store.has_asset(id, &art));
         assert!(store.edit_atlas(id, &base, edits).unwrap().is_none());
-        assert!(store
-            .regenerate_atlas_if_current(id, 4, Default::default(), Some(&base))
-            .unwrap()
-            .is_none());
+        assert!(matches!(
+            store.generate_architect_atlas(id, saved.generation(), &base, false),
+            Err(StoreError::AtlasChanged)
+        ));
         assert_eq!(store.world_version(id).unwrap(), version + 1);
         assert!(store
             .save_atlas_art(id, &original.map, "png", b"stale picture")

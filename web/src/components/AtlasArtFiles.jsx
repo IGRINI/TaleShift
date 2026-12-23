@@ -7,10 +7,10 @@ import Icon from "./Icon.jsx";
 const imageTypes = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
 const maxMiB = 32;
 
-export default function AtlasArtFiles({ id, revision, artDirection, binding, dirty, disabled, onBusy, onError, onConflict, onUploaded }) {
+export default function AtlasArtFiles({ id, revision, artDirection, binding, disabled, onBusy, onError, onConflict, onUploaded }) {
   const { t } = useTranslation("atlas");
   const active = useRef(false);
-  const blocked = disabled || dirty || !revision;
+  const blocked = disabled || !revision;
 
   function fail(status, message) {
     if (status === 409) onConflict();
@@ -55,7 +55,7 @@ export default function AtlasArtFiles({ id, revision, artDirection, binding, dir
   }
 
   return <div className="atlas-art-files">
-    {!dirty && <AtlasReferenceLink id={id} revision={revision} />}
+    <AtlasReferenceLink id={id} revision={revision} />
     <div className="atlas-setup-actions">
       <button type="button" className="btn" disabled={blocked} onClick={() => transfer()}>
         <Icon name="download" size={14} />{t("artFiles.export")}
@@ -70,6 +70,6 @@ export default function AtlasArtFiles({ id, revision, artDirection, binding, dir
           }} />
       </label>
     </div>
-    <p className="atlas-note">{dirty ? t("artFiles.unsaved") : t("artFiles.hint", { mib: maxMiB })}</p>
+    <p className="atlas-note">{t("artFiles.hint", { mib: maxMiB })}</p>
   </div>;
 }

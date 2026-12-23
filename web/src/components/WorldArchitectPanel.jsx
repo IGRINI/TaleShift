@@ -407,13 +407,13 @@ export default function WorldArchitectPanel({
     return () => window.clearTimeout(timer);
   }, [worldDraft.worldLore, imageJobs, locked, architectBusy, onGenerateImage, enqueueVisualGeneration]);
 
-  const saveWorld = async (asDraft = false) => {
+  const saveWorld = async () => {
     const span = worldSpan(atlasSetup.value.settings);
     const payload = { ...worldPayload, worldSize: worldPayload.worldSize || t("atlas:setup.extent", {
       width: Math.round(span.width), height: Math.round(span.height),
     }) };
     const saved = await onCreateWorld?.({ ...payload, worldLore: finalizeWorldLore(payload),
-      atlasGeneration: atlasSetup.recipe, atlasRevision: atlasSetup.revision, asDraft, ...modelBinding });
+      atlasGeneration: atlasSetup.recipe, atlasRevision: atlasSetup.revision, ...modelBinding });
     // Adopt the server-rewritten image URLs (/world-assets/<id>/<file>) so the
     // preview points at the package asset instead of the volatile sidecar URL.
     if (nativeLore && saved) setWorldDraft(worldDraftFromSaved(saved, worldDraftDefaults, defaultWorldTitles));
@@ -778,7 +778,7 @@ export default function WorldArchitectPanel({
             </label>
 
             <WorldAtlasSetup key={world?.id || ""} world={world} setup={atlasSetup} disabled={locked || architectBusy}
-              imageEnabled={imageEnabled} binding={modelBinding} onCreate={() => saveWorld(true)} onOpen={onOpenAtlas}
+              imageEnabled={imageEnabled} binding={modelBinding} onOpen={onOpenAtlas}
               prompt={worldDraft.worldLore?.world_map_prompt_en || ""} onPrompt={value => updateLoreText("world_map_prompt_en", value)} />
             {visualPromptSnapshot(worldDraft.worldLore).some(({ prompt, imageUrl }) => prompt || imageUrl) && (
               <div className="world-visual-gallery" aria-label={t("world.visual.galleryAriaLabel")}>

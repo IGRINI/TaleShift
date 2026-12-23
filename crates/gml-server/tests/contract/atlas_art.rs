@@ -232,16 +232,8 @@ async fn atlas_art_sends_a_png_and_style_and_rejects_an_obsolete_result() {
         .unwrap()
         .forget();
     let seed = original["seed"].as_u64().unwrap() ^ 1;
-    let (status, body) = post(
-        &state,
-        &format!("{atlas_url}/regenerate"),
-        json!({
-            "seed":seed, "settings":original["settings"]
-        }),
-    )
-    .await;
+    super::atlas::architect_layout(&state, &id, json!({"seed":seed}));
     images.release.add_permits(1);
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let (status, body) = timeout(Duration::from_secs(8), in_flight)
         .await
         .unwrap()

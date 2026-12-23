@@ -21,6 +21,7 @@ export const FLAG_META = [
   { key: "npcInternals" },
   { key: "memoryOps" },
   { key: "historyDebug" },
+  { key: "mapEditor" },
 ];
 
 const FLAG_KEYS = FLAG_META.map((f) => f.key);

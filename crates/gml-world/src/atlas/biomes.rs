@@ -226,12 +226,8 @@ impl super::WorldAtlas {
             || layout != plan.settings
             || !AtlasRegion::same_layout(&self.regions, &plan.regions)
         {
-            return Self::generate_with_regions(
-                seed,
-                plan.settings,
-                plan.biomes.clone(),
-                factions.clone(),
-                plan.regions.clone(),
+            return Err(
+                "Only the world architect can change the layout of an existing map.".into(),
             );
         }
         let mut next = self.clone();

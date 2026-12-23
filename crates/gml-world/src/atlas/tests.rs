@@ -3,6 +3,30 @@ use std::collections::{BTreeSet, VecDeque};
 use super::*;
 
 #[test]
+fn response_locale_only_changes_generated_names() {
+    use gml_types::ContentLocale;
+    let build = |locale| AtlasGeneration::default().build(92, locale, None).unwrap();
+    let english = build(ContentLocale::English);
+    let mut russian = build(ContentLocale::Russian);
+    assert_eq!(russian, build(ContentLocale::Russian));
+    let names = russian
+        .sites
+        .iter()
+        .map(|s| &s.name)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(names.len(), russian.sites.len());
+    for (en, ru) in english.sites.iter().zip(&mut russian.sites) {
+        assert!(en.name.is_ascii());
+        assert!(ru
+            .name
+            .chars()
+            .all(|c| c == ' ' || ('А'..='я').contains(&c) || c == 'ё'));
+        ru.name.clone_from(&en.name);
+    }
+    assert_eq!(english, russian);
+}
+
+#[test]
 fn planet_atlas_uses_only_its_palette_and_keeps_unseen_biomes_out_of_player_view() {
     let make = |id: &str, terrain| AtlasBiome {
         id: id.into(),

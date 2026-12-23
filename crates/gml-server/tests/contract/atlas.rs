@@ -8,6 +8,18 @@ fn body(response: (StatusCode, Vec<u8>)) -> Value {
     serde_json::from_slice(&data).unwrap()
 }
 
+pub(super) fn architect_layout(state: &super::AppState, id: &str, options: Value) {
+    let saved = state.world_store.world_atlas(id).unwrap();
+    let plan = saved
+        .generation()
+        .with_options(options.as_object().unwrap())
+        .unwrap();
+    state
+        .world_store
+        .generate_architect_atlas(id, plan, &saved.revision(), false)
+        .unwrap();
+}
+
 #[tokio::test]
 async fn atlas_reads_the_committed_map_while_a_turn_is_streaming() {
     use super::{assert_successful_done, gated_turn_state, post_turn_request};
@@ -420,16 +432,8 @@ async fn authored_continents_survive_partial_saves_rerolls_and_import() {
     assert_eq!(scaled["atlas"]["sites"], original["atlas"]["sites"]);
     assert_eq!(scaled["regions"], profiles);
 
-    let rerolled = body(
-        post(
-            &state,
-            &format!("{url}/regenerate"),
-            json!({
-                "seed":19, "base_revision":scaled["revision"], "settings":{"width":60}
-            }),
-        )
-        .await,
-    );
+    architect_layout(&state, id, json!({"seed":19,"settings":{"width":60}}));
+    let rerolled = body(get(&state, &url).await);
     assert_eq!(rerolled["settings"]["km_per_hex"], 55);
     assert_eq!(rerolled["regions"], profiles);
     let (status, package) = get(&state, &format!("/worlds/{id}/export")).await;
@@ -445,20 +449,22 @@ async fn authored_continents_survive_partial_saves_rerolls_and_import() {
     );
     assert_eq!(body(get(&state, &url).await), rerolled);
 
-    let bad = post(
+    for recipe in [
+        json!({"seed":99}),
+        json!({"settings":{"height":30}}),
+        json!({"regions":[],"settings":{"continents":2}}),
+    ] {
+        let bad = post(&state, &format!("/worlds/{id}"), json!({
+            "draft":true, "title":"Heartwood", "atlas_generation":recipe,"base_revision":rerolled["revision"]
+        })).await;
+        assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+        assert_eq!(body(get(&state, &url).await), rerolled);
+    }
+    architect_layout(
         &state,
-        &format!("{url}/regenerate"),
-        json!({"settings":{"continents":2}}),
-    )
-    .await;
-    assert_eq!(bad.0, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        body(get(&state, &url).await)["revision"],
-        rerolled["revision"]
+        id,
+        json!({"regions":[],"settings":{"continents":2}}),
     );
-    body(post(&state, &format!("/worlds/{id}"), json!({
-        "draft":true, "title":"Heartwood", "atlas_generation":{"regions":[],"settings":{"continents":2}}
-    })).await);
     let cleared = body(get(&state, &url).await);
     assert_eq!(cleared["settings"]["continents"], 2);
     assert_eq!(cleared["regions"], json!([]));
@@ -470,7 +476,7 @@ async fn authored_continents_survive_partial_saves_rerolls_and_import() {
 }
 
 #[tokio::test]
-async fn atlas_faction_locale_stays_with_its_package_after_the_ui_language_changes() {
+async fn atlas_names_and_factions_keep_their_original_response_language() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);
     state
@@ -499,16 +505,33 @@ async fn atlas_faction_locale_stays_with_its_package_after_the_ui_language_chang
         "draft":true, "title":"River", "atlas_content_locale":"en", "world_lore":{"name":"River"}
     })).await);
     assert_eq!(updated["world"]["atlas_content_locale"], "ru");
-    let map = body(
-        post(
-            &state,
-            &format!("{url}/regenerate"),
-            json!({
-                "seed":75, "settings":{"width":32,"height":18}, "illustrate":false
-            }),
-        )
-        .await,
+    let before = body(get(&state, &url).await);
+    assert!(before["atlas"]["sites"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|site| {
+            site["name"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .all(|c| c == ' ' || ('А'..='я').contains(&c) || c == 'ё')
+        }));
+    architect_layout(
+        &state,
+        id,
+        json!({"seed":75,"settings":{"width":32,"height":18}}),
     );
+    let map = body(get(&state, &url).await);
+    for (a, b) in before["atlas"]["sites"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(map["atlas"]["sites"].as_array().unwrap())
+    {
+        assert_eq!(a["name"], b["name"]);
+        assert_eq!(a["place_id"], b["place_id"]);
+    }
     assert_eq!(map["factions"], expected);
 }
 
@@ -558,22 +581,22 @@ async fn atlas_package_and_discoveries_survive_separate_campaigns_and_regenerati
         .to_string()
         .contains(dungeon_id));
 
-    let invalid = post(
+    let blocked = post(
         &state,
         &format!("{path}/regenerate"),
-        json!({"settings":{"width":50000}}),
+        json!({
+            "seed":123, "base_revision":initial["revision"], "settings":{"width":30,"height":18}
+        }),
     )
     .await;
-    assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
+    assert_eq!(blocked.0, StatusCode::GONE);
     assert_eq!(body(get(&state, &path).await), initial);
-    let updated = body(
-        post(
-            &state,
-            &format!("{path}/regenerate"),
-            json!({"seed":123, "settings":{"width":30,"height":18}}),
-        )
-        .await,
+    architect_layout(
+        &state,
+        &id,
+        json!({"seed":123, "settings":{"width":30,"height":18}}),
     );
+    let updated = body(get(&state, &path).await);
     assert_ne!(updated["atlas"], *all);
     assert_eq!(body(get(&state, &debug).await)["atlas"], *all);
     let later = body(post(&state, "/chats", launch).await);

@@ -142,6 +142,7 @@ impl WorldMapTools {
             return self.staged_map().await?.apply(args, scope, &world_id);
         }
         let before = self.read().await.map_err(|why| why.to_string())?;
+        self.catalog_used = true;
         let revision = before.revision();
         let (edits, place_id) = match plan(args, &before.map, self.scope, Some(&self.world_id))? {
             SiteResult::Read(result) => {

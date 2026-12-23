@@ -19,7 +19,7 @@ export function AtlasScale({ settings }) {
   })}</p>;
 }
 
-export default function AtlasGenerationFields({ value, onChange, disabled, currentSeed, imageEnabled }) {
+export default function AtlasGenerationFields({ value, onChange, disabled, imageEnabled }) {
   const { t } = useTranslation("atlas");
   const updateSettings = delta => onChange({ ...value, settings: { ...value.settings, ...delta } });
   const updateBiomes = biomes => onChange({ ...value, biomes });
@@ -53,8 +53,6 @@ export default function AtlasGenerationFields({ value, onChange, disabled, curre
       </label>)}
       <label>{t("seed")}<input className="control" type="number" min="0" max="4294967295" step="1"
         placeholder={t("randomSeed")} value={value.seed} onChange={event => onChange({ ...value, seed: event.target.value })} /></label>
-      {currentSeed != null && <button className="atlas-current-seed" type="button"
-        onClick={() => onChange({ ...value, seed: currentSeed })}>{t("currentSeed", { seed: String(currentSeed) })}</button>}
     </div>
     <AtlasScale settings={value.settings} />
     <div className="atlas-generator atlas-geography-settings">

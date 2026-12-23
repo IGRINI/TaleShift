@@ -19,6 +19,7 @@ pub(crate) struct WorldMapTools {
     scope: MapScope,
     initial_creation: bool,
     pub(crate) changed: bool,
+    catalog_used: bool,
     art_handled: bool,
     pending_art: Option<WorldAtlas>,
     observed_revision: Option<String>,
@@ -38,12 +39,8 @@ enum Action {
 struct Options(Map<String, Value>);
 
 impl Options {
-    fn generation(
-        self,
-        current: Option<&SavedAtlas>,
-        regenerate: bool,
-    ) -> Result<AtlasGeneration, String> {
-        let mut base = current.map(SavedAtlas::generation).unwrap_or_default();
+    fn generation(self, current: &SavedAtlas, regenerate: bool) -> Result<AtlasGeneration, String> {
+        let mut base = current.generation();
         if regenerate {
             base.seed = None;
         } else if self
@@ -53,7 +50,7 @@ impl Options {
             .is_some_and(|s| s.keys().any(|key| key != "km_per_hex"))
             || self.0.contains_key("seed")
         {
-            return Err("Configure preserves the layout. Use generate for a new seed, dimensions or distribution.".into());
+            return Err("Configure preserves the layout. Use generate for a new seed or dimensions. Established maps keep the same places.".into());
         }
         let recipe = base.with_options(&self.0)?;
         if !regenerate && !AtlasRegion::same_layout(&base.regions, &recipe.regions) {
@@ -94,6 +91,7 @@ impl WorldMapTools {
             scope,
             initial_creation,
             changed: false,
+            catalog_used: false,
             art_handled: false,
             pending_art: None,
             observed_revision: None,
@@ -139,28 +137,30 @@ impl WorldMapTools {
     }
 
     async fn change(&mut self, options: Options, regenerate: bool) -> Result<SavedAtlas, String> {
-        let current = match self.read().await {
-            Ok(saved) => Some(saved),
-            Err(StoreError::Payload(_)) if regenerate => None,
-            Err(why) => return Err(why.to_string()),
-        };
-        let recipe = options.generation(current.as_ref(), regenerate)?;
-        let base = current.as_ref().map(SavedAtlas::revision);
+        let current = self.read().await.map_err(|why| why.to_string())?;
+        let recipe = options.generation(&current, regenerate)?;
+        let base = current.revision();
+        if self
+            .observed_revision
+            .as_ref()
+            .is_some_and(|seen| seen != &base)
+        {
+            return Err("The world map changed. Inspect it again before editing.".into());
+        }
+        let starter = self.initial_creation && !self.changed && !self.catalog_used;
         let id = self.world_id.clone();
         let store = self.app.world_store.clone();
         let saved = tokio::task::spawn_blocking(move || {
             if regenerate {
-                store
-                    .generate_atlas(&id, &recipe, base.as_deref())?
-                    .ok_or(StoreError::AtlasChanged)
+                store.generate_architect_atlas(&id, recipe, &base, starter)
             } else {
-                if let Some(saved) = current.filter(|saved| recipe == saved.generation()) {
-                    return Ok(saved);
+                if recipe == current.generation() {
+                    return Ok(current);
                 }
                 store.update_world_with_atlas_revision(
                     &id,
                     json!({"atlas_generation":recipe}),
-                    base.as_deref(),
+                    Some(&base),
                 )?;
                 store.world_atlas(&id)
             }
@@ -252,6 +252,7 @@ impl ArchitectMap for WorldMapTools {
             if self.scope != MapScope::World {
                 return self.staged_map().await?.validate(ids);
             }
+            self.catalog_used |= !ids.is_empty();
             let saved = self.read().await.map_err(|why| why.to_string())?;
             for id in ids {
                 if saved.map.site(id).is_none() {

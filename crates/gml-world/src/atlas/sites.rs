@@ -199,17 +199,50 @@ fn suitability(kind: SiteKind, biome: Biome, local: &LocalGeography) -> i32 {
     }
 }
 
-pub(super) fn populate(
-    seed: u32,
+pub(super) fn russian_names(seed: u32, sites: &mut [AtlasSite]) {
+    let roots = [
+        "Аль", "Бел", "Вал", "Вер", "Гор", "Дал", "Зор", "Ир", "Кал", "Лор", "Мар", "Мир", "Нор",
+        "Ол", "Ров", "Сев", "Сол", "Тор", "Тур", "Уль", "Фар", "Хол", "Эл", "Яр",
+    ];
+    let middles = [
+        "а", "ан", "ар", "е", "ен", "ер", "и", "ин", "ис", "о", "он", "ор",
+    ];
+    let endings = [
+        "вар", "вель", "вен", "гар", "град", "дар", "доль", "дор", "каль", "лин", "мар", "мир",
+        "нис", "рад", "ран", "рен", "рис", "сель", "тар", "тир", "тор", "фей", "холм", "шель",
+    ];
+    let mut rng = DetRng::from_parts(&["atlas-names-ru-v1", &seed.to_string()]);
+    let mut used = BTreeSet::new();
+    for site in sites {
+        let name = loop {
+            let name = format!(
+                "{}{}{}",
+                rng.pick(&roots),
+                rng.pick(&middles),
+                rng.pick(&endings)
+            );
+            if used.insert(name.clone()) {
+                break name;
+            }
+        };
+        let prefix = match site.kind {
+            SiteKind::City | SiteKind::Village | SiteKind::Landmark => "",
+            SiteKind::Dungeon => "Подземелье ",
+            SiteKind::Forest => "Лес ",
+            SiteKind::Ruin => "Руины ",
+            SiteKind::Cave => "Пещера ",
+            SiteKind::Temple => "Храм ",
+            SiteKind::Shrine => "Святилище ",
+        };
+        site.name = format!("{prefix}{name}");
+    }
+}
+
+fn water_features(
     settings: &AtlasSettings,
-    tiles: &mut [AtlasTile],
-    palette: &[AtlasBiome],
+    tiles: &[AtlasTile],
     geography: &AtlasGeography,
-    regions: &[AtlasRegion],
-) -> Vec<AtlasSite> {
-    let land: Vec<usize> = (0..tiles.len())
-        .filter(|&i| tiles[i].biome.is_land())
-        .collect();
+) -> Vec<LocalGeography> {
     let mut water: Vec<_> = tiles
         .iter()
         .map(|t| shores(t.hex(), settings, tiles, geography))
@@ -222,6 +255,100 @@ pub(super) fn populate(
         water[to].river = true;
         water[to].incoming_channels += 1;
     }
+    water
+}
+
+pub(super) fn relocate(
+    previous: &WorldAtlas,
+    settings: &AtlasSettings,
+    tiles: &[AtlasTile],
+    geography: &AtlasGeography,
+    regions: &[AtlasRegion],
+) -> Result<Vec<AtlasSite>, String> {
+    let water = water_features(settings, tiles, geography);
+    let land: Vec<_> = tiles
+        .iter()
+        .zip(water)
+        .filter(|(t, _)| t.biome.is_land())
+        .collect();
+    if land.len() <= previous.sites.len() {
+        return Err("The new layout has too little land to keep all established places.".into());
+    }
+    let mut sites = previous.sites.clone();
+    let mut order: Vec<_> = (0..sites.len()).collect();
+    order.sort_by_key(|&i| {
+        (
+            !previous.is_seaport(&sites[i]),
+            !sites[i].kind.is_settlement(),
+        )
+    });
+    let mut occupied = vec![false; tiles.len()];
+    let mut crowding = vec![0_u16; tiles.len()];
+    for i in order {
+        let site = &mut sites[i];
+        let port = previous.is_seaport(site);
+        let on_river = site.buildings.iter().any(|id| id == "river_landing");
+        let on_lake = site.buildings.iter().any(|id| id == "fishery");
+        let on_coast = site.buildings.iter().any(|id| id == "fishing_pier");
+        let region = previous
+            .region_at(site.hex())
+            .filter(|old| regions.iter().any(|r| r.id == old.id));
+        let project = |v, old, new| {
+            ((u32::from(v) * u32::from(new) + u32::from(old) / 2) / u32::from(old)) as u16
+        };
+        let target = AtlasHex {
+            x: project(site.x, previous.settings.width - 1, settings.width - 1),
+            y: project(site.y, previous.settings.height - 1, settings.height - 1),
+        };
+        let (tile, _) = land
+            .iter()
+            .filter(|(tile, local)| {
+                !occupied[tile.hex().index(settings.width)]
+                    && (!port || local.sea_coast)
+                    && region.is_none_or(|r| tile.region_id.as_ref() == Some(&r.id))
+            })
+            .max_by_key(|(tile, local)| {
+                let hex = tile.hex();
+                let fit = suitability(site.kind, tile.biome, local);
+                let suitable_water = (!on_river || local.river)
+                    && (!on_lake || local.lakeshore)
+                    && (!on_coast || local.sea_coast);
+                let compatible = suitable_water
+                    && (site.kind != SiteKind::Forest || tile.biome == Biome::Forest);
+                (
+                    compatible,
+                    fit - 35 * i32::from(hex.distance(target))
+                        - i32::from(crowding[hex.index(settings.width)]),
+                )
+            })
+            .ok_or_else(|| {
+                format!(
+                    "Cannot place {} on the new map while preserving its region and port access.",
+                    site.name
+                )
+            })?;
+        site.x = tile.x;
+        site.y = tile.y;
+        occupied[site.hex().index(settings.width)] = true;
+        for neighbor in site.hex().neighbors(settings.width, settings.height) {
+            crowding[neighbor.index(settings.width)] += 140;
+        }
+    }
+    Ok(sites)
+}
+
+pub(super) fn populate(
+    seed: u32,
+    settings: &AtlasSettings,
+    tiles: &mut [AtlasTile],
+    palette: &[AtlasBiome],
+    geography: &AtlasGeography,
+    regions: &[AtlasRegion],
+) -> Vec<AtlasSite> {
+    let land: Vec<usize> = (0..tiles.len())
+        .filter(|&i| tiles[i].biome.is_land())
+        .collect();
+    let water = water_features(settings, tiles, geography);
     let has_marine_coast = water.iter().any(|r| r.sea_coast);
     let mut rng = DetRng::from_parts(&["atlas-sites-v1", &seed.to_string()]);
     let seed = seed.to_string();

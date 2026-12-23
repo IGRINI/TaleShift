@@ -156,6 +156,10 @@
         "label": "World memory (search and write)",
         "hint": "World-memory reads and writes, NPC card requests, and tool loading."
       },
+      "mapEditor": {
+        "label": "World map editor",
+        "hint": "Show the manual editor under Debug on library world maps."
+      },
       "historyDebug": {
         "label": "Story debug tab",
         "hint": "The story debug panel for editing scenes, NPCs, facts, and other state."

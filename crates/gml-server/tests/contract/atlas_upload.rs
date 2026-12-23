@@ -174,16 +174,20 @@ async fn upload_supersedes_a_running_artist_and_a_queued_redraw_of_the_same_map(
     let revision = state.world_store.world_atlas(id).unwrap().revision();
     let (status, redraw) = post(
         &state,
-        &format!("/worlds/{id}/atlas/regenerate"),
+        &format!("/worlds/{id}"),
         json!({
-            "seed":73, "base_revision":revision, "art_direction":"A fresh watercolor rendering",
-            "connector_id":"artist", "model_id":"artist", "illustrate":true
+            "draft":true, "title":"Folded sea", "base_revision":revision,
+            "world_lore":{"name":"Folded sea", "world_map_prompt_en":"A fresh watercolor rendering"},
+            "connector_id":"artist", "model_id":"artist", "atlas_generation":{"illustrate":true}
         }),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     let redraw: Value = serde_json::from_slice(&redraw).unwrap();
-    assert_eq!(redraw["revision"], revision);
+    assert_eq!(
+        state.world_store.world_atlas(id).unwrap().revision(),
+        revision
+    );
     assert_eq!(redraw["art_status"]["status"], "queued");
     let lock = state.locks.lock().unwrap()[&format!("atlas-art/{id}")]
         .upgrade()

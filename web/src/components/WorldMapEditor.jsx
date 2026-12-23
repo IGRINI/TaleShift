@@ -152,7 +152,7 @@ export default function WorldMapEditor({ draft, setDraft, onSave, onClose, onRel
           <button className="btn small" disabled={draft.saving} onClick={onClose}>{t(changes ? "manual.discard" : "manual.done")}</button>
         </div>
         <p className="atlas-note" role="status">{t("manual.changeCount", { value: changes })}</p>
-        <p className="atlas-note">{t("generatorScope")}</p>
+        <p className="atlas-note">{t("manual.scope")}</p>
         {draft.hasIllustration && changes > 0 && changesMapArt(draft.base, patch) && <p className="atlas-note">{t("manual.redraw")}</p>}
         {topologyChanged && <p className="atlas-note">{t("geography.afterPaint")}</p>}
         {draft.conflict && <div className="atlas-edit-error" role="alert">

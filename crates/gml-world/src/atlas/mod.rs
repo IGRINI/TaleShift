@@ -1,8 +1,8 @@
 mod bends;
 mod biomes;
-mod catalog;
 #[cfg(test)]
 mod cartography_tests;
+mod catalog;
 mod edits;
 mod factions;
 mod generator;
@@ -269,6 +269,59 @@ pub struct AtlasView {
     pub regions: Vec<AtlasRegion>,
 }
 
+impl AtlasGeneration {
+    pub fn build(
+        self,
+        seed: u32,
+        locale: gml_types::ContentLocale,
+        previous: Option<&WorldAtlas>,
+    ) -> Result<WorldAtlas, String> {
+        let Self {
+            settings,
+            biomes,
+            factions,
+            regions,
+            ..
+        } = self;
+        let factions = factions.unwrap_or_else(factions::default_factions);
+        settings.validate()?;
+        validate_biomes(&biomes)?;
+        factions::validate_factions(&factions)?;
+        regions::validate(&regions, &settings, &biomes, Some(&factions))?;
+        let (mut tiles, islands) = generator::terrain(seed, &settings, &regions);
+        biomes::paint(seed, &mut tiles, &biomes, false);
+        for region in &regions {
+            regions::paint(seed, &mut tiles, region, &biomes);
+        }
+        let geography = AtlasGeography::generate(seed, &settings, &tiles, islands);
+        let sites = match previous {
+            Some(map) => sites::relocate(map, &settings, &tiles, &geography, &regions)?,
+            None => {
+                let mut sites =
+                    sites::populate(seed, &settings, &mut tiles, &biomes, &geography, &regions);
+                if locale.is_russian() {
+                    sites::russian_names(seed, &mut sites);
+                }
+                sites
+            }
+        };
+        let mut atlas = WorldAtlas {
+            seed,
+            settings,
+            tiles,
+            sites,
+            biomes,
+            geography,
+            factions: Vec::new(),
+            regions: Vec::new(),
+        };
+        atlas.set_profiles(factions, regions);
+        atlas.rebuild_roads();
+        atlas.validate()?;
+        Ok(atlas)
+    }
+}
+
 impl WorldAtlas {
     pub fn river_color(&self) -> Option<&str> {
         self.biomes
@@ -306,30 +359,14 @@ impl WorldAtlas {
         factions: Vec<AtlasFaction>,
         regions: Vec<AtlasRegion>,
     ) -> Result<Self, String> {
-        settings.validate()?;
-        validate_biomes(&biomes)?;
-        factions::validate_factions(&factions)?;
-        regions::validate(&regions, &settings, &biomes, Some(&factions))?;
-        let (mut tiles, islands) = generator::terrain(seed, &settings, &regions);
-        biomes::paint(seed, &mut tiles, &biomes, false);
-        for region in &regions {
-            regions::paint(seed, &mut tiles, region, &biomes);
-        }
-        let geography = AtlasGeography::generate(seed, &settings, &tiles, islands);
-        let sites = sites::populate(seed, &settings, &mut tiles, &biomes, &geography, &regions);
-        let mut atlas = Self {
-            seed,
+        AtlasGeneration {
             settings,
-            tiles,
-            sites,
             biomes,
-            geography,
-            factions: Vec::new(),
-            regions: Vec::new(),
-        };
-        atlas.set_profiles(factions, regions);
-        atlas.rebuild_roads();
-        Ok(atlas)
+            factions: Some(factions),
+            regions,
+            ..Default::default()
+        }
+        .build(seed, gml_types::ContentLocale::English, None)
     }
 
     pub fn site(&self, place_id: &str) -> Option<&AtlasSite> {

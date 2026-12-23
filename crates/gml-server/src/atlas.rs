@@ -10,7 +10,7 @@ use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post, put};
-use axum::{Json, Router};
+use axum::Router;
 use gml_persistence::world_store::atlas::SavedAtlas;
 use gml_persistence::{StoreError, WorldStore};
 use gml_world::atlas::{AtlasDiscovery, AtlasEdits, AtlasHex, SiteKind, WorldAtlas};
@@ -224,61 +224,8 @@ async fn studio(
     Ok(ok_json(&view))
 }
 
-#[derive(Deserialize)]
-struct GenerateRequest {
-    seed: Option<u32>,
-    base_revision: Option<String>,
-    connector_id: Option<String>,
-    model_id: Option<String>,
-    art_direction: Option<String>,
-    #[serde(flatten)]
-    options: serde_json::Map<String, Value>,
-}
-
-async fn regenerate(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(request): Json<GenerateRequest>,
-) -> Result<Response, Response> {
-    let seed = request
-        .seed
-        .unwrap_or_else(|| uuid::Uuid::new_v4().as_u128() as u32);
-    let binding_fields = json!({"connector_id":request.connector_id,"model_id":request.model_id});
-    let binding = crate::requested_binding(
-        &state,
-        binding_fields.as_object().unwrap(),
-        &state.store.new_history_binding(),
-    )
-    .map_err(|e| error(StatusCode::BAD_REQUEST, e))?;
-    let world_id = id.clone();
-    let saved = stored(&state, move |store| {
-        let previous = store.world_atlas(&world_id).ok();
-        let revision = request
-            .base_revision
-            .or_else(|| previous.as_ref().map(SavedAtlas::revision));
-        let base = previous.map(|s| s.generation()).unwrap_or_default();
-        let mut plan = base
-            .with_options(&request.options)
-            .map_err(StoreError::Payload)?;
-        plan.seed = Some(seed);
-        store.generate_atlas(&world_id, &plan, revision.as_deref())
-    })
-    .await?
-    .ok_or_else(revision_conflict)?;
-    if saved.illustrate && crate::image_generation_enabled(&state) {
-        let world = if let Some(direction) = request.art_direction {
-            let world_id = id.clone();
-            let mut row = stored(&state, move |store| store.get_world(&world_id)).await?;
-            row["world_lore"]["world_map_prompt_en"] = json!(direction);
-            Some(row)
-        } else {
-            None
-        };
-        jobs::schedule(&state, &id, &saved, &binding, world);
-    }
-    let view = studio_response(&state, &id, &saved, &MapQuery::default())
-        .map_err(|e| error(StatusCode::BAD_REQUEST, e))?;
-    Ok(ok_json(&view))
+async fn regenerate() -> Response {
+    error(StatusCode::GONE, "Manual map regeneration is disabled. Ask the world architect to change the layout while keeping existing places.")
 }
 
 fn changed_view(

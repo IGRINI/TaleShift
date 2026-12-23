@@ -1,8 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { atlasBiomes, atlasGeneration, generationIssue, generationPayload, worldSpan } from "../src/atlasGeneration.js";
+import { computeVisibility } from "../src/devSettings.js";
 import { atlasLayers } from "../src/worldMapGeometry.js";
 import { mapPatch, paintCells, reviseMap, startMapDraft } from "../src/worldMapEdits.js";
+
+test("the manual map editor requires developer mode and its visibility flag", () => {
+  assert.equal(computeVisibility({ developerMode: false, flags: { mapEditor: true } }).mapEditor, false);
+  assert.equal(computeVisibility({ developerMode: true, flags: {} }).mapEditor, true);
+  assert.equal(computeVisibility({ developerMode: true, flags: { mapEditor: false } }).mapEditor, false);
+});
 
 test("world creation serializes dimensions, physical scale, optional seed and the world's own palette", () => {
   const form = atlasGeneration();

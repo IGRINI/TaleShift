@@ -36,6 +36,7 @@
     "no_route": "No known land route. Explore the area or find a way to fly."
   },
   "setup": {
+    "established": "Ask the world architect to reshape the terrain. Existing places keep their names. Redrawing the illustration leaves the map unchanged.",
     "intro": "Saving a new world generates its hex map. The illustrated map follows its terrain, routes and named places.",
     "scale": "{{km}} km between neighboring hex centers · map spans about {{width}} × {{height}} km",
     "extent": "{{width}} × {{height}} km",
@@ -67,10 +68,8 @@
     "autoArt": "Draw the illustration after generating terrain",
     "artDirection": "Map illustration style",
     "artPlaceholder": "For example, a weathered nautical chart or a satellite survey",
-    "createDraft": "Create draft world and generate map",
-    "generate": "Generate hex map",
     "open": "Open interactive map",
-    "openSettings": "Configure this world's map",
+    "openWorld": "View library map",
     "tool": { "inspect": "Inspect world map", "search": "Find a mapped place", "create_site": "Add a place to the map", "update_site": "Update a mapped place", "configure": "Configure world map", "generate": "Generate procedural map", "illustrate": "Draw map from terrain" },
     "step": "{{km}} km per hex",
     "artState": {
@@ -82,6 +81,7 @@
     }
   },
   "manual": {
+    "scope": "Edits affect the library world. Existing campaigns keep their own maps.",
     "open": "Edit map",
     "title": "Map editor",
     "draft": "Draft",
@@ -130,7 +130,7 @@
   },
   "source": "Map source",
   "campaign": "Campaign · {{title}}",
-  "editor": "World editor · {{title}}",
+  "libraryWorld": "Library world · {{title}}",
   "activeChat": "Current game",
   "noWorld": "Create a world or open a game to see its map.",
   "library": "Open library",
@@ -166,17 +166,13 @@
   "previewTerrain": "Preview a map of this area",
   "previewSite": "Preview a map marking this place",
   "resetPreview": "Reset preview",
-  "debug": "Fog of war · debug",
+  "debug": "Debug",
   "fog": "Hide unexplored terrain",
   "dungeonFog": "Hide undiscovered dungeons",
   "previewHint": "Test what a traveler would see. Select a hex to preview a local chart with or without a marked site.",
   "debugHint": "These switches change the view for inspection. Campaign discoveries are saved through play.",
-  "generator": "Generator",
-  "generatorScope": "The library saves this map for new campaigns. Each existing campaign keeps its own copy.",
   "seed": "Seed",
   "randomSeed": "Random",
-  "reuseSeed": "Reuse the current seed",
-  "currentSeed": "Use seed {{seed}}",
   "fields": {
     "km_per_hex": "Kilometers per hex",
     "width": "Width (hexes)",
@@ -185,16 +181,13 @@
     "land_percent": "Land (%)",
     "site_density": "Site density (%)"
   },
-  "regenerate": "Regenerate world map",
   "drawing": "Drawing the illustrated map…",
-  "generating": "Generating the map…",
-  "draw": "Draw from hex map",
+  "draw": "Draw illustration",
   "artReference": "View generation reference",
   "artFiles": {
     "export": "Download prompt and reference (.zip)",
     "upload": "Upload map illustration",
     "hint": "Give the image model the prompt and PNG from the ZIP. Keep the reference proportions and upload the finished PNG, JPEG or WebP (up to {{mib}} MiB).",
-    "unsaved": "Apply the map settings before exporting the reference or uploading an illustration.",
     "uploading": "Saving the map illustration…",
     "exporting": "Preparing the prompt and reference…"
   },

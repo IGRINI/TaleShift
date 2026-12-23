@@ -364,7 +364,7 @@ async fn atlas_editor_rejects_invalid_batches_and_stale_concurrent_writes() {
         }),
     )
     .await;
-    assert_eq!(regenerate.0, StatusCode::CONFLICT);
+    assert_eq!(regenerate.0, StatusCode::GONE);
     assert_eq!(success(get(&state, &url).await), saved);
     assert_eq!(state.world_store.world_version(&id).unwrap(), version + 1);
 }
