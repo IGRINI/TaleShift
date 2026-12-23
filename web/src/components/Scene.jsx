@@ -1,6 +1,8 @@
 import { useContext } from "react";
 import { StatusLabelsContext } from "../statusContext.js";
 import NpcTooltip from "./NpcTooltip.jsx";
+import OffscreenNpcs from "./OffscreenNpcs.jsx";
+import { offscreenGroups } from "./offscreenNpcs.js";
 import { useTranslation } from "react-i18next";
 
 function textValue(value) {
@@ -42,14 +44,7 @@ export default function Scene({ storyBrief, scene, npcs }) {
   const presentIds = new Set(sceneObj?.present_npcs || []);
   const roster = npcs || [];
   const present = sceneObj ? roster.filter((n) => presentIds.has(n.id)) : roster;
-  const whereabouts = sceneObj?.npc_whereabouts || {};
-  const offscreen = sceneObj
-    ? roster.filter((n) => {
-        if (presentIds.has(n.id)) return false;
-        const w = whereabouts[n.id] || {};
-        return (w.status && w.status !== "unknown") || w.location_name || w.details;
-      })
-    : [];
+  const offscreen = offscreenGroups(sceneObj, roster);
   const statusText = (status) => ["present", "known", "likely", "rumored", "unknown", "left_scene"].includes(status)
     ? t(`scene.statuses.${status}`)
     : statusLabels[status] || status || t("scene.unknown");
@@ -78,25 +73,26 @@ export default function Scene({ storyBrief, scene, npcs }) {
       {offscreen.length > 0 && (
         <div className="whereabouts-list">
           <div className="legend-label">{t("scene.whereToFindLabel")}</div>
-          {offscreen.map((n) => {
-            const w = whereabouts[n.id] || {};
-            const place = w.location_name || w.location_id || t("scene.placeUnknown");
-            return (
-              <NpcTooltip
-                as="div"
-                className="whereabouts-row"
-                key={n.id || npcLabel(n)}
-                npc={n}
-                label={npcLabel(n)}
-                status={statusText(w.status)}
-                place={place}
-              >
-                <span className="dot" style={{ "--c": n.color || "var(--entity-unknown)" }} />
-                <b style={{ color: n.color || "var(--entity-unknown)" }}>{npcLabel(n)}</b>
-                <span>{statusText(w.status)} · {place}</span>
-              </NpcTooltip>
-            );
-          })}
+          <OffscreenNpcs groups={offscreen} className="whereabouts-members">
+            {(n, w) => {
+              const place = w.location_name || w.location_id || t("scene.placeUnknown");
+              return (
+                <NpcTooltip
+                  as="div"
+                  className="whereabouts-row"
+                  key={n.id || npcLabel(n)}
+                  npc={n}
+                  label={npcLabel(n)}
+                  status={statusText(w.status)}
+                  place={place}
+                >
+                  <span className="dot" style={{ "--c": n.color || "var(--entity-unknown)" }} />
+                  <b style={{ color: n.color || "var(--entity-unknown)" }}>{npcLabel(n)}</b>
+                  <span>{statusText(w.status)} · {place}</span>
+                </NpcTooltip>
+              );
+            }}
+          </OffscreenNpcs>
         </div>
       )}
     </div>

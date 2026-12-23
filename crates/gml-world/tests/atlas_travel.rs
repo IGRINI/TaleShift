@@ -247,6 +247,13 @@ fn local_graph_and_whereabouts_return_with_the_hex() {
     assert_eq!(graph["edges"].as_array().unwrap().len(), 1);
     assert_eq!(initial["scene"]["exits"].as_array().unwrap().len(), 1);
     assert!(initial["scene"]["npc_whereabouts"]["remote"].is_null());
+    let groups = &initial["scene"]["npc_hex_groups"];
+    assert_eq!(groups[0]["hex"], json!(from));
+    assert_eq!(groups[0]["current"], true);
+    assert_eq!(groups[0]["rows"]["local"]["location_name"], "near");
+    assert_eq!(groups[1]["hex"], json!(to));
+    assert_eq!(groups[1]["current"], false);
+    assert_eq!(groups[1]["rows"]["remote"]["location_name"], "far");
     assert_eq!(
         initial["scene"]["npc_whereabouts"]["local"]["location_id"],
         "near"
@@ -262,6 +269,12 @@ fn local_graph_and_whereabouts_return_with_the_hex() {
         "far"
     );
     assert!(away["scene"]["npc_whereabouts"]["local"].is_null());
+    assert_eq!(away["scene"]["present_npcs"], json!(["remote"]));
+    let remaining = away["scene"]["npc_hex_groups"].as_array().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0]["hex"], json!(from));
+    assert_eq!(remaining[0]["current"], false);
+    assert!(remaining[0]["rows"]["remote"].is_null());
     let gate = world.encounter_place_id().to_owned();
     assert_eq!(gate, "far");
     world.world_canon.atlas_gateways.clear();
@@ -271,6 +284,56 @@ fn local_graph_and_whereabouts_return_with_the_hex() {
     assert_eq!(world.player_state_export()["location_graph"], *graph);
     world.travel_atlas(&origin, to, 3).unwrap();
     assert_eq!(world.encounter_place_id(), gate);
+}
+
+#[test]
+fn npc_groups_use_last_reports_and_only_discovered_settlements() {
+    let (mut world, from, _) = campaign(0);
+    let canon = &mut world.world_canon;
+    let atlas = canon.atlas.as_ref().unwrap();
+    let mut towns = atlas
+        .sites
+        .iter()
+        .filter(|s| s.kind.is_settlement() && s.hex() != from);
+    let known = towns.next().unwrap().clone();
+    let hidden = towns.next().unwrap().clone();
+    canon.atlas_discovery.known_sites.clear();
+    canon.atlas_discovery.learn_site(atlas, &known.place_id);
+    for (id, name, hex) in [
+        ("pier", "Pier", hidden.hex()),
+        ("yard2", "Yard", known.hex()),
+    ] {
+        let mut p = Place {
+            place_id: id.into(),
+            name: name.into(),
+            ..Default::default()
+        };
+        p.mark_visited();
+        canon.insert_place(p);
+        canon.locate_atlas_place(id, hex).unwrap();
+    }
+    for (id, location) in [("local", "Pier"), ("remote", "Yard")] {
+        canon.actors.get_mut(id).unwrap().location = gml_world::Containment::Place {
+            place_id: "yard2".into(),
+        };
+        world.npc_whereabouts.insert(
+            id.into(),
+            NpcWhereabouts {
+                npc_id: id.into(),
+                status: "likely".into(),
+                location_name: location.into(),
+                ..NpcWhereabouts::new(id)
+            },
+        );
+    }
+    world.refresh_scene_from_canon();
+    let groups = world.player_state_export()["scene"]["npc_hex_groups"].clone();
+    assert_eq!(groups[0]["hex"], json!(hidden.hex()));
+    assert_eq!(groups[0]["settlement"], known.name);
+    assert_eq!(groups[0]["nearby"], true);
+    assert_eq!(groups[0]["rows"]["local"]["status"], "likely");
+    assert!(groups[1]["hex"].is_null());
+    assert_eq!(groups[1]["rows"]["remote"]["location_name"], "Yard");
 }
 
 #[test]

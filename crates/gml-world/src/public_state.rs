@@ -6,10 +6,11 @@
 //! private player notes and undiscovered canonical locations never leave this
 //! module.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value};
 
+use crate::atlas::AtlasHex;
 use crate::canon::{travel::TravelRisk, Place, WorldCanon};
 use crate::world::{public_gender_for_locale, public_role_for_locale};
 use crate::World;
@@ -274,6 +275,86 @@ pub fn player_location_graph(canon: &WorldCanon, current_scene: &Value) -> Value
 }
 
 impl World {
+    fn npc_hex_groups(&self, local: &Value) -> Vec<Value> {
+        let canon = &self.world_canon;
+        let Some(atlas) = &canon.atlas else {
+            return Vec::new();
+        };
+        let here = canon.atlas_hex_for_place(&canon.player_place_id);
+        let discovery = &canon.atlas_discovery;
+        let visible = |hex: &AtlasHex| {
+            discovery.known_tiles.contains(hex) || discovery.visited_tiles.contains(hex)
+        };
+        let mut groups = BTreeMap::<Option<AtlasHex>, Map<String, Value>>::new();
+        for (id, row) in &self.npc_whereabouts {
+            if self.scene.present_npcs.contains(id)
+                || (row.status == "unknown"
+                    && row.location_name.is_empty()
+                    && row.details.is_empty())
+            {
+                continue;
+            }
+            let place = if row.location_id.is_empty() && !row.location_name.is_empty() {
+                let mut matches = canon
+                    .places
+                    .values()
+                    .filter(|p| p.is_visited() && p.name.trim() == row.location_name.trim());
+                matches.next().filter(|_| matches.next().is_none())
+            } else {
+                canon.place(&row.location_id).filter(|p| p.is_visited())
+            };
+            let site = atlas
+                .site(&row.location_id)
+                .filter(|s| discovery.known_sites.contains(&s.place_id) && visible(&s.hex()));
+            let hex = place
+                .and_then(|p| canon.atlas_hex_for_place(&p.place_id))
+                .or_else(|| site.map(|s| s.hex()))
+                .filter(visible);
+            let mut name = row.location_name.trim();
+            if name.is_empty() {
+                name = place
+                    .map(|p| p.name.as_str())
+                    .or_else(|| site.map(|s| s.name.as_str()))
+                    .unwrap_or_default();
+            }
+            if place.is_none()
+                && site.is_none()
+                && local.get(id).is_none()
+                && (!row.location_id.is_empty() || name.is_empty())
+            {
+                continue;
+            }
+            groups.entry(hex).or_default().insert(
+                id.clone(),
+                json!({"status":row.status, "location_name":name}),
+            );
+        }
+        let mut groups: Vec<_> = groups.into_iter().collect();
+        groups.sort_by_key(|(hex, _)| (hex.is_none(), here.zip(*hex).map(|(a, b)| a.distance(b))));
+        groups
+            .into_iter()
+            .map(|(hex, rows)| {
+                let nearest = hex.and_then(|h| {
+                    atlas
+                        .sites
+                        .iter()
+                        .filter(|s| {
+                            s.kind.is_settlement()
+                                && discovery.known_sites.contains(&s.place_id)
+                                && visible(&s.hex())
+                        })
+                        .min_by_key(|s| h.distance(s.hex()))
+                });
+                json!({
+                    "hex":hex, "current":hex.is_some() && hex == here,
+                    "settlement":nearest.map(|s| &s.name),
+                    "nearby":nearest.is_some_and(|s| Some(s.hex()) != hex),
+                    "rows":rows
+                })
+            })
+            .collect()
+    }
+
     pub(crate) fn scope_atlas_scene(&self, scene: &mut Value) {
         let canon = &self.world_canon;
         if canon.atlas.is_none() {
@@ -314,8 +395,11 @@ impl World {
     /// settings and usage metadata, which cannot change inside a tool call.
     pub fn player_state_export(&mut self) -> Value {
         let content_locale = self.world_canon.content_locale;
-        let scene = self.scene_export();
+        let mut scene = self.scene_export();
         let mut location_graph = player_location_graph(&self.world_canon, &scene);
+        if self.world_canon.atlas.is_some() {
+            scene["npc_hex_groups"] = json!(self.npc_hex_groups(&scene["npc_whereabouts"]));
+        }
         if self.narrative.is_some() {
             self.show_air_edges(&mut location_graph);
         }

@@ -6,6 +6,8 @@ import { ZoomableImage } from "./ImagePreview.jsx";
 import CharacterReference from "./CharacterReference.jsx";
 import Modal from "./Modal.jsx";
 import NpcTooltip from "./NpcTooltip.jsx";
+import OffscreenNpcs from "./OffscreenNpcs.jsx";
+import { offscreenGroups } from "./offscreenNpcs.js";
 import RegenerateButton from "./RegenerateButton.jsx";
 import { sceneVisualKey } from "../sceneVisualKey.js";
 
@@ -77,12 +79,7 @@ function LocationDetail({ scene, sceneFacts, npcs, statusLabels, onRegenerate })
   const roster = arr(npcs);
   const presentIds = new Set(arr(scene?.present_npcs));
   const present = roster.filter((n) => presentIds.has(n.id));
-  const whereabouts = scene?.npc_whereabouts && typeof scene.npc_whereabouts === "object" ? scene.npc_whereabouts : {};
-  const offscreen = roster.filter((n) => {
-    if (presentIds.has(n.id)) return false;
-    const w = whereabouts[n.id] || {};
-    return (w.status && w.status !== "unknown") || w.location_name || w.details;
-  });
+  const offscreen = offscreenGroups(scene, roster);
   const exits = arr(scene?.exits).filter((e) => e && e.visible !== false);
   const items = arr(scene?.items).filter((it) => it && it.visible !== false);
   const statusText = (s) => {
@@ -137,9 +134,8 @@ function LocationDetail({ scene, sceneFacts, npcs, statusLabels, onRegenerate })
       </Section>
 
       <Section title={t("worldDetail.location.offscreenCharacters")} when={offscreen.length > 0} tone="amber">
-        <div className="wd-npcs">
-          {offscreen.map((n) => {
-            const w = whereabouts[n.id] || {};
+        <OffscreenNpcs groups={offscreen} className="wd-npcs">
+          {(n, w) => {
             const place = txt(w.location_name) || txt(w.location_id) || t("worldDetail.location.placeUnknown");
             return (
               <div className="wd-npc" key={n.id || npcName(n, t)}>
@@ -174,8 +170,8 @@ function LocationDetail({ scene, sceneFacts, npcs, statusLabels, onRegenerate })
                 )}
               </div>
             );
-          })}
-        </div>
+          }}
+        </OffscreenNpcs>
       </Section>
 
       <Section title={t("worldDetail.location.exits")} when={exits.length > 0} tone="blue">
