@@ -320,6 +320,7 @@ function QuickReplies({ playerOptions, busy, onPick }) {
 
 export default function Composer({
   onSend,
+  onInterruptReading,
   chatId,
   messages,
   onBranchFrom,
@@ -549,15 +550,18 @@ export default function Composer({
     setShowHttps(false);
   }, [stopStream]);
 
+  const sendBlocked = busy && !onInterruptReading;
   const submit = (message = value, asMessage = false) => {
     const t = message.trim();
-    if (!t || busy) return;
+    if (!t || sendBlocked) return;
     if (!asMessage && onBranchFrom && requestsRewind(t)) {
+      onInterruptReading?.();
       setRewind({ chatId, text: t });
       return;
     }
     setRewind(null);
-    onSend(t);
+    if (onInterruptReading) onInterruptReading(t);
+    else onSend(t);
     setValue("");
     requestAnimationFrame(() => {
       resize();
@@ -614,7 +618,7 @@ export default function Composer({
       <div className={"footer-main" + (vis.tokenCards ? "" : " no-usage")}>
         {vis.tokenCards ? <ContextUsage context={contextUsage} modelWindow={modelWindow} /> : null}
         <div className="composer-zone">
-          <QuickReplies playerOptions={playerOptions} busy={busy} onPick={message => submit(String(message || ""))} />
+          <QuickReplies playerOptions={playerOptions} busy={sendBlocked} onPick={message => submit(String(message || ""))} />
           {showVoice ? (
             <div className={"voice-pending voice-" + voiceState} role="status">
               <span className="voice-ico" aria-hidden="true">
@@ -733,7 +737,7 @@ export default function Composer({
                       className="send-btn"
                       data-mode={generating ? "stop" : "send"}
                       onClick={generating ? onStop : () => submit()}
-                      disabled={generating ? typeof onStop !== "function" : busy || !value.trim()}
+                      disabled={generating ? typeof onStop !== "function" : sendBlocked || !value.trim()}
                       aria-label={generating ? t("composer.stopAria") : t("composer.send")}
                     >
                       <span className="send-ico" aria-hidden="true">

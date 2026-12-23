@@ -350,6 +350,8 @@ export default function App() {
   const [compaction, setCompaction] = useState(null);
   const [busy, setBusy] = useState(false);
   const [turnGenerating, setTurnGenerating] = useState(false);
+  const [readingTurn, setReadingTurn] = useState(false);
+  const [queuedMessage, setQueuedMessage] = useState("");
   const [failedTurn, setFailedTurn] = useState(null);
   const turnInFlightRef = useRef(false);
   const turnAbortRef = useRef(null);
@@ -1075,7 +1077,11 @@ export default function App() {
           setTurnGenerating(false);
           if (terminal.ok && !terminal.cancelled) {
             setStatus("");
-            await activeTurn.speech?.finish();
+            if (activeTurn.speech && !activeTurn.cancelling) {
+              setReadingTurn(true);
+              await activeTurn.speech.finish();
+              setReadingTurn(false);
+            }
           } else {
             activeTurn.speech?.skip();
           }
@@ -1258,6 +1264,7 @@ export default function App() {
         if (turnAbortRef.current === controller) turnAbortRef.current = null;
         if (activeTurnRef.current === activeTurn) activeTurnRef.current = null;
         turnInFlightRef.current = false;
+        setReadingTurn(false);
         setCompaction(null);
         setTurnGenerating(false);
         setBusy(false);
@@ -2243,6 +2250,20 @@ export default function App() {
     [busy, chatActionBusy, sendCommand, sendTurn]
   );
 
+  const interruptReading = useCallback((message = "") => {
+    setReadingTurn(false);
+    setQueuedMessage(message);
+    activeTurnRef.current?.speech?.skip();
+    ttsAutoReset();
+    ttsUnlock();
+  }, []);
+
+  useEffect(() => {
+    if (!queuedMessage || busy || chatActionBusy || turnInFlightRef.current) return;
+    setQueuedMessage("");
+    send(queuedMessage);
+  }, [queuedMessage, busy, chatActionBusy, send]);
+
   const retryableTurn = useMemo(() => {
     if (failedTurn && sameChatId(failedTurn.chatId, activeChatId)) {
       const latestError = [...messages].reverse().find((message) => message?.type === "error");
@@ -2937,11 +2958,12 @@ export default function App() {
                 playerName={srv.playerCharacter?.name} npcs={srv.npcs} />}
               <Composer
                 onSend={send}
+                onInterruptReading={readingTurn ? interruptReading : undefined}
                 chatId={activeChatId}
                 messages={messages}
                 onBranchFrom={branchFromTurn}
                 onStop={stopTurn}
-                busy={interactionBusy || !!initialGameError}
+                busy={interactionBusy || !!initialGameError || !!queuedMessage}
                 generating={turnGenerating}
                 status={initialStateLoading ? t("status.openingGame") : status}
                 compaction={compaction}

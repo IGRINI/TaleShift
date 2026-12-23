@@ -184,24 +184,59 @@ test("stopping a line still silences the remaining auto-play queue", async () =>
   assert.deepEqual(visible, [npc, gm]);
 });
 
-test("stream completion after the last audio buffer ends still advances playback", async t => {
+function streamingTurn(t) {
   const visible = [];
   const starts = [];
   const streams = [];
+  let context;
   globalThis.window = { AudioContext: class {
+    constructor() { context = this; }
     state = "running";
     currentTime = 0;
     createBuffer() { return { duration: 0.05, copyToChannel() {} }; }
     createBufferSource() {
-      return { connect() {}, start() { starts.push(this); }, stop() {} };
+      return { connect() {}, start() { starts.push(this); }, stop() { this.stopped = true; } };
     }
   } };
-  t.after(() => { clearSpeechCache(); delete globalThis.window; });
+  t.after(() => {
+    clearSpeechCache();
+    if (context) context.state = "closed";
+    delete globalThis.window;
+  });
   const turn = createSpokenTurn({
     chatId: "chat", dispatch: ev => visible.push(ev), onError: assert.fail,
     request: async () => new Response(new ReadableStream({ start(controller) { streams.push(controller); } }),
       { headers: { "content-type": "audio/pcm" } }),
   });
+  return { turn, visible, starts, streams };
+}
+
+test("sending during the final read stops audio and publishes the remaining turn before new input", async t => {
+  const { turn, visible, starts, streams } = streamingTurn(t);
+  const line = { ...gm, data: gm.data.repeat(10) };
+  turn.accept(line, roster);
+  turn.accept(npc, roster);
+  const finished = turn.finish();
+  streams[0].enqueue(new Uint8Array([0, 3]));
+  await tick();
+  assert.equal(starts.length, 1);
+  assert.ok(visible[0].data.length < line.data.length);
+
+  turn.skip();
+  assert.equal(starts[0].stopped, true);
+  await finished;
+  assert.deepEqual(visible.slice(1), [line, npc]);
+  const next = { kind: "player", data: "Continue" };
+  visible.push(next);
+  starts[0].onended();
+  streams.forEach(stream => stream.close());
+  await tick();
+  assert.equal(starts.length, 1);
+  assert.equal(visible.at(-1), next);
+});
+
+test("stream completion after the last audio buffer ends still advances playback", async t => {
+  const { turn, visible, starts, streams } = streamingTurn(t);
   turn.accept(gm, roster);
   turn.accept({ ...gm, sid: "3" }, roster);
   await tick();
