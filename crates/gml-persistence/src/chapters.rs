@@ -110,6 +110,7 @@ impl DialogStore {
         }
         chat_search::upsert_document(&tx, &commit.save)?;
         self.save_in_transaction(&tx, &mut rt)?;
+        crate::character_notes::copy_chat_notes(&tx, guest, source, &rt.chat_id)?;
         if let Some(cp) = checkpoint {
             upsert_turn_checkpoint(&tx, &rt, &cp)?;
             tx.execute(

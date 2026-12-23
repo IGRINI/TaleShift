@@ -1,0 +1,31 @@
+.notes-launch {
+  display: flex; align-items: center; gap: 7px; min-height: 30px;
+  padding: 0; border: 0; background: transparent; cursor: pointer;
+  color: var(--brand-text); font: 500 12px/1.5 var(--font-ui);
+}
+.notes-launch:hover { color: var(--text-1); }
+.notes-launch .ico:last-child { margin-left: auto; }
+.character-notes {
+  width: min(600px, calc(100vw - 24px)); height: min(580px, calc(100dvh - 24px));
+  max-width: none; max-height: none; padding: 0;
+  background: var(--surface-1); color: var(--text-1);
+  border: 1px solid var(--border-2); border-radius: var(--r-xl); box-shadow: var(--shadow-3);
+}
+.character-notes::backdrop { background: rgb(0 0 0 / 48%); }
+.notes-page { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
+.notes-page header, .notes-page footer {
+  display: flex; align-items: center; gap: 10px; padding: 12px 18px;
+}
+.notes-page header > .ico { color: var(--brand-text); }
+.notes-page h2 {
+  flex: 1; margin: 0; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.notes-page h2 span { color: var(--text-2); font-weight: 400; }
+.notes-page textarea {
+  display: block; min-width: 0; width: 100%; height: 100%; resize: none; padding: 16px 18px;
+  border: 0; border-block: 1px solid var(--border-1); border-radius: 0; outline-offset: -2px;
+  background: var(--surface-0); color: var(--text-1); font: 400 16px/1.6 var(--font-ui);
+}
+.notes-page footer { flex-wrap: wrap; justify-content: flex-end; color: var(--text-3); font-size: 12px; }
+.notes-page footer span { margin-right: auto; }
+.notes-page .notes-error { color: var(--danger); }

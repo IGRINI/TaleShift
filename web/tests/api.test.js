@@ -6,6 +6,23 @@ import { api, createTurnRequestId, streamCharacterArchitect, streamTurn, transcr
 const boundCharacter = { kind: "architect_character", character_id: "hero", request_id: "turn" };
 const savedCharacter = { ok: true, character_id: "hero", request_id: "turn", character: { id: "hero" }, messages: [] };
 
+test("character notes use the explicit chat and keep free text intact", async (t) => {
+  const text = "  First line\n\nЗаметка 🗝  ";
+  const { signal } = new AbortController();
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "/chats/chat%20one/notes");
+    if (init.method === "POST") {
+      assert.deepEqual(JSON.parse(init.body), { text, revision: 2 });
+      return Response.json({ ok: true, revision: 3 });
+    }
+    assert.equal(init.signal, signal);
+    return Response.json({ ok: true, text, revision: 2 });
+  });
+  const notes = await api.characterNotes("chat one", signal);
+  assert.equal(notes.text, text);
+  assert.equal((await api.saveCharacterNotes("chat one", text, notes.revision)).revision, 3);
+});
+
 function interruptedArchitectStream(frames) {
   const chunk = frames.map(frame => "data: " + JSON.stringify(frame) + "\n\n").join("");
   return new Response(new ReadableStream({

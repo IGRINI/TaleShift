@@ -18,6 +18,7 @@ mod bestiary;
 pub use bestiary::activity::BestiaryGenerations;
 mod campaign_restart;
 mod chapters;
+mod character_notes;
 mod connector_endpoint;
 mod economy;
 mod image_content;
@@ -819,6 +820,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/chats/{id}/chapter", post(chapters::post))
         .route("/chats/{id}/delete", post(post_delete_chat))
         .route("/chats/{id}/save-character", post(post_save_character))
+        .route("/chats/{id}/notes", get(character_notes::get).post(character_notes::save))
         .route("/economy/catalog", get(economy::catalog))
         .route("/economy/quote", post(economy::estimate))
         .route("/chats/{id}/economy/register", post(economy::register))

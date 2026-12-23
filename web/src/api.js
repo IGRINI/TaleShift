@@ -215,6 +215,10 @@ export const api = {
   // POST /chats/{chatId}/save-character {character_id?} -> {ok, character:{id,version,title}}
   saveCharacterFromChat: (chatId, body) =>
     _post(`/chats/${encodeURIComponent(chatId)}/save-character`, body),
+  characterNotes: (chatId, signal) =>
+    getJSON(`/chats/${encodeURIComponent(chatId)}/notes`, { signal }),
+  saveCharacterNotes: (chatId, text, revision) =>
+    _post(`/chats/${encodeURIComponent(chatId)}/notes`, { text, revision }, { signal: AbortSignal.timeout(20000) }),
   // GET /characters/{id}/architect -> {architect:{messages}} for the panel reopen.
   characterArchitect: (id) =>
     getJSON(`/characters/${encodeURIComponent(id)}/architect`),

@@ -285,6 +285,18 @@
     "whereToFindLabel": "Where to find:",
     "placeUnknown": "location unknown"
   },
+  "notes": {
+    "title": "Notes",
+    "placeholder": "Write down anything you want to remember…",
+    "done": "Done",
+    "loading": "Loading…",
+    "saving": "Saving…",
+    "saved": "Saved",
+    "loadError": "Couldn’t load notes.",
+    "saveError": "Couldn’t save notes.",
+    "conflict": "Notes changed in another window. Copy your text before closing this window.",
+    "discard": "Close without saving"
+  },
   "questJournal": {
     "title": "Quest journal",
     "current": "Quest",

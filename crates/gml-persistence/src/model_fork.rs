@@ -57,6 +57,7 @@ impl DialogStore {
         };
         let mut copy = restore(&payload)?;
         self.save_in_transaction(&tx, &mut copy)?;
+        crate::character_notes::copy_chat_notes(&tx, guest, source, &id)?;
         for checkpoint in load_inherited_branch_checkpoints(
             &tx,
             guest,

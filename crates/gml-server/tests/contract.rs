@@ -46,6 +46,8 @@ mod bestiary_library;
 mod narrative_play;
 #[path = "contract/quest_journal.rs"]
 mod quest_journal;
+#[path = "contract/character_notes.rs"]
+mod character_notes;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -43,6 +43,7 @@ import GameContextBar from "./components/GameContextBar.jsx";
 import ScenePanel from "./components/ScenePanel.jsx";
 import useSaveCharacterControl from "./components/SaveCharacterControl.jsx";
 import QuestJournal from "./components/QuestJournal.jsx";
+import CharacterNotes from "./components/CharacterNotes.jsx";
 import Toasts, { useToasts } from "./components/Toasts.jsx";
 import BestiaryScreen from "./components/BestiaryScreen.jsx";
 import WorldMapScreen from "./components/WorldMapScreen.jsx";
@@ -2891,6 +2892,8 @@ export default function App() {
                   onTurn={sendTurn}
                   onTravel={requestMappedLocationTravel}
                 />}
+                {activeChatId && <CharacterNotes key={"notes-" + activeChatId}
+                  chatId={activeChatId} name={srv.playerCharacter?.name} />}
               </ScenePanel>
               {initialGameError ? (
                 <div className="chat game-load-error" role="alert">

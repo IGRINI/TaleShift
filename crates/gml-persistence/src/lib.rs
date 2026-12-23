@@ -26,6 +26,7 @@ use gml_types::ContentLocale;
 
 pub mod bestiary;
 mod chapters;
+mod character_notes;
 pub use chapters::{ChapterCommit, ChapterSource};
 mod encounter_art;
 pub mod character_store;
@@ -497,6 +498,13 @@ impl DialogStore {
             );
             CREATE INDEX IF NOT EXISTS idx_dialog_chats_guest_updated
                 ON dialog_chats(guest_id, updated_at);
+            CREATE TABLE IF NOT EXISTS character_notes (
+                guest_id TEXT NOT NULL,
+                owner TEXT NOT NULL,
+                text TEXT NOT NULL,
+                revision INTEGER NOT NULL,
+                PRIMARY KEY (guest_id, owner)
+            );
             CREATE TABLE IF NOT EXISTS guest_dialog_state (
                 guest_id TEXT PRIMARY KEY,
                 active_chat_id TEXT,
@@ -1324,6 +1332,12 @@ impl DialogStore {
                     prepared.turn,
                 )?;
                 self.save_in_transaction(&tx, &mut runtime)?;
+                character_notes::copy_chat_notes(
+                    &tx,
+                    &runtime.guest_id,
+                    &prepared.source_chat_id,
+                    &runtime.chat_id,
+                )?;
                 for inherited in inherited_checkpoints {
                     let mut checkpoint_runtime = self.runtime_from_payload(
                         &runtime.guest_id,
@@ -1619,6 +1633,7 @@ impl DialogStore {
             load_inherited_branch_checkpoints(&tx, guest_id, source_chat_id, turn)?;
 
         self.save_in_transaction(&tx, &mut runtime)?;
+        character_notes::copy_chat_notes(&tx, guest_id, source_chat_id, &chat_id)?;
         for inherited in inherited_checkpoints {
             let mut checkpoint_runtime = self.runtime_from_payload(
                 guest_id,
@@ -1694,6 +1709,10 @@ impl DialogStore {
         if removed == 0 {
             return Ok(json!({"deleted": false, "reason": "chat not found"}));
         }
+        tx.execute(
+            "DELETE FROM character_notes WHERE guest_id = ?1 AND owner = 'chat:' || ?2",
+            [guest_id, &chat_id],
+        )?;
         tx.execute(
             "DELETE FROM dialog_turn_checkpoints WHERE guest_id = ?1 AND chat_id = ?2",
             rusqlite::params![guest_id, chat_id],
@@ -1808,6 +1827,11 @@ impl DialogStore {
             );
             chat_search::upsert_document(&tx, &document)?;
             tx.execute(
+                "UPDATE character_notes SET guest_id = ?3, owner = 'chat:' || ?4
+                 WHERE guest_id = ?1 AND owner = 'chat:' || ?2",
+                [&src_guest, &chat_id, &target, &target_chat_id],
+            )?;
+            tx.execute(
                 "INSERT INTO dialog_turn_checkpoints (
                     guest_id, chat_id, turn_no, request_id, player_text, snapshot, created_at
                  )
@@ -1827,6 +1851,11 @@ impl DialogStore {
             )?;
             moved += 1;
         }
+        tx.execute(
+            "UPDATE OR IGNORE character_notes SET guest_id = ?1
+             WHERE guest_id <> ?1 AND owner LIKE 'character:%'",
+            [&target],
+        )?;
         // Chat ids may be remapped on collision while merging scopes. Drop
         // source-scope idempotency receipts instead of retaining stale targets.
         tx.execute(

@@ -40,6 +40,10 @@ async fn manual_chapter_keeps_the_autosave_and_scoped_memories() {
     let dir = tempfile::tempdir().unwrap();
     let state = mock_state(&dir);
     let source = played(&state, false);
+    state
+        .store
+        .save_character_notes("shared", &source, "Check the desk", 0)
+        .unwrap();
     let mut old = state.store.load_chat("shared", &source).unwrap();
     let text = public_text(&gml_server::payload::replay_events(&mut old));
     assert_eq!(
@@ -52,6 +56,10 @@ async fn manual_chapter_keeps_the_autosave_and_scoped_memories() {
     let bundle: Value = serde_json::from_slice(&data).unwrap();
     let id = bundle["chat"]["id"].as_str().unwrap();
     assert_ne!(id, source);
+    assert_eq!(
+        state.store.character_notes("shared", id).unwrap().0,
+        "Check the desk"
+    );
     assert_eq!(bundle["active_chat_id"], id);
     assert_eq!(bundle["state"]["chapters"][0]["source_chat_id"], source);
     assert_eq!(bundle["state"]["chapters"][0]["title"], "The crossroads");
