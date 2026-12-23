@@ -26,6 +26,48 @@ async fn upload(state: &AppState, chat: &str, key: &str, bytes: Vec<u8>) -> (Sta
 }
 
 #[tokio::test]
+async fn portrait_previews_follow_edge_faces_and_leave_the_original_intact() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _) = image_state(&tmp);
+    state
+        .settings
+        .update(json!({"image_enabled":false}).as_object());
+    get(&state, "/state").await;
+    let chat = state.store.active_chat_id("shared").unwrap().unwrap();
+    let face = image::load_from_memory(include_bytes!("astronaut.jpg"))
+        .unwrap()
+        .into_rgb8();
+    for left in [0, 800] {
+        let mut frame = RgbImage::from_pixel(960, 720, Rgb([255; 3]));
+        image::imageops::overlay(&mut frame, &face, left, 45);
+        let mut png = Cursor::new(Vec::new());
+        frame.write_to(&mut png, ImageFormat::Png).unwrap();
+        let original = png.into_inner();
+        let (status, data) = upload(&state, &chat, "player", original.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{data}");
+        let url = data["state"]["player_character"]["portrait_reference_url"]
+            .as_str()
+            .unwrap();
+        let preview = format!("{url}?portrait=1");
+        let (status, bytes) = get(&state, &preview).await;
+        assert_eq!(status, StatusCode::OK);
+        let cropped = image::load_from_memory(&bytes).unwrap().into_rgb8();
+        assert_eq!(cropped.dimensions(), (405, 720));
+        let x = if left == 0 { 0 } else { 405 - face.width() };
+        let tile =
+            image::imageops::crop_imm(&cropped, x, 45, face.width(), face.height()).to_image();
+        let diff: u64 = tile
+            .iter()
+            .zip(face.iter())
+            .map(|(a, b)| a.abs_diff(*b) as u64)
+            .sum();
+        assert!(diff < 10 * face.len() as u64);
+        assert_eq!(get(&state, &preview).await.1, bytes);
+        assert_eq!(get(&state, url).await.1, original);
+    }
+}
+
+#[tokio::test]
 async fn uploaded_portraits_are_saved_verbatim_in_the_chosen_chat_and_used_by_scene_generation() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, images) = image_state(&tmp);
@@ -99,6 +141,10 @@ async fn uploaded_portraits_are_saved_verbatim_in_the_chosen_chat_and_used_by_sc
         .settings
         .update(json!({"image_enabled":true}).as_object());
     redraw(&state, "portrait", "guide").await;
+    assert_eq!(
+        *images.last_requested_size.lock().unwrap(),
+        Some((1536, 1152))
+    );
     let references = images.last_references.lock().unwrap();
     assert_eq!(references.len(), 1);
     assert_eq!(references[0].bytes, guide);

@@ -549,13 +549,13 @@ def _selection(value, choices, default, label):
     raise ImageRequestError(400, f"ComfyUI {label} is not available: {requested}")
 
 
-def _output_image(blob, width, height, downscale):
+def _output_image(blob, width, height, downscale, preserve_frame=False):
     from PIL import Image, ImageOps
 
     with Image.open(io.BytesIO(blob)) as source:
         if not downscale or source.size == (width, height) or (source.width <= width and source.height <= height):
             return blob, source.size
-        if source.width >= width and source.height >= height:
+        if not preserve_frame and source.width >= width and source.height >= height:
             result = ImageOps.fit(source, (width, height), method=Image.Resampling.LANCZOS)
         else:
             result = source.copy()
@@ -643,7 +643,7 @@ def generate(req, progress=None, report_prepared=None):
         try:
             for index, (filename, subfolder, typ) in enumerate(images):
                 blob = _fetch_image_blob(endpoint.url, filename, subfolder, typ)
-                blob, size = _output_image(blob, width, height, req.downscale_to_requested)
+                blob, size = _output_image(blob, width, height, req.downscale_to_requested, req.preserve_frame)
                 if index == 0:
                     output_width, output_height = size
                 out_name = f"image_{index}.png"

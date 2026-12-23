@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import RegenerateButton from "./RegenerateButton.jsx";
+import { portraitPreview } from "../portraitPreview.js";
 
 const MIN_SCALE = 0.35;
 const MAX_SCALE = 8;
@@ -242,6 +243,7 @@ export function useImageViewerPortal(src, title, alt) {
 
 export function ZoomableImage({
   src,
+  portrait = false,
   title = "",
   alt = "",
   className = "",
@@ -268,7 +270,7 @@ export function ZoomableImage({
     >
       <img
         className={imageClassName || undefined}
-        src={src}
+        src={portrait ? portraitPreview(src) : src}
         alt={alt || label}
         loading={loading}
         decoding={decoding}

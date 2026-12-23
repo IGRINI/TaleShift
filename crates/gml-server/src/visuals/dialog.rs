@@ -14,11 +14,8 @@ use super::super::{
 };
 use super::director::{compose_scene_art, SceneArtInput};
 use super::english::Shot;
-use super::prompts::{
-    location_prompt, CharacterLook, PortraitPlace, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH,
-    PORTRAIT_HEIGHT, PORTRAIT_WIDTH,
-};
-use super::references::generate_picture;
+use super::prompts::{location_prompt, CharacterLook, PortraitPlace, TimePhase};
+use super::references::{generate_picture, Picture};
 use super::scene::{art_input, needs_art};
 
 /// Portraits redrawn for a changed look in one pass; the rest wait for the next.
@@ -36,8 +33,6 @@ pub(super) struct Candidate {
     pub kind: Kind,
     pub key: String,
     pub prompt: String,
-    pub width: u32,
-    pub height: u32,
     /// Time-of-day phase a location was painted for.
     pub variant: String,
     /// What the scene artist is told for a location; `None` keeps `prompt`.
@@ -247,8 +242,6 @@ pub(super) fn character_candidate(
         key: key.to_string(),
         prompt,
         references,
-        width: PORTRAIT_WIDTH,
-        height: PORTRAIT_HEIGHT,
         variant: String::new(),
         art_input: None,
         look: look.signature(),
@@ -304,8 +297,6 @@ fn plan_missing(
                 kind: Kind::Location,
                 key: key.clone(),
                 prompt: location_prompt(world, phase),
-                width: LOCATION_WIDTH,
-                height: LOCATION_HEIGHT,
                 variant: version,
                 art_input: Some(art_input(world, phase, image_model, style)),
                 look: String::new(),
@@ -501,9 +492,11 @@ pub(super) async fn draw(
         setting,
         references,
         backdrop_url,
-        candidate.kind == Kind::Character,
-        candidate.width,
-        candidate.height,
+        match candidate.kind {
+            Kind::CharacterBase => Picture::BasePortrait,
+            Kind::Character => Picture::ScenePortrait,
+            Kind::Location => Picture::Location,
+        },
     )
     .await;
     (

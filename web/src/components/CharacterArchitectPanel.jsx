@@ -894,6 +894,7 @@ export default function CharacterArchitectPanel({
           <div className="world-inspector-body">
             {portraitUrl && (
               <ZoomableImage
+                portrait
                 className="character-architect-portrait"
                 src={portraitUrl}
                 alt={heroName || t("character.unnamed")}

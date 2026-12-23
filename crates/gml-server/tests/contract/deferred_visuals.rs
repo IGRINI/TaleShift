@@ -705,6 +705,10 @@ async fn architect_portrait_rewrites_the_complete_card_before_calling_the_image_
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(
+        *images.last_requested_size.lock().unwrap(),
+        Some((1536, 1152))
+    );
     let sent = images.prompts.lock().unwrap();
     assert_eq!(sent.len(), 1);
     for expected in [

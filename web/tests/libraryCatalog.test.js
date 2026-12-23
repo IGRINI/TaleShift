@@ -1,12 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildLibraryCatalog, characterPortraitUrl, worldCoverUrl } from "../src/libraryCatalog.js";
+import { portraitPreview } from "../src/portraitPreview.js";
 
 const island = { id: "north" };
 const colony = { id: "orbit" };
 const bell = { id: "bell", world_ref: island, kind: "authored" };
 const embedded = { id: "crossing", kind: "authored" };
 const courier = { id: "lea", world_ref: island, story_ref: bell };
+
+test("portrait previews retain package revisions and only target local image routes", () => {
+  const packageUrl = "/character-assets/lea/portrait.jpg?v=2";
+  assert.equal(portraitPreview(packageUrl), packageUrl + "&portrait=1");
+  assert.equal(portraitPreview("/image-files/abc/1.png"), "/image-files/abc/1.png?portrait=1");
+  for (const other of ["", "/world-assets/north/map.png", "https://example.org/a.jpg", "blob:test"]) {
+    assert.equal(portraitPreview(other), other);
+  }
+});
 
 test("world groups preserve order and count each hero once, including story-only references", () => {
   const keeper = { id: "ivar", story_ref: bell };

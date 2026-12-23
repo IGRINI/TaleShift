@@ -12,6 +12,7 @@ pub(crate) mod english;
 pub(crate) mod illustrations;
 pub(crate) mod library;
 pub(crate) mod moment;
+pub(crate) mod portrait;
 pub(crate) mod prompt_model;
 pub(crate) mod prompts;
 pub(crate) mod redraw;

@@ -42,7 +42,9 @@ pub(crate) fn apply_settings(
             }
         }
     }
-    if resolution <= 0 || data.get("use_requested_size") == Some(&Value::Bool(true)) {
+    let fixed_size = data.get("use_requested_size") == Some(&Value::Bool(true))
+        && data.get("preserve_frame") != Some(&Value::Bool(true));
+    if resolution <= 0 || fixed_size {
         return;
     }
     let side = |key: &str| data.get(key).and_then(Value::as_i64).filter(|v| *v > 0);
@@ -63,6 +65,29 @@ pub(crate) fn apply_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portrait_edits_use_the_selected_resolution_and_keep_the_frame() {
+        use crate::visuals::references::Picture;
+        let mut data = Picture::ScenePortrait.request(true);
+        apply_settings(
+            data.as_object_mut().unwrap(),
+            &SettingsMap::default(),
+            0,
+            1024,
+        );
+        assert_eq!(data["width"], 1024);
+        assert_eq!(data["height"], 768);
+        assert_eq!(data["use_requested_size"], true);
+        assert_eq!(data["preserve_frame"], true);
+        assert_eq!(data["edit_picture"], true);
+        assert_eq!(
+            Picture::Location.request(false),
+            json!({
+                "width":1024, "height":576, "batch":1, "require_references":false, "edit_picture":false
+            })
+        );
+    }
 
     #[test]
     fn qwen_accepts_steps_and_preserves_the_requested_aspect_ratio() {

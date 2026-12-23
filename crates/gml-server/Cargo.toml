@@ -57,6 +57,7 @@ whatlang = "0.18"
 open = { workspace = true }
 zip = { workspace = true }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+rten = { version = "0.24.0", default-features = false, features = ["onnx_format"] }
 
 [dev-dependencies]
 gml-mock = { workspace = true }

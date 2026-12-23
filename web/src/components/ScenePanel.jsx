@@ -28,7 +28,7 @@ function Portrait({ src, name, hero, creature, regenerate }) {
   return (
     <div className={hero ? "scene-hero-host" : "scene-avatar"} onErrorCapture={() => setFailed(src)}>
       {src && failed !== src ? (
-        <ZoomableImage src={src} className={className} title={name} alt={name} loading={hero ? "eager" : "lazy"} />
+        <ZoomableImage portrait={!creature} src={src} className={className} title={name} alt={name} loading={hero ? "eager" : "lazy"} />
       ) : (
         <span className="scene-initial" aria-hidden="true">
           {creature ? <Icon name="paw" size={18} /> : Array.from(name)[0]}

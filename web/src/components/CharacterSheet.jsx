@@ -240,6 +240,7 @@ function Profile({ pc, onRegenerate, basePortraitActions, saveCharacterControl }
         {image && image !== failed ? (
           <div className="sheet-photo" onErrorCapture={() => setFailed(image)}>
             <ZoomableImage
+              portrait
               src={image}
               title={name}
               alt={name}

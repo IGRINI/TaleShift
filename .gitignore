@@ -44,6 +44,7 @@ tts_cache/
 sidecar/image_runtime/
 *.safetensors
 *.onnx
+!crates/gml-server/src/visuals/portrait/face_detection_yunet_2023mar.onnx
 *.ckpt
 *.pt
 *.pth

@@ -9917,6 +9917,7 @@ fn image_extension_for_media_type(media_type: &str) -> Option<&'static str> {
 async fn get_generated_image(
     State(state): State<AppState>,
     AxPath((run_id, filename)): AxPath<(String, String)>,
+    axum::extract::Query(preview): axum::extract::Query<visuals::portrait::Preview>,
 ) -> Response {
     let Some(path) = generated_image_file_path(&state, &run_id, &filename) else {
         return json_response(
@@ -9925,7 +9926,7 @@ async fn get_generated_image(
         );
     };
     match tokio::fs::read(&path).await {
-        Ok(bytes) => return image_bytes_response(bytes, image_content_type(&filename)),
+        Ok(bytes) => return preview.response(bytes, image_content_type(&filename)).await,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {
             return json_response(
@@ -9964,7 +9965,7 @@ async fn get_generated_image(
         .send()
         .await
     {
-        Ok(resp) => proxy_sidecar_response(resp, image_content_type(&filename)).await,
+        Ok(resp) => proxy_sidecar_response(resp, image_content_type(&filename), preview).await,
         Err(e) => json_response(
             StatusCode::SERVICE_UNAVAILABLE,
             &json!({"ok": false, "error": format!("image fetch failed: {e}")}),
@@ -9998,15 +9999,11 @@ fn image_content_type(filename: &str) -> &'static str {
     }
 }
 
-fn image_bytes_response(bytes: Vec<u8>, content_type: &'static str) -> Response {
-    let mut response = Response::new(Body::from(bytes));
-    response
-        .headers_mut()
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    response
-}
-
-async fn proxy_sidecar_response(resp: reqwest::Response, default_content_type: &str) -> Response {
+async fn proxy_sidecar_response(
+    resp: reqwest::Response,
+    default_content_type: &str,
+    preview: visuals::portrait::Preview,
+) -> Response {
     let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let content_type = resp
         .headers()
@@ -10015,6 +10012,7 @@ async fn proxy_sidecar_response(resp: reqwest::Response, default_content_type: &
         .unwrap_or(default_content_type)
         .to_string();
     match resp.bytes().await {
+        Ok(bytes) if status == StatusCode::OK => preview.response(bytes, &content_type).await,
         Ok(bytes) => {
             let mut out = Response::new(Body::from(bytes));
             *out.status_mut() = status;
@@ -10653,6 +10651,7 @@ fn validate_world_id_segment(segment: &str) -> bool {
 async fn get_character_asset(
     State(state): State<AppState>,
     AxPath((character_id, filename)): AxPath<(String, String)>,
+    axum::extract::Query(preview): axum::extract::Query<visuals::portrait::Preview>,
 ) -> Response {
     if !validate_world_id_segment(&character_id) {
         return json_response(
@@ -10688,7 +10687,7 @@ async fn get_character_asset(
 
     match read {
         Ok(Ok(Some(bytes))) => {
-            let mut response = image_bytes_response(bytes, content_type);
+            let mut response = preview.response(bytes, content_type).await;
             response.headers_mut().insert(
                 header::CACHE_CONTROL,
                 HeaderValue::from_static("public, max-age=3600"),

@@ -13,8 +13,8 @@ use serde_json::{json, Map, Value};
 use super::super::{dialog_visual_asset, AppState, ImageServiceError};
 use super::dialog::portrait_references;
 use super::english::Shot;
-use super::prompts::{identity_instruction, PORTRAIT_HEIGHT, PORTRAIT_WIDTH};
-use super::references::generate_picture;
+use super::prompts::identity_instruction;
+use super::references::{generate_picture, Picture};
 use gml_orchestrator::session::PortraitReference;
 
 pub(crate) const ILLUSTRATION_EVENT: &str = "illustration";
@@ -46,9 +46,7 @@ pub(crate) async fn draw(
         setting,
         &references,
         None,
-        true,
-        PORTRAIT_WIDTH,
-        PORTRAIT_HEIGHT,
+        Picture::Illustration,
     )
     .await?;
     dialog_visual_asset(&generated)

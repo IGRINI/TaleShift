@@ -46,6 +46,7 @@ function EntityTooltip({ entity, kind, id, label }) {
       <div className={"entity-tip-top" + (portraitUrl ? " has-portrait" : "")}>
         {portraitUrl && (
           <ZoomableImage
+            portrait
             className="entity-tip-portrait"
             src={portraitUrl}
             alt={title}

@@ -28,6 +28,7 @@ export function NpcTooltipContent({ npc, label, status = "", place = "", eyebrow
       <div className={"scene-tip-top" + (portraitUrl ? " has-portrait" : "")}>
         {portraitUrl && (
           <ZoomableImage
+            portrait
             className="scene-tip-portrait"
             src={portraitUrl}
             alt={title}

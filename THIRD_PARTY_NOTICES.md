@@ -20,6 +20,14 @@ them directly from the sources below; they are not relicensed by TaleShift.
 The complete machine-readable list, file names, sizes and SHA-256 values is in
 [`sidecar/models.json`](sidecar/models.json).
 
+## Portrait previews
+
+The server embeds [YuNet from OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
+(`face_detection_yunet_2023mar.onnx`, SHA-256 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`).
+See the [MIT license](crates/gml-server/src/visuals/portrait/LICENSE-YuNet).
+The test fixture is a detail from the public-domain NASA photograph of Eileen Collins
+distributed with [scikit-image](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut).
+
 ## Important restrictions
 
 Historical design notes in `docs/narrative-rules` discuss the rules of *Fate Condensed*, a product of Evil Hat

@@ -382,6 +382,7 @@ function Message({
         <div className={`card npc-message has-tts${portraitUrl ? " has-portrait" : ""}`} style={{ "--c": npcAccent }}>
           {portraitUrl && (
             <ZoomableImage
+              portrait
               className="npc-message-portrait"
               src={portraitUrl}
               alt={m.name || ""}

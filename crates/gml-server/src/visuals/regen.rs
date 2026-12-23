@@ -23,10 +23,8 @@ use super::director::{compose_scene_art, SceneArtInput};
 use super::english::Shot;
 use super::illustrations;
 use super::prompt_model::PromptModel;
-use super::prompts::{
-    location_prompt, place_prompt, setting_context, TimePhase, LOCATION_HEIGHT, LOCATION_WIDTH,
-};
-use super::references::generate_picture;
+use super::prompts::{location_prompt, place_prompt, setting_context, TimePhase};
+use super::references::{generate_picture, Picture};
 use super::scene::art_input;
 
 fn chat_missing<E>(_: E) -> ImageServiceError {
@@ -80,8 +78,6 @@ async fn draw(
     purpose: &'static str,
     prompt: &str,
     setting: &str,
-    width: u32,
-    height: u32,
 ) -> Result<DialogVisualAsset, ImageServiceError> {
     let generated = generate_picture(
         state,
@@ -91,9 +87,7 @@ async fn draw(
         setting,
         &[],
         None,
-        false,
-        width,
-        height,
+        Picture::Location,
     )
     .await?;
     dialog_visual_asset(&generated)
@@ -209,8 +203,6 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
         "an empty location background without people",
         &prompt,
         &plan.setting,
-        LOCATION_WIDTH,
-        LOCATION_HEIGHT,
     )
     .await?;
     let (key, variant) = (plan.key, plan.variant);

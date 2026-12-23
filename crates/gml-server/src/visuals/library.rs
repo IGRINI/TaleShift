@@ -206,10 +206,7 @@ pub(crate) async fn prepare_portrait(
     )
     .await?
     .directed();
-    let request = json!({
-        "width": super::prompts::PORTRAIT_WIDTH, "height": super::prompts::PORTRAIT_HEIGHT,
-        "batch": 1, "require_references": !references.is_empty(), "edit_picture": false,
-    });
+    let request = super::references::Picture::BasePortrait.request(!references.is_empty());
     let generated = generate_image_once(
         state,
         request.as_object().unwrap(),

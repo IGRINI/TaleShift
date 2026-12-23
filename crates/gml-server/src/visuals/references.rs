@@ -108,6 +108,35 @@ async fn generated_bytes(state: &AppState, generated: &Value) -> Option<(Vec<u8>
     Some((bytes, media_type))
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Picture {
+    BasePortrait,
+    ScenePortrait,
+    Location,
+    Moment,
+    Illustration,
+}
+
+impl Picture {
+    pub(super) fn request(self, has_references: bool) -> Value {
+        let (width, height) = match self {
+            Self::BasePortrait | Self::ScenePortrait => (1536, 1152),
+            Self::Location | Self::Moment => (1024, 576),
+            Self::Illustration => (768, 1152),
+        };
+        let mut request = json!({
+            "require_references": has_references,
+            "edit_picture": matches!(self, Self::ScenePortrait | Self::Moment | Self::Illustration),
+            "width": width, "height": height, "batch": 1,
+        });
+        if matches!(self, Self::BasePortrait | Self::ScenePortrait) {
+            request["use_requested_size"] = json!(true);
+            request["preserve_frame"] = json!(true);
+        }
+        request
+    }
+}
+
 pub(super) async fn generate_picture(
     state: &AppState,
     writer: &PromptModel<'_>,
@@ -116,9 +145,7 @@ pub(super) async fn generate_picture(
     setting: &str,
     reference_urls: &[String],
     backdrop_url: Option<&str>,
-    edit_picture: bool,
-    width: u32,
-    height: u32,
+    picture: Picture,
 ) -> Result<Value, ImageServiceError> {
     let mut references = Vec::new();
     if !reference_urls.is_empty() {
@@ -142,16 +169,7 @@ pub(super) async fn generate_picture(
         }
     }
     let prepared = english::prepared_shot(state, writer, shot, prompt, setting, &urls).await?;
-    render_prepared(
-        state,
-        writer,
-        prepared,
-        &references,
-        edit_picture,
-        width,
-        height,
-    )
-    .await
+    render_prepared(state, writer, prepared, &references, picture).await
 }
 
 pub(super) async fn render_prepared(
@@ -159,9 +177,7 @@ pub(super) async fn render_prepared(
     writer: &PromptModel<'_>,
     mut prepared: english::PicturePrompt,
     references: &[gml_llm::ImageReference],
-    edit_picture: bool,
-    width: u32,
-    height: u32,
+    picture: Picture,
 ) -> Result<Value, ImageServiceError> {
     let local = state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL;
     let retries = if local {
@@ -171,18 +187,12 @@ pub(super) async fn render_prepared(
     };
     let mut best: Option<(f64, Value)> = None;
     let critic = (retries > 0).then(|| writer.vision_client().ok()).flatten();
+    let request = picture.request(!references.is_empty());
     for attempt in 0..=retries {
         if attempt > 0 {
             crate::image_debug::step("redraw", Some(attempt + 1));
         }
         let directed = prepared.directed();
-        let request = json!({
-            "require_references": !references.is_empty(),
-            "edit_picture": edit_picture,
-            "width": width,
-            "height": height,
-            "batch": 1,
-        });
         let generated = match generate_image_once(
             state,
             request.as_object().expect("picture request is an object"),

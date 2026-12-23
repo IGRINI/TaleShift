@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { characterPortraitUrl, worldCoverUrl } from "../libraryCatalog.js";
+import { portraitPreview } from "../portraitPreview.js";
 import {
   characterMeta, characterTitle, storyDescription, storyTitle, worldPreview, worldTitle,
 } from "./WizCard.jsx";
@@ -23,7 +24,7 @@ function PackageImage({ src, lazy = true, children }) {
 export function Avatar({ hero }) {
   const { t } = useTranslation("library");
   return <span aria-hidden="true" className={`lib-avatar ${tint(hero.id)}`}>
-    <PackageImage src={characterPortraitUrl(hero)}>{Array.from(characterTitle(hero, t))[0]}</PackageImage>
+    <PackageImage src={portraitPreview(characterPortraitUrl(hero))}>{Array.from(characterTitle(hero, t))[0]}</PackageImage>
   </span>;
 }
 

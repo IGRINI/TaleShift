@@ -60,7 +60,7 @@ class ExternalComfyTests(unittest.TestCase):
         request = SimpleNamespace(prompt="a castle", family="h3", comfy_port=8189, model=None,
                                   text_encoder=None, vae=None, lora=None, lora_strength=1.0, lora_trigger="",
                                   megapixels=16, downscale_to_requested=False, require_references=False,
-                                  edit_picture=None, use_requested_size=False, steps=None, seed=7,
+                                  edit_picture=None, use_requested_size=False, preserve_frame=False, steps=None, seed=7,
                                   width=160, height=240, batch=None, batch_size=None, cfg=None, references=[])
         vars(request).update(options)
         return request
@@ -141,6 +141,23 @@ class ExternalComfyTests(unittest.TestCase):
                 self.assertEqual(graph, downsized_graph)
                 self.assertEqual((raw["width"], raw["height"]), (323, 482))
                 self.assertEqual((small["width"], small["height"]), (160, 240))
+
+    def test_portrait_with_a_reference_preserves_both_edges_when_downscaled(self):
+        source = Image.new("RGB", (480, 240))
+        source.paste("red", (0, 0, 24, 240))
+        source.paste("blue", (456, 0, 480, 240))
+        blob = io.BytesIO()
+        source.save(blob, "PNG")
+        self.fetch.return_value = blob.getvalue()
+        result = image.generate(self.request(family="qwen21", references=[reference(png_bytes())],
+                                width=160, height=120, edit_picture=True, use_requested_size=True,
+                                preserve_frame=True, downscale_to_requested=True))
+        graph = self.submit.call_args.args[1]
+        self.assertEqual(graph["size"]["inputs"], {"width": 160, "height": 120, "batch_size": 1})
+        with Image.open(image.generated_image_path(result["run_id"], "image_0.png")) as output:
+            self.assertEqual(output.size, (160, 80))
+            self.assertEqual(output.getpixel((0, 40)), (255, 0, 0))
+            self.assertEqual(output.getpixel((159, 40)), (0, 0, 255))
 
     def test_downscale_never_enlarges_small_or_narrow_images(self):
         small = png_bytes((98, 120))

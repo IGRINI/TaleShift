@@ -106,6 +106,7 @@ function LocationDetail({ scene, sceneFacts, npcs, statusLabels, onRegenerate })
             <div className="wd-npc" key={n.id || npcName(n, t)}>
               {txt(n?.portrait_url) ? (
                 <ZoomableImage
+                  portrait
                   className="wd-npc-portrait"
                   src={n.portrait_url}
                   alt={npcName(n, t)}
@@ -141,6 +142,7 @@ function LocationDetail({ scene, sceneFacts, npcs, statusLabels, onRegenerate })
               <div className="wd-npc" key={n.id || npcName(n, t)}>
                 {txt(n?.portrait_url) ? (
                   <ZoomableImage
+                    portrait
                     className="wd-npc-portrait"
                     src={n.portrait_url}
                     alt={npcName(n, t)}

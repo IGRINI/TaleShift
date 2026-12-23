@@ -467,6 +467,7 @@ class ImageGenerateReq(BaseModel):
     lora_strength: float = 1.0
     lora_trigger: str = ""
     downscale_to_requested: bool = False
+    preserve_frame: bool = False
     edit_picture: bool | None = None
     require_references: bool = False
     use_requested_size: bool = False

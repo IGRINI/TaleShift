@@ -8,8 +8,7 @@ use serde_json::json;
 
 use super::english::{prepared_shot, Shot};
 use super::prompt_model::PromptModel;
-use super::prompts::{LOCATION_HEIGHT, LOCATION_WIDTH};
-use super::references::render_prepared;
+use super::references::{render_prepared, Picture};
 use crate::{image_debug, json_response, ok_json, with_chat, AppState, ImageServiceError};
 
 mod input;
@@ -74,16 +73,7 @@ async fn draw(
     )
     .await?;
     prompt.direction.push_str(&refs.legend);
-    let generated = render_prepared(
-        state,
-        &writer,
-        prompt,
-        &images,
-        true,
-        LOCATION_WIDTH,
-        LOCATION_HEIGHT,
-    )
-    .await?;
+    let generated = render_prepared(state, &writer, prompt, &images, Picture::Moment).await?;
     crate::dialog_visual_asset(&generated)
         .map_err(|why| ImageServiceError::new(StatusCode::BAD_GATEWAY, why))
 }
