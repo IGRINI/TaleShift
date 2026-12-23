@@ -93,7 +93,7 @@ pub fn gm_world_snapshot(
         .take(20)
         .map(|quest| json!({
             "id":quest.terms.id,"title":quest.terms.title,"status":quest.status,
-            "destination":quest.terms.destination,"arrived":quest.arrived,
+            "destination":quest.terms.destination,"destination_hex":quest.terms.destination_hex,"arrived":quest.arrived,
             "next_objective":quest.objectives.iter().find(|objective| !objective.done).map(|objective| &objective.text)
         }).to_string())
         .collect::<Vec<_>>().join("\n");

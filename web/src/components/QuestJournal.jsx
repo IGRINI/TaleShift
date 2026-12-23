@@ -11,6 +11,7 @@ function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, on
   const noteId = useId();
   const active = quest.status === "active";
   const offered = quest.status === "offered";
+  const hex = quest.destination_hex ?? quest.travel_hex;
   const canTravel = active && !quest.arrived && quest.destination &&
     (!quest.destination_id || quest.destination_id !== currentLocation);
   return (
@@ -24,7 +25,7 @@ function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, on
         <p>{quest.description}</p>
         <dl>
           <div><dt>{t("giver")}</dt><dd>{quest.giver}</dd></div>
-          <div><dt>{t("destination")}</dt><dd>{quest.destination}
+          <div><dt>{t("destination")}</dt><dd>{quest.destination}{hex && ` (${hex.x}, ${hex.y})`}
             {quest.arrived && <span className="quest-arrived"><Icon name="check" size={13} />{t("visited")}</span>}
           </dd></div>
           <div><dt>{t("difficulty")}</dt><dd>{t("difficulties." + quest.difficulty)}</dd></div>
@@ -75,6 +76,7 @@ function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, on
 
 export default function QuestJournal({ quests, busy, currentLocation, onTurn, onTravel }) {
   const { t } = useTranslation("game", { keyPrefix: "questJournal" });
+  const { t: atlas } = useTranslation("atlas");
   const dialog = useRef(null);
   const titleId = useId();
   const active = quests.filter((quest) => quest.status === "active");
@@ -95,6 +97,12 @@ export default function QuestJournal({ quests, busy, currentLocation, onTurn, on
   }
 
   function travel(quest) {
+    if (quest.travel_hex) {
+      const destination = quest.travel_hex;
+      const label = atlas("travel.plan", destination);
+      send("/atlas " + JSON.stringify({ plan: true, origin: quest.travel_origin, destination, label }));
+      return;
+    }
     dialog.current.close();
     onTravel({ id: quest.destination_id, title: quest.destination });
   }

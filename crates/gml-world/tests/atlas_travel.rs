@@ -341,3 +341,76 @@ fn hidden_land_and_disconnected_routes_do_not_grant_free_ground_travel() {
     assert_eq!(trip.mode, "magic");
     assert_eq!(world.world_canon.atlas_discovery.visited_tiles.len(), 2);
 }
+
+#[test]
+fn hex_contracts_track_actual_travel_and_keep_objectives_separate() {
+    let (mut world, from, to) = campaign(0);
+    let origin = world.encounter_place_id().to_owned();
+    world.world_canon.atlas_discovery.known_tiles.remove(&to);
+    let sites = world.world_canon.atlas_discovery.known_sites.clone();
+    let mut offer = json!({"id":"survey","title":"Survey","giver":"Guild","description":"Scout the border",
+        "destination":"Yard","destination_hex":to,"difficulty":"easy","reward":"Badge","objectives":["Survey the land"]});
+    offer["destination_id"] = json!(origin);
+    assert!(world.offer_quest(&offer).is_err());
+    assert!(!world.world_canon.atlas_discovery.known_tiles.contains(&to));
+    offer.as_object_mut().unwrap().remove("destination_id");
+    offer["destination_hex"] = json!({"x":65535,"y":0});
+    assert!(world.offer_quest(&offer).is_err());
+    offer["destination_hex"] = json!(to);
+    let view = world.offer_quest(&offer).unwrap();
+    assert_eq!(view["travel_hex"], json!(to));
+    assert_eq!(view["travel_origin"], origin);
+    assert_eq!(sites, world.world_canon.atlas_discovery.known_sites);
+    assert_eq!(world.accept_quest("survey").unwrap()["arrived"], false);
+    assert!(world
+        .update_quest(&json!({"action":"arrive","id":"survey","destination_id":origin}))
+        .is_err());
+    offer["id"] = json!("later");
+    world.offer_quest(&offer).unwrap();
+    world.restore_quests(&json!(world.quests)).unwrap();
+    world.travel_atlas(&origin, to, 1).unwrap();
+    let journal = world.player_quests();
+    assert_eq!(journal[0]["arrived"], true);
+    assert!(journal[0].get("travel_hex").is_none());
+    assert_eq!(journal[1]["arrived"], false);
+    assert_eq!(world.accept_quest("later").unwrap()["arrived"], true);
+    let complete = json!({"action":"complete","id":"survey"});
+    assert!(world.update_quest(&complete).is_err());
+    let other = world.encounter_place_id().to_owned();
+    world.travel_atlas(&other, from, 2).unwrap();
+    world.restore_quests(&json!(world.quests)).unwrap();
+    world
+        .update_quest(&json!({"action":"advance","id":"survey","objective_index":0}))
+        .unwrap();
+    assert_eq!(
+        world.update_quest(&complete).unwrap()["status"],
+        "completed"
+    );
+}
+
+#[test]
+fn journal_routes_to_a_remote_site_only_after_its_location_is_public() {
+    let (mut world, from, _) = campaign(0);
+    let canon = &mut world.world_canon;
+    let atlas = canon.atlas.as_ref().unwrap();
+    let site = atlas
+        .sites
+        .iter()
+        .find(|site| site.hex().distance(from) > 2)
+        .unwrap();
+    let id = site.place_id.clone();
+    let hex = site.hex();
+    canon.atlas_discovery.known_sites.remove(&id);
+    let offer = json!({"id":"parcel","title":"Delivery","giver":"Guild","description":"Deliver the parcel",
+        "destination":"Outpost","destination_id":id,"difficulty":"easy","reward":"Badge","objectives":["Deliver"]});
+    let view = world.offer_quest(&offer).unwrap();
+    assert!(view.get("travel_hex").is_none());
+    let canon = &mut world.world_canon;
+    canon
+        .atlas_discovery
+        .learn_site(canon.atlas.as_ref().unwrap(), &id);
+    let view = world.accept_quest("parcel").unwrap();
+    assert_eq!(view["travel_hex"], json!(hex));
+    assert!(view.get("destination_id").is_none());
+    assert_eq!(view["arrived"], false);
+}

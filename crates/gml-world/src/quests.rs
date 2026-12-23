@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::{wallet::Wallet, World};
+use crate::{atlas::AtlasHex, wallet::Wallet, World};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,6 +33,8 @@ pub struct QuestTerms {
     pub destination: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_hex: Option<AtlasHex>,
     pub difficulty: QuestDifficulty,
     #[serde(default)]
     pub reward: String,
@@ -130,6 +132,9 @@ impl Quest {
         {
             return Err("Invalid quest destination_id".into());
         }
+        if terms.destination_id.is_some() && terms.destination_hex.is_some() {
+            return Err("Choose either destination_id or destination_hex".into());
+        }
         let mut texts = BTreeSet::new();
         if self.objectives.is_empty()
             || self.objectives.len() > 24
@@ -151,14 +156,14 @@ impl Quest {
             Some(reason) => self.status == QuestStatus::Failed && valid_text(reason, 1200),
             None => self.status != QuestStatus::Failed,
         };
-        let valid_origin = self.acceptance_place_id.as_deref().is_none_or(|id| {
-            valid_text(id, 240)
-                && self.status != QuestStatus::Offered
-                && terms.destination_id.is_none()
-        });
+        let bound = terms.destination_id.is_some() || terms.destination_hex.is_some();
+        let valid_origin = self
+            .acceptance_place_id
+            .as_deref()
+            .is_none_or(|id| valid_text(id, 240) && self.status != QuestStatus::Offered && !bound);
         let valid_arrival = match &self.arrival_place_id {
-            Some(id) => terms.destination_id.is_none() && self.arrived && valid_text(id, 240),
-            None => terms.destination_id.is_some() || !self.arrived,
+            Some(id) => !bound && self.arrived && valid_text(id, 240),
+            None => bound || !self.arrived,
         };
         if !(valid_status && valid_reason && valid_origin && valid_arrival) {
             return Err("Inconsistent quest progress".into());
@@ -177,6 +182,7 @@ impl Quest {
     fn accept(
         &mut self,
         current: &str,
+        current_hex: Option<AtlasHex>,
         scene_title: &str,
         place_name: Option<&str>,
     ) -> Result<(), String> {
@@ -185,7 +191,9 @@ impl Quest {
             QuestStatus::Active => return Ok(()),
             _ => return Err("Quest is already closed".into()),
         }
-        if let Some(destination) = &self.terms.destination_id {
+        if let Some(hex) = self.terms.destination_hex {
+            self.arrived = current_hex == Some(hex);
+        } else if let Some(destination) = &self.terms.destination_id {
             self.arrived = destination == current;
         } else if !current.is_empty() {
             let label = self.terms.destination.trim().to_lowercase();
@@ -205,6 +213,9 @@ impl Quest {
 
     fn arrive(&mut self, current: &str, destination: &str) -> Result<(), String> {
         self.require_active()?;
+        if self.terms.destination_hex.is_some() {
+            return Err("Hex arrival is recorded automatically during travel".into());
+        }
         let known = self
             .terms
             .destination_id
@@ -232,13 +243,31 @@ impl Quest {
 }
 
 impl World {
+    fn validate_quest(&self, quest: &Quest) -> Result<(), String> {
+        quest.validate()?;
+        if let Some(hex) = quest.terms.destination_hex {
+            if !self
+                .world_canon
+                .atlas
+                .as_ref()
+                .and_then(|map| map.tile(hex))
+                .is_some_and(|tile| tile.biome.is_land())
+            {
+                return Err("destination_hex must be a land hex on the campaign atlas".into());
+            }
+        }
+        Ok(())
+    }
+
     pub fn restore_quests(&mut self, snapshot: &Value) -> Result<(), String> {
         let mut quests: Vec<Quest> =
             serde_json::from_value(snapshot.clone()).map_err(|e| format!("Invalid quests: {e}"))?;
         let mut ids = BTreeSet::new();
         for quest in &mut quests {
-            quest.terms.normalize_reward(self.world_canon.content_locale)?;
-            quest.validate()?;
+            quest
+                .terms
+                .normalize_reward(self.world_canon.content_locale)?;
+            self.validate_quest(quest)?;
             if !ids.insert(&quest.terms.id) {
                 return Err("Duplicate quest id in snapshot".into());
             }
@@ -265,6 +294,24 @@ impl World {
         } else {
             fields.remove("destination_id");
         }
+        let canon = &self.world_canon;
+        let target = quest.terms.destination_hex.or_else(|| {
+            let id = id?;
+            if !canon.atlas_discovery.known_sites.contains(id)
+                && !fields.contains_key("destination_id")
+            {
+                return None;
+            }
+            canon.atlas_hex_for_place(id)
+        });
+        if let Some(hex) = target.filter(|hex| {
+            canon
+                .atlas_hex_for_place(&canon.player_place_id)
+                .is_some_and(|here| here != *hex)
+        }) {
+            fields.insert("travel_hex".into(), json!(hex));
+            fields.insert("travel_origin".into(), json!(canon.player_place_id));
+        }
         view
     }
 
@@ -278,7 +325,9 @@ impl World {
         if offer.terms.reward_coins.is_some() && !offer.terms.reward.is_empty() {
             return Err("Use either reward_coins or an item reward".into());
         }
-        offer.terms.normalize_reward(self.world_canon.content_locale)?;
+        offer
+            .terms
+            .normalize_reward(self.world_canon.content_locale)?;
         let quest = Quest {
             terms: offer.terms,
             objectives: offer
@@ -292,7 +341,7 @@ impl World {
             arrival_place_id: None,
             reason: None,
         };
-        quest.validate()?;
+        self.validate_quest(&quest)?;
         if let Some(existing) = self.quests.iter().find(|q| q.terms.id == quest.terms.id) {
             if existing.terms == quest.terms
                 && existing
@@ -320,21 +369,31 @@ impl World {
                 );
             }
         }
+        if let Some(hex) = quest.terms.destination_hex {
+            let canon = &mut self.world_canon;
+            canon
+                .atlas_discovery
+                .learn_tile(canon.atlas.as_ref().unwrap(), hex);
+        }
         let view = self.player_quest(&quest);
         self.quests.push(quest);
         Ok(view)
     }
 
     pub(crate) fn record_quest_arrivals(&mut self, place_id: &str) {
+        let current_hex = self.world_canon.atlas_hex_for_place(place_id);
         let site_id = self
             .world_canon
             .atlas_site_for_place(place_id)
             .map(|site| site.place_id.as_str());
         for quest in &mut self.quests {
             if quest.status == QuestStatus::Active
-                && quest.terms.destination_id.as_deref().is_some_and(|id| {
-                    id == place_id || Some(id) == site_id
-                })
+                && (current_hex.is_some() && current_hex == quest.terms.destination_hex
+                    || quest
+                        .terms
+                        .destination_id
+                        .as_deref()
+                        .is_some_and(|id| id == place_id || Some(id) == site_id))
             {
                 quest.arrived = true;
             }
@@ -380,6 +439,7 @@ impl World {
         match update {
             Update::Accept { .. } => quest.accept(
                 &current,
+                self.world_canon.atlas_hex_for_place(&current),
                 &self.scene.title,
                 self.world_canon.place(&current).map(|p| p.name.as_str()),
             )?,
@@ -406,9 +466,12 @@ impl World {
                         return Err("Reach the destination and finish every objective before completing the quest".into());
                     }
                     if let Some(amount) = quest.terms.reward_coins {
-                        self.player_character.wallet = self.player_character.wallet.receive(amount)?;
+                        self.player_character.wallet =
+                            self.player_character.wallet.receive(amount)?;
                     } else {
-                        self.player_character.inventory.push(quest.terms.reward.clone());
+                        self.player_character
+                            .inventory
+                            .push(quest.terms.reward.clone());
                     }
                     self.player_character.card_revision += 1;
                     quest.status = QuestStatus::Completed;

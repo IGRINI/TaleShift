@@ -20,6 +20,7 @@ pub(crate) fn tool() -> Value {
                     "reward_coins":crate::rules::coin_schema(),
                     "reward":{"type":"string","description":"For offer: a non-monetary item for the inventory. For money supply only reward_coins, e.g. {\"silver\":2}."},
                     "destination":{"type":"string","description":"For offer: the player-facing name or recognizable description of the destination."},
+                    "destination_hex":{"type":"object","additionalProperties":false,"required":["x","y"],"properties":{"x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0}},"description":"For offer: exact land hex from world_atlas when the whole area is the target. Reveals these coordinates to the player. Omit destination_id. Arrival is automatic on entering the hex."},
                     "destination_id":{"type":"string","description":"For offer: an existing exact place id when known. Omit for an uncharted destination. For arrive: the actual current place id, after reaching the previously uncharted destination. Bound destinations register arrival automatically."},
                     "objectives":{"type":"array","minItems":1,"items":text,"description":"For offer: distinct, observable objectives, including returning to the giver when required. Include each step in completion order."},
                     "objective_index":{"type":"integer","minimum":0,"description":"For advance: zero-based index of the fulfilled objective in the stored quest."},
