@@ -173,6 +173,9 @@ pub fn normalize_seed_for_locale(seed: &Value, locale: ContentLocale) -> Map<Str
         if let Some(origin) = raw.get("origin_site_id").and_then(Value::as_str) {
             card["origin_site_id"] = json!(origin);
         }
+        if let Some(slots) = raw.get("equipment_slots") {
+            card["equipment_slots"] = slots.clone();
+        }
         npcs.push(card);
         let presence_location = {
             let l = get_str(&raw, "location");

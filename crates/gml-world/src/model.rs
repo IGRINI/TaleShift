@@ -73,6 +73,8 @@ pub struct Npc {
     /// `physical_type` / `distinctive_features`.
     #[serde(default)]
     pub current_appearance: String,
+    #[serde(default, skip_serializing_if = "crate::equipment::EquipmentSlots::is_empty")]
+    pub equipment_slots: crate::equipment::EquipmentSlots,
     #[serde(default = "alive")]
     pub life_status: String,
     #[serde(default)]

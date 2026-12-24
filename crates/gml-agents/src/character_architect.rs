@@ -433,6 +433,7 @@ fn draft_player_character_schema() -> Value {
             "Weapons, armor, shields, tools, and other gear currently worn, wielded, or readied. Same 'Name — details' em-dash entry format as inventory. Store every such item here exactly once and never repeat it in current_appearance.",
         ),
     );
+    properties.insert("equipment_slots".into(), crate::economy::slots_schema(false));
     properties.insert(
         "features".into(),
         str_arr("Class/race features and traits. Same 'Name — details' em-dash format: a SHORT feature name, then what it does after the dash, e.g. 'Keen senses — advantage on Perception checks that rely on smell or hearing'."),
@@ -918,6 +919,7 @@ fn read_player_character_result(args: &Map<String, Value>, working_draft: &Value
             "wallet",
             "inventory",
             "equipment",
+            "equipment_slots",
             "features",
             "spells",
             "spell_slots",
@@ -947,7 +949,7 @@ fn read_player_character_result(args: &Map<String, Value>, working_draft: &Value
             "No such sections: {}. Available: name, pronouns, class_role, level, background, origin_site_id, \
              age, physical_type, distinctive_features, current_appearance, personality, values, gm_notes, abilities, \
              skills, saving_throws, ac, hp, passive_perception, speed, senses, languages, \
-             inventory, equipment, features, spells, spell_slots, spell_slots_max, concentration, \
+             inventory, equipment, equipment_slots, features, spells, spell_slots, spell_slots_max, concentration, \
              life_status, life_status_note, condition.",
             unknown.join(", ")
         ));

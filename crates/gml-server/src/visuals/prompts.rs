@@ -91,6 +91,7 @@ pub(crate) struct CharacterLook {
     pub physical_type: String,
     pub distinctive_features: String,
     pub current_appearance: String,
+    pub worn_equipment: serde_json::Value,
     pub condition: String,
 }
 
@@ -105,6 +106,7 @@ impl CharacterLook {
             physical_type: player.physical_type.clone(),
             distinctive_features: player.distinctive_features.clone(),
             current_appearance: player.current_appearance.clone(),
+            worn_equipment: player.worn_appearance(),
             condition: player.condition.clone(),
         }
     }
@@ -119,6 +121,7 @@ impl CharacterLook {
             physical_type: npc.physical_type.clone(),
             distinctive_features: npc.distinctive_features.clone(),
             current_appearance: npc.current_appearance.clone(),
+            worn_equipment: serde_json::json!(npc.equipment_slots),
             condition: npc.condition.clone(),
         }
     }
@@ -127,7 +130,7 @@ impl CharacterLook {
     /// the current appearance, the visible condition and the lasting marks. Case
     /// and spacing do not count as a change.
     pub(crate) fn signature(&self) -> String {
-        [
+        let mut signature = [
             &self.current_appearance,
             &self.condition,
             &self.distinctive_features,
@@ -142,7 +145,12 @@ impl CharacterLook {
                 .to_lowercase()
         })
         .collect::<Vec<_>>()
-        .join(" | ")
+        .join(" | ");
+        if self.worn_equipment.as_object().is_some_and(|items| !items.is_empty()) {
+            signature.push_str(" | gear ");
+            signature.push_str(&self.worn_equipment.to_string().to_lowercase());
+        }
+        signature
     }
 
     pub(super) fn card_fields(&self) -> serde_json::Value {
@@ -153,6 +161,7 @@ impl CharacterLook {
             &self.physical_type,
             &self.distinctive_features,
             &self.current_appearance,
+            &self.worn_equipment,
         )
     }
 
@@ -209,10 +218,12 @@ pub(super) fn portrait_source(
     physical_type: &str,
     distinctive_features: &str,
     current_appearance: &str,
+    worn_equipment: &serde_json::Value,
 ) -> serde_json::Value {
     serde_json::json!({
         "pronouns": pronouns, "role": role, "age": age, "physical_type": physical_type,
         "distinctive_features": distinctive_features, "current_appearance": current_appearance,
+        "worn_equipment": worn_equipment,
     })
 }
 
@@ -360,6 +371,7 @@ mod tests {
             physical_type: "lean, tanned".into(),
             distinctive_features: "scar over the left brow".into(),
             current_appearance: "green hooded cloak".into(),
+            worn_equipment: serde_json::json!({}),
             condition: String::new(),
         }
     }

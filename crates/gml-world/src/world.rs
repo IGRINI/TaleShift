@@ -263,6 +263,7 @@ fn npc_profile_preset(name: &str) -> Option<&'static [&'static str]> {
             "physical_type",
             "distinctive_features",
             "current_appearance",
+            "equipment_slots",
             "condition",
             "life_status",
         ]),
@@ -360,6 +361,7 @@ const GM_NPC_CHARACTER_FIELDS: &[&str] = &[
     "age",
     "physical_type",
     "current_appearance",
+    "equipment_slots",
     "life_status",
     "life_status_note",
     "condition",
@@ -393,6 +395,7 @@ const DEBUG_NPC_CHARACTER_FIELDS: &[&str] = &[
     "physical_type",
     "distinctive_features",
     "current_appearance",
+    "equipment_slots",
     "life_status",
     "life_status_note",
     "condition",
@@ -774,6 +777,7 @@ impl World {
                 physical_type: String::new(),
                 distinctive_features: String::new(),
                 current_appearance: String::new(),
+                equipment_slots: Default::default(),
                 life_status: status,
                 life_status_note: String::new(),
                 condition: String::new(),
@@ -953,6 +957,7 @@ impl World {
         };
         if pc_raw.is_some() {
             self.player_character = seed_player_character_for_locale(pc_raw, locale);
+            self.reconcile_equipment();
         }
 
         // --- proper nouns --------------------------------------------------
@@ -1145,6 +1150,7 @@ impl World {
             seed.get("player")
         };
         self.player_character = seed_player_character_for_locale(pc_raw, locale);
+        self.reconcile_equipment();
         self.extra_proper_nouns = as_list(seed.get("proper_nouns").unwrap_or(&Value::Null))
             .iter()
             .map(as_str)
@@ -1446,6 +1452,7 @@ impl World {
                 physical_type: get_str(raw, "physical_type"),
                 distinctive_features: get_str(raw, "distinctive_features"),
                 current_appearance: get_str(raw, "current_appearance"),
+                equipment_slots: crate::equipment::read_slots(raw.get("equipment_slots")).unwrap_or_default(),
                 life_status: nonempty_or(get_str(raw, "life_status"), "alive"),
                 life_status_note: get_str(raw, "life_status_note"),
                 condition: get_str(raw, "condition"),
@@ -1552,6 +1559,7 @@ impl World {
                 physical_type: String::new(),
                 distinctive_features: String::new(),
                 current_appearance: String::new(),
+                equipment_slots: Default::default(),
                 life_status: "alive".to_string(),
                 life_status_note: String::new(),
                 condition: String::new(),
@@ -2966,6 +2974,9 @@ impl World {
             if !npc.current_appearance.is_empty() {
                 appearance.push_str(&format!(" Current appearance: {}.", npc.current_appearance));
             }
+            if !npc.equipment_slots.is_empty() {
+                appearance.push_str(&format!(" Worn equipment: {}.", json!(npc.equipment_slots)));
+            }
             let gender_part = if !npc.pronouns.is_empty() {
                 format!(
                     " Gender: {} ({}).",
@@ -3098,6 +3109,9 @@ impl World {
             }
             if !npc.current_appearance.is_empty() {
                 detail.push_str(&format!(", current appearance: {}", npc.current_appearance));
+            }
+            if !npc.equipment_slots.is_empty() {
+                detail.push_str(&format!(", worn equipment: {}", json!(npc.equipment_slots)));
             }
             if !npc.condition.is_empty() {
                 detail.push_str(&format!(", condition: {}", npc.condition));
@@ -5117,7 +5131,9 @@ impl World {
                 continue;
             }
             let raw = &fields[*key];
-            let new_value = if dict_fields.contains(key) {
+            let new_value = if *key == "equipment_slots" {
+                raw.clone()
+            } else if dict_fields.contains(key) {
                 Value::Object(Self::normalize_stat_dict(raw))
             } else if *key == "passive_perception" {
                 as_int_or_none(raw).map_or(Value::Null, Value::from)
@@ -5316,6 +5332,7 @@ impl World {
     pub fn seed_player_character(&mut self, raw: Option<&Value>) {
         self.player_character =
             seed_player_character_for_locale(raw, self.world_canon.content_locale);
+        self.reconcile_equipment();
     }
 
     /// K2.2 inventory/equipment delta ops (`docs/CHARACTERS_AND_STORY_TZ.md`
@@ -5505,14 +5522,14 @@ impl World {
         let before = self.player_character_export(true);
         let wallet = self.player_character.wallet;
         let new_wallet = wallet.validated_patch(fields)?;
-        self.update_native_identity("player", fields)?;
         let map = match fields {
             Value::Object(m) => m.clone(),
             _ => Map::new(),
         };
-        let mut changed = Self::apply_player_character_fields(&mut self.player_character, &map);
+        let mut next = self.player_character.clone();
+        let mut changed = Self::apply_player_character_fields(&mut next, &map);
         if new_wallet != wallet {
-            self.player_character.wallet = new_wallet;
+            next.wallet = new_wallet;
             changed.insert("wallet".into());
         }
         // K2.2: fold inventory/equipment deltas onto the just-rewritten arrays.
@@ -5531,13 +5548,24 @@ impl World {
                 continue;
             }
             let list = match field {
-                "inventory" => &mut self.player_character.inventory,
-                _ => &mut self.player_character.equipment,
+                "inventory" => &mut next.inventory,
+                _ => &mut next.equipment,
             };
             if Self::apply_list_delta(list, &adds, &removes) {
                 changed.insert(field.to_string());
             }
         }
+        if changed.contains("equipment") || changed.contains("inventory") {
+            next.apply_equipment_changes(&self.player_character, &self.economy)?;
+            if self.player_character.inventory != next.inventory {
+                changed.insert("inventory".into());
+            }
+            if self.player_character.equipment_slots != next.equipment_slots {
+                changed.insert("equipment_slots".into());
+            }
+        }
+        self.update_native_identity("player", fields)?;
+        self.player_character = next;
         if let Some(additions) = map.get("distinctive_features_add") {
             if Self::append_distinctive_features(
                 &mut self.player_character.distinctive_features,
@@ -5711,13 +5739,9 @@ impl World {
             self.economy.items.get(&item.item_id).is_some_and(|g| {
                 g.location == crate::economy::Location::Scene && item.name == g.name
             });
-        if registered
-            && self
-                .player_character
-                .inventory
-                .iter()
-                .chain(&self.player_character.equipment)
-                .any(|e| item_head(e).to_lowercase() == item.name.to_lowercase())
+        let same_name = |e: &String| item_head(e).to_lowercase() == item.name.to_lowercase();
+        if self.player_character.equipment.iter().any(same_name)
+            || (registered && self.player_character.inventory.iter().any(same_name))
         {
             return Err(
                 json!({"code":"ambiguous_item","error":"A carried item already has this name."}),
@@ -6059,6 +6083,9 @@ impl World {
         m.insert("wallet".to_string(), json!(pc.wallet));
         m.insert("inventory".to_string(), json!(pc.inventory));
         m.insert("equipment".to_string(), json!(pc.equipment));
+        if !pc.equipment_slots.is_empty() {
+            m.insert("equipment_slots".into(), json!(pc.equipment_slots));
+        }
         m.insert("features".to_string(), json!(pc.features));
         // Фаза С §С1: spells/slots/concentration ride the same UI/tool export so
         // the server /state payload and update_player_character results carry them.
@@ -6143,6 +6170,9 @@ impl World {
             ));
         }
         lines.push(format!("Wallet: {}", json!(pc.wallet)));
+        if !pc.equipment_slots.is_empty() {
+            lines.push(format!("Equipment slots: {}", json!(pc.equipment_slots)));
+        }
         let goods = self.economy_summary();
         if !goods.is_empty() {
             lines.push(goods);
@@ -6322,7 +6352,8 @@ impl World {
             Value::Object(m) => m.clone(),
             _ => return false,
         };
-        if !self.npcs.contains_key(npc_id) || self.update_native_identity(npc_id, fields).is_err() {
+        if crate::equipment::read_slots(map.get("equipment_slots")).is_err()
+            || !self.npcs.contains_key(npc_id) || self.update_native_identity(npc_id, fields).is_err() {
             return false;
         }
         let npc = self.npcs.get_mut(npc_id).expect("existing NPC");
@@ -6369,6 +6400,7 @@ impl World {
             ));
         }
 
+        crate::equipment::read_slots(map.get("equipment_slots"))?;
         self.update_native_identity(&resolved_id, fields)?;
         let npc = self
             .npcs
@@ -7057,6 +7089,7 @@ fn seed_player_character_for_locale(raw: Option<&Value>, locale: ContentLocale) 
     pc.origin_site_id = m.get("origin_site_id").and_then(Value::as_str).map(str::to_owned);
     World::apply_player_character_fields(&mut pc, &m);
     pc.restore_wallet(m.get("wallet"));
+    pc.restore_equipment(&m);
     pc.card_revision = std::cmp::max(
         0,
         as_int_or_none(m.get("card_revision").unwrap_or(&Value::Null)).unwrap_or(0),
@@ -7300,6 +7333,7 @@ fn public_npc_description_for_locale(npc: &Npc, locale: ContentLocale) -> String
     if !npc.current_appearance.is_empty() {
         visible_bits.push(npc.current_appearance.clone());
     }
+    visible_bits.extend(npc.equipment_slots.values().cloned());
     if !npc.condition.is_empty() {
         visible_bits.push(npc.condition.clone());
     }
@@ -7963,6 +7997,7 @@ fn npc_field_value(npc: &Npc, key: &str) -> Value {
         "physical_type" => json!(npc.physical_type),
         "distinctive_features" => json!(npc.distinctive_features),
         "current_appearance" => json!(npc.current_appearance),
+        "equipment_slots" => json!(npc.equipment_slots),
         "life_status" => json!(npc.life_status),
         "life_status_note" => json!(npc.life_status_note),
         "condition" => json!(npc.condition),
@@ -7995,6 +8030,7 @@ fn set_npc_field(npc: &mut Npc, key: &str, value: Value) {
         "physical_type" => npc.physical_type = value_as_string(&value),
         "distinctive_features" => npc.distinctive_features = value_as_string(&value),
         "current_appearance" => npc.current_appearance = value_as_string(&value),
+        "equipment_slots" => npc.equipment_slots = crate::equipment::read_slots(Some(&value)).unwrap_or_default(),
         "life_status" => npc.life_status = value_as_string(&value),
         "life_status_note" => npc.life_status_note = value_as_string(&value),
         "condition" => npc.condition = value_as_string(&value),

@@ -189,6 +189,7 @@ pub(crate) fn validate_sheet(pc: &Value, mode: Ruleset) -> Result<(), String> {
     if mode == Ruleset::Narrative {
         return gml_world::narrative_setup::validate_draft(pc);
     }
+    gml_world::equipment::read_slots(pc.get("equipment_slots"))?;
     Ok(())
 }
 

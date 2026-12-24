@@ -84,6 +84,10 @@ pub fn npc_card_block(npc: &Npc) -> String {
         serde_json::to_string(&Value::Object(filtered)).expect("mechanics compact json");
 
     let revision = npc.card_revision.to_string();
+    let mut appearance = npc.current_appearance.clone();
+    if !npc.equipment_slots.is_empty() {
+        appearance.push_str(&format!(" Worn equipment: {}", json!(npc.equipment_slots)));
+    }
     let fields = NpcCardFields {
         revision: &revision,
         name: &npc.name,
@@ -93,7 +97,7 @@ pub fn npc_card_block(npc: &Npc) -> String {
         age: or_default(&npc.age, NOT_SPECIFIED),
         physical_type: or_default(&npc.physical_type, NOT_SPECIFIED),
         distinctive_features: or_default(&npc.distinctive_features, NOT_SPECIFIED),
-        current_appearance: or_default(&npc.current_appearance, NOT_SPECIFIED),
+        current_appearance: or_default(&appearance, NOT_SPECIFIED),
         life_status: or_default(&npc.life_status, "alive"),
         condition: or_default(&npc.condition, NOT_SPECIFIED),
         persona: &npc.persona,

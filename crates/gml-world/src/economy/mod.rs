@@ -93,6 +93,7 @@ impl Good {
     pub fn view(&self, id: &str) -> Result<Value, String> {
         let mut data = json!(self);
         data["id"] = json!(id);
+        data["equip_slots"] = json!(crate::equipment::recipe_slots(&self.spec.kind));
         if ammunition::is_ammunition(&self.spec.kind) {
             data["ammunition"] = json!(true);
         }
@@ -208,6 +209,7 @@ impl World {
         let data: Economy = serde_json::from_value(saved.clone()).map_err(|e| e.to_string())?;
         data.validate()?;
         self.economy = data;
+        self.reconcile_equipment();
         self.reconcile_goods();
         let ids: Vec<_> = self.economy.items.keys().cloned().collect();
         for id in ids {

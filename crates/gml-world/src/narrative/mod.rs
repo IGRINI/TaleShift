@@ -207,6 +207,8 @@ impl NarrativeState {
             .collect();
         let mut player = self.character_package();
         player["wallet"] = json!(world.player_character.wallet);
+        player["equipment"] = json!(world.player_character.equipment);
+        player["equipment_slots"] = json!(world.player_character.equipment_slots);
         self.show_resources(world, "player", &mut player);
         json!({"revision":self.revision,"player_character":player,"facts":self.scene_facts(world,"player"),
             "history":history.into_iter().rev().collect::<Vec<_>>()})
@@ -217,21 +219,35 @@ impl NarrativeState {
             .scene
             .present_npcs
             .iter()
-            .filter_map(|id| self.sheet(world, id).ok().map(|s| (id, s)))
+            .filter_map(|id| {
+                let mut actor = json!(self.sheet(world, id).ok()?);
+                if let Some(npc) = world.npcs.get(id).filter(|n| !n.equipment_slots.is_empty()) {
+                    actor["equipment_slots"] = json!(npc.equipment_slots);
+                }
+                Some((id, actor))
+            })
             .collect();
         let mut hero = self.sheet_view(&self.actors["player"], "player", "gm");
-        hero["wallet"] = json!(world.player_character.wallet);
-        hero["inventory"] = json!(world.player_character.inventory);
-        let goods = world.economy_summary();
-        if !goods.is_empty() {
-            hero["goods"] = json!(goods);
-        }
+        self.show_possessions(world, &mut hero);
         self.show_resources(world, "gm", &mut hero);
         if let Some(site) = world.hero_origin_site() {
             hero["origin"] = json!({"place_id":site.place_id, "name":site.name});
         }
         json!({"place":place(world),"player_character":hero,
             "present_npcs":actors,"scene_facts":self.scene_facts(world,"gm"),"last_decision":self.history.last().and_then(|d|d.project("gm"))})
+    }
+
+    fn show_possessions(&self, world: &World, hero: &mut Value) {
+        let pc = &world.player_character;
+        hero["wallet"] = json!(pc.wallet);
+        hero["inventory"] = json!(pc.inventory);
+        hero["equipment"] = json!(pc.equipment);
+        hero["equipment_slots"] = json!(pc.equipment_slots);
+        hero["current_appearance"] = json!(world.visual_appearance("player", &pc.current_appearance));
+        let goods = world.economy_summary();
+        if !goods.is_empty() {
+            hero["goods"] = json!(goods);
+        }
     }
 
     pub fn npc_context(&self, world: &World, reader: &str) -> Value {
@@ -331,6 +347,9 @@ impl NarrativeState {
             let mut view = self.sheet_view(&sheet, subject, "gm");
             if subject == "player" {
                 self.show_resources(world, "gm", &mut view);
+                self.show_possessions(world, &mut view);
+            } else if let Some(npc) = world.npcs.get(subject) {
+                view["equipment_slots"] = json!(npc.equipment_slots);
             }
             if let Some(creature) = world.present_creature(subject) {
                 view["size"] = json!(creature.template.size);
@@ -531,6 +550,7 @@ impl World {
             return Value::Null;
         };
         let mut sheet = self.character_identity();
+        sheet["equipment_slots"] = json!(self.player_character.equipment_slots);
         sheet
             .as_object_mut()
             .unwrap()

@@ -17,6 +17,8 @@ and consumables in inventory. Record every item in exactly one of those lists
 and never repeat it in current_appearance. A belt may be part of the look; a
 sheathed dagger is equipment and a notebook is inventory. Replace the whole
 current_appearance snapshot when the visible look changes.
+Assign worn items by exact equipment name in equipment_slots. Keep two rings distinct.
+Use both_hands for a two-handed weapon, or main_hand and off_hand for separate items.
 
 When creating a character, establish all five identifying traits for the first portrait.
 Record apparent age in age. In physical_type explicitly state the sex, visible race or

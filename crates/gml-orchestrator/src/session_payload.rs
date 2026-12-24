@@ -1175,6 +1175,8 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
     }
     if let Some(economy) = data.get("economy") {
         world.restore_economy(economy)?;
+    } else {
+        world.reconcile_equipment();
     }
     if let Some(quests) = data.get("quests") {
         world.restore_quests(quests)?;
@@ -1312,6 +1314,9 @@ fn npc_to_payload(npc: &Npc) -> Value {
     if let Some(id) = &npc.origin_site_id {
         payload["origin_site_id"] = json!(id);
     }
+    if !npc.equipment_slots.is_empty() {
+        payload["equipment_slots"] = json!(npc.equipment_slots);
+    }
     payload
 }
 
@@ -1348,6 +1353,7 @@ fn npc_from_payload(npc_id: &str, v: &Value) -> Npc {
         physical_type: s(&m, "physical_type"),
         distinctive_features: s(&m, "distinctive_features"),
         current_appearance: s(&m, "current_appearance"),
+        equipment_slots: gml_world::equipment::read_slots(m.get("equipment_slots")).unwrap_or_default(),
         life_status: {
             let ls = s(&m, "life_status");
             if ls.is_empty() {
@@ -1419,6 +1425,9 @@ fn player_character_to_payload(pc: &PlayerCharacter) -> Value {
     if let Some(id) = &pc.origin_site_id {
         payload["origin_site_id"] = json!(id);
     }
+    if !pc.equipment_slots.is_empty() {
+        payload["equipment_slots"] = json!(pc.equipment_slots);
+    }
     payload
 }
 
@@ -1466,6 +1475,7 @@ fn player_character_from_payload_for_locale(
         wallet: Default::default(),
         inventory: str_list(m.get("inventory")),
         equipment: str_list(m.get("equipment")),
+        equipment_slots: Default::default(),
         features: str_list(m.get("features")),
         // Фаза С §С1: spells is an OBJECT array — parse via serde (NOT str_list),
         // keeping only object entries and dropping any that fail to deserialize so
@@ -1478,6 +1488,7 @@ fn player_character_from_payload_for_locale(
         card_revision: card_revision(&m),
     };
     pc.restore_wallet(m.get("wallet"));
+    pc.restore_equipment(&m);
     pc
 }
 

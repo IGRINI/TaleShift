@@ -2897,6 +2897,7 @@ export default function App() {
                 story={contextStory}
                 world={contextWorld}
                 procedural={contextProcedural}
+                onEquipmentTurn={!interactionBusy && activeChatId ? sendTurn : undefined}
                 narrativeSheet={srv.narrative?.player_character}
                 playerCharacter={srv.playerCharacter}
                 scene={srv.scene}
@@ -2917,6 +2918,7 @@ export default function App() {
                 locked={interactionBusy}
               />
               <ScenePanel
+                onEquipmentTurn={!interactionBusy && activeChatId ? sendTurn : undefined}
                 mapAvailable={locationMapAvailable}
                 onOpenMap={openLocationMap}
                 key={`scene-panel-${activeChatId}`}

@@ -160,6 +160,7 @@
                 "condition",
                 "current_appearance",
                 "distinctive_features",
+                "equipment_slots",
                 "habits",
                 "hp",
                 "languages",
@@ -501,7 +502,66 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Full current equipment only when equipment changed. Same ' — ' name/description convention as inventory; matching is by the head before ' — '."
+                "description": "For corrections only. Use economy equip and unequip for player gear changes, including ordinary inventory items by name."
+              },
+              "equipment_slots": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "head": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "body": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "legs": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "gloves": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "amulet": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "ring_1": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "ring_2": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "main_hand": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "off_hand": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "both_hands": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "back": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "feet": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "shirt": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "description": "Complete visible equipment by slot. Give the public item name and visible details. Omit empty slots. Use both_hands alone for a two-handed weapon or main_hand and off_hand for two items."
               },
               "features": {
                 "type": "array",
@@ -627,14 +687,14 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Equipment entries to append. Use INSTEAD of the full equipment array for small changes. If you also send the full equipment array it is applied first and these deltas run on top; do not mix them in the same call. Duplicates already present are skipped."
+                "description": "Correction for missing equipment. To put on an owned item use economy equip."
               },
               "equipment_remove": {
                 "type": "array",
                 "items": {
                   "type": "string"
                 },
-                "description": "Equipment entries to drop, matched trimmed and exact; every occurrence is removed. Applied before equipment_add; do not send with a full equipment array."
+                "description": "Correction returning an unregistered item to inventory. To take off an item use economy unequip."
               }
             },
             "additionalProperties": false,
@@ -782,7 +842,7 @@
                     "items": {
                       "type": "string"
                     },
-                    "description": "Full current equipment only when equipment changed. Same ' — ' name/description convention as inventory; matching is by the head before ' — '."
+                    "description": "For corrections only. Use economy equip and unequip for player gear changes, including ordinary inventory items by name."
                   },
                   "features": {
                     "type": "array",
@@ -908,14 +968,14 @@
                     "items": {
                       "type": "string"
                     },
-                    "description": "Equipment entries to append. Use INSTEAD of the full equipment array for small changes. If you also send the full equipment array it is applied first and these deltas run on top; do not mix them in the same call. Duplicates already present are skipped."
+                    "description": "Correction for missing equipment. To put on an owned item use economy equip."
                   },
                   "equipment_remove": {
                     "type": "array",
                     "items": {
                       "type": "string"
                     },
-                    "description": "Equipment entries to drop, matched trimmed and exact; every occurrence is removed. Applied before equipment_add; do not send with a full equipment array."
+                    "description": "Correction returning an unregistered item to inventory. To take off an item use economy unequip."
                   }
                 },
                 "additionalProperties": false
@@ -937,6 +997,65 @@
               "fields": {
                 "type": "object",
                 "properties": {
+                  "equipment_slots": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "head": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "body": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "legs": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "gloves": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "amulet": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "ring_1": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "ring_2": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "main_hand": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "off_hand": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "both_hands": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "back": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "feet": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "shirt": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "description": "Complete visible equipment by slot. Give the public item name and visible details. Omit empty slots. Use both_hands alone for a two-handed weapon or main_hand and off_hand for two items."
+                  },
                   "name": {
                     "type": "string"
                   },

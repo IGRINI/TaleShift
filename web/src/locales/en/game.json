@@ -25,6 +25,46 @@
     "scene": "Where we left off",
     "openSave": "Open autosave"
   },
+  "gear": {
+    "title": "Worn and wielded",
+    "change": "Change",
+    "close": "Close",
+    "equip": "Equip",
+    "wield": "Wield",
+    "remove": "Stow in inventory",
+    "turn": "This action takes a turn.",
+    "stow": "Returning to inventory — {{items}}.",
+    "pickItem": "Choose an item",
+    "changeGrip": "Change grip",
+    "assign": "Assign slot",
+    "pickSlot": "Equipment slot",
+    "auto": "Assign automatically",
+    "intent": {
+      "wear": "I equip {{item}} from my inventory ({{slot}}).",
+      "grip": "I change my grip on {{item}} ({{slot}}).",
+      "assign": "I adjust where I wear my equipped item {{item}} ({{slot}}).",
+      "main_hand": "I take {{item}} from my inventory in my main hand.",
+      "off_hand": "I take {{item}} from my inventory in my off hand.",
+      "both_hands": "I take {{item}} from my inventory in both hands.",
+      "remove": "I unequip {{item}} and put it back in my inventory."
+    },
+    "slots": {
+      "main_hand": "Main hand",
+      "off_hand": "Off hand",
+      "both_hands": "Both hands",
+      "head": "Helmet",
+      "body": "Body",
+      "legs": "Legs",
+      "gloves": "Gloves",
+      "amulet": "Amulet",
+      "ring_1": "Ring 1",
+      "ring_2": "Ring 2",
+      "back": "Outerwear",
+      "feet": "Footwear",
+      "shirt": "Shirt",
+      "other": "Other gear"
+    }
+  },
   "goods": {
     "catalog": "Material catalog",
     "price": "Value",

@@ -57,6 +57,8 @@ pub struct PlayerCharacter {
     pub inventory: Vec<String>,
     #[serde(default)]
     pub equipment: Vec<String>,
+    #[serde(default, skip_serializing_if = "crate::equipment::EquipmentSlots::is_empty")]
+    pub equipment_slots: crate::equipment::EquipmentSlots,
     #[serde(default)]
     pub features: Vec<String>,
     #[serde(default)]
@@ -148,6 +150,7 @@ impl PlayerCharacter {
             wallet: Default::default(),
             inventory: inventory.into_iter().map(str::to_string).collect(),
             equipment: Vec::new(),
+            equipment_slots: Default::default(),
             features: Vec::new(),
             spells: Vec::new(),
             spell_slots: Map::new(),

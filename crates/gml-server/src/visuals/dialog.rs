@@ -576,6 +576,24 @@ mod tests {
     }
 
     #[test]
+    fn worn_gear_changes_the_portrait_and_stowed_items_stay_out_of_the_prompt() {
+        let mut world = world_with_hero();
+        let initial = look_of(&world, PLAYER_VISUAL_ID).unwrap().signature();
+        let mut assets = DialogVisualAssets::default();
+        assets.characters.insert(PLAYER_VISUAL_ID.into(), portrait(&world, &initial, 1));
+        world.player_character.inventory.push("Helmet — blue plume".into());
+        assert!(hero_plan(&world, &assets, 5, "").is_empty());
+        world.economy_action(&serde_json::json!({"op":"equip","name":"Helmet","request_id":"on"})).unwrap();
+        let plan = hero_plan(&world, &assets, 5, "");
+        assert_eq!(plan.len(), 1);
+        assert!(plan[0].prompt.contains("blue plume"));
+        assert!(!plan[0].prompt.contains("notebook"));
+        world.economy_action(&serde_json::json!({"op":"unequip","name":"Helmet","request_id":"off"})).unwrap();
+        assert!(!plan[0].matches_character(&world));
+        assert_eq!(look_of(&world, PLAYER_VISUAL_ID).unwrap().signature(), initial);
+    }
+
+    #[test]
     fn a_hero_without_a_portrait_gets_one_that_remembers_the_look_it_shows() {
         let world = world_with_hero();
         let candidates = hero_plan(&world, &DialogVisualAssets::default(), 3, "anime");

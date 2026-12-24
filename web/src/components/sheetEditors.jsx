@@ -410,6 +410,7 @@ export function NamedListEditor({
   onRemove,
   namePlaceholder,
   descPlaceholder,
+  rowControl,
   disabled = false,
 }) {
   const { t } = useTranslation("studio");
@@ -442,6 +443,7 @@ export function NamedListEditor({
             >
               <Icon name="x" size={12} />
             </button>
+              {rowControl?.(r, i)}
           </div>
         ))}
         <button type="button" className="sheet-add-btn" onClick={onAdd} disabled={disabled}>

@@ -5,6 +5,8 @@ import { api } from "../api.js";
 import { narrativePlayerSheet } from "../narrativeVisibility.js";
 import { ZoomableImage } from "./ImagePreview.jsx";
 import WorldDetailModal from "./WorldDetailModal.jsx";
+import { EquipmentSlotSelect } from "./Equipment.jsx";
+import { itemName, slotEntries } from "../equipment.js";
 import useArchitectCancellation from "../useArchitectCancellation.js";
 import useConnectorModelBinding from "../useConnectorModelBinding.js";
 import { bindingReady } from "../connectorCatalog.js";
@@ -317,7 +319,7 @@ export default function CharacterArchitectPanel({
     setSheet((current) => {
       const list = rows.map((r) => r.text).filter((t) => t.trim() !== "");
       const next = { ...current };
-      if (list.length > 0) next[field] = list;
+      if (list.length > 0 || rulesetId === NARRATIVE) next[field] = list;
       else delete next[field];
       return next;
     });
@@ -346,6 +348,18 @@ export default function CharacterArchitectPanel({
   const saveRows = useMapRows(sheet.saving_throws, commitMapField("saving_throws"));
   const invRows = useStringRows(sheet.inventory, commitListField("inventory"));
   const equipRows = useStringRows(sheet.equipment, commitListField("equipment"));
+  function editEquipment(i, text) {
+    const name = itemName(equipRows.rows[i].text);
+    const slots = slotEntries(sheet.equipment_slots);
+    const slot = Object.keys(slots).find(key => slots[key].toLowerCase() === name.toLowerCase());
+    if (slot) {
+      if (itemName(text)) slots[slot] = itemName(text);
+      else delete slots[slot];
+      updateField("equipment_slots", slots);
+    }
+    if (text == null) equipRows.remove(i);
+    else equipRows.edit(i, text);
+  }
   const featRows = useStringRows(sheet.features, commitListField("features"));
   const spellRows = useSpellRows(sheet.spells, commitSpellRows);
   const slotRows = useSlotRows(sheet.spell_slots, sheet.spell_slots_max, commitSlotRows);
@@ -1126,22 +1140,6 @@ export default function CharacterArchitectPanel({
               disabled={editDisabled}
             />
             <NamedListEditor
-              label={t("character.editors.inventory")}
-              rows={invRows.rows}
-              onEdit={invRows.edit}
-              onAdd={invRows.add}
-              onRemove={invRows.remove}
-              disabled={editDisabled}
-            />
-            <NamedListEditor
-              label={t("character.editors.equipment")}
-              rows={equipRows.rows}
-              onEdit={equipRows.edit}
-              onAdd={equipRows.add}
-              onRemove={equipRows.remove}
-              disabled={editDisabled}
-            />
-            <NamedListEditor
               label={t("character.editors.features")}
               rows={featRows.rows}
               onEdit={featRows.edit}
@@ -1187,6 +1185,24 @@ export default function CharacterArchitectPanel({
               </div>
             </div>
             </>}
+            <NamedListEditor
+              label={t("game:gear.title")}
+              rows={equipRows.rows}
+              onEdit={editEquipment}
+              onAdd={equipRows.add}
+              onRemove={i => editEquipment(i, null)}
+              rowControl={row => <EquipmentSlotSelect entry={row.text} slots={sheet.equipment_slots}
+                onChange={slots => updateField("equipment_slots", slots)} disabled={editDisabled} />}
+              disabled={editDisabled}
+            />
+            <NamedListEditor
+              label={t("character.editors.inventory")}
+              rows={invRows.rows}
+              onEdit={invRows.edit}
+              onAdd={invRows.add}
+              onRemove={invRows.remove}
+              disabled={editDisabled}
+            />
             <div className="world-bible">
               <div className="world-bible-fields">
                 <p className="world-bible-hint">{t("game:scenePanel.money")}</p>

@@ -17,6 +17,7 @@ struct Request {
     spec: Option<Spec>,
     quantity: Option<u64>,
     enchantment: String,
+    slot: Option<crate::equipment::Slot>,
     preview: bool,
 }
 
@@ -117,28 +118,14 @@ impl World {
             location,
             basis: None,
         };
-        if location == Location::Equipment {
-            self.check_slot(&good)?;
-        }
         good.estimate()?;
+        if location == Location::Equipment {
+            self.player_character.register_slot(name, &good.spec.kind)?;
+        }
         let id = self.next_good_id()?;
         self.economy.items.insert(id.clone(), good);
         self.normalize_ammunition_name(&id);
         self.economy.items[&id].view(&id)
-    }
-
-    fn check_slot(&self, good: &Good) -> Result<(), String> {
-        let slot = find_recipe(&good.spec.kind)?.slot;
-        if slot.is_empty() {
-            return Err("Not equippable".into());
-        }
-        if self.economy.held().any(|(_, other)| {
-            other.location == Location::Equipment
-                && find_recipe(&other.spec.kind).is_ok_and(|r| r.slot == slot)
-        }) {
-            return Err(format!("Unequip the item in slot {slot} first"));
-        }
-        Ok(())
     }
 
     fn payment(&mut self, amount: u64, income: bool) -> Result<(), String> {
@@ -285,6 +272,9 @@ impl World {
     }
 
     fn trade(&mut self, req: &Request) -> Result<Value, String> {
+        if matches!(req.op.as_str(), "equip" | "unequip") {
+            return self.change_equipment(&req.id, &req.name, req.slot, req.op == "equip");
+        }
         if req.op == "appraise" {
             let spec = req.spec.clone().ok_or("Missing item specification")?;
             return self
@@ -308,7 +298,7 @@ impl World {
         let id = &req.id;
         let mut g = self.owned(id)?;
         let old = g.estimate()?;
-        let mut paid = 0;
+        let paid;
         match req.op.as_str() {
             "sell" => {
                 if old.sell_bronze == 0 {
@@ -328,19 +318,6 @@ impl World {
                 }
                 self.spend_good(id, &g, amount)?;
                 return Ok(json!({"consumed":amount,"remaining":g.spec.quantity-amount}));
-            }
-            "equip" if g.location == Location::Inventory => {
-                self.check_slot(&g)?;
-                let pc = &mut self.player_character;
-                let entry = pc.inventory.remove(index(&pc.inventory, &g.name)?);
-                pc.equipment.push(entry);
-                g.location = Location::Equipment;
-            }
-            "unequip" if g.location == Location::Equipment => {
-                let pc = &mut self.player_character;
-                let entry = pc.equipment.remove(index(&pc.equipment, &g.name)?);
-                pc.inventory.push(entry);
-                g.location = Location::Inventory;
             }
             "enchant" => {
                 if g.spec.wear != Wear::New {

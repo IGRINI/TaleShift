@@ -45,6 +45,7 @@ export function NpcTooltipContent({ npc, label, status = "", place = "", eyebrow
         <NpcTipRow label={t("scene.fields.role")} value={text(npc?.role)} />
         <NpcTipRow label={t("scene.fields.type")} value={text(npc?.physical_type)} />
         <NpcTipRow label={t("scene.fields.appearance")} value={text(npc?.current_appearance)} />
+        <NpcTipRow label={t("gear.title")} value={Object.values(npc?.equipment_slots || {}).map(text).filter(Boolean).join(" · ")} />
         <NpcTipRow label={t("scene.fields.features")} value={text(npc?.distinctive_features)} />
         <NpcTipRow label={t("scene.fields.condition")} value={text(npc?.condition)} />
         <NpcTipRow label={t("scene.fields.status")} value={status} />

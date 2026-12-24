@@ -189,6 +189,7 @@ pub(crate) async fn prepare_portrait(
         field("physical_type"),
         field("distinctive_features"),
         field("current_appearance"),
+        &gml_orchestrator::session_payload::player_character_from_value(Some(player)).worn_appearance(),
     );
     let writer = super::prompt_model::PromptModel::new(state, binding);
     let setting = if setting.trim().is_empty() {

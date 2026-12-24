@@ -1,5 +1,18 @@
 use serde_json::{json, Value};
 
+pub(crate) fn slots_schema(npc: bool) -> Value {
+    let mut properties = json!({});
+    for slot in gml_world::equipment::SLOTS {
+        properties[json!(slot).as_str().unwrap()] = json!({"type":"string","minLength":1});
+    }
+    let description = if npc {
+        "Complete visible equipment by slot. Give the public item name and visible details. Omit empty slots. Use both_hands alone for a two-handed weapon or main_hand and off_hand for two items."
+    } else {
+        "Assign the exact names before ' — ' in equipment to their slots. Omit empty slots. Use both_hands alone for a two-handed weapon or main_hand and off_hand for two items."
+    };
+    json!({"type":"object","additionalProperties":false,"properties":properties,"description":description})
+}
+
 pub fn schema() -> Value {
     let string = json!({"type":"string"});
     json!({"type":"function","function":{
@@ -8,6 +21,7 @@ pub fn schema() -> Value {
         "parameters":{"type":"object","additionalProperties":false,"required":["op"],"properties":{
             "op":{"type":"string","enum":["catalog","inventory","appraise","quote","buy","sell","process","craft","enchant","repair","equip","unequip","consume"]},
             "preview":{"type":"boolean","description":"Dry run of a transaction. No change or charge."},
+            "slot":{"type":"string","enum":gml_world::equipment::SLOTS,"description":"Equip by id or exact item name, including to change grip. Specify the target slot for unregistered items. A replacement stows conflicting items. Choose ring_1 or ring_2, main_hand or off_hand (also shields), or both_hands for one two-handed weapon. Unequip by id or name."},
             "request_id":{"type":"string","description":"Unique ID for each committed operation. Reuse unchanged on retry."},
             "filter":string,"id":string,"quantity":{"type":"integer","minimum":1,"description":"Units to consume"},
             "name":{"type":"string","description":"Distinct item or lot name, without quantity or description."},"details":string,

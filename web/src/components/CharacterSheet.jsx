@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { playerCanReadFact } from "../narrativeVisibility.js";
 import CharacterReference from "./CharacterReference.jsx";
+import Equipment from "./Equipment.jsx";
 import { NarrativeResources, NarrativeSkills } from "./NarrativeSkills.jsx";
 import Icon from "./Icon.jsx";
 import { ZoomableImage } from "./ImagePreview.jsx";
@@ -232,7 +233,6 @@ function Profile({ pc, onRegenerate, basePortraitActions, saveCharacterControl }
     pronoun && t("worldDetail.pronouns." + pronoun.toUpperCase(), { defaultValue: pronoun }),
     status && t("worldDetail.lifeStatus." + status.toLowerCase(), { defaultValue: status }),
   ].filter(Boolean);
-  const equipment = arr(pc.equipment).map(txt).filter(Boolean);
   const hasActions = basePortraitActions || (pc.portrait_reference_url && pc.portrait_reference_url !== image);
   return (
     <div className="sheet-profile">
@@ -260,12 +260,6 @@ function Profile({ pc, onRegenerate, basePortraitActions, saveCharacterControl }
           <Icon name="alert" size={15} />
           <div><b>{condition || t("worldDetail.character.condition")}</b>{note && note !== condition && <p>{note}</p>}</div>
         </div>
-      )}
-      {equipment.length > 0 && (
-        <section>
-          <h4>{t("worldDetail.character.equipment")}</h4>
-          <p>{equipment.join(" · ")}</p>
-        </section>
       )}
       {saveCharacterControl}
       {hasActions && (
@@ -317,7 +311,7 @@ function Biography({ pc }) {
   );
 }
 
-export default function CharacterSheet({ pc, narrativeSheet, onRegenerate, basePortraitActions, saveCharacterControl }) {
+export default function CharacterSheet({ pc, narrativeSheet, onRegenerate, basePortraitActions, saveCharacterControl, onEquipmentTurn }) {
   const { t } = useTranslation("studio");
   const hero = pc || narrativeSheet || {};
   const skills = statEntries(hero.skills).map(([key, value]) => [
@@ -340,6 +334,7 @@ export default function CharacterSheet({ pc, narrativeSheet, onRegenerate, baseP
         <Vitals pc={hero} />
         <Abilities pc={hero} narrative={narrativeSheet} />
         {narrativeSheet && <NarrativeResources resources={narrativeSheet.resources} />}
+        <Equipment pc={hero} onTurn={onEquipmentTurn} />
         <div className="sheet-columns">
           {narrativeSheet ? <NarrativeSkills sheet={narrativeSheet} />
             : <Ratings title={t("worldDetail.character.skills")} rows={skills} />}

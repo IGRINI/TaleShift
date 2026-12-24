@@ -97,11 +97,6 @@ function Inventory({ inventory, wallet, goods, inventoryRef }) {
           })}
         </ul>
       ) : <p>{t("scenePanel.noItems")}</p>}
-      {goods?.filter(g => g.location === "equipment").map(g =>
-        <details key={g.id} className="material-list">
-          <summary>{t("goods.equipped")} · {g.name}<Icon name="chevron-down" size={13} /></summary>
-          <GoodDetails good={g} />
-        </details>)}
     </details>
   );
 }
@@ -198,6 +193,7 @@ export default function ScenePanel({
   onRegenerate,
   onIllustrateMoment,
   momentDisabled = false,
+  onEquipmentTurn,
   basePortraitActions,
   children,
 }) {
@@ -293,6 +289,10 @@ export default function ScenePanel({
       {detail && (
         <WorldDetailModal
           kind={detail}
+          onEquipmentTurn={onEquipmentTurn && (intent => {
+            setExpanded(false);
+            onEquipmentTurn(intent);
+          })}
           scene={scene}
           sceneFacts={sceneFacts}
           narrativeSheet={narrativeSheet}

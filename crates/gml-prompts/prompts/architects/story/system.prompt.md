@@ -20,6 +20,7 @@ GM-only — follow them. hidden_truth and NPC secrets are GM-only and must not l
 into public_intro or public_facts. In player_character, keep discrete possessions
 out of current_appearance: worn, wielded, or readied gear belongs in equipment;
 other carried or stowed items belong in inventory.
+Map equipment names to equipment_slots on the hero. List visible NPC gear in equipment_slots.
 For each newly authored protagonist or NPC, state apparent age in age. In physical_type
 specify sex, visible race or species, height and build. Choose missing traits to fit the
 world. Keep the look to a single visible form.

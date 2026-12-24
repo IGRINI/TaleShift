@@ -40,7 +40,7 @@ function npcColor(n) {
   return n?.color || "var(--entity-unknown)";
 }
 function npcHint(n) {
-  return [n?.role, n?.physical_type, n?.current_appearance, n?.distinctive_features, n?.condition].filter(Boolean).join(" · ");
+  return [n?.role, n?.physical_type, n?.current_appearance, ...Object.values(n?.equipment_slots || {}), n?.distinctive_features, n?.condition].filter(Boolean).join(" · ");
 }
 
 function LocationArt({ scene, onRegenerate }) {
@@ -226,6 +226,7 @@ export default function WorldDetailModal({
   onRegenerate,
   basePortraitActions,
   saveCharacterControl,
+  onEquipmentTurn,
   closeOnEscape = true,
   footer = null,
 }) {
@@ -265,6 +266,10 @@ export default function WorldDetailModal({
       >
         <CharacterSheet
           pc={playerCharacter}
+          onEquipmentTurn={onEquipmentTurn && (intent => {
+            onClose?.();
+            onEquipmentTurn(intent);
+          })}
           saveCharacterControl={saveCharacterControl}
           narrativeSheet={narrativeSheet}
           onRegenerate={onRegenerate}

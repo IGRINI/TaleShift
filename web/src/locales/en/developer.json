@@ -197,6 +197,7 @@
       "physical_type": "Physical type",
       "inventory": "Inventory",
       "equipment": "Equipment",
+      "equipment_slots": "Equipment",
       "hp": "Hit points",
       "hp_current": "Current hit points",
       "hp_max": "Maximum hit points",

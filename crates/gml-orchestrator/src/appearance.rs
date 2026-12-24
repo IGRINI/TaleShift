@@ -58,6 +58,8 @@ pub(crate) fn note_update(
             matches!(
                 field.as_str(),
                 "physical_type"
+                    | "equipment"
+                    | "equipment_slots"
                     | "age"
                     | "distinctive_features"
                     | "distinctive_features_add"

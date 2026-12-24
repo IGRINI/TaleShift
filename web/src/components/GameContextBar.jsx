@@ -144,6 +144,7 @@ export default function GameContextBar({
   onRegenerate,
   basePortraitActions,
   saveCharacterControl,
+  onEquipmentTurn,
   locked = false,
 }) {
   const { t } = useTranslation("game");
@@ -340,6 +341,7 @@ export default function GameContextBar({
       {detail === "character" && (
         <WorldDetailModal
           kind="character"
+          onEquipmentTurn={onEquipmentTurn}
           narrativeSheet={narrativeSheet}
           playerCharacter={playerCharacter}
           onRegenerate={onRegenerate}

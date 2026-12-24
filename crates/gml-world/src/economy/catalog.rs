@@ -73,6 +73,7 @@ pub const RECIPES: &[Recipe] = &[
         SWORDS,
     ),
     recipe("sword", &["metal", "bone"], 1200, 12, 40, "hand", SWORDS),
+    recipe("greatsword", &["metal", "bone"], 2200, 18, 60, "both_hands", SWORDS),
     recipe("training_sword", &["wood"], 500, 1, 1, "hand", SWORDS),
     recipe(
         "knife",
@@ -110,7 +111,7 @@ pub const RECIPES: &[Recipe] = &[
         "hand",
         &["spears", "владение копьём"],
     ),
-    recipe("bow", &["wood", "bone"], 900, 4, 28, "hand", BOWS),
+    recipe("bow", &["wood", "bone"], 900, 4, 28, "both_hands", BOWS),
     recipe("arrow", &["wood"], 25, 1, 0, "", &[]),
     recipe("bolt", &["wood"], 35, 1, 0, "", &[]),
     recipe("sling_bullet", &["metal", "stone"], 30, 0, 0, "", &[]),
@@ -142,6 +143,10 @@ pub const RECIPES: &[Recipe] = &[
         &["armor", "доспехи"],
     ),
     recipe("helmet", PLATES, 1400, 7, 26, "head", &["armor", "доспехи"]),
+    recipe("leggings", &["cloth"], 9500, 6, 18, "legs", &[]),
+    recipe("greaves", PLATES, 2400, 12, 36, "legs", &["armor", "доспехи"]),
+    recipe("gloves", &["cloth"], 1800, 2, 9, "gloves", &[]),
+    recipe("gauntlets", PLATES, 800, 6, 24, "gloves", &["armor", "доспехи"]),
     recipe(
         "leather_armor",
         &["cloth"],

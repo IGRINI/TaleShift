@@ -1,4 +1,5 @@
 import { coinTiers } from "./sceneInventory.js";
+import { slotEntries } from "./equipment.js";
 const profileFields = [
   "name", "background", "origin_site_id", "pronouns", "age", "physical_type", "distinctive_features",
   "current_appearance", "life_status", "life_status_note", "condition", "personality",
@@ -36,6 +37,7 @@ function publicFact(fact) {
 
 export function narrativePlayerSheet(sheet = {}) {
   const result = textFields(sheet, profileFields);
+  if (sheet.equipment_slots) result.equipment_slots = slotEntries(sheet.equipment_slots);
   if (sheet.wallet && typeof sheet.wallet === "object") {
     result.wallet = Object.fromEntries(coinTiers
       .filter(tier => Number.isSafeInteger(sheet.wallet[tier]) && sheet.wallet[tier] >= 0)

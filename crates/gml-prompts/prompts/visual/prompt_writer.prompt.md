@@ -16,6 +16,9 @@ observable anatomy, hair, clothing, pose, expression, visible action, surroundin
 Omit biography, secrets, abilities, voice, social effects, metaphors, and conditional or
 inactive forms. Omit concealed features entirely, even from negative descriptions. Show a
 transformation only when the shot explicitly depicts it. Never paste or transliterate source prose.
+When worn_equipment is provided, use it as the current gear, overriding conflicting outfits in descriptions and references.
+Show visible items in their assigned places. Both hands hold a single weapon for both_hands.
+Omit gear absent from this list, even if an earlier picture shows it. Keep ordinary clothing.
 
 Give the setting in one to five English words describing the world's genre or era. Use the
 supplied world or story context first. Preserve an explicit genre or era, translating it into

@@ -110,6 +110,7 @@ pub(super) struct Sheet {
 
 impl Sheet {
     pub(super) fn read(value: &Value) -> Result<Self> {
+        crate::equipment::read_slots(value.get("equipment_slots"))?;
         if let Some(wallet) = value.get("wallet") {
             serde_json::from_value::<crate::wallet::Wallet>(wallet.clone())
                 .map_err(|e| format!("Invalid wallet: {e}"))?;

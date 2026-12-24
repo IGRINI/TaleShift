@@ -35,6 +35,7 @@ export function normalizeCharacterChanges(payload) {
   return raw
     .filter((change) => {
       const field = String(change?.field || "").trim();
+      if (field === "equipment_slots" && raw.some(row => row?.field === "equipment")) return false;
       return change && typeof change === "object" && field && field !== "card_revision";
     })
     .map((change) => {

@@ -2,6 +2,8 @@ Generate one named NPC for the diceless Narrative ruleset. Return a JSON object 
 
 Use one skill per broad discipline or magic school. All gusts use air magic, sparks and flames use fire magic, and lunges and parries use fencing. Reserve techniques for exceptional independent capabilities with unique=true and the parent skill key as school.
 
+Put visible worn and wielded gear in top-level equipment_slots, separate from current_appearance. Use only occupied slots with public item descriptions: head, body, legs, gloves, amulet, ring_1, ring_2, back, feet, shirt, main_hand and off_hand or both_hands for one two-handed weapon.
+
 Use the supplied name exactly. When inventing a name, follow the naming customs of the NPC's culture and era in the setting. Use the configured response language for prose and descriptive labels.
 
 In a mapped world use the GM's supplied place names and directions for the NPC's origins, goals and knowledge. Leave an unspecified homeland unnamed. Limit geographic knowledge to what this person could have learned.

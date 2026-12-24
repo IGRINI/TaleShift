@@ -5699,6 +5699,7 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
         age: generated_str(generated, "age"),
         physical_type: generated_str(generated, "physical_type"),
         distinctive_features: generated_str(generated, "distinctive_features"),
+        equipment_slots: gml_world::equipment::read_slots(generated.get("equipment_slots")).unwrap_or_default(),
         current_appearance: if session.world.narrative.is_some() {
             nonempty_string(
                 generated_str(generated, "current_appearance"),

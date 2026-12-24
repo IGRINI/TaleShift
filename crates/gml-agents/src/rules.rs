@@ -83,7 +83,7 @@ pub fn tools(
             if name == "update_character" {
                 let action = ruleset.action_tool().expect("native ruleset");
                 schema["function"]["description"] = json!(format!(
-                    "Patch the player or an existing NPC using only the listed fields for that target. When clothing is changed or removed, or another visible detail changes, write the complete current_appearance in the same turn before narrating it. Append or remove permanent traits with distinctive_features_add or distinctive_features_remove. If a patch fails, correct it and retry. Use {action} for mechanical changes and scoped facts."
+                    "Patch the player or an existing NPC using only the listed fields for that target. For player gear use economy equip or unequip. For NPC gear replace equipment_slots. For other visible changes write the complete current_appearance without gear in the same turn before narrating it. Append or remove permanent traits with distinctive_features_add or distinctive_features_remove. If a patch fails, correct it and retry. Use {action} for mechanical changes and scoped facts."
                 ));
             }
             schema

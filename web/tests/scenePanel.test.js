@@ -113,6 +113,24 @@ test("the narrative sheet shows specialties and techniques but hides facts for o
   assert.doesNotMatch(html, /Hidden reef/);
 });
 
+test("the equipment section separates worn gear from inventory and shows occupied hands once", () => {
+  const pc = {
+    name: "Ranger", inventory: ["Gloves of ice"],
+    equipment: ["Longbow — yew", "Signet", "Silver band", "Compass"],
+    equipment_slots: { both_hands: "Longbow", ring_1: "Signet", ring_2: "Silver band" },
+  };
+  const html = render(Sheet, {pc, onEquipmentTurn: () => {}});
+  assert.match(html, /Worn and wielded.*Change.*Both hands.*Longbow.*yew.*Helmet.*Gloves.*Ring 1.*Signet.*Ring 2.*Silver band.*Other gear.*Compass.*Inventory.*Gloves of ice/);
+  assert.doesNotMatch(html, /Main hand|Off hand/);
+  assert.equal(html.match(/Longbow/g).length, 1);
+  const panel = render(Panel, { playerCharacter: {...pc, goods:[{id:"g",name:"Longbow",location:"equipment"}]} });
+  assert.match(panel, /scene-inventory.*Gloves of ice/);
+  assert.doesNotMatch(panel, /Longbow/);
+  const preview = render(Sheet, {pc});
+  assert.doesNotMatch(preview, /Stow in inventory|gear-toggle/);
+  assert.match(render(Sheet, {pc:{name:"Mage"}}), /Main hand.*Off hand.*Helmet.*Amulet.*Body.*Gloves.*Legs.*Ring 1.*Ring 2/);
+});
+
 test("the sheet skips absent sections and facts for other readers", () => {
   const html = render(Sheet, {
     narrativeSheet: { name: "Courier", inventory: ["Letter"], facts: [{ text: "Hidden reef", readers: ["gm"] }] },

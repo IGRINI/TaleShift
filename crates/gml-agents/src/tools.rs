@@ -49,7 +49,7 @@ written in the current world.";
 /// `world_mod.NPC_PROFILE_FIELDS` — the sorted union of all profile-preset
 /// fields. Static engine data; embedded here so `get_npc_profile.fields.items`
 /// can enumerate it. (gml-world keeps this private; the list is closed.)
-const NPC_PROFILE_FIELDS: [&str; 26] = [
+const NPC_PROFILE_FIELDS: [&str; 27] = [
     "abilities",
     "ac",
     "age",
@@ -57,6 +57,7 @@ const NPC_PROFILE_FIELDS: [&str; 26] = [
     "condition",
     "current_appearance",
     "distinctive_features",
+    "equipment_slots",
     "habits",
     "hp",
     "languages",
@@ -659,7 +660,8 @@ fn build_gm_tools_for_ruleset(ruleset: Ruleset) -> Vec<Value> {
                 "inventory": {"type": "array", "items": {"type": "string"},
                               "description": "Full current inventory only when inventory changed. Each entry is a string; an optional description may follow the item name after ' — ' (e.g. 'dagger — 1d4, hidden in a boot'). The name before ' — ' is the head used for all matching. For picking up an item already in the scene use take_item (it carries the same object with its details); for dropping one into the scene use drop_item."},
                 "equipment": {"type": "array", "items": {"type": "string"},
-                              "description": "Full current equipment only when equipment changed. Same ' — ' name/description convention as inventory; matching is by the head before ' — '."},
+                              "description": "For corrections only. Use economy equip and unequip for player gear changes, including ordinary inventory items by name."},
+                "equipment_slots": crate::economy::slots_schema(true),
                 "features": {"type": "array", "items": {"type": "string"},
                              "description": "Full current features only when features changed."},
                 "spells": {"type": "array", "items": {"type": "object", "properties": {
@@ -686,9 +688,9 @@ fn build_gm_tools_for_ruleset(ruleset: Ruleset) -> Vec<Value> {
                 "inventory_remove": {"type": "array", "items": {"type": "string"},
                                      "description": "Inventory entries to drop, matched trimmed and exact; every occurrence is removed. Applied before inventory_add; do not send with a full inventory array."},
                 "equipment_add": {"type": "array", "items": {"type": "string"},
-                                  "description": "Equipment entries to append. Use INSTEAD of the full equipment array for small changes. If you also send the full equipment array it is applied first and these deltas run on top; do not mix them in the same call. Duplicates already present are skipped."},
+                                  "description": "Correction for missing equipment. To put on an owned item use economy equip."},
                 "equipment_remove": {"type": "array", "items": {"type": "string"},
-                                     "description": "Equipment entries to drop, matched trimmed and exact; every occurrence is removed. Applied before equipment_add; do not send with a full equipment array."},
+                                     "description": "Correction returning an unregistered item to inventory. To take off an item use economy unequip."},
             }, "additionalProperties": false,
                 "description": "Only changed fields for the selected character. Omit unchanged fields; never resend the full card."},
             "reason": {"type": "string",
@@ -770,6 +772,7 @@ fn build_gm_tools_for_ruleset(ruleset: Ruleset) -> Vec<Value> {
         "equipment_remove",
     ]);
     let npc_fields = fields_for(&[
+        "equipment_slots",
         "name",
         "pronouns",
         "role",

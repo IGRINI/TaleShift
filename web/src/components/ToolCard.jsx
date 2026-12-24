@@ -796,9 +796,13 @@ function PlayerChangeList({ payload, t, allowUpdatedFallback = true }) {
   return changes.length > 0 ? (
     <span className="play-change-list">
       {changes.map((change, changeIndex) => {
-        const renderValue = value => change.field === "wallet" && value
-          ? <CoinBalance wallet={value} />
-          : formatCharacterChangeValue(value, t);
+        const renderValue = value => {
+          if (change.field === "wallet" && value) return <CoinBalance wallet={value} />;
+          if (change.field === "equipment_slots" && value) {
+            return Object.entries(value).map(([slot, item]) => t("game:gear.slots." + slot) + " · " + item).join(", ") || "—";
+          }
+          return formatCharacterChangeValue(value, t);
+        };
         const added = change.added.map((value) => formatCharacterChangeValue(value, t));
         const removed = change.removed.map((value) => formatCharacterChangeValue(value, t));
         const hasListDelta = added.length > 0 || removed.length > 0;

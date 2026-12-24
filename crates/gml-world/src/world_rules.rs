@@ -111,6 +111,7 @@ impl World {
             wallet: Default::default(),
             inventory: list("inventory"),
             equipment: list("equipment"),
+            equipment_slots: Default::default(),
             card_revision: sheet["card_revision"].as_i64().unwrap_or(0).max(0),
             class_role: String::new(),
             level: None,
@@ -130,6 +131,10 @@ impl World {
             concentration: String::new(),
         };
         self.player_character.restore_wallet(sheet.get("wallet"));
+        if let Some(fields) = sheet.as_object() {
+            self.player_character.restore_equipment(fields);
+        }
+        self.reconcile_equipment();
     }
 
     pub fn character_identity(&self) -> Value {
@@ -144,6 +149,9 @@ impl World {
         });
         if let Some(id) = &pc.origin_site_id {
             identity["origin_site_id"] = json!(id);
+        }
+        if !pc.equipment_slots.is_empty() {
+            identity["equipment_slots"] = json!(pc.equipment_slots);
         }
         identity
     }

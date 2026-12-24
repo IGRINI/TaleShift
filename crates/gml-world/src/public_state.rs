@@ -404,7 +404,11 @@ impl World {
             self.show_air_edges(&mut location_graph);
         }
         let entities = self.entity_refs();
-        let player_character = self.player_character_export(true);
+        let mut player_character = self.player_character_export(true);
+        let choices = self.player_character.equipment_choices();
+        if !choices.is_empty() {
+            player_character["equipment_choices"] = json!(choices);
+        }
         let time = self.time_export();
 
         let npc_ids: Vec<String> = self.npcs.keys().cloned().collect();
@@ -425,6 +429,7 @@ impl World {
                 "physical_type": npc.physical_type,
                 "distinctive_features": npc.distinctive_features,
                 "current_appearance": self.visual_appearance(&npc.npc_id, &npc.current_appearance),
+                "equipment_slots": npc.equipment_slots,
                 "condition": npc.condition,
                 "life_status": npc.life_status,
             }));

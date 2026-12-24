@@ -59,6 +59,7 @@ descriptions, not output-language requirements.
   "physical_type": "Sex, visible race or species, height, and build",
   "distinctive_features": "1-2 identifying features",
   "current_appearance": "Complete current appearance: clothing, hairstyle, and visible condition right now",
+  "equipment_slots": {"body": "Visible worn gear only. Use occupied slots from head, body, legs, gloves, amulet, ring_1, ring_2, back, feet, shirt, main_hand and off_hand or both_hands. Keep gear out of current_appearance."},
   "persona": "Observable manner and typical choices",
   "personality": "Traits expressed through habits and reactions",
   "values": "Priorities expressed through decisions and what the character protects",

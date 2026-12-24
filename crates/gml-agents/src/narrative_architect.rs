@@ -37,13 +37,17 @@ fn fields(kind: NativeStudio) -> Value {
         "facts":facts,"techniques":{"type":"array","items":technique}
     });
     sheet["wallet"] = crate::rules::coin_schema();
+    sheet["equipment_slots"] = crate::economy::slots_schema(false);
     if matches!(kind, NativeStudio::Character) {
         return sheet;
     }
     let mut scene = crate::story_architect::opening_scene_schema();
     scene["properties"]["open_sky"] = json!({"type":"boolean","description":"The opening location has unobstructed sky for takeoff and landing."});
     let mut npc = sheet.clone();
-    npc.as_object_mut().unwrap().remove("wallet");
+    for key in ["wallet", "inventory", "equipment"] {
+        npc.as_object_mut().unwrap().remove(key);
+    }
+    npc["equipment_slots"] = crate::economy::slots_schema(true);
     for key in [
         "id",
         "role",
@@ -288,6 +292,10 @@ impl ArchitectConfig for Author<'_> {
 }
 
 fn merge(target: &mut Value, patch: &Value, parent: &str) {
+    if parent == "equipment_slots" {
+        *target = patch.clone();
+        return;
+    }
     if let (Some(base), Some(fields)) = (target.as_object_mut(), patch.as_object()) {
         for (key, value) in fields {
             let existing = if matches!(parent, "abilities" | "skills") {
@@ -348,6 +356,17 @@ pub async fn build_seed(client: &dyn Backend, brief: &str) -> Result<Value, Back
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacing_equipment_releases_previously_occupied_hands() {
+        let mut sheet = json!({"name":"Ada","equipment":["Bow"],"equipment_slots":{"both_hands":"Bow"}});
+        let next = json!({"equipment":["Blade","Shield"], "equipment_slots":{"main_hand":"Blade","off_hand":"Shield"}});
+        merge(&mut sheet, &next, "");
+        assert_eq!(sheet["equipment_slots"], next["equipment_slots"]);
+        let cleared = merge_character(&sheet, None, &json!({"equipment":[],"equipment_slots":{}})).unwrap();
+        assert_eq!(cleared["equipment"], json!([]));
+        assert_eq!(cleared["equipment_slots"], json!({}));
+    }
 
     #[test]
     fn edits_to_existing_ratings_accept_another_case_and_preserve_unmentioned_skills() {

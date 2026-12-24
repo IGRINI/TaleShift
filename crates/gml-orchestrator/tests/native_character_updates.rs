@@ -53,6 +53,7 @@ fn character_schemas_expose_only_supported_fields_for_each_target() {
             assert_eq!(fields.contains_key("wallet_change"), !npc);
             assert_eq!(fields.contains_key("inventory_remove"), !npc);
             assert_eq!(fields.contains_key("equipment_add"), !npc);
+            assert_eq!(fields.contains_key("equipment_slots"), npc);
             assert_eq!(fields.contains_key("condition"), mode == Ruleset::DndLegacy);
             for (key, definition) in fields {
                 assert!(mode.allows_character_field(key));
@@ -65,6 +66,38 @@ fn character_schemas_expose_only_supported_fields_for_each_target() {
                 mode == Ruleset::DndLegacy
             );
         }
+    }
+}
+
+#[tokio::test]
+async fn slots_survive_legacy_load_equipment_turns_and_npc_edits() {
+    for mode in [Ruleset::Narrative, Ruleset::DndLegacy] {
+        let mut snapshot = campaign(mode).to_payload();
+        let player = &mut snapshot["world"]["player_character"];
+        player["equipment"] = json!(["Кольцо зари — золото", "Шлем"]);
+        player["inventory"] = json!(["Ночь — из лунного камня"]);
+        let mut session = Session::from_payload(&snapshot, client(), Arc::new(client)).unwrap();
+        let (events, result) = run_tool_collect(&mut session, "economy",
+            &json!({"op":"equip","name":"Ночь","slot":"ring_2","request_id":"moon"})).await;
+        assert!(result.model.contains("ring_2"), "{}", result.model);
+        let update = events.iter().find(|e| e.kind == event_kind::PLAYER_CHARACTER_UPDATE).unwrap();
+        let expected = json!({"ring_1":"Кольцо зари","ring_2":"Ночь","head":"Шлем"});
+        assert_eq!(update.data["player_character"]["equipment_slots"], expected);
+        let npc = json!({"target":"npc","npc_id":"guide","fields":{"equipment_slots":{"both_hands":"Bow"}},"reason":"Ready"});
+        run_tool_collect(&mut session, "update_character", &npc).await;
+        let mut restored = Session::from_payload(&session.to_payload(), client(), Arc::new(client)).unwrap();
+        let view = restored.world.player_state_export();
+        assert_eq!(view["player_character"]["equipment_slots"], expected);
+        assert_eq!(view["player_character"]["inventory"], json!([]));
+        assert!(restored.world.player_character_context().contains("Ночь"));
+        assert_eq!(view["npcs"][0]["equipment_slots"]["both_hands"], "Bow");
+        let invalid = json!({"equipment_slots":{"both_hands":"Bow","off_hand":"Shield"},"name":"Other"});
+        assert!(restored.world.update_npc_character("guide", &invalid, "blocked").is_err());
+        assert_eq!(restored.world.npcs["guide"].name, "Guide");
+        let (_, result) = run_tool_collect(&mut restored, "economy",
+            &json!({"op":"unequip","name":"Ночь","request_id":"remove"})).await;
+        assert!(result.model.contains("inventory"));
+        assert_eq!(restored.world.player_character.inventory, ["Ночь — из лунного камня"]);
     }
 }
 
