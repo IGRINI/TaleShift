@@ -1,7 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDevSettings, setDeveloperMode, setFlag, FLAG_META } from "../devSettings.js";
-import { useInterfaceSettings, setSceneBackground } from "../interfaceSettings.js";
 import { availableLanguages, DEFAULT_LANGUAGE, resolveUiLanguage, setUiLanguage } from "../i18n/index.js";
 import { connectorAuthenticated, connectorById, connectorIdOf, modelsForConnector } from "../connectorCatalog.js";
 import { changedSettings, effortPatch, roleChoices, roleModel } from "../settingsDraft.js";
@@ -126,7 +125,6 @@ function RoleVoiceSettings({ draft, set, studio, saved, ready, testing, setTesti
 
 function InterfaceSettings({ draft, set, ttsKey, studio, studioSaved, studioReady, testing, setTesting }) {
   const { i18n, t } = useTranslation("settings");
-  const interfaceSettings = useInterfaceSettings();
   const language = resolveUiLanguage(i18n.resolvedLanguage || i18n.language);
   const legacyOmni = draft.tts_provider === "voicestudio" && draft.voicestudio_model !== "voxcpm2";
   const provider = !draft.tts_enabled ? "off" : legacyOmni ? "omnivoice" : draft.tts_provider || "local";
@@ -140,8 +138,6 @@ function InterfaceSettings({ draft, set, ttsKey, studio, studioSaved, studioRead
             {availableLanguages.map(({ code, name }) => <option value={code} key={code}>{name}</option>)}
           </select>
         </Field>
-        <Toggle label={t("appearance.sceneBackground")} hint={t("appearance.sceneBackgroundHint")}
-          checked={interfaceSettings.sceneBackground} onChange={setSceneBackground} />
       </section>
       <section className="settings-section">
         <h3>{t("general.sound")}</h3>

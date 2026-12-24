@@ -2,6 +2,7 @@ import Icon from "./Icon.jsx";
 import { useEffect, useRef, useState } from "react";
 import Modal from "./Modal.jsx";
 import { ChapterDialog } from "./Chapters.jsx";
+import { SceneTransparencyControl } from "./SceneBackground.jsx";
 import WorldDetailModal from "./WorldDetailModal.jsx";
 import { useTranslation } from "react-i18next";
 
@@ -266,22 +267,22 @@ export default function GameContextBar({
             type="button"
             className="btn btn-icon game-context-more"
             aria-label={t("context.actionsAria")}
-            aria-haspopup="true"
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((open) => !open)}
           >
             <Icon name="dots" size={18} />
           </button>
           {menuOpen && (
-            <div className="game-context-dropdown" role="menu">
-              <button type="button" className="game-context-item" role="menuitem"
+            <div className="game-context-dropdown" role="group" aria-label={t("context.actionsAria")}>
+              {txt(scene?.image_url) && <SceneTransparencyControl />}
+              <button type="button" className="game-context-item"
                 disabled={locked || !canFinishChapter}
                 title={!canFinishChapter ? t("chapters.empty") : undefined}
                 onClick={() => { setMenuOpen(false); setDetail("finish"); }}>
                 {t("chapters.finish")}
               </button>
               {chapters.length > 0 && (
-                <button type="button" className="game-context-item" role="menuitem"
+                <button type="button" className="game-context-item"
                   onClick={() => { setMenuOpen(false); setDetail("chronicle"); }}>
                   {t("chapters.chronicle")}
                 </button>
@@ -289,7 +290,6 @@ export default function GameContextBar({
               <button
                 type="button"
                 className="game-context-item"
-                role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
                   onExportJson?.();
@@ -300,7 +300,6 @@ export default function GameContextBar({
               <button
                 type="button"
                 className="game-context-item danger"
-                role="menuitem"
                 disabled={locked}
                 onClick={() => {
                   setMenuOpen(false);

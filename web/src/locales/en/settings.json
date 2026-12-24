@@ -163,9 +163,7 @@
   },
   "appearance": {
     "section": "Interface",
-    "description": "Changes apply immediately in this browser.",
-    "sceneBackground": "Current scene background",
-    "sceneBackgroundHint": "Use a blurred scene illustration behind the game."
+    "description": "Changes apply immediately in this browser."
   },
   "developer": {
     "section": "Developer mode",

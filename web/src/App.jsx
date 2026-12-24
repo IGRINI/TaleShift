@@ -50,7 +50,8 @@ import WorldMapScreen from "./components/WorldMapScreen.jsx";
 import LocationMapOverlay from "./components/LocationMapOverlay.jsx";
 import { normalizeEntities } from "./entityContext.js";
 import { useDevSettings, computeVisibility, VisibilityContext, isMessageVisible } from "./devSettings.js";
-import { setSpeechMuted, useInterfaceSettings } from "./interfaceSettings.js";
+import { setSpeechMuted, useSpeechMuted } from "./interfaceSettings.js";
+import { SceneBackground } from "./components/SceneBackground.jsx";
 import useMainView from "./useMainView.js";
 import { tabletTimeline } from "./tabletTimeline.js";
 import useGameSidebar from "./useGameSidebar.js";
@@ -296,7 +297,6 @@ export default function App() {
   const store = useMemo(createTimeline, []);
   const messages = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const dev = useDevSettings();
-  const interfaceSettings = useInterfaceSettings();
   const visibility = useMemo(() => computeVisibility(dev), [dev]);
   const { mobile, tablet, open: chatsOpen, toggle: toggleChats, closeDrawer: closeChatsOnMobile } = useGameSidebar();
   const visibleMessages = useMemo(
@@ -426,7 +426,7 @@ export default function App() {
   );
 
   const narratorId = settings.voicestudio_narrators?.[settings.voicestudio_model]?.current?.id;
-  const speechMuted = interfaceSettings.speechMuted;
+  const speechMuted = useSpeechMuted();
   const speechEnabled = !!settings.tts_enabled && !speechMuted;
   const roleProvider = speechEnabled && ["openai", "voicestudio", "omnivoice"].includes(settings.tts_provider)
     ? settings.tts_provider : "";
@@ -2677,18 +2677,12 @@ export default function App() {
   const saveCharacterControl = useSaveCharacterControl(
     activeChatId, srv.playerCharacter, srv.charRef, characters, onSaveCharacter
   );
-  const sceneBackgroundUrl = interfaceSettings.sceneBackground && mainView === "chat"
-    ? textValue(srv.scene?.image_url)
-    : "";
+  const sceneBackgroundUrl = isGame ? textValue(srv.scene?.image_url) : "";
 
   return (
     <VisibilityContext.Provider value={visibility}>
     <div className="app">
-      {sceneBackgroundUrl && (
-        <div className="scene-background" aria-hidden="true">
-          <img src={sceneBackgroundUrl} alt="" decoding="async" />
-        </div>
-      )}
+      {sceneBackgroundUrl && <SceneBackground url={sceneBackgroundUrl} />}
       <Header
         onRefreshHeaderModels={refreshHeaderModels}
         modelChangeBusy={interactionBusy || !activeChatId}

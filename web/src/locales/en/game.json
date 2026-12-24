@@ -252,6 +252,7 @@
     "tone": "Tone",
     "openMap": "Open location map",
     "actionsAria": "Game actions",
+    "sceneTransparency": "Background transparency",
     "downloadJson": "Download JSON",
     "storyUnavailable": "Story description is unavailable.",
     "worldUnavailable": "World description is unavailable.",
