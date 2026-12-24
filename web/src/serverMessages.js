@@ -47,6 +47,7 @@ const KNOWN_CODES = new Set([
   "character_world_mismatch",
   "character_story_mismatch",
   "turn_not_running",
+  "history_changed",
   "empty_text",
   "api_key_required",
   "tts_unavailable",

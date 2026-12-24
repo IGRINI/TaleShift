@@ -1,7 +1,54 @@
-use crate::{build_story_world, package_rules, resolve_story_launch, AppState};
+use crate::{
+    build_story_world, package_rules, resolve_story_launch, AppState, DialogRuntime, Ruleset,
+};
+use gml_orchestrator::{CompactionThresholds, Session};
 use gml_world::World;
 
-pub(crate) fn restart(app: &AppState, previous: &World) -> Result<World, String> {
+pub(super) fn reset(app: &AppState, rt: &mut DialogRuntime) -> Result<(), String> {
+    let session = &rt.session;
+    let previous = &session.world;
+    let bound_story = previous.story_ref.is_some() && previous.world_ref.is_some();
+    let world = if previous.ruleset() != Ruleset::DndLegacy
+        || !previous.creatures.is_empty()
+        || bound_story
+    {
+        restart(app, previous)?
+    } else {
+        let story_id = &previous.story_id;
+        let locale = previous.world_canon.content_locale;
+        let seed = {
+            let store = app.story_store.lock().expect("story store lock poisoned");
+            if !store.story_ids().contains(story_id) {
+                let label = if story_id.is_empty() {
+                    "unknown"
+                } else {
+                    story_id
+                };
+                return Err(format!("cannot reset non-catalog story: {label}"));
+            }
+            store
+                .seed_for_locale(story_id, locale)
+                .map_err(|e| e.to_string())?
+        };
+        let mut world = World::from_seed_for_locale(&seed, locale);
+        if let Some(atlas) = previous.world_canon.atlas.clone() {
+            package_rules::install_story_atlas(&mut world, atlas, &seed)?;
+        }
+        world
+    };
+    let binding = session.model_binding().clone();
+    let factory = session.npc_client_factory.clone();
+    let client = factory();
+    client.set_model(binding.model_id());
+    rt.session = Session::with_world_binding(client, world, factory, binding);
+    rt.session.compaction = CompactionThresholds::from_config(&app.config);
+    rt.transcript.clear();
+    rt.turn_count = 0;
+    rt.rewindable_turns.clear();
+    Ok(())
+}
+
+fn restart(app: &AppState, previous: &World) -> Result<World, String> {
     let story_id = previous
         .story_ref
         .as_ref()

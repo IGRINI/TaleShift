@@ -357,7 +357,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [turnGenerating, setTurnGenerating] = useState(false);
   const [readingTurn, setReadingTurn] = useState(false);
-  const [queuedMessage, setQueuedMessage] = useState("");
+  const [queuedMessage, setQueuedMessage] = useState(null);
   const [failedTurn, setFailedTurn] = useState(null);
   const turnInFlightRef = useRef(false);
   const turnAbortRef = useRef(null);
@@ -579,13 +579,16 @@ export default function App() {
     return nextActiveChatId;
   }, []);
 
-  const refreshChats = useCallback(async (options) => {
+  const refreshChats = useCallback(async ({ signal, keepChatId } = {}) => {
     setChatsLoading(true);
     setChatsError("");
     try {
-      const data = await api.chats(options);
+      const data = await api.chats({ signal });
       if (!data.ok) throw new Error(data.error || appText("errors.chatsLoad"));
-      setChatsFromServer(data);
+      if (!keepChatId) setChatsFromServer(data);
+      else if (srvRef.current.visuals?.chat_id === keepChatId) {
+        setChats(mergeChatList(data.chats, null, keepChatId));
+      }
       return data;
     } catch (e) {
       setChatsError(userErrorText(e, appText("errors.chatsLoad")));
@@ -1408,30 +1411,35 @@ export default function App() {
   }, [pendingTurn, initialStateLoading, activeChatId, resumeActiveTurn]);
 
   const sendCommand = useCallback(
-    async (text) => {
+    async (text, { chatId = activeChatId, fromMenu = false } = {}) => {
+      if (turnInFlightRef.current || busy || chatActionBusy || pendingTurn || initialStateLoading || initialGameError) return;
       const [rawCmd, ...rest] = text.slice(1).split(" ");
       const cmd = rawCmd.trim().toLowerCase();
       const arg = rest.join(" ").trim();
-      store.rollbackTurn();
-      setFailedTurn(null);
-      // No client-side allow-list: the backend /cmd handler validates the command set
-      // and returns a structured {ok:false,error} for unknown/incomplete commands.
+      const current = () => chatId === activeChatIdRef.current &&
+        (cmd === "new" || chatId === srvRef.current.visuals?.chat_id);
+      if (!current()) {
+        notifyApiError({ code: "history_changed" });
+        return;
+      }
+      const fallback = appText(fromMenu ? "errors.gameReset" : "errors.commandFailed");
       setBusy(true);
       try {
-        const data = await api.command(cmd, arg);
+        const data = await api.command(cmd, arg, chatId);
+        if (!current()) return;
         if (!data.ok) {
-          notifyApiError(data, appText("errors.commandFailed"));
+          notifyApiError(data, fallback);
           return;
         }
+        store.rollbackTurn();
+        setFailedTurn(null);
         if (cmd === "reset") {
           store.clear();
           setPlayerOptions(null);
           setStateFromServer(data.state);
-          store.pushLocal({ type: "command", text: appText("commands.newGame") });
+          if (!fromMenu) store.pushLocal({ type: "command", text: appText("commands.newGame") });
         } else if (cmd === "new") {
-          store.clear();
-          setPlayerOptions(null);
-          setStateFromServer(data.state);
+          restoreChatSession({ ...data, transcript: { events: [] } });
           store.pushLocal({
             type: "command",
             text: appText("commands.newStory", {
@@ -1443,14 +1451,15 @@ export default function App() {
         } else if (cmd === "event") {
           store.pushLocal({ type: "command", text: appText("commands.worldEventAdded") });
         }
-        await refreshChats();
+        await refreshChats({ keepChatId: cmd === "new" ? data.chat.id : chatId });
       } catch (e) {
-      notify(userErrorText(e, appText("errors.commandFailed")));
+        if (current()) notify(userErrorText(e, fallback));
       } finally {
         setBusy(false);
       }
     },
-    [store, setStateFromServer, refreshChats, notify, notifyApiError]
+    [activeChatId, busy, chatActionBusy, pendingTurn, initialStateLoading, initialGameError,
+      store, setStateFromServer, restoreChatSession, refreshChats, notify, notifyApiError]
   );
 
   const regenerateFromTurn = useCallback(
@@ -2257,10 +2266,10 @@ export default function App() {
   }, [worlds, srv.worldRef]);
 
   const send = useCallback(
-    (rawText) => {
+    (rawText, chatId) => {
       const text = textValue(rawText);
       if (!text || turnInFlightRef.current || busy || chatActionBusy) return;
-      if (text.startsWith("/")) sendCommand(text);
+      if (text.startsWith("/")) sendCommand(text, { chatId });
       else sendTurn(text);
     },
     [busy, chatActionBusy, sendCommand, sendTurn]
@@ -2268,16 +2277,16 @@ export default function App() {
 
   const interruptReading = useCallback((message = "") => {
     setReadingTurn(false);
-    setQueuedMessage(message);
+    setQueuedMessage(message ? { text: message, chatId: activeChatId } : null);
     activeTurnRef.current?.speech?.skip();
     ttsAutoReset();
     ttsUnlock();
-  }, []);
+  }, [activeChatId]);
 
   useEffect(() => {
     if (!queuedMessage || busy || chatActionBusy || turnInFlightRef.current) return;
-    setQueuedMessage("");
-    send(queuedMessage);
+    setQueuedMessage(null);
+    send(queuedMessage.text, queuedMessage.chatId);
   }, [queuedMessage, busy, chatActionBusy, send]);
 
   const retryableTurn = useMemo(() => {
@@ -2571,24 +2580,6 @@ export default function App() {
       if (finishConnectorAuthOperation(connectorId, operation)) await loadConnectors();
     }
   }, [connectors, finishConnectorAuthOperation, loadConnectors, loadConnectorModels, notify, setConnectorAuthBusy, updateConnectorAuth]);
-
-  // «Сброс партии» from the game-context ⋯ menu (its own confirm dialog).
-  const onReset = useCallback(async () => {
-    try {
-      const data = await api.command("reset");
-      if (!data.ok) {
-        notifyApiError(data, appText("errors.gameReset"));
-        return;
-      }
-      store.clear();
-      setFailedTurn(null);
-      setPlayerOptions(null);
-      setStateFromServer(data.state);
-      await refreshChats();
-    } catch (e) {
-      notify(userErrorText(e, appText("errors.gameReset")));
-    }
-  }, [store, setStateFromServer, refreshChats, notify, notifyApiError]);
 
   const updateVisual = useCallback(async (chat, request, errorKey) => {
     try {
@@ -2893,6 +2884,7 @@ export default function App() {
           <main className="chat-pane">
             <div className="chat-pane-body">
               <GameContextBar
+                key={activeChatId}
                 time={srv.time}
                 onToggleChats={mobile ? undefined : toggleChats}
                 chatsOpen={chatsOpen}
@@ -2913,11 +2905,11 @@ export default function App() {
                 onFinishChapter={finishChapter}
                 onOpenSave={onActivateChat}
                 chats={chats}
-                onReset={onReset}
+                onReset={() => sendCommand("/reset", { fromMenu: true })}
                 onRegenerate={canRegenerateVisuals ? onRegenerateVisual : undefined}
                 basePortraitActions={basePortraitActions}
                 saveCharacterControl={saveCharacterControl}
-                locked={interactionBusy}
+                locked={interactionBusy || !!initialGameError || !activeChatId}
               />
               <ScenePanel
                 movement={movement} movementDisabled={interactionBusy || !activeChatId}

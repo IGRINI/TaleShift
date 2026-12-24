@@ -7,6 +7,116 @@ async fn seeded_story(state: &AppState) -> String {
 }
 
 #[tokio::test]
+async fn commands_reject_an_absent_or_inactive_target_without_changing_either_chat() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let a = seeded_story(&state).await;
+    let b = seeded_story(&state).await;
+    let snapshot = |id: &str| state.store.load_chat("shared", id).unwrap().payload_json();
+    let before = (snapshot(&a), snapshot(&b));
+    for cmd in ["reset", "constraint", "event"] {
+        let mut body = json!({"cmd":cmd,"arg":"No dragons"});
+        for invalid in [Value::Null, json!("   "), json!(123)] {
+            body["chat_id"] = invalid;
+            assert_eq!(
+                post(&state, "/cmd", body.clone()).await.0,
+                StatusCode::BAD_REQUEST
+            );
+        }
+        body["chat_id"] = json!(a);
+        let (status, bytes) = post(&state, "/cmd", body).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap()["code"],
+            "history_changed"
+        );
+    }
+    assert_eq!(
+        post(&state, "/cmd", json!({"cmd":"reset"})).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!((snapshot(&a), snapshot(&b)), before);
+    assert_eq!(state.store.active_chat_id("shared").unwrap().unwrap(), b);
+    let (status, bytes) = post(
+        &state,
+        "/cmd",
+        json!({"cmd":"event","arg":"Fog","chat_id":b}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(data["state"]["visuals"]["chat_id"], b);
+    let saved = state.store.load_chat("shared", &b).unwrap();
+    assert_eq!(saved.session.world.hidden_events.last().unwrap(), "Fog");
+    assert_eq!(snapshot(&a), before.0);
+}
+
+#[tokio::test]
+async fn active_chat_is_checked_again_inside_the_command_transaction() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let a = seeded_story(&state).await;
+    let mut pending = state.store.take_for_update("shared", &a).unwrap();
+    pending.turn_count = 0;
+    pending.transcript.clear();
+    let b = seeded_story(&state).await;
+    assert!(matches!(
+        state.store.commit_active_command(pending, true),
+        Err(gml_persistence::StoreError::HistoryChanged { .. })
+    ));
+    for id in [&a, &b] {
+        let saved = state.store.load_chat("shared", id).unwrap();
+        assert_eq!(saved.turn_count, 1);
+        assert_eq!(saved.rewindable_turns, [1]);
+    }
+}
+
+#[tokio::test]
+async fn reset_clears_checkpoints_and_blocks_old_edits_even_after_new_turns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let id = seeded_story(&state).await;
+    let edit = json!({"text":"Open the door","chat_id":id,"request_id":"before-reset",
+                      "history":{"kind":"edit","turn":1}});
+    let (_, bytes) = post(&state, "/turn", edit.clone()).await;
+    assert_successful_done(std::str::from_utf8(&bytes).unwrap());
+    let (_, stream) = post_turn_text(&state, "Enter").await;
+    assert_successful_done(&stream);
+    let (status, bytes) = post(&state, "/cmd", json!({"cmd":"reset","chat_id":id})).await;
+    assert_eq!(status, StatusCode::OK);
+    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(data["state"]["visuals"]["chat_id"], id);
+    let reset = state.store.load_chat("shared", &id).unwrap();
+    assert_eq!(reset.turn_count, 0);
+    assert!(reset.transcript.is_empty());
+    assert!(reset.rewindable_turns.is_empty());
+    let mut stale = edit.clone();
+    stale["request_id"] = json!("stale-window");
+    stale["history"]["turn"] = json!(2);
+    let (_, bytes) = post(&state, "/turn", stale).await;
+    assert_eq!(
+        sse_payloads(std::str::from_utf8(&bytes).unwrap())
+            .last()
+            .unwrap()["ok"],
+        false
+    );
+    let (_, stream) = post_turn_text(&state, "New start").await;
+    assert_eq!(assert_successful_done(&stream)["turn"], 1);
+    let before = state.store.load_chat("shared", &id).unwrap().payload_json();
+    let (_, bytes) = post(&state, "/turn", edit).await;
+    assert_eq!(
+        sse_payloads(std::str::from_utf8(&bytes).unwrap())
+            .last()
+            .unwrap()["ok"],
+        false
+    );
+    assert_eq!(
+        state.store.load_chat("shared", &id).unwrap().payload_json(),
+        before
+    );
+}
+
+#[tokio::test]
 async fn failed_reset_never_reaches_cache_or_the_next_successful_save() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);

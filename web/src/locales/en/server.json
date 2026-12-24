@@ -42,6 +42,7 @@
     "character_world_mismatch": "The character was created for a different world. Their backstory and names may not match this setting.",
     "character_story_mismatch": "The character was created for a different story. Their backstory may not match this premise.",
     "turn_not_running": "The turn is no longer running on the server.",
+    "history_changed": "The active game or its history changed. Reload and reopen the intended game before trying again.",
     "empty_text": "Enter some text.",
     "api_key_required": "This model requires an API key.",
     "tts_unavailable": "Text-to-speech is currently unavailable.",

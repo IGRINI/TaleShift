@@ -254,7 +254,7 @@ async fn narrative_library_launches_comparative_encounters_and_restores_the_deci
     )
     .await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
-    let reset = request(&state, "/cmd", json!({"cmd":"reset"})).await;
+    let reset = request(&state, "/cmd", json!({"cmd":"reset","chat_id":chat})).await;
     assert_eq!(reset["state"]["narrative"]["revision"], 0);
     assert_eq!(
         reset["state"]["scene"]["creatures"],

@@ -993,6 +993,40 @@ impl DialogStore {
         Ok(())
     }
 
+    pub fn commit_active_command(
+        &self,
+        mut runtime: DialogRuntime,
+        reset: bool,
+    ) -> Result<(), StoreError> {
+        let _active = self
+            .active_state_lock
+            .lock()
+            .expect("active-state mutex poisoned");
+        let mut con = self.connect()?;
+        let tx = con.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let guest = &runtime.guest_id;
+        let chat = &runtime.chat_id;
+        if active_chat_id(&tx, guest)?.as_deref() != Some(chat.as_str())
+            || !chat_exists(&tx, guest, chat)?
+        {
+            return Err(StoreError::HistoryChanged {
+                chat_id: chat.clone(),
+            });
+        }
+        if reset {
+            tx.execute(
+                "DELETE FROM dialog_turn_checkpoints WHERE guest_id = ?1 AND chat_id = ?2",
+                [guest, chat],
+            )?;
+            retire_history_receipts(&tx, guest, chat, 1)?;
+            runtime.rewindable_turns.clear();
+        }
+        self.save_in_transaction(&tx, &mut runtime)?;
+        tx.commit()?;
+        self.cache_put(runtime);
+        Ok(())
+    }
+
     /// Atomically commit a completed turn together with its exact pre-turn
     /// checkpoint, then retain only the newest [`MAX_REWIND_TURNS`] turns.
     pub fn save_owned_with_checkpoint(

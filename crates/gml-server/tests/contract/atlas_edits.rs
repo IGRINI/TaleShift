@@ -208,7 +208,7 @@ async fn atlas_story_opening_and_hero_origin_survive_launch_and_reset_in_both_ru
         let (status, error) = post(&state, "/chats", launch).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(String::from_utf8_lossy(&error).contains(start["place_id"].as_str().unwrap()));
-        success(post(&state, "/cmd", json!({"cmd":"reset","ruleset_id":mode})).await);
+        success(post(&state, "/cmd", json!({"cmd":"reset","ruleset_id":mode,"chat_id":game["active_chat_id"]})).await);
         assert_opening(success(get(&state, &chat_url).await));
         let debug = success(get(&state, &format!("{chat_url}?fog=false&dungeon_fog=false")).await);
         assert!(site_by_id(&debug, &start["place_id"])

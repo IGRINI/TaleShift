@@ -391,12 +391,15 @@ export const api = {
       body: JSON.stringify({ settings }),
     }),
 
-  command: (cmd, arg) =>
-    getJSON("/cmd", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cmd, arg }),
-    }),
+  command: async (cmd, arg, chatId) => {
+    if (cmd === "new") return _post("/cmd", { cmd, arg });
+    if (!chatId?.trim()) throw createServerMessageError({ code: "history_changed" });
+    const data = await _post("/cmd", { cmd, arg, chat_id: chatId });
+    if (data.ok && data.state?.visuals?.chat_id !== chatId) {
+      throw createServerMessageError({ code: "history_changed" });
+    }
+    return data;
+  },
 
   // --- dev token counter (local tiktoken) + optional OpenAI key storage ---
   tokenize: (text, model) => _post("/debug/tokenize", { text, model }),

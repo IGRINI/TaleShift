@@ -6,6 +6,47 @@ import { api, createTurnRequestId, streamCharacterArchitect, streamTurn, transcr
 const boundCharacter = { kind: "architect_character", character_id: "hero", request_id: "turn" };
 const savedCharacter = { ok: true, character_id: "hero", request_id: "turn", character: { id: "hero" }, messages: [] };
 
+test("in-place commands use the displayed chat, while /new creates an independent game", async (t) => {
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "/cmd");
+    assert.equal(init.method, "POST");
+    const body = JSON.parse(init.body);
+    requests.push(body);
+    return Response.json({ ok: true, state: { visuals: { chat_id: body.cmd === "new" ? "B" : "A" } } });
+  });
+  for (const [cmd, arg] of [["reset", ""], ["constraint", "No magic"], ["event", "Rain"], ["new", "At sea"]]) {
+    assert.equal((await api.command(cmd, arg, "A")).ok, true);
+  }
+  assert.deepEqual(requests, [
+    { cmd: "reset", arg: "", chat_id: "A" },
+    { cmd: "constraint", arg: "No magic", chat_id: "A" },
+    { cmd: "event", arg: "Rain", chat_id: "A" },
+    { cmd: "new", arg: "At sea" },
+  ]);
+});
+
+test("a reset never falls back to the server's active game or accepts another game's state", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ ok: true, state: { visuals: { chat_id: "B" } } }));
+  for (const id of [undefined, "", "   "]) {
+    await assert.rejects(api.command("reset", "", id), { code: "history_changed" });
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+  await assert.rejects(api.command("reset", "", "A"), { code: "history_changed" });
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("a stale command reports a conflict without retrying against the new active chat", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ ok: false, code: "history_changed", chat_id: "B" }, { status: 409 }));
+  const result = await api.command("reset", "", "A");
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "history_changed");
+  assert.equal(result.httpStatus, 409);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
 test("character notes use the explicit chat and keep free text intact", async (t) => {
   const text = "  First line\n\nЗаметка 🗝  ";
   const { signal } = new AbortController();

@@ -7876,87 +7876,40 @@ async fn post_cmd(State(state): State<AppState>, body: Bytes) -> Response {
         return join_json(res);
     }
 
-    // reset / constraint / event — mutate the active chat in place.
+    let chat_id = body_str(&data, "chat_id");
+    if chat_id.is_empty() {
+        return package_rules::bad("chat_id is required for chat commands");
+    }
     let app = state.clone();
-    let cmd2 = cmd.clone();
-    let arg2 = arg.clone();
-    let chat_id = match active_chat(&state) {
-        Ok(chat_id) => chat_id,
-        Err(response) => return response,
-    };
-    let result = with_chat_saved(
-        &state,
-        chat_id.clone(),
-        move |rt| -> Result<Value, (StatusCode, String)> {
-            match cmd2.as_str() {
-                "reset" => {
-                    let session = &mut rt.session;
-                    let binding = session.model_binding().clone();
-                    let bound_story = session.world.story_ref.is_some() && session.world.world_ref.is_some();
-                    let world = if session.world.ruleset() != Ruleset::DndLegacy || !session.world.creatures.is_empty() || bound_story {
-                        campaign_restart::restart(&app, &session.world)
-                            .map_err(|error| (StatusCode::BAD_REQUEST, error))?
-                    } else {
-                        let story_id = session.world.story_id.clone();
-                        // Route reset through the INJECTED story store (the single live
-                        // store) — there is no global store to fall back to.
-                        let store = app.story_store.lock().expect("story store lock poisoned");
-                        if !store.story_ids().contains(&story_id) {
-                            let label = if story_id.is_empty() {
-                                "unknown".to_string()
-                            } else {
-                                story_id
-                            };
-                            return Err((
-                                StatusCode::BAD_REQUEST,
-                                format!("cannot reset non-catalog story: {label}"),
-                            ));
-                        }
-                        let locale = session.world.world_canon.content_locale;
-                        let seed = store
-                            .seed_for_locale(&story_id, locale)
-                            .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
-                        drop(store);
-                        let mut world = World::from_seed_for_locale(&seed, locale);
-                        if let Some(atlas) = session.world.world_canon.atlas.clone() {
-                            package_rules::install_story_atlas(&mut world, atlas, &seed)
-                                .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
-                        }
-                        world
-                    };
-                    let factory = session.npc_client_factory.clone();
-                    let client = factory();
-                    client.set_model(binding.model_id());
-                    let mut new_session =
-                        Session::with_world_binding(client, world, factory, binding);
-                    new_session.compaction = CompactionThresholds::from_config(&app.config);
-                    rt.session = new_session;
-                    rt.transcript.clear();
-                    rt.turn_count = 0;
-                }
-                "constraint" if !arg2.is_empty() => {
-                    rt.session.world.scene.constraints.push(arg2.clone());
-                    rt.session.world.constraints.push(arg2.clone());
-                }
-                "event" if !arg2.is_empty() => {
-                    rt.session.world.hidden_events.push(arg2.clone());
-                }
-                _ => {
-                    return Err((
-                        StatusCode::BAD_REQUEST,
-                        format!("unknown or incomplete command: {cmd2}"),
-                    ));
+    let result = with_owned_chat(&state, chat_id, move |store, mut rt| {
+        if store.active_chat_id(&rt.guest_id)?.as_deref() != Some(rt.chat_id.as_str()) {
+            return Err(gml_persistence::StoreError::HistoryChanged {
+                chat_id: rt.chat_id,
+            });
+        }
+        match cmd.as_str() {
+            "reset" => {
+                if let Err(error) = campaign_restart::reset(&app, &mut rt) {
+                    return Ok(Err(error));
                 }
             }
-            Ok(payload::state(rt, &app.config, &app.settings))
-        },
-    )
+            "constraint" if !arg.is_empty() => {
+                rt.session.world.scene.constraints.push(arg.clone());
+                rt.session.world.constraints.push(arg);
+            }
+            "event" if !arg.is_empty() => rt.session.world.hidden_events.push(arg),
+            _ => return Ok(Err(format!("unknown or incomplete command: {cmd}"))),
+        }
+        let value = payload::state(&mut rt, &app.config, &app.settings);
+        store.commit_active_command(rt, cmd == "reset")?;
+        Ok(Ok(value))
+    })
     .await;
 
     match result {
-        Ok(Ok(state_payload)) => ok_json(&json!({"ok": true, "state": state_payload})),
-        Ok(Err((code, msg))) => json_response(code, &json!({"ok": false, "error": msg})),
-        Err(resp) => resp,
+        Ok(Ok(value)) => ok_json(&json!({"ok": true, "state": value})),
+        Ok(Err(error)) => package_rules::bad(error),
+        Err(response) => response,
     }
 }
 
