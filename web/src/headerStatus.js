@@ -2,7 +2,7 @@ const services = ["embedder", "reranker", "stt", "tts", "image"];
 
 function componentState(key, component, status) {
   if (!component?.enabled) return ["off", "off"];
-  const worker = component.provider === "voicestudio" && component.voicestudio_state;
+  const worker = ["voicestudio", "omnivoice"].includes(component.provider) && component.voicestudio_state;
   if (component.error || component.available === false || ["failed", "startup_failed", "missing"].includes(worker)) {
     return ["error", "failed"];
   }

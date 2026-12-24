@@ -15,6 +15,10 @@ The application starts this process on demand and waits for `GET /health`.
 PyAV decodes browser audio using libraries bundled in its wheel, so local STT
 does not require a system ffmpeg executable. Local recognition errors are returned to the user. Only when local STT is disabled can the Rust server use the chat connector for transcription.
 
+## Role speech with OmniVoice
+
+Run `.\setup.cmd -OmniVoiceOnly` from the repository root. TaleShift embeds `omnivoice_worker.py` and starts it in the isolated `omnivoice/.venv` environment on demand. The worker communicates over pipes. The optional local Whisper service can transcribe a sample. See the [OmniVoice API](../docs/OMNIVOICE.md).
+
 ## Installation
 
 Do not assemble the Python environments or model folders by hand. From the

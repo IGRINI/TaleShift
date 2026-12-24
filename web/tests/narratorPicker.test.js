@@ -36,5 +36,14 @@ for (const lng of ["ru", "en"]) {
     for (const label of Object.values(settings.speech.variants)) assert.ok(html.includes(label));
     assert.ok(html.includes(settings.speech.regenerate));
     assert.ok(html.includes(settings.speech.listen));
+    assert.ok(!html.includes(settings.speech.clone));
+    const native = renderToStaticMarkup(h(I18nextProvider, { i18n }, h(Picker, {
+      draft: { voicestudio_narrators: { omnivoice: voices } }, model: "omnivoice", ready: true, localStt: true,
+    })));
+    assert.ok(native.includes(settings.speech.clone));
+    assert.ok(native.includes(settings.speech.autoTranscript));
+    assert.ok(native.includes(settings.speech.lexicon));
+    assert.ok(native.includes(settings.speech.whisper));
+    for (const id of Object.keys(settings.speech.reactions)) assert.ok(native.includes('value="' + id + '"'));
   });
 }

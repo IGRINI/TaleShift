@@ -9,6 +9,8 @@ them directly from the sources below; they are not relicensed by TaleShift.
 | Qwen3 Embedding 0.6B | `Qwen/Qwen3-Embedding-0.6B@97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3` | Apache-2.0 |
 | Jina Reranker v3 | `jinaai/jina-reranker-v3@10fb694fc21f7a710a563ff1eb977a460f3868e4` | CC BY-NC 4.0 |
 | OpenAI Whisper Small | `openai/whisper-small@973afd24965f72e36ca33b3055d56a652f456b4d` | Apache-2.0 |
+| OmniVoice runtime | [omnivoice 0.2.1](https://pypi.org/project/omnivoice/0.2.1/) | Apache-2.0 |
+| OmniVoice weights | [k2-fsa/OmniVoice@c5fdb5ccb189668d56333f77ba2629f4cd7535f4](https://huggingface.co/k2-fsa/OmniVoice) | CC BY-NC |
 | Qwen3 TTS 1.7B Base | `Qwen/Qwen3-TTS-12Hz-1.7B-Base@fd4b254389122332181a7c3db7f27e918eec64e3` | Apache-2.0 |
 | faster-qwen3-tts and reference WAV files | `andimarafioti/faster-qwen3-tts@7cdef7e40195108b51a808f2ce5c7d5f3e235a79` | MIT repository |
 | FLUX.2 Klein 4B NVFP4 | `black-forest-labs/FLUX.2-klein-4b-nvfp4@1db2b2f776c24b76f1122e5f69ab1949fc620068` | Apache-2.0 |

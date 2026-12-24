@@ -251,6 +251,48 @@ function Resolve-SetupPlan([string]$InferenceRoot, [string]$SelectedProfile) {
     }
 }
 
+function Install-OmniVoice([string]$Root) {
+    $manifest = Get-Content -Raw -LiteralPath (Join-Path $RepoRoot "sidecar\models.json") | ConvertFrom-Json
+    $model = $manifest.components | Where-Object id -eq "omnivoice"
+    $configured = Get-SetupSetting "GM_OMNIVOICE_MODEL"
+    if (-not $configured) { $configured = Get-SetupSetting "GM_VOICESTUDIO_MODEL" }
+    $cached = Join-Path $env:LOCALAPPDATA "OmniVoice\hf_cache\models--k2-fsa--OmniVoice\snapshots\$($model.revision)"
+    $managed = Join-Path $Root $model.destination
+    $existing = if ($configured) { $configured } elseif ($VerifyOnly -or (Test-Path -LiteralPath $managed)) { $managed } else { $cached }
+    $complete = [System.IO.Path]::IsPathRooted($existing) -and @($model.files | Where-Object {
+        -not (Test-Path -LiteralPath (Join-Path $existing $_) -PathType Leaf)
+    }).Count -eq 0
+    if ($configured -and -not $complete) { throw "GM_OMNIVOICE_MODEL must point to a complete local snapshot." }
+    if (-not $complete -and -not $VerifyOnly) {
+        Confirm-RestrictedLicenses @{ Components = @($model) } @()
+    }
+    $env:UV_CACHE_DIR = Join-Path $Root "uv-cache"
+    $env:UV_PYTHON_INSTALL_DIR = Join-Path $Root "uv-python"
+    $uv = Get-Uv $Root
+    $python = Update-SetupEnvironment $uv $RuntimePythonVersion (Join-Path $Root "omnivoice\.venv") (Join-Path $RepoRoot "sidecar\requirements-omnivoice.lock")
+    Invoke-Checked $python @("-I", "-B", "-W", "ignore::SyntaxWarning", "-c", "from omnivoice import OmniVoice, VoiceClonePrompt; import scipy.signal, safetensors.torch")
+    if ($configured) {
+        Write-Host "OmniVoice: $configured (external model)"
+        return
+    }
+    if ($complete -and $existing -eq $cached) {
+        Write-Step "Importing local OmniVoice weights"
+        foreach ($item in $model.checksums.PSObject.Properties) {
+            if ((Get-FileHash -LiteralPath (Join-Path $cached $item.Name) -Algorithm SHA256).Hash -ne $item.Value) {
+                throw "OmniVoice checksum mismatch: $($item.Name)"
+            }
+        }
+        foreach ($name in $model.files) {
+            $destination = Join-Path $managed $name
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+            Copy-Item -LiteralPath (Join-Path $cached $name) -Destination $destination
+        }
+    }
+    $arguments = @((Join-Path $RepoRoot "sidecar\install_models.py"), "--home", $Root, "--component", "omnivoice", "--accept-restricted")
+    if ($VerifyOnly) { $arguments += "--verify-only" }
+    Invoke-Checked $python $arguments
+}
+
 function Write-SetupPlan($Plan) {
     if ($Plan.Comfy.Mode -eq "external") { Write-Host "ComfyUI:        $($Plan.Comfy.Url) (existing)" }
     if ($Plan.Comfy.Mode -eq "managed") { Write-Host "ComfyUI:        managed" }

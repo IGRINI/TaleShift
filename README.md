@@ -109,21 +109,17 @@ For an interactive installation, you can also double-click `setup.cmd`.
 
 Setup honors explicit `.env` and process settings. For example, `GM_RAG_RERANK_ENABLED=false` skips installing and running the reranker. TaleShift verifies the checksums of the models it downloads.
 
-### Local character voices with VoiceStudio
+### Local character voices with OmniVoice
 
-Install [VoiceStudio](https://github.com/debpalash/voicestudio) and use its catalogue to install OmniVoice (PyTorch, including the audio tokenizer) or VoxCPM2 (engine and weights). In **Settings → Interface & sound → Read dialogue aloud**, choose **Local · VoiceStudio**, then select **OmniVoice** (default) or **VoxCPM2**. TaleShift checks the installation periodically. Switching models unloads the previous worker. It starts the selected worker on demand and releases it after ten idle minutes.
+Run `.\setup.cmd -OmniVoiceOnly` once on the Windows server. This installs a separate Python 3.12 environment. Setup imports an existing verified snapshot when available. Otherwise, review the [model terms](THIRD_PARTY_NOTICES.md) before downloading the weights. The [OmniVoice model card](https://huggingface.co/k2-fsa/OmniVoice) lists CC BY-NC. Verify the installation with `.\setup.cmd -OmniVoiceOnly -VerifyOnly`. Select **Settings → Interface & sound → Read dialogue aloud → Local · OmniVoice** and save.
 
-The GM reads actions. Each NPC keeps a voice within the chat. Each model has its own voice samples and clip cache. Switching back restores the original voices. Existing OmniVoice samples remain in `connectors/voicestudio/voices` beside the settings file. VoxCPM2 uses the `voxcpm2` subfolder and accepts a natural-language GM voice description. The speaker beside the input stops generation and playback.
+Describe the GM voice in English or Russian using gender, age, pitch and optional whisper. **Regenerate** makes a new candidate. To clone a speaker with their permission, choose **Create a voice from a recording** and provide a clean 16-bit PCM WAV, mono or stereo, 2–20 seconds long. Aim for 3–10 seconds. Enter the exact words or leave the transcript empty if local Whisper is enabled. Listen to the result and save your selection. Each model retains the current and previous GM voices and the two most recent candidates.
 
-OmniVoice prepares the next sentence while the current one plays. It reuses encoded voices in memory and on disk under `voicestudio-worker/prompt_cache` in the TTS cache. VoiceStudio applies its speech filter and compressor when available and normalizes peaks to −2 dBFS. The original voice samples stay unchanged.
+**Delivery and test line** adjusts global speed, GM emotion presets and whisper. Presets vary speed and pitch. The GM reads actions. Each NPC keeps a voice per chat. English and Russian actions can cue the next dialogue beat, including a one-time reaction, such as a sigh, and sustained emotion, pace or whisper. Replay follows the same sentences as live playback. Put one spelling change per line in the pronunciation list, for example `Aryn = Ah rin`. It affects speech only.
 
-If the action immediately before an NPC's line describes a sigh, laugh, gasp of surprise or grumble in English or Russian, TaleShift cues that reaction once. Whispering, hurried speech and slow speech apply to the whole following speech beat. The speaker button uses the same cues. They never appear in the transcript.
+TaleShift loads one model on demand and releases it after ten idle minutes or when you select **Unload model**. It stores voice tokens, reference transcripts and levels in `connectors/omnivoice/profiles` beside settings. Treat these files as private. Uploaded recordings are processed in memory. Previous OmniVoice samples in `connectors/voicestudio/voices` are converted on first use. The original files remain available. [API and runtime details](docs/OMNIVOICE.md).
 
-In **GM voice**, click **Regenerate** to audition a new voice using the current prompt. Switch between samples and click **Save** to use the selected voice in the game. Each model retains the current and previous saved voices and the two most recent generations. Older GM samples are deleted. Closing settings without saving leaves the current voice active.
-
-Use **VoiceStudio runtime folder** on the server computer (localhost) to set the folder containing `project/.venv` or the `project` folder itself. The desktop app may be installed elsewhere. Leave the field blank for automatic discovery. Save changes, then use **Start and test** to synthesize a fresh sample in the GM voice. The test also works over LAN. TaleShift restarts a disconnected worker and retries the line once. The status shows when the engine is idle, busy, ready, missing or failed.
-
-On Windows TaleShift reads VoiceStudio's runtime location and checks local model caches. To override discovery, set `GM_VOICESTUDIO_RUNTIME` to the absolute runtime directory containing `project/.venv` and set `GM_VOICESTUDIO_MODEL` (OmniVoice) or `GM_VOICESTUDIO_VOXCPM2_MODEL` (VoxCPM2) to the absolute checkpoint directory. VoiceStudio 0.6.1 was tested.
+**VoxCPM2 · VoiceStudio** remains a separate option. Install the engine and weights in [VoiceStudio](https://github.com/debpalash/voicestudio). Its runtime is detected automatically. To override it, set the runtime folder on the server via localhost or set `GM_VOICESTUDIO_RUNTIME` and `GM_VOICESTUDIO_VOXCPM2_MODEL`.
 
 ### Search world facts and memory with OpenAI
 

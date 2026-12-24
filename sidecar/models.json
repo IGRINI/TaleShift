@@ -2,6 +2,31 @@
   "schema_version": 1,
   "components": [
     {
+      "id": "omnivoice",
+      "kind": "hf_snapshot",
+      "profiles": [],
+      "repo": "k2-fsa/OmniVoice",
+      "revision": "c5fdb5ccb189668d56333f77ba2629f4cd7535f4",
+      "destination": "models/omnivoice",
+      "license": "CC-BY-NC",
+      "license_url": "https://huggingface.co/k2-fsa/OmniVoice",
+      "restricted": true,
+      "estimated_bytes": 3267456000,
+      "files": [
+        "config.json",
+        "model.safetensors",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "audio_tokenizer/config.json",
+        "audio_tokenizer/model.safetensors",
+        "audio_tokenizer/preprocessor_config.json"
+      ],
+      "checksums": {
+        "model.safetensors": "730839316de585f4c8298ec0e1712efc10fb19c6fa4e36eb741cb8d51ebcf6aa",
+        "audio_tokenizer/model.safetensors": "fe7c5e8785e0a05833e1bfc3e002ec7f55af21e306b2e7154a448c1f54ccfb0d"
+      }
+    },
+    {
       "id": "embedder",
       "kind": "hf_snapshot",
       "profiles": ["Rag", "Voice", "Images", "Full"],

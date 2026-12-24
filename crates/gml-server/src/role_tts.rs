@@ -27,18 +27,31 @@ pub(crate) async fn playback_error(
 pub(crate) fn availability(state: &AppState, settings: &SettingsMap) -> Result<(), &'static str> {
     match settings["tts_provider"].as_str() {
         Some("openai") if !openai_tts::available(state) => Err("OpenAI TTS API key required"),
-        Some("voicestudio") if voice_studio::project(settings).is_none() => {
+        Some("omnivoice" | "voicestudio") if voice_studio::project(settings).is_none() => {
+            if voice_studio::model(settings) == gml_audio::voice_studio::Model::OmniVoice {
+                return Err("OmniVoice unavailable. Run setup.cmd -OmniVoiceOnly.");
+            }
             Err("VoiceStudio runtime or selected model unavailable")
         }
         Some("local") if !local_tts_available(state) => {
             Err("Local TTS is not installed. Run setup.cmd with the Voice or Full profile.")
         }
-        Some("openai" | "voicestudio" | "local") => Ok(()),
+        Some("openai" | "voicestudio" | "omnivoice" | "local") => Ok(()),
         _ => Err("Unsupported speech provider"),
     }
 }
 
 pub(crate) fn validate(state: &AppState, patch: &Map<String, Value>) -> Result<(), &'static str> {
+    if let Some(words) = patch.get("omnivoice_lexicon") {
+        voice_studio::lexicon::parse(words.as_str().ok_or("Invalid pronunciation list")?)?;
+    }
+    if let Some(style) = patch.get("omnivoice_style") {
+        if !serde_json::from_value::<gml_audio::omnivoice::Style>(style.clone())
+            .is_ok_and(|s| s.valid() && s.reaction == gml_audio::omnivoice::Reaction::None)
+        {
+            return Err("Invalid OmniVoice style");
+        }
+    }
     if !patch.contains_key("tts_enabled")
         && !patch.contains_key("tts_provider")
         && !patch.contains_key("voicestudio_runtime")
@@ -59,13 +72,21 @@ pub(crate) fn validate(state: &AppState, patch: &Map<String, Value>) -> Result<(
     next.extend(patch.clone());
     if let Some(value) = patch.get("voicestudio_runtime") {
         let path = value.as_str().ok_or("Invalid VoiceStudio path")?;
-        if !path.trim().is_empty() && voice_studio::project(&next).is_none() {
+        if !path.trim().is_empty()
+            && gml_audio::voice_studio::Model::VoxCpm2
+                .project(path)
+                .is_none()
+        {
             return Err("VoiceStudio runtime or selected model unavailable");
         }
     }
     match next["tts_provider"].as_str() {
         Some("local") => Ok(()),
-        Some("voicestudio" | "openai") if next["tts_enabled"].as_bool() == Some(false) => Ok(()),
+        Some("voicestudio" | "omnivoice" | "openai")
+            if next["tts_enabled"].as_bool() == Some(false) =>
+        {
+            Ok(())
+        }
         _ => availability(state, &next),
     }
 }

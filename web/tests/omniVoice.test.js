@@ -12,6 +12,19 @@ const act = text => ({ kind: "action", text });
 const narration = text => ({ kind: "gm_narration", sid: "1", data: text });
 const performance = beats => speechParts(npcSegments({ provider, chatId, npc, beats }), "omnivoice");
 
+test("native OmniVoice composes emotions with a sustained whisper and one reaction", () => {
+  const beats = [act("Она испуганно шепчет и вздыхает."), say("Не ходи. Стой!"), say("Рядом.")];
+  const parts = speechParts(npcSegments({ provider: "omnivoice", chatId, npc, beats }));
+  assert.deepEqual(parts.map(p => p.body.delivery), [undefined, "whisper", "whisper", undefined]);
+  assert.deepEqual(parts.map(p => p.body.style), [
+    undefined, { emotion: "afraid", reaction: "sigh" }, { emotion: "afraid" }, undefined,
+  ]);
+  assert.deepEqual(parts.map(p => p.text), [beats[0].text, "Не ходи.", "Стой!", "Рядом."]);
+  const english = performance([act("She speaks angrily."), say("Go. Now!")]);
+  assert.deepEqual(english.slice(1).map(p => p.body.style.emotion), ["angry", "angry"]);
+  assert.equal(performance([act("She never speaks angrily."), say("Go.")])[1].body.style, undefined);
+});
+
 test("sentence boundaries keep initials, numbers, links and entity names whole", () => {
   const sentences = [
     "А. С. Пушкин живёт на ул. Ленина, д. 5.",

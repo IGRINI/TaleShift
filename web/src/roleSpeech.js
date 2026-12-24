@@ -16,7 +16,7 @@ export function prepareCast(chatId, scene, roster, prepared, signal, provider = 
       if (!response.ok) prepared.delete(id);
     }).catch(() => prepared.delete(id));
   }
-  if (provider === "voicestudio") prepare("gm", { provider, role: "gm" });
+  if (["voicestudio", "omnivoice"].includes(provider)) prepare("gm", { provider, role: "gm" });
   const present = new Set(scene?.present_npcs || []);
   for (const npc of roster || []) {
     if (present.has(npc.id)) prepare(`npc:${npc.id}`, characterVoice(chatId, npc, provider));
@@ -90,7 +90,7 @@ export function createSpokenTurn({ chatId, provider = "openai", model = "omnivoi
   let notified = false;
 
   function prefetch() {
-    const waitForStart = provider === "voicestudio" && model === "omnivoice" && !active?.parts[0]?.started;
+    const waitForStart = ["voicestudio", "omnivoice"].includes(provider) && model === "omnivoice" && !active?.parts[0]?.started;
     const limit = waitForStart ? 1 : 2;
     let count = 0;
     for (const item of queue) {

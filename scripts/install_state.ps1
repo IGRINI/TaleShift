@@ -86,7 +86,7 @@ function Get-GmlSourceFingerprint([string]$RepoRoot, [switch]$WebOnly) {
     $inputs = @("web\index.html", "web\package.json", "web\package-lock.json", "web\vite.config.js")
     $directories = @("web\src", "web\public")
     if (-not $WebOnly) {
-        $inputs += @("Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
+        $inputs += @("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "sidecar\omnivoice_worker.py")
         $directories += "crates"
     }
     foreach ($relative in $inputs) {

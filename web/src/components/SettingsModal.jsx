@@ -94,36 +94,31 @@ function GameSettings({ draft, settingsOptions, set }) {
   );
 }
 
-function VoiceStudioSettings({ draft, set, studio, saved, ready, testing, setTesting }) {
+function RoleVoiceSettings({ draft, set, studio, saved, ready, testing, setTesting }) {
   const { t } = useTranslation("settings");
   const local = ["127.0.0.1", "localhost", "[::1]"].includes(globalThis.location?.hostname);
   const state = studio?.voicestudio_state;
   const path = draft.voicestudio_runtime || "";
-  const model = draft.voicestudio_model || "omnivoice";
-  const models = studio?.voicestudio_models ?? [{ id: "omnivoice", name: "OmniVoice" }, { id: "voxcpm2", name: "VoxCPM2" }];
-  const selected = models.find(m => m.id === model);
+  const model = draft.tts_provider === "omnivoice" ? "omnivoice" : "voxcpm2";
+  const selected = studio?.voicestudio_models?.find(m => m.id === model);
   return (
     <>
-      <Field label={t("speech.studioModel")} hint={t("speech.studioProfiles")}>
-        <select value={model} disabled={testing} onChange={event => set({ voicestudio_model: event.target.value })}>
-          {models.map(m => <option key={m.id} value={m.id}>
-            {m.available === false ? t("speech.studioNotInstalled", { model: m.name }) : m.name}
-          </option>)}
-        </select>
-      </Field>
       {selected?.available === false && (
-        <p className="settings-note" role="alert">{t("speech.studioInstall", { model: selected.name })}</p>
+        <p className="settings-note" role="alert">{model === "omnivoice" ? t("speech.nativeInstall")
+          : t("speech.studioInstall", { model: selected.name })}</p>
       )}
-      <label className="field speech-prompt">
-        <span className="toggle-label">{t("speech.studioPath")}
-          <small>{t(local ? "speech.studioHint" : "speech.studioLocal")}</small>
-        </span>
-        <input type="text" spellCheck={false} readOnly={!local} disabled={testing}
-          placeholder={studio?.voicestudio_project || t("speech.studioAuto")}
-          title={path || studio?.voicestudio_project || ""} value={path}
-          onChange={event => set({ voicestudio_runtime: event.target.value })} />
-      </label>
-      <NarratorPicker draft={draft} set={set} model={model} state={state}
+      {model === "voxcpm2" && (
+        <label className="field speech-prompt">
+          <span className="toggle-label">{t("speech.studioPath")}
+            <small>{t(local ? "speech.studioHint" : "speech.studioLocal")}</small>
+          </span>
+          <input type="text" spellCheck={false} readOnly={!local} disabled={testing}
+            placeholder={studio?.voicestudio_project || t("speech.studioAuto")}
+            title={path || studio?.voicestudio_project || ""} value={path}
+            onChange={event => set({ voicestudio_runtime: event.target.value })} />
+        </label>
+      )}
+      <NarratorPicker draft={draft} set={set} model={model} state={state} localStt={studio?.local_transcription}
         ready={ready} saved={saved} testing={testing} setTesting={setTesting} />
     </>
   );
@@ -133,7 +128,8 @@ function InterfaceSettings({ draft, set, ttsKey, studio, studioSaved, studioRead
   const { i18n, t } = useTranslation("settings");
   const interfaceSettings = useInterfaceSettings();
   const language = resolveUiLanguage(i18n.resolvedLanguage || i18n.language);
-  const provider = draft.tts_enabled ? draft.tts_provider || "local" : "off";
+  const legacyOmni = draft.tts_provider === "voicestudio" && draft.voicestudio_model !== "voxcpm2";
+  const provider = !draft.tts_enabled ? "off" : legacyOmni ? "omnivoice" : draft.tts_provider || "local";
   return (
     <>
       <section className="settings-section">
@@ -150,18 +146,20 @@ function InterfaceSettings({ draft, set, ttsKey, studio, studioSaved, studioRead
       <section className="settings-section">
         <h3>{t("general.sound")}</h3>
         <Choice label={t("general.tts")} value={provider} disabled={testing}
-          options={["off", "voicestudio", "local", "openai"]} labelFor={id => t(`speech.${id}`)}
+          options={["off", "omnivoice", "voicestudio", "local", "openai"]} labelFor={id => t(`speech.${id}`)}
           onChange={provider => set(provider === "off"
             ? { tts_enabled: false }
-            : { tts_enabled: true, tts_provider: provider })} />
+            : { tts_enabled: true, tts_provider: provider,
+              ...(["omnivoice", "voicestudio"].includes(provider)
+                ? { voicestudio_model: provider === "omnivoice" ? "omnivoice" : "voxcpm2" } : {}) })} />
         {provider === "openai" && (
           <>
             <p className="settings-note">{t("speech.billing")}</p>
             <OpenAIKeyFields credentials={ttsKey} removeLabel={t("speech.remove")} />
           </>
         )}
-        {provider === "voicestudio" && (
-          <VoiceStudioSettings key={draft.voicestudio_model} draft={draft} set={set} studio={studio} saved={studioSaved} ready={studioReady}
+        {["voicestudio", "omnivoice"].includes(provider) && (
+          <RoleVoiceSettings key={provider} draft={{ ...draft, tts_provider: provider }} set={set} studio={studio} saved={studioSaved} ready={studioReady}
             testing={testing} setTesting={setTesting} />
         )}
         {provider === "openai" && (

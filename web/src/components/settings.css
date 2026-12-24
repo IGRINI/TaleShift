@@ -198,6 +198,14 @@
   .settings-modal .narrator-controls { grid-template-columns: minmax(0, 1fr) auto; }
   .settings-modal .narrator-controls button:last-child { grid-column: 1 / -1; }
 }
+.settings-modal .speech-speed, .settings-modal .speech-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.settings-modal .speech-speed input { flex: 1; min-width: 0; accent-color: var(--brand); }
+.settings-modal .speech-speed output { font-variant-numeric: tabular-nums; }
+.settings-modal .speech-actions { flex-wrap: wrap; justify-content: space-between; padding: 6px 0; }
 .settings-modal .studio-preview { width: 100%; margin: 4px 0 8px; }
 .settings-modal .speech-prompt textarea { resize: vertical; line-height: 1.5; }
 .settings-modal .narration-style-caption { display: block; }

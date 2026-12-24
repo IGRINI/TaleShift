@@ -123,7 +123,7 @@ function fmtElapsed(ms, t) {
 
 function componentDescription(component) {
   if (!component?.enabled) return "";
-  const provider = { openai: "OpenAI", voicestudio: "VoiceStudio", codex: "Codex", grok: "Grok" }[component.provider];
+  const provider = { openai: "OpenAI", voicestudio: component.model === "OmniVoice" ? "TaleShift" : "VoiceStudio", omnivoice: "TaleShift", codex: "Codex", grok: "Grok" }[component.provider];
   const parts = [provider, component.model, ...(Array.isArray(component.models) ? component.models : []),
     component.device?.toUpperCase(), component.quant, component.comfy_up && "ComfyUI"];
   return [...new Set(parts.filter(Boolean))].join(" · ");
@@ -160,7 +160,7 @@ function HeaderStatus({ connector, status }) {
         {connector?.note && <small className="conn-tip-note">{connector.note}</small>}
         {rows.map(({ key, level, state, component }) => {
           const info = componentDescription(component);
-          const worker = component?.provider === "voicestudio" && component.voicestudio_state;
+          const worker = ["voicestudio", "omnivoice"].includes(component?.provider) && component.voicestudio_state;
           const error = level === "error" && (worker
             ? t("settings:speech.worker." + worker, { defaultValue: component.error || "" })
             : component?.error);

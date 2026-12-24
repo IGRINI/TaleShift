@@ -6,8 +6,9 @@ use std::{
 
 use axum::{body::Bytes, extract::State, http::StatusCode, response::Response};
 use gml_audio::{
+    omnivoice::Style,
     tts,
-    voice_studio::{Delivery, Model, Target, Voice},
+    voice_studio::{Model, Target, Voice},
 };
 use gml_config::SettingsMap;
 use serde_json::{json, Map, Value};
@@ -15,7 +16,9 @@ use sha2::{Digest, Sha256};
 
 use crate::{body_str, json_response, ok_json, parse_body, role_tts, tts_clip_response, AppState};
 
+pub(super) mod lexicon;
 pub(crate) mod narrator;
+mod profiles;
 
 const SAMPLES: [(&str, &str); 2] = [
     ("ru", "На краю леса стоял старый дом. В окне горел свет, и ветер тихо шевелил ветви у крыльца."),
@@ -26,7 +29,27 @@ pub(crate) fn runtime(settings: &SettingsMap) -> &str {
     settings["voicestudio_runtime"].as_str().unwrap_or_default()
 }
 
+pub(crate) fn local_transcriber(state: &AppState) -> Option<&gml_audio::Sidecar> {
+    let sidecar = state.sidecar.as_deref().filter(|s| s.stt_enabled())?;
+    let url = sidecar
+        .snapshot()
+        .base_url
+        .parse::<axum::http::Uri>()
+        .ok()?;
+    matches!(url.host(), Some("localhost" | "127.0.0.1" | "[::1]")).then_some(sidecar)
+}
+
+pub(crate) fn selected(settings: &SettingsMap) -> bool {
+    matches!(
+        settings["tts_provider"].as_str(),
+        Some("voicestudio" | "omnivoice")
+    )
+}
+
 pub(crate) fn model(settings: &SettingsMap) -> Model {
+    if settings["tts_provider"] == "omnivoice" {
+        return Model::OmniVoice;
+    }
     settings["voicestudio_model"]
         .as_str()
         .and_then(Model::from_id)
@@ -81,10 +104,31 @@ pub(crate) fn local_editor(
         })
 }
 
-struct Profile {
-    wav: PathBuf,
-    transcript: &'static str,
-    fingerprint: String,
+enum Profile {
+    Tokens(Vec<u8>),
+    Sample {
+        wav: PathBuf,
+        transcript: &'static str,
+        fingerprint: String,
+    },
+}
+
+impl Profile {
+    fn fingerprint(&self) -> String {
+        match self {
+            Self::Tokens(bytes) => format!("{:x}", Sha256::digest(bytes)),
+            Self::Sample { fingerprint, .. } => fingerprint.clone(),
+        }
+    }
+
+    fn voice<'a>(&'a self, style: &'a Style) -> Voice<'a> {
+        match self {
+            Self::Tokens(bytes) => Voice::Profile { bytes, style },
+            Self::Sample {
+                wav, transcript, ..
+            } => Voice::Reference { wav, transcript },
+        }
+    }
 }
 
 fn gender(text: &str) -> Option<&'static str> {
@@ -135,6 +179,11 @@ fn design_tags(pronouns: &str, description: &str) -> String {
         "среднего возраста",
     ]) {
         tags.push("middle-aged");
+    } else if contains(&["teenager", "teenage", "подрост"]) {
+        tags.push("teenager");
+    } else if contains(&["child", "ребенок", "детский голос", "мальчик", "девочка"])
+    {
+        tags.push("child");
     } else if contains(&[
         "young",
         "youthful",
@@ -191,6 +240,23 @@ fn design_tags(pronouns: &str, description: &str) -> String {
     if contains(&["whisper", "шепот"]) {
         tags.push("whisper");
     }
+    if let Some(accent) = [
+        "american accent",
+        "british accent",
+        "australian accent",
+        "chinese accent",
+        "canadian accent",
+        "indian accent",
+        "korean accent",
+        "portuguese accent",
+        "russian accent",
+        "japanese accent",
+    ]
+    .into_iter()
+    .find(|tag| text.contains(tag))
+    {
+        tags.push(accent);
+    }
     tags.join(", ")
 }
 
@@ -206,11 +272,14 @@ async fn profile(
     language: &str,
     probe: bool,
 ) -> io::Result<Profile> {
-    if settings["tts_provider"] != "voicestudio" || !state.settings.tts_enabled(Some(settings)) {
-        return Err(io::Error::other("VoiceStudio disabled"));
+    if !selected(settings) || !state.settings.tts_enabled(Some(settings)) {
+        return Err(io::Error::other("Role speech disabled"));
     }
     if role_tts::narrator(data) {
         let saved = narrator::History::load(settings, model(settings)).current;
+        if saved.cloned && !profiles::path(state, &saved.id).is_file() {
+            return Err(io::Error::other("Missing cloned narrator"));
+        }
         return materialize(
             state,
             settings,
@@ -252,6 +321,9 @@ async fn materialize(
     );
     let lock = state.resource_lock(format!("voicestudio:{}:{id}", model.id()));
     let _guard = lock.lock().await;
+    if model == Model::OmniVoice {
+        return profiles::materialize(state, id, description, pronouns, language, probe).await;
+    }
     let (sample_language, transcript) = SAMPLES
         .iter()
         .copied()
@@ -290,7 +362,7 @@ async fn materialize(
         }
         Err(error) => return Err(error),
     };
-    Ok(Profile {
+    Ok(Profile::Sample {
         wav: std::path::absolute(path)?,
         transcript,
         fingerprint: format!("{:x}", Sha256::digest(&audio)),
@@ -308,15 +380,38 @@ fn language(state: &AppState) -> String {
 }
 
 fn unavailable(error: io::Error) -> Response {
-    tracing::warn!(%error, "VoiceStudio speech unavailable");
+    if error.kind() == io::ErrorKind::InvalidInput {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({"ok":false,"code":"invalid_voice_sample"}),
+        );
+    }
+    if error.kind() == io::ErrorKind::WouldBlock {
+        return json_response(
+            StatusCode::TOO_MANY_REQUESTS,
+            &json!({"ok":false,"code":"tts_busy"}),
+        );
+    }
+    tracing::warn!(%error, "Local speech unavailable");
     json_response(
         StatusCode::SERVICE_UNAVAILABLE,
         &json!({"ok":false, "code":"tts_unavailable"}),
     )
 }
 
-pub(crate) async fn prepare(State(state): State<AppState>, body: Bytes) -> Response {
+pub(crate) async fn prepare(
+    State(state): State<AppState>,
+    uri: axum::extract::OriginalUri,
+    body: Bytes,
+) -> Response {
     let data = parse_body(&body);
+    let settings = state.settings.get();
+    if uri.path() == "/tts/omnivoice/voice" && model(&settings) != Model::OmniVoice {
+        return changed();
+    }
+    if data.contains_key("action") {
+        return profiles::cast(&state, &settings, &data).await;
+    }
     let _guard = narrator::lock_for_speech(&state, &data).await;
     match profile(
         &state,
@@ -336,14 +431,44 @@ pub(crate) async fn speech(state: &AppState, data: &Map<String, Value>, text: St
     synthesize(state, data, text, false).await
 }
 
-pub(crate) async fn test_voice(State(state): State<AppState>) -> Response {
+fn changed() -> Response {
+    json_response(
+        StatusCode::CONFLICT,
+        &json!({"ok":false, "code":"voice_changed"}),
+    )
+}
+
+pub(crate) async fn unload(State(state): State<AppState>) -> Response {
+    if model(&state.settings.get()) != Model::OmniVoice {
+        return changed();
+    }
+    state.voice_studio.unload().await;
+    ok_json(&json!({"ok":true}))
+}
+
+pub(crate) async fn test_voice(
+    State(state): State<AppState>,
+    uri: axum::extract::OriginalUri,
+    body: Bytes,
+) -> Response {
     let line = if language(&state) == "ru" {
         "Ветер стих. За рекой зажглись первые огни."
     } else {
         "The wind fell silent. The first lights appeared across the river."
     };
-    let data = Map::from_iter([("role".into(), json!("gm"))]);
-    synthesize(&state, &data, line.into(), true).await
+    let mut data = parse_body(&body);
+    data.insert("role".into(), json!("gm"));
+    if uri.path() == "/tts/omnivoice/test" {
+        data.insert("provider".into(), json!("omnivoice"));
+    }
+    let text = body_str(&data, "text");
+    synthesize(
+        &state,
+        &data,
+        if text.is_empty() { line.into() } else { text },
+        true,
+    )
+    .await
 }
 
 async fn synthesize(
@@ -356,24 +481,46 @@ async fn synthesize(
     let language = language(state);
     let settings = state.settings.get();
     let target = target(&settings);
+    if data.get("provider").is_some_and(|p| p == "omnivoice") && target.model != Model::OmniVoice {
+        return changed();
+    }
+    let text = if target.model == Model::OmniVoice {
+        let lexicon = settings
+            .get("omnivoice_lexicon")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let Some(spoken) = lexicon::speak(text, lexicon) else {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({"ok":false,"code":"tts_text_too_long"}),
+            );
+        };
+        spoken
+    } else {
+        text
+    };
+    let style = if target.model == Model::OmniVoice {
+        let Some(style) = profiles::style(&settings, data) else {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({"ok":false,"code":"invalid_voice_style"}),
+            );
+        };
+        style
+    } else {
+        Style::default()
+    };
     let profile = match profile(state, &settings, data, &language, probe).await {
         Ok(profile) => profile,
         Err(error) => return unavailable(error),
     };
-    let delivery = if target.model == Model::OmniVoice && !role_tts::narrator(data) {
-        data.get("delivery")
-            .and_then(|value| serde_json::from_value(value.clone()).ok())
-            .unwrap_or_default()
-    } else {
-        Delivery::Normal
-    };
     let mut cache_id = format!(
         "voicestudio:{}:{}:{language}",
         target.model.id(),
-        profile.fingerprint
+        profile.fingerprint()
     );
     if target.model == Model::OmniVoice {
-        cache_id.push_str(&format!(":mastered-v1:{delivery:?}"));
+        cache_id.push_str(&format!(":native-v1:{}", json!(style)));
     }
     let key = tts::cache_key(&cache_id, &text);
     let lock = state.resource_lock(format!("tts-clip:{key}"));
@@ -388,11 +535,7 @@ async fn synthesize(
     let clip = match cached {
         Some(clip) => clip,
         None => {
-            let voice = Voice::Reference {
-                wav: &profile.wav,
-                transcript: profile.transcript,
-                delivery,
-            };
+            let voice = profile.voice(&style);
             let wav = match state
                 .voice_studio
                 .synthesize(target, &text, &language, seed(&key), voice, probe)
@@ -402,14 +545,14 @@ async fn synthesize(
                 Err(error) => return unavailable(error),
             };
             if probe {
-                return tts_clip_response(wav, "audio/wav", "voicestudio");
+                return tts_clip_response(wav, "audio/wav", target.model.id());
             }
             let clip = tts::compress_audio(wav, fmt).await;
             tts::cache_store(&dir, &cache_id, &text, &clip.bytes, clip.ext);
             clip
         }
     };
-    tts_clip_response(clip.bytes, clip.content_type, "voicestudio")
+    tts_clip_response(clip.bytes, clip.content_type, target.model.id())
 }
 
 #[cfg(test)]

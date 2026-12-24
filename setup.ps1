@@ -5,6 +5,7 @@ param(
     [string]$InferenceHome,
     [string]$ComfyUrl,
     [switch]$InstallComfyUI,
+    [switch]$OmniVoiceOnly,
     [switch]$BuildOnly,
     [ValidateSet("fast", "release")]
     [string]$BuildProfile,
@@ -501,6 +502,9 @@ function Confirm-RestrictedLicenses($Plan, $PreviousState) {
     if ($restricted.id -contains "reranker") {
         Write-Warning "The managed jina-reranker-v3 uses CC BY-NC 4.0 (non-commercial only)."
     }
+    if ($restricted.id -contains "omnivoice") {
+        Write-Warning "OmniVoice model weights use CC BY-NC (non-commercial only)."
+    }
     if (@($restricted | Where-Object id -like "image-*").Count -gt 0) {
         Write-Warning "The Comfy-Org source does not declare a separate license for the FP4 text encoder/VAE."
     }
@@ -686,8 +690,10 @@ if ($previousInstall -and $previousInstall.PSObject.Properties["restricted_model
     $acceptedModels = @("reranker")
     if ($ExistingProfile -in @("Images", "Full")) { $acceptedModels += @("image-text-encoder", "image-vae") }
 }
-$SelectedProfile = Resolve-Profile
-$Plan = Resolve-SetupPlan $InferenceRoot $SelectedProfile
+if (-not $OmniVoiceOnly) {
+    $SelectedProfile = Resolve-Profile
+    $Plan = Resolve-SetupPlan $InferenceRoot $SelectedProfile
+}
 $previousHfToken = $env:HF_TOKEN
 $previousHfHubToken = $env:HUGGING_FACE_HUB_TOKEN
 $previousHfHome = $env:HF_HOME
@@ -700,6 +706,10 @@ Remove-Item Env:HUGGING_FACE_HUB_TOKEN -ErrorAction SilentlyContinue
 
 try {
     Write-Host "TaleShift setup"
+    if ($OmniVoiceOnly) {
+        Install-OmniVoice $InferenceRoot
+        return
+    }
     Write-Host "Profile:        $SelectedProfile"
     Write-Host "Inference home: $InferenceRoot"
     Write-SetupPlan $Plan

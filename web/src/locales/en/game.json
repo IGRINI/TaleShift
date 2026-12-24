@@ -465,7 +465,7 @@
   "tts": {
     "enable": "Enable speech generation and playback",
     "disable": "Disable speech generation and playback",
-    "studioUnavailable": "VoiceStudio could not read this line. Use the speaker button to retry.",
+    "studioUnavailable": "Could not read this line. Use the speaker button to retry.",
     "unavailable": "OpenAI speech is unavailable. Use the speaker button to retry.",
     "network": "The connection dropped while loading audio. Use the speaker button to retry.",
     "context": "The browser could not start audio. Press the speaker button on the message.",

@@ -134,7 +134,7 @@ async fn voicestudio_requests_require_the_selected_provider() {
 }
 
 #[tokio::test]
-#[ignore = "requires an installed VoiceStudio runtime, local OmniVoice weights and a dedicated GM_TTS_CACHE_DIR"]
+#[ignore = "requires setup.cmd -OmniVoiceOnly and a dedicated GM_TTS_CACHE_DIR"]
 async fn voicestudio_local_synthesis() {
     check_local_synthesis("omnivoice", 24000).await;
 }
@@ -207,7 +207,7 @@ async fn check_local_synthesis(model: &str, rate: u32) {
     let voices = if model == "voxcpm2" {
         voices.join(model)
     } else {
-        voices
+        dir.path().join("connectors/omnivoice/profiles")
     };
     assert_eq!(std::fs::read_dir(voices).unwrap().count(), 2);
 }
@@ -276,6 +276,99 @@ async fn role_speech_is_opt_in_and_does_not_depend_on_the_local_sidecar() {
 }
 
 const NARRATOR: &str = "/tts/voicestudio/narrator";
+const NATIVE: &str = "/tts/omnivoice/narrator";
+
+#[tokio::test]
+async fn omnivoice_controls_reject_invalid_settings_and_samples_before_inference() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = mock_state(&dir);
+    for style in [
+        json!({"speed":0}),
+        json!({"emotion":"bad"}),
+        json!({"reaction":"sigh"}),
+    ] {
+        assert_eq!(
+            post(&state, "/settings", json!({"omnivoice_style":style}))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let style = json!({"speed":1.1, "emotion":"calm", "whisper":true});
+    let settings = json!({"tts_enabled":false,"tts_provider":"omnivoice","omnivoice_style":style});
+    assert_eq!(post(&state, "/settings", settings).await.0, StatusCode::OK);
+    let restored = RuntimeSettings::new(&state.config, dir.path().join("settings.json"));
+    assert_eq!(restored.get()["omnivoice_style"], style);
+    assert_eq!(restored.get()["tts_provider"], "omnivoice");
+    let clone = json!({"model":"omnivoice", "action":"clone", "prompt":"Guest",
+        "audio_base64":"broken", "transcript":"Hello"});
+    assert_eq!(
+        post(&state, NATIVE, clone.clone()).await.0,
+        StatusCode::CONFLICT
+    );
+    state
+        .settings
+        .update(json!({"tts_enabled":true}).as_object());
+    assert_eq!(post(&state, NATIVE, clone).await.0, StatusCode::BAD_REQUEST);
+    let line =
+        json!({"provider":"omnivoice","role":"gm","text":"Hello","style":{"reaction":"unsafe"}});
+    assert_eq!(post(&state, "/tts", line).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(state.voice_studio.status(), "idle");
+    assert!(!dir.path().join("connectors/omnivoice").exists());
+}
+
+#[tokio::test]
+#[ignore = "requires setup.cmd -OmniVoiceOnly and an isolated GM_TTS_CACHE_DIR"]
+async fn omnivoice_clones_survive_restart_without_reference_audio() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    assert!(std::env::var_os("GM_TTS_CACHE_DIR").is_some());
+    let dir = tempfile::tempdir().unwrap();
+    let state = mock_state(&dir);
+    let settings = json!({"tts_enabled":true,"tts_provider":"omnivoice","response_language":"ru"});
+    assert_eq!(post(&state, "/settings", settings).await.0, StatusCode::OK);
+    let text = "Солнце уже почти зашло за горизонт. Из леса потянуло прохладой.";
+    let (status, sample) = post(&state, "/tts/omnivoice/test", json!({"text": text})).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut clone = json!({"model":"omnivoice", "action":"clone", "prompt":"Guest",
+        "audio_base64":STANDARD.encode(&sample), "transcript":text});
+    let (status, data) = post(&state, NATIVE, clone.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    let history = serde_json::from_slice::<Value>(&data).unwrap();
+    let id = history["voices"]["latest"]["id"].as_str().unwrap();
+    assert_eq!(history["voices"]["latest"]["cloned"], true);
+    let select = json!({"voicestudio_voice":{"model":"omnivoice","id":id}});
+    assert_eq!(post(&state, "/settings", select).await.0, StatusCode::OK);
+    let path = dir
+        .path()
+        .join(format!("connectors/omnivoice/profiles/{id}.safetensors"));
+    let tokens = std::fs::read(&path).unwrap();
+    assert!(tokens.len() < sample.len() / 4);
+    assert!(!dir.path().join("connectors/voicestudio/voices").exists());
+    clone["role"] = json!("npc");
+    clone["chat_id"] = json!("scene");
+    clone["npc_id"] = json!("visitor");
+    assert_eq!(
+        post(&state, "/tts/omnivoice/voice", clone).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(&state, "/tts/omnivoice/unload", json!({})).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(state.voice_studio.status(), "idle");
+    let mut line = json!({"provider":"omnivoice","role":"gm","text":"Всё в порядке. Входите.",
+        "style":{"speed":0.95,"whisper":true,"emotion":"calm","reaction":"sigh"}});
+    let first = post(&state, "/tts", line.clone()).await;
+    assert_eq!(first.0, StatusCode::OK);
+    assert!(first.1.starts_with(b"RIFF"));
+    assert_eq!(post(&state, "/tts", line.clone()).await, first);
+    line["style"] = json!({"emotion":"happy"});
+    let other = post(&state, "/tts", line).await;
+    assert_eq!(other.0, StatusCode::OK);
+    assert_ne!(other.1, first.1);
+    assert_eq!(tokens, std::fs::read(path).unwrap());
+    state.voice_studio.shutdown().await;
+}
 
 async fn narrator_voices(state: &AppState) -> Value {
     let (status, body) = get(state, NARRATOR).await;
@@ -398,11 +491,12 @@ async fn narrator_regeneration_with_real_audio() {
         samples.push(sample.1);
         ids.push(id);
     }
-    let dir = dir.path().join("connectors/voicestudio/voices");
     let dir = if model == "voxcpm2" {
-        dir.join(&model)
+        dir.path()
+            .join("connectors/voicestudio/voices")
+            .join(&model)
     } else {
-        dir
+        dir.path().join("connectors/omnivoice/profiles")
     };
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     let list = narrator_voices(&state).await;

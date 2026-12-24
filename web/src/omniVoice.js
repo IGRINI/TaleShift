@@ -28,26 +28,46 @@ const directions = [
   ["grumble", /недовольно (?:хмыкает|ворчит)|grumbles?|grumbled/u],
 ].map(([cue, pattern]) => [cue, new RegExp(`(?:^|[^\\p{L}])(?:${pattern.source})(?!\\p{L})`, "u")]);
 
-function deliveryAfter(action) {
+const emotions = [
+  ["angry", /сердито|злобно|яростно|в ярости|angrily|furiously/u],
+  ["afraid", /испуганно|со страхом|дрожащим голосом|fearfully|in fear|voice trembles/u],
+  ["happy", /радостно|весело|с восторгом|happily|cheerfully/u],
+  ["sad", /грустно|печально|со слезами|sadly|mournfully/u],
+  ["calm", /спокойно|умиротворенно|calmly|serenely/u],
+  ["surprised", /удивленно|с удивлением|in surprise|in astonishment/u],
+].map(([cue, pattern]) => [cue, new RegExp(`(?:^|[^\\p{L}])(?:${pattern.source})(?!\\p{L})`, "u")]);
+
+function directionAfter(action) {
   const text = action.toLowerCase().replaceAll("ё", "е");
-  if (/(?:^|\s)(?:не|без|перестает|not|never|without|stops?)(?:\s|$)/u.test(text)) return null;
-  return directions.find(([, pattern]) => pattern.test(text))?.[0];
+  if (/(?:^|\s)(?:не|без|перестает|not|never|without|stops?)(?:\s|$)/u.test(text)) return {};
+  const cues = directions.filter(([, pattern]) => pattern.test(text)).map(([cue]) => cue);
+  const emotion = emotions.find(([, pattern]) => pattern.test(text))?.[0];
+  return { cues, emotion };
 }
 
 export function omniVoiceParts(segments) {
   return segments.flatMap(({ text, body }, index) => {
     const previous = segments[index - 1];
-    const cue = body.role === "npc" && previous?.body.role === "gm" && deliveryAfter(previous.text);
-    const sustained = ["whisper", "hurried", "slow"].includes(cue);
+    const { cues = [], emotion } = body.role === "npc" && previous?.body.role === "gm"
+      ? directionAfter(previous.text) : {};
+    const sustained = cues.find(cue => ["whisper", "hurried", "slow"].includes(cue));
+    const reaction = cues.find(cue => !["whisper", "hurried", "slow"].includes(cue));
     let start = 0;
     const parts = [];
     for (const end of sentenceEnds(text)) {
       const sentence = text.slice(start, end).trim();
       start = end;
       if (!sentence) continue;
-      const delivery = cue && (!parts.length || sustained) ? cue : null;
+      const delivery = sustained || (!parts.length && reaction);
+      const style = emotion ? { emotion } : {};
+      if (sustained && reaction && !parts.length) {
+        style.reaction = { surprise: "surprise-ah", grumble: "dissatisfaction-hnn" }[reaction] || reaction;
+      }
+      const directed = { ...body };
+      if (delivery) directed.delivery = delivery;
+      if (Object.keys(style).length) directed.style = style;
       parts.push({
-        text: sentence, body: delivery ? { ...body, delivery } : body,
+        text: sentence, body: directed,
         segmentIndex: index, end,
       });
     }

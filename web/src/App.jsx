@@ -428,12 +428,13 @@ export default function App() {
   const narratorId = settings.voicestudio_narrators?.[settings.voicestudio_model]?.current?.id;
   const speechMuted = interfaceSettings.speechMuted;
   const speechEnabled = !!settings.tts_enabled && !speechMuted;
-  const roleProvider = speechEnabled && ["openai", "voicestudio"].includes(settings.tts_provider)
+  const roleProvider = speechEnabled && ["openai", "voicestudio", "omnivoice"].includes(settings.tts_provider)
     ? settings.tts_provider : "";
   const speechContext = useMemo(() => speechMuted ? null : {
     chatId: roleProvider ? activeChatId : "", provider: roleProvider,
     model: settings.voicestudio_model,
   }, [activeChatId, roleProvider, speechMuted, settings.voicestudio_model]);
+  const speechStyle = JSON.stringify([settings.omnivoice_style, settings.omnivoice_lexicon]);
   const cast = useRef(null);
   const speechRef = useRef({});
   useEffect(() => {
@@ -449,13 +450,13 @@ export default function App() {
       activeTurnRef.current?.speech?.skip();
       clearSpeechCache();
     };
-  }, [activeChatId, settings.tts_provider, settings.tts_gm_prompt, settings.voicestudio_runtime, settings.voicestudio_model, narratorId, speechEnabled]);
+  }, [activeChatId, settings.tts_provider, settings.tts_gm_prompt, settings.voicestudio_runtime, settings.voicestudio_model, narratorId, speechStyle, speechEnabled]);
 
   useEffect(() => {
     if (!roleProvider || !activeChatId || mainView !== "chat") return;
     if (srv.visuals?.chat_id && srv.visuals.chat_id !== activeChatId) return;
     prepareCast(activeChatId, srv.scene, srv.npcs, cast.current.prepared, cast.current.signal, roleProvider);
-  }, [activeChatId, roleProvider, settings.tts_gm_prompt, settings.voicestudio_runtime, settings.voicestudio_model, narratorId, mainView, srv.scene, srv.npcs, srv.visuals?.chat_id]);
+  }, [activeChatId, roleProvider, settings.tts_gm_prompt, settings.voicestudio_runtime, settings.voicestudio_model, narratorId, speechStyle, mainView, srv.scene, srv.npcs, srv.visuals?.chat_id]);
 
   const toggleSpeech = () => {
     if (speechMuted) ttsUnlock();
@@ -954,7 +955,7 @@ export default function App() {
         onError: stage => {
           void api.reportSpeechError(stage);
           const reason = stage === "service"
-            ? (provider === "voicestudio" ? "studioUnavailable" : "unavailable")
+            ? (["voicestudio", "omnivoice"].includes(provider) ? "studioUnavailable" : "unavailable")
             : stage;
           notify(i18n.t(`game:tts.${reason}`));
         },
@@ -2327,6 +2328,10 @@ export default function App() {
       try {
         const data = await api.updateSettings(patch);
         if (!data.ok && data.code === "voice_changed") throw new Error(i18n.t("settings:speech.voiceChanged"));
+        if (!data.ok && data.error === "Invalid pronunciation list") throw new Error(i18n.t("settings:speech.lexiconError"));
+        if (!data.ok && patch.tts_provider === "omnivoice" && data.httpStatus === 400) {
+          throw new Error(i18n.t("settings:speech.nativeInstall"));
+        }
         if (!data.ok && ("voicestudio_runtime" in patch || "voicestudio_model" in patch) && data.httpStatus === 400) {
           throw new Error(i18n.t("settings:speech.worker.missing"));
         }

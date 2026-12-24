@@ -9,6 +9,8 @@ const SELECTION: &str = "voicestudio_voice";
 pub(super) struct Variant {
     pub(super) id: String,
     pub(super) prompt: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) cloned: bool,
 }
 
 impl Variant {
@@ -17,6 +19,7 @@ impl Variant {
         Self {
             id: format!("{hash:x}"),
             prompt: prompt.into(),
+            cloned: false,
         }
     }
 
@@ -24,6 +27,7 @@ impl Variant {
         Self {
             id: uuid::Uuid::new_v4().simple().to_string(),
             prompt: prompt.into(),
+            cloned: false,
         }
     }
 
@@ -84,6 +88,17 @@ impl History {
         );
         for voice in before.voices().filter(|v| self.find(&v.id).is_none()) {
             remove_sample(&dir, &voice.id);
+            if model == Model::OmniVoice {
+                remove_profile(state, &voice.id);
+            }
+        }
+    }
+}
+
+fn remove_profile(state: &AppState, id: &str) {
+    if let Err(e) = fs::remove_file(profiles::path(state, id)) {
+        if e.kind() != io::ErrorKind::NotFound {
+            tracing::warn!(%e, "Could not remove expired narrator profile");
         }
     }
 }
@@ -141,16 +156,19 @@ pub(crate) async fn update(
     let mut next = settings.clone();
     next.extend(patch.clone());
     let mut all = settings.get(HISTORY).cloned().unwrap_or_else(|| json!({}));
-    if settings["tts_provider"] == "voicestudio" {
+    if selected(&settings) {
         let active = model(&settings);
         all[active.id()] = json!(History::load(&settings, active));
     }
-    let selected = patch.remove(SELECTION);
+    let selection_patch = patch.remove(SELECTION);
     let model = model(&next);
     let before = History::load(&settings, model);
     let mut history = before.clone();
-    if next["tts_provider"] == "voicestudio" {
-        if let Some(ref selection) = selected {
+    if selected(&next) {
+        if next["tts_provider"] == "omnivoice" {
+            patch.insert("voicestudio_model".into(), json!("omnivoice"));
+        }
+        if let Some(ref selection) = selection_patch {
             if selection["model"] != model.id() || next["tts_enabled"] != true {
                 return Err(stale());
             }
@@ -165,7 +183,7 @@ pub(crate) async fn update(
         }
         patch.insert("tts_gm_prompt".into(), json!(history.current.prompt));
         all[model.id()] = json!(history);
-    } else if selected.is_some() {
+    } else if selection_patch.is_some() {
         return Err(stale());
     }
     if all.as_object().is_some_and(|v| !v.is_empty()) {
@@ -196,7 +214,7 @@ pub(crate) async fn action(State(state): State<AppState>, body: Bytes) -> Respon
             &json!({"ok":false,"code":"voice_changed"}),
         )
     };
-    if settings["tts_provider"] != "voicestudio"
+    if !selected(&settings)
         || !state.settings.tts_enabled(Some(&settings))
         || body_str(&data, "model") != model.id()
     {
@@ -211,42 +229,73 @@ pub(crate) async fn action(State(state): State<AppState>, body: Bytes) -> Respon
             };
             v.clone()
         }
-        "generate" => {
+        "generate" | "clone" => {
             let prompt = body_str(&data, "prompt");
             if prompt.is_empty() || prompt.chars().count() > 2000 {
                 return json_response(StatusCode::BAD_REQUEST, &json!({"ok":false}));
             }
-            Variant::generate(&prompt)
+            let mut voice = Variant::generate(&prompt);
+            voice.cloned = action == "clone";
+            if voice.cloned && model != Model::OmniVoice {
+                return conflict();
+            }
+            voice
         }
         _ => return json_response(StatusCode::BAD_REQUEST, &json!({"ok":false})),
     };
-    let profile = match materialize(
-        &state,
-        &settings,
-        &voice.id,
-        &voice.prompt,
-        None,
-        &language(&state),
-        true,
-    )
-    .await
-    {
+    if action == "listen" && model == Model::OmniVoice {
+        if !profiles::path(&state, &voice.id).is_file() {
+            if voice.cloned {
+                return conflict();
+            }
+            if let Some((wav, _)) = profiles::legacy(&state, &voice.id) {
+                return match fs::read(wav) {
+                    Ok(bytes) => tts_clip_response(bytes, "audio/wav", "omnivoice"),
+                    Err(error) => unavailable(error),
+                };
+            }
+        }
+    }
+    let result = if action == "clone" {
+        profiles::clone_sample(&state, &voice.id, &data).await
+    } else {
+        materialize(
+            &state,
+            &settings,
+            &voice.id,
+            &voice.prompt,
+            None,
+            &language(&state),
+            true,
+        )
+        .await
+    };
+    let profile = match result {
         Ok(profile) => profile,
         Err(e) => return unavailable(e),
     };
     if action == "listen" {
-        return match fs::read(&profile.wav) {
-            Ok(bytes) => tts_clip_response(bytes, "audio/wav", "voicestudio"),
-            Err(e) => unavailable(e),
+        return match &profile {
+            Profile::Tokens(_) => profiles::preview(&state, &profile).await,
+            Profile::Sample { wav, .. } => match fs::read(wav) {
+                Ok(bytes) => tts_clip_response(bytes, "audio/wav", "voicestudio"),
+                Err(error) => unavailable(error),
+            },
         };
     }
+    let id = voice.id.clone();
     let mut history = before.clone();
     history.push(voice);
     let mut all = settings.get(HISTORY).cloned().unwrap_or_else(|| json!({}));
     all[model.id()] = json!(history);
     let patch = Map::from_iter([(HISTORY.into(), all)]);
     if let Err(e) = state.settings.try_update(Some(&patch)) {
-        let _ = fs::remove_file(profile.wav);
+        match profile {
+            Profile::Sample { wav, .. } => {
+                let _ = fs::remove_file(wav);
+            }
+            Profile::Tokens(_) => remove_profile(&state, &id),
+        }
         return unavailable(e);
     }
     history.prune(&state, model, &before);

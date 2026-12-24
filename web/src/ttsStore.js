@@ -96,7 +96,7 @@ function usable(segments) {
 }
 
 export function speechParts(segments, model = "omnivoice") {
-  const parts = model === "omnivoice" && segments[0]?.body.provider === "voicestudio"
+  const parts = model === "omnivoice" && ["voicestudio", "omnivoice"].includes(segments[0]?.body.provider)
     ? omniVoiceParts(segments) : segments;
   return parts.filter(part => stripMarkup(part.text));
 }
@@ -171,7 +171,7 @@ async function playSegment(seg, ctrl, schedule, { stream }) {
   };
   ctrl.stage = "network";
   const audio = await load(seg.request).catch(error => {
-    if (ctrl.cancelled || seg.body.provider !== "voicestudio" || error.name !== "TypeError") throw error;
+    if (ctrl.cancelled || !["voicestudio", "omnivoice"].includes(seg.body.provider) || error.name !== "TypeError") throw error;
     return load();
   });
   if (ctrl.cancelled) return null;

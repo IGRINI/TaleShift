@@ -870,10 +870,16 @@ impl RuntimeSettings {
             }
         }
 
-        if let Some(provider @ ("local" | "openai" | "voicestudio")) =
+        if let Some(provider @ ("local" | "openai" | "voicestudio" | "omnivoice")) =
             data.get("tts_provider").and_then(Value::as_str)
         {
             out.insert("tts_provider".into(), Value::from(provider));
+        }
+        if let Some(style @ Value::Object(_)) = data.get("omnivoice_style") {
+            out.insert("omnivoice_style".into(), style.clone());
+        }
+        if let Some(words @ Value::String(_)) = data.get("omnivoice_lexicon") {
+            out.insert("omnivoice_lexicon".into(), words.clone());
         }
         if let Some(history @ Value::Object(_)) = data.get("voicestudio_narrators") {
             out.insert("voicestudio_narrators".into(), history.clone());

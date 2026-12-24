@@ -23,6 +23,7 @@
 //! the rest of the app is unaffected.
 
 pub mod live;
+pub mod omnivoice;
 pub mod proc;
 pub mod sidecar;
 pub mod stt;

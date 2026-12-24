@@ -851,6 +851,19 @@ pub fn build_router(state: AppState) -> Router {
         .route("/tts", post(post_tts))
         .route("/tts/playback-error", post(role_tts::playback_error))
         .route("/tts/openai/voice", post(openai_tts::prepare))
+        .route(
+            "/tts/omnivoice/voice",
+            post(voice_studio::prepare)
+                .layer(axum::extract::DefaultBodyLimit::max(6 * 1024 * 1024)),
+        )
+        .route("/tts/omnivoice/test", post(voice_studio::test_voice))
+        .route("/tts/omnivoice/unload", post(voice_studio::unload))
+        .route(
+            "/tts/omnivoice/narrator",
+            get(voice_studio::narrator::list)
+                .post(voice_studio::narrator::action)
+                .layer(axum::extract::DefaultBodyLimit::max(6 * 1024 * 1024)),
+        )
         .route("/tts/voicestudio/voice", post(voice_studio::prepare))
         .route("/tts/voicestudio/test", post(voice_studio::test_voice))
         .route(
@@ -5657,7 +5670,7 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
     let stt_enabled = stt_requested && stt_available;
     let tts_requested = state.settings.tts_enabled(Some(&retrieval));
     let tts_status = role_tts::availability(state, &retrieval);
-    let studio_failed = retrieval["tts_provider"] == "voicestudio"
+    let studio_failed = voice_studio::selected(&retrieval)
         && matches!(state.voice_studio.status(), "failed" | "startup_failed");
     let tts_available = tts_status.is_ok() && !studio_failed;
     let tts_enabled = state.settings.local_tts_enabled(Some(&retrieval)) && tts_available;
@@ -5679,7 +5692,7 @@ async fn sidecar_status_payload(state: &AppState) -> Value {
     } else if stt_requested && !stt_available {
         "Local STT is not installed. Run setup.cmd with the Voice or Full profile."
     } else if tts_requested && studio_failed {
-        "VoiceStudio worker failed"
+        "Local speech worker failed"
     } else if let Some(error) = tts_status.err().filter(|_| tts_requested) {
         error
     } else if local_image_requested && !local_image_available {
@@ -6046,7 +6059,7 @@ fn sidecar_components(
     let tts_available = tts_status.is_ok();
     let tts_model = match settings["tts_provider"].as_str() {
         Some("openai") => Some(gml_audio::live::MODEL),
-        Some("voicestudio") => Some(voice_studio::model(&settings).name()),
+        Some("voicestudio" | "omnivoice") => Some(voice_studio::model(&settings).name()),
         _ => None,
     };
     let embedder = if settings["rag_provider"] == "openai" {
@@ -6095,12 +6108,14 @@ fn sidecar_components(
         "tts": {
             "provider": settings["tts_provider"],
             "voicestudio_available": studio_project.is_some(),
-            "voicestudio_project": studio_project,
+            "voicestudio_project": gml_audio::voice_studio::Model::VoxCpm2.project(voice_studio::runtime(&settings)),
+            "pending": state.voice_studio.pending(),
+            "local_transcription": voice_studio::local_transcriber(state).is_some(),
             "voicestudio_models": voice_studio::models(&settings),
             "voicestudio_state": studio_status,
             "enabled": tts_enabled,
             "available": tts_available,
-            "up": if settings["tts_provider"] == "voicestudio" {
+            "up": if voice_studio::selected(&settings) {
                 tts_enabled && studio_status == "ready"
             } else if tts_model.is_some() {
                 tts_enabled && tts_available
@@ -6113,8 +6128,8 @@ fn sidecar_components(
             } else {
                 component_field(health, "tts", "voices").cloned().unwrap_or_else(|| json!([]))
             },
-            "error": if tts_enabled && settings["tts_provider"] == "voicestudio" && matches!(studio_status, "failed" | "startup_failed") {
-                "VoiceStudio worker failed"
+            "error": if tts_enabled && voice_studio::selected(&settings) && matches!(studio_status, "failed" | "startup_failed") {
+                "Local speech worker failed"
             } else if tts_enabled { tts_status.err().unwrap_or_default() } else { "" },
         },
         "image": image,
@@ -7731,7 +7746,9 @@ async fn post_settings(
     let local_image_was_enabled = local_image_generation_enabled(&state, None);
     let images_were_enabled = image_generation_enabled(&state);
     let studio_changed = update.as_ref().is_some_and(|p| {
-        p.contains_key("voicestudio_runtime") || p.contains_key("voicestudio_model")
+        p.contains_key("voicestudio_runtime")
+            || p.contains_key("voicestudio_model")
+            || p.contains_key("tts_provider")
     });
     let result = voice_studio::narrator::update(&state, update.unwrap_or_default()).await;
     let settings_map = match result {
@@ -7752,7 +7769,7 @@ async fn post_settings(
     let tts_now_enabled =
         state.settings.local_tts_enabled(Some(&settings_map)) && local_tts_available(&state);
     if studio_changed
-        || settings_map["tts_provider"] != "voicestudio"
+        || !voice_studio::selected(&settings_map)
         || !state.settings.tts_enabled(Some(&settings_map))
     {
         state.voice_studio.unload().await;
@@ -11461,7 +11478,9 @@ async fn post_tts(State(state): State<AppState>, body: Bytes) -> Response {
     }
     match data.get("provider").and_then(Value::as_str) {
         Some("openai") => return openai_tts::speech(&state, &data, text).await,
-        Some("voicestudio") => return voice_studio::speech(&state, &data, text).await,
+        Some("voicestudio" | "omnivoice") => {
+            return voice_studio::speech(&state, &data, text).await
+        }
         _ => {}
     }
     // Resolve the voice (explicit / role / npc gender), mirroring the handler.
