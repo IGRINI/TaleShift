@@ -110,6 +110,10 @@ impl WorldStore {
         &self.root
     }
 
+    pub fn lock_for_import(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.write_lock.lock().expect("world write lock poisoned")
+    }
+
     fn worlds_dir(&self) -> PathBuf {
         self.root.join(WORLDS_DIR)
     }

@@ -23,6 +23,7 @@ mod connector_endpoint;
 mod economy;
 mod image_content;
 mod image_debug;
+mod package_import;
 mod model_fork;
 pub mod openai_key;
 mod openai_tts;
@@ -11070,22 +11071,6 @@ async fn post_library_import(
         );
     }
 
-    // `world_dir("")` / `story_dir("")` resolve to the `worlds/` / `stories/`
-    // parent directories (a `join("")` is a no-op tail), which is exactly the
-    // parent the import writes into.
-    let worlds_dir = state.world_store.world_dir("");
-    let stories_dir = {
-        let store = state.story_store.lock().expect("story store lock poisoned");
-        store.story_dir("")
-    };
-    let characters_dir = {
-        let store = state
-            .character_store
-            .lock()
-            .expect("character store lock poisoned");
-        store.character_dir("")
-    };
-
     let selected = match params.get("ruleset_id") {
         Some(id) => match Ruleset::parse(id) {
             Ok(mode) => Some(mode),
@@ -11093,70 +11078,18 @@ async fn post_library_import(
         },
         None => None,
     };
-    let import_state = state.clone();
-    let bytes = body.to_vec();
-    let config = state.config.clone();
-    let imported = tokio::task::spawn_blocking(
-        move || -> Result<(share::PackageKind, String), share::ShareError> {
-            let mut archive = share::Archive::from_zip_bytes(&bytes)?;
-            let kind = archive.detect_kind()?;
-            package_rules::import_check(&import_state, &archive, kind, selected)
-                .map_err(share::ShareError::Unrecognized)?;
-            let assignment = bestiary::take_world_assignment(&mut archive, kind)?;
-            let install = || match kind {
-                share::PackageKind::World => {
-                    let id = import_world_into(&archive, &worlds_dir, overwrite, &config)?;
-                    Ok((kind, id))
-                }
-                share::PackageKind::Story => {
-                    let id =
-                        import_story_into(&archive, &stories_dir, &worlds_dir, overwrite, &config)?;
-                    Ok((kind, id))
-                }
-                share::PackageKind::Character => {
-                    let id = import_character_into(&archive, &characters_dir, overwrite)?;
-                    Ok((kind, id))
-                }
-            };
-            if let Some(assignment) = assignment {
-                import_state.store.restore_world_bestiaries(&assignment.world_id, &assignment.cards, &assignment.book_ids, &assignment.books, install)
-            } else {
-                install()
-            }
-        },
-    )
+    let guard = state
+        .resource_lock("library-import".into())
+        .lock_owned()
+        .await;
+    let imported = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        package_import::install(&state, &body, selected, overwrite)
+    })
     .await;
 
     match imported {
-        Ok(Ok((kind, id))) => {
-            // Stories and characters cache their scanned list in memory; rescan
-            // so the new package is live. Worlds read disk per call (no rescan).
-            match kind {
-                share::PackageKind::Story => {
-                    let mut store = state.story_store.lock().expect("story store lock poisoned");
-                    if let Err(e) = store.reload() {
-                        return json_response(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            &json!({"ok": false, "error": format!("rescan after import failed: {e}")}),
-                        );
-                    }
-                }
-                share::PackageKind::Character => {
-                    let mut store = state
-                        .character_store
-                        .lock()
-                        .expect("character store lock poisoned");
-                    if let Err(e) = store.reload() {
-                        return json_response(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            &json!({"ok": false, "error": format!("rescan after import failed: {e}")}),
-                        );
-                    }
-                }
-                share::PackageKind::World => {}
-            }
-            ok_json(&json!({"ok": true, "kind": kind.as_str(), "id": id}))
-        }
+        Ok(Ok((kind, id))) => ok_json(&json!({"ok": true, "kind": kind.as_str(), "id": id})),
         Ok(Err(e)) => {
             let code = match e {
                 share::ShareError::Zip(_) | share::ShareError::Unrecognized(_) => {
@@ -11233,133 +11166,6 @@ fn resolve_import_id(
     Ok(id)
 }
 
-/// Import a world archive into `worlds_dir`. Writes into a fresh temp directory
-/// then atomically swaps it into place so a failed extraction never leaves a
-/// partial package.
-fn import_world_into(
-    archive: &share::Archive,
-    worlds_dir: &std::path::Path,
-    overwrite: bool,
-    config: &Config,
-) -> Result<String, share::ShareError> {
-    let id = resolve_import_id(archive, share::PackageKind::World, worlds_dir, overwrite)?;
-    let dest = worlds_dir.join(&id);
-    // GC the previous world's per-world RAG cache IFF we are replacing an
-    // existing world id (only reachable with overwrite=1 — `resolve_import_id`
-    // errors on a collision otherwise). A reimport under a reused id must never
-    // serve the prior world's cached texts (RAG_PER_WORLD_TZ §2.3). Best-effort.
-    if dest.exists() {
-        gml_rag::delete_world_cache(config, &id);
-    }
-    std::fs::create_dir_all(worlds_dir).map_err(|e| share::ShareError::Io(e.to_string()))?;
-    let staging = worlds_dir.join(format!(".import-{id}.{}.tmp", std::process::id()));
-    let _ = std::fs::remove_dir_all(&staging);
-    archive.extract_all(&staging)?;
-    swap_in(&staging, &dest)?;
-    Ok(id)
-}
-
-/// Import a story archive into `stories_dir`, also importing any baked `world/`
-/// subtree into `worlds_dir`. Both writes go through staging dirs so a failure
-/// leaves the library untouched.
-fn import_story_into(
-    archive: &share::Archive,
-    stories_dir: &std::path::Path,
-    worlds_dir: &std::path::Path,
-    overwrite: bool,
-    config: &Config,
-) -> Result<String, share::ShareError> {
-    let id = resolve_import_id(archive, share::PackageKind::Story, stories_dir, overwrite)?;
-    let dest = stories_dir.join(&id);
-
-    // Baked world (optional) first: validate + stage it, but only swap after the
-    // story stages successfully.
-    let baked = archive.has_baked_world();
-    let world_subtree = archive.subtree("world/");
-    let world_id = if baked {
-        let wid = resolve_import_id(
-            &world_subtree,
-            share::PackageKind::World,
-            worlds_dir,
-            overwrite,
-        )?;
-        Some(wid)
-    } else {
-        None
-    };
-
-    std::fs::create_dir_all(stories_dir).map_err(|e| share::ShareError::Io(e.to_string()))?;
-    let story_staging = stories_dir.join(format!(".import-{id}.{}.tmp", std::process::id()));
-    let _ = std::fs::remove_dir_all(&story_staging);
-    // Story package without the baked world/ subtree.
-    archive.extract_excluding(&story_staging, "world/")?;
-
-    let world_staging = if let Some(wid) = &world_id {
-        std::fs::create_dir_all(worlds_dir).map_err(|e| share::ShareError::Io(e.to_string()))?;
-        let ws = worlds_dir.join(format!(".import-{wid}.{}.tmp", std::process::id()));
-        let _ = std::fs::remove_dir_all(&ws);
-        world_subtree.extract_all(&ws)?;
-        // Rewrite the staged story.json's world_ref.id to the ACTUAL imported
-        // world id so the bundle is internally consistent (the baked world is
-        // imported under `wid`, which may differ from the manifest's original
-        // ref). No-fallback: a rewrite failure aborts the import.
-        rewrite_staged_story_world_ref(&story_staging, wid)?;
-        Some(ws)
-    } else {
-        None
-    };
-
-    // Swap the baked WORLD in FIRST (the dependency), THEN the story — so a
-    // failure can never leave a live story pointing at a missing world.
-    if let (Some(ws), Some(wid)) = (&world_staging, &world_id) {
-        let world_dest = worlds_dir.join(wid);
-        // GC the previous world's per-world RAG cache IFF we are replacing an
-        // existing world id (only reachable with overwrite=1 — `resolve_import_id`
-        // errors on a collision otherwise). A reimport under a reused id must
-        // never serve the prior world's cached texts (RAG_PER_WORLD_TZ §2.3),
-        // mirroring `import_world_into`. Best-effort.
-        if world_dest.exists() {
-            gml_rag::delete_world_cache(config, wid);
-        }
-        swap_in(ws, &world_dest)?;
-    }
-    swap_in(&story_staging, &dest)?;
-    Ok(id)
-}
-
-/// Import a character archive into `characters_dir` (`§К1.2`). Mirrors
-/// `import_world_into` (staging + swap_in + 409-on-collision) but runs STRUCTURAL
-/// validation BEFORE swap_in: `character.json` present with the right `format`,
-/// `payload` is an object, `payload.player_character` is an object, and `title`
-/// non-empty — otherwise a hard error and nothing is written to the library.
-/// Deep stat validation is deferred to launch (lazy coercion), like worlds. No
-/// per-world RAG cache GC (characters carry none).
-fn import_character_into(
-    archive: &share::Archive,
-    characters_dir: &std::path::Path,
-    overwrite: bool,
-) -> Result<String, share::ShareError> {
-    // Structural validation of the manifest BEFORE any id allocation / write.
-    let manifest = archive.character_manifest().ok_or_else(|| {
-        share::ShareError::Unrecognized("archive has no character.json".to_string())
-    })?;
-    validate_imported_character_manifest(&manifest)?;
-
-    let id = resolve_import_id(
-        archive,
-        share::PackageKind::Character,
-        characters_dir,
-        overwrite,
-    )?;
-    let dest = characters_dir.join(&id);
-    std::fs::create_dir_all(characters_dir).map_err(|e| share::ShareError::Io(e.to_string()))?;
-    let staging = characters_dir.join(format!(".import-{id}.{}.tmp", std::process::id()));
-    let _ = std::fs::remove_dir_all(&staging);
-    archive.extract_all(&staging)?;
-    swap_in(&staging, &dest)?;
-    Ok(id)
-}
-
 /// Structural validation of an imported `character.json` (`§К1.2`): `format` is
 /// the character tag, `title` non-empty after trim, `payload` is an object, and
 /// `payload.player_character` is an object. Any failure is a hard
@@ -11425,19 +11231,6 @@ fn rewrite_staged_story_world_ref(
     let serialized =
         serde_json::to_vec(&value).map_err(|e| share::ShareError::Io(e.to_string()))?;
     std::fs::write(&manifest_path, serialized).map_err(|e| share::ShareError::Io(e.to_string()))?;
-    Ok(())
-}
-
-/// Atomically replace `dest` with `staging`: remove an existing `dest`, then
-/// rename `staging` over it. On rename failure the staging dir is cleaned up.
-fn swap_in(staging: &std::path::Path, dest: &std::path::Path) -> Result<(), share::ShareError> {
-    if dest.exists() {
-        std::fs::remove_dir_all(dest).map_err(|e| share::ShareError::Io(e.to_string()))?;
-    }
-    if let Err(e) = std::fs::rename(staging, dest) {
-        let _ = std::fs::remove_dir_all(staging);
-        return Err(share::ShareError::Io(e.to_string()));
-    }
     Ok(())
 }
 
@@ -13092,7 +12885,15 @@ mod phase_a_gc_tests {
 
         // First import: creates the package (no existing dir -> no GC).
         let arch = share::Archive::from_zip_bytes(&world_zip(world_id)).unwrap();
-        let imported_id = import_world_into(&arch, &worlds_dir, false, &config).unwrap();
+        let imported_id = package_import::PendingImport::publish(
+            &arch,
+            share::PackageKind::World,
+            &worlds_dir,
+            &worlds_dir,
+            false,
+        )
+        .unwrap()
+        .commit(&config);
         assert_eq!(imported_id, world_id);
         assert!(worlds_dir.join(world_id).join("world.json").is_file());
 
@@ -13103,7 +12904,15 @@ mod phase_a_gc_tests {
         // Reimport under the same id with overwrite=1 -> the stale cache is GC'd
         // (a reused id must never serve the prior world's cached texts).
         let arch2 = share::Archive::from_zip_bytes(&world_zip(world_id)).unwrap();
-        let reimported = import_world_into(&arch2, &worlds_dir, true, &config).unwrap();
+        let reimported = package_import::PendingImport::publish(
+            &arch2,
+            share::PackageKind::World,
+            &worlds_dir,
+            &worlds_dir,
+            true,
+        )
+        .unwrap()
+        .commit(&config);
         assert_eq!(reimported, world_id);
         assert!(
             !cache.is_file(),
@@ -13125,7 +12934,15 @@ mod phase_a_gc_tests {
         // First import: creates the story + baked world (no existing world dir ->
         // no GC).
         let arch = share::Archive::from_zip_bytes(&baked_story_zip("s1", world_id)).unwrap();
-        import_story_into(&arch, &stories_dir, &worlds_dir, false, &config).unwrap();
+        package_import::PendingImport::publish(
+            &arch,
+            share::PackageKind::Story,
+            &stories_dir,
+            &worlds_dir,
+            false,
+        )
+        .unwrap()
+        .commit(&config);
         assert!(worlds_dir.join(world_id).join("world.json").is_file());
 
         // A previous world left a per-world cache under the SAME baked world id.
@@ -13133,10 +12950,18 @@ mod phase_a_gc_tests {
         assert!(cache.is_file());
 
         // Reimport a baked story reusing the world id with overwrite=1 -> the
-        // stale per-world cache is GC'd before the baked-world swap (a reused id
+        // stale per-world cache is GC'd after the baked-world swap (a reused id
         // must never serve the prior world's cached texts).
         let arch2 = share::Archive::from_zip_bytes(&baked_story_zip("s2", world_id)).unwrap();
-        import_story_into(&arch2, &stories_dir, &worlds_dir, true, &config).unwrap();
+        package_import::PendingImport::publish(
+            &arch2,
+            share::PackageKind::Story,
+            &stories_dir,
+            &worlds_dir,
+            true,
+        )
+        .unwrap()
+        .commit(&config);
         assert!(
             !cache.is_file(),
             "baked-story import-overwrite must GC the reused world id's cache file"

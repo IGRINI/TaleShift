@@ -43,6 +43,8 @@ mod economy;
 mod visual_artist;
 #[path = "contract/bestiary_library.rs"]
 mod bestiary_library;
+#[path = "contract/import_rollback.rs"]
+mod import_rollback;
 
 #[path = "contract/narrative_play.rs"]
 mod narrative_play;
