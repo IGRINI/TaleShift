@@ -54,6 +54,59 @@ fn each_elemental_pair_has_a_distinct_result_in_either_order() {
 }
 
 #[test]
+fn light_is_an_independent_parent_and_each_fusion_requires_a_trained_partner() {
+    let mut world = mage(json!({"light magic":1}));
+    let shine = json!({"skill":"свет","spell_power":"minor","reason":"Light the room"});
+    let result = world
+        .narrative_action("use_skill", "lamp", &shine, 1)
+        .unwrap();
+    assert_eq!(result["practice"]["skill"], "light magic");
+    assert!(result["practice"]["progress"].get("parents").is_none());
+    let eclipse = cast("light", &["dark magic"]);
+    assert!(world
+        .narrative_action("use_skill", "early", &eclipse, 1)
+        .is_err());
+    let mut world = mage(json!({"магия света":1,"магия воды":30,"магия воздуха":53,
+        "огненные чары":44,"магия земли":29,"пространственная магия":24}));
+    assert!(world
+        .narrative_action("use_skill", "early", &eclipse, 1)
+        .is_err());
+    let dark = json!({"skill":"огненные чары","combine_with":["air","water","earth"],
+        "focus":"Shadow","reason":"Combine the elements","training_minutes":30,"casts":1,"spell_power":"minor"});
+    world
+        .narrative_action("practice", "dark", &dark, 2)
+        .unwrap();
+    for (other, school) in [
+        ("space", "магия иллюзий"),
+        ("water", "магия исцеления"),
+        ("fire", "магия солнца"),
+        ("earth", "магия кристаллов"),
+        ("air", "магия преломления"),
+        ("dark magic", "магия затмения"),
+    ] {
+        let direct = json!({"skill":school,"skill_type":"magical"});
+        assert!(world
+            .narrative_action("classify_skill", "blocked", &direct, 3)
+            .is_err());
+        let first = world
+            .narrative_action("use_skill", school, &cast("light", &[other]), 3)
+            .unwrap();
+        assert_eq!(first["practice"]["skill"], school);
+        assert_eq!(first["practice"]["discovered"], true);
+        assert_eq!(first["practice"]["progress"]["effective_rank"], 2);
+        let repeat = world
+            .narrative_action("use_skill", other, &cast(other, &["светлая магия"]), 4)
+            .unwrap();
+        assert_eq!(repeat["practice"]["progress"]["xp"], 0.2);
+        assert!(repeat["practice"].get("discovered").is_none());
+    }
+    assert_eq!(
+        world.narrative_character_export()["skills"]["магия света"],
+        1
+    );
+}
+
+#[test]
 fn separate_lessons_never_unlock_a_school_or_bypass_its_discovery() {
     let mut world = mage(json!({"earth magic":10,"air magic":20}));
     for key in ["earth magic", "air magic"] {

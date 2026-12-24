@@ -62,6 +62,12 @@ const SPACE: School = school(
     ],
     &[],
 );
+const LIGHT: School = school(
+    "light magic",
+    "магия света",
+    &["светлая магия", "световые чары", "свет", "light"],
+    &[],
+);
 const DARK: School = school(
     "darkness magic",
     "магия тьмы",
@@ -81,7 +87,49 @@ const SCHOOLS: &[School] = &[
     WATER,
     FIRE,
     SPACE,
+    LIGHT,
     DARK,
+    school(
+        "illusion magic",
+        "магия иллюзий",
+        &["иллюзорная магия", "иллюзии", "illusions"],
+        &[&LIGHT, &SPACE],
+    ),
+    school(
+        "healing magic",
+        "магия исцеления",
+        &[
+            "целительная магия",
+            "магия лечения",
+            "лечебная магия",
+            "restoration magic",
+        ],
+        &[&LIGHT, &WATER],
+    ),
+    school(
+        "solar magic",
+        "магия солнца",
+        &["солнечная магия", "sun magic"],
+        &[&LIGHT, &FIRE],
+    ),
+    school(
+        "crystal magic",
+        "магия кристаллов",
+        &["кристаллическая магия", "магия кристалла", "crystals"],
+        &[&LIGHT, &EARTH],
+    ),
+    school(
+        "refraction magic",
+        "магия преломления",
+        &["магия преломления света", "преломление света", "refraction"],
+        &[&LIGHT, &AIR],
+    ),
+    school(
+        "eclipse magic",
+        "магия затмения",
+        &["магия затмений", "затмение", "eclipse"],
+        &[&LIGHT, &DARK],
+    ),
     school(
         "gravity magic",
         "магия гравитации",
