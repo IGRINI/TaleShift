@@ -8022,9 +8022,10 @@ enum SavedTurnRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum TurnHistoryMutation {
-    Edit { turn: i64 },
-    Branch { turn: i64, title: Option<String> },
+struct TurnHistoryMutation {
+    kind: HistoryTurnKind,
+    turn: i64,
+    expected_head: Option<String>,
 }
 
 struct TurnExecutionRequest {
@@ -8038,13 +8039,6 @@ struct TurnExecutionRequest {
 }
 
 impl TurnHistoryMutation {
-    fn into_persistence(self) -> (i64, HistoryTurnKind) {
-        match self {
-            Self::Edit { turn } => (turn, HistoryTurnKind::Edit),
-            Self::Branch { turn, title } => (turn, HistoryTurnKind::Branch { title }),
-        }
-    }
-
     fn matches_receipt(
         &self,
         kind: HistoryTurnReceiptKind,
@@ -8053,14 +8047,11 @@ impl TurnHistoryMutation {
         expected_text: &str,
     ) -> bool {
         let same_operation = matches!(
-            (self, kind),
-            (Self::Edit { .. }, HistoryTurnReceiptKind::Edit)
-                | (Self::Branch { .. }, HistoryTurnReceiptKind::Branch)
+            (&self.kind, kind),
+            (HistoryTurnKind::Edit, HistoryTurnReceiptKind::Edit)
+                | (HistoryTurnKind::Branch { .. }, HistoryTurnReceiptKind::Branch)
         );
-        let requested_turn = match self {
-            Self::Edit { turn } | Self::Branch { turn, .. } => *turn,
-        };
-        same_operation && requested_turn == source_turn && player_text == expected_text
+        same_operation && self.turn == source_turn && player_text == expected_text
     }
 }
 
@@ -8089,12 +8080,18 @@ fn resolve_turn_history(
         }
         Some(_) => return Err("history.title must be a string"),
     };
-    match kind {
-        "edit" if title.is_none() => Ok(Some(TurnHistoryMutation::Edit { turn })),
-        "edit" => Err("history.title is only valid for a branch"),
-        "branch" => Ok(Some(TurnHistoryMutation::Branch { turn, title })),
-        _ => Err("history.kind must be edit or branch"),
-    }
+    let expected_head = match history.get("expected_head") {
+        None => None,
+        Some(Value::String(id)) => Some(validate_turn_request_id(id)?),
+        Some(_) => return Err("history.expected_head must be a request id"),
+    };
+    let kind = match kind {
+        "edit" if title.is_none() => HistoryTurnKind::Edit,
+        "edit" => return Err("history.title is only valid for a branch"),
+        "branch" => HistoryTurnKind::Branch { title },
+        _ => return Err("history.kind must be edit or branch"),
+    };
+    Ok(Some(TurnHistoryMutation { kind, turn, expected_head }))
 }
 
 fn resolve_turn_request_id(data: &Map<String, Value>) -> Result<String, &'static str> {
@@ -8630,8 +8627,15 @@ async fn execute_turn(
                         "request_id has already been used for another turn".to_string(),
                     ));
                 }
-                let (turn, kind) = history.into_persistence();
-                let prepared = store.prepare_history_turn(&scope, &chat_id, turn, kind)?;
+                if let Some(expected) = &history.expected_head {
+                    if committed_turn_for_request(&source.transcript, expected)
+                        != Some(source.turn_count)
+                    {
+                        return Err(gml_persistence::StoreError::HistoryChanged { chat_id });
+                    }
+                }
+                let turn = history.turn;
+                let prepared = store.prepare_history_turn(&scope, &chat_id, turn, history.kind)?;
                 let keep_selection = (prepared.source_player_text.starts_with("/quest ")
                     || prepared.source_player_text.starts_with("/atlas "))
                     && source.transcript.iter().any(|row| {
@@ -8675,6 +8679,15 @@ async fn execute_turn(
     };
     let (mut rt, prepared_history, turn_text, chapter_source) = match loaded {
         Ok(Ok(runtime)) => runtime,
+        Ok(Err(gml_persistence::StoreError::HistoryChanged { .. })) => {
+            let message = content_fallback(
+                response_content_locale(&state),
+                "История изменилась. Откройте партию заново и проверьте последние ходы.",
+                "The history has changed. Reopen the game and check the latest turns.",
+            );
+            send_turn_error(&control, message.to_owned());
+            return TurnDone::failed(request_id, false);
+        }
         Ok(Err(error)) => {
             send_turn_error(&control, error.to_string());
             return TurnDone::failed(request_id, false);
@@ -9303,13 +9316,18 @@ async fn get_active_turn(
 /// Wire shape of a history mutation, mirroring the `history` field accepted
 /// by POST /turn so discovery responses round-trip into retries.
 fn turn_history_value(history: &TurnHistoryMutation) -> Value {
-    match history {
-        TurnHistoryMutation::Edit { turn } => json!({"kind": "edit", "turn": turn}),
-        TurnHistoryMutation::Branch { turn, title } => match title {
+    let turn = history.turn;
+    let mut value = match &history.kind {
+        HistoryTurnKind::Edit => json!({"kind": "edit", "turn": turn}),
+        HistoryTurnKind::Branch { title } => match title {
             Some(title) => json!({"kind": "branch", "turn": turn, "title": title}),
             None => json!({"kind": "branch", "turn": turn}),
         },
+    };
+    if let Some(expected) = &history.expected_head {
+        value["expected_head"] = json!(expected);
     }
+    value
 }
 
 /// Stop one logical turn and resolve the commit race before acknowledging it.

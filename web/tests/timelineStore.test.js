@@ -90,9 +90,10 @@ test("restored player rows preserve turn rollback metadata", () => {
   const store = createTimeline();
   store.dispatchMany([
     { kind: "player", data: "Старый ход", turn: 4, rewindable: false },
-    { kind: "player", data: "Доступный ход", turn: 5, rewindable: true },
+    { kind: "player", data: "Доступный ход", turn: 5, rewindable: true, request_id: "last-seen" },
   ]);
 
+  assert.equal(store.getSnapshot()[1].requestId, "last-seen");
   assert.deepEqual(
     store.getSnapshot().map(({ text, turn, rewindable }) => ({ text, turn, rewindable })),
     [

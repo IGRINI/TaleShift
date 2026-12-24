@@ -187,6 +187,7 @@ export function createTimeline() {
       push({
         type: "player",
         text: d,
+        ...(ev.request_id && { requestId: ev.request_id }),
         turn: Number.isInteger(ev.turn) ? ev.turn : null,
         rewindable: ev.rewindable === true,
       });

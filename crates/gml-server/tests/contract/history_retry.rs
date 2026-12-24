@@ -40,6 +40,34 @@ async fn assert_superseded(state: &AppState, body: &Value) {
 }
 
 #[tokio::test]
+async fn first_submission_from_a_stale_tab_cannot_overwrite_a_replaced_or_extended_tail() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let chat = seed_completed_turn_checkpoint(&state, "Look around");
+    let mut stale = json!({"chat_id":chat,"request_id":"stale","text":"Read the map",
+        "history":{"kind":"edit","turn":1,"expected_head":"seeded-turn"}});
+    let mut current = stale.clone();
+    current["request_id"] = json!("fresh");
+    current["text"] = json!("Take the bridge");
+    assert_eq!(turn(&state, &current).await["ok"], true);
+    let before = snapshot(&state, &chat);
+    let rejected = turn(&state, &stale).await;
+    assert_eq!(rejected["ok"], false);
+    assert_eq!(rejected["retryable"], false);
+    assert_eq!(snapshot(&state, &chat), before);
+    assert_eq!(turn(&state, &current).await["replayed"], true);
+
+    stale["history"]["expected_head"] = json!("fresh");
+    let new_turn = json!({"chat_id":chat,"request_id":"next","text":"Cross the river"});
+    assert_eq!(turn(&state, &new_turn).await["turn"], 2);
+    let before = snapshot(&state, &chat);
+    assert_eq!(turn(&state, &stale).await["ok"], false);
+    assert_eq!(snapshot(&state, &chat), before);
+    stale["history"]["expected_head"] = json!("next");
+    assert_eq!(turn(&state, &stale).await["ok"], true);
+}
+
+#[tokio::test]
 async fn unread_stream_cannot_replay_an_edit_that_has_been_replaced() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);

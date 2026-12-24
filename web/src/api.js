@@ -777,6 +777,7 @@ export async function streamTurn(
     body.history = {
       kind: history.kind,
       turn: history.turn,
+      ...(history.expected_head && { expected_head: history.expected_head }),
       ...(String(history.title || "").trim()
         ? { title: String(history.title).trim() }
         : {}),

@@ -1381,6 +1381,7 @@ export default function App() {
           ? {
               kind: active.history.kind,
               turn: active.history.turn,
+              expected_head: active.history.expected_head,
               ...(textValue(active.history.title)
                 ? { title: textValue(active.history.title) }
                 : {}),
@@ -1463,7 +1464,7 @@ export default function App() {
   );
 
   const regenerateFromTurn = useCallback(
-    async (mode, turn, rawText, previousRequestId = "") => {
+    async (mode, turn, rawText, previousRequestId = "", previousHistory = null) => {
       const text = textValue(rawText);
       if (!text || !Number.isInteger(turn) || turn < 1) {
         throw new Error(appText("errors.invalidRewindMessage"));
@@ -1477,6 +1478,11 @@ export default function App() {
       // into a staged runtime and leaves the durable source chat untouched
       // until the replacement turn completes successfully.
       store.rollbackTurn();
+      const history = previousHistory || {
+        kind: mode,
+        turn,
+        expected_head: store.getSnapshot().findLast(row => row.type === "player")?.requestId,
+      };
       if (!store.truncateFromPlayerTurn(turn)) {
         throw new Error(appText("errors.turnNoLongerEditable"));
       }
@@ -1487,7 +1493,6 @@ export default function App() {
       setMainView("chat");
       closeChatsOnMobile();
       try {
-        const history = { kind: mode, turn };
         const result = await sendTurn(text, previousRequestId, {
           chatId: activeChatId,
           historyMutation: true,
@@ -2304,7 +2309,8 @@ export default function App() {
         retryableTurn.history.kind,
         retryableTurn.history.turn,
         retryableTurn.text,
-        retryableTurn.requestId
+        retryableTurn.requestId,
+        retryableTurn.history
       );
       return;
     }
