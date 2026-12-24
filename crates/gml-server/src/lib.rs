@@ -8270,6 +8270,21 @@ fn committed_turn_for_request(transcript: &[Value], request_id: &str) -> Option<
     })
 }
 
+fn committed_history_runtime(
+    store: &DialogStore,
+    scope: &str,
+    request_id: &str,
+    receipt: &gml_persistence::HistoryTurnReceipt,
+) -> Result<DialogRuntime, gml_persistence::StoreError> {
+    let runtime = store.load_chat(scope, &receipt.destination_chat_id)?;
+    if committed_turn_for_request(&runtime.transcript, request_id) != Some(receipt.source_turn) {
+        return Err(gml_persistence::StoreError::HistoryChanged {
+            chat_id: runtime.chat_id,
+        });
+    }
+    Ok(runtime)
+}
+
 fn send_turn_error(control: &TurnControl, message: String) {
     control.publish(gml_types::Event::new(
         "error",
@@ -8648,9 +8663,9 @@ async fn execute_turn(
                             "request_id has already been used for another history turn".to_string(),
                         ));
                     }
-                    return store
-                        .load_chat(&scope, &receipt.destination_chat_id)
-                        .map(|runtime| (runtime, None, history_text, None));
+                    let destination =
+                        committed_history_runtime(&store, &scope, &history_request_id, &receipt)?;
+                    return Ok((destination, None, history_text, None));
                 }
                 let source = store.load_chat(&scope, &chat_id)?;
                 if committed_turn_for_request(&source.transcript, &history_request_id).is_some() {
@@ -8682,12 +8697,13 @@ async fn execute_turn(
                         && receipt.player_text == history_text
                         && !legacy_resume
                     {
-                        let destination = store.load_chat(&scope, &receipt.destination_chat_id)?;
-                        if committed_turn_for_request(&destination.transcript, &history_request_id)
-                            .is_some()
-                        {
-                            return Ok((destination, None, history_text, None));
-                        }
+                        let destination = committed_history_runtime(
+                            &store,
+                            &scope,
+                            &history_request_id,
+                            &receipt,
+                        )?;
+                        return Ok((destination, None, history_text, None));
                     }
                     return Err(gml_persistence::StoreError::Other(
                         "request_id has already been used for a history turn".to_string(),
@@ -9221,26 +9237,25 @@ async fn get_turn_stream(
     let lookup_chat_id = chat_id.clone();
     let lookup_request_id = request_id.clone();
     let committed = tokio::task::spawn_blocking(move || {
-        let (destination_chat_id, runtime) =
+        let (runtime, turn) =
             match store.history_turn_receipt(&lookup_scope, &lookup_chat_id, &lookup_request_id)? {
-                Some(receipt) => {
-                    let runtime = store.load_chat(&lookup_scope, &receipt.destination_chat_id)?;
-                    (receipt.destination_chat_id, runtime)
-                }
-                None => (
-                    lookup_chat_id.clone(),
-                    store.load_chat(&lookup_scope, &lookup_chat_id)?,
+                Some(receipt) => (
+                    committed_history_runtime(&store, &lookup_scope, &lookup_request_id, &receipt)?,
+                    Some(receipt.source_turn),
                 ),
+                None => {
+                    let runtime = store.load_chat(&lookup_scope, &lookup_chat_id)?;
+                    let turn = committed_turn_for_request(&runtime.transcript, &lookup_request_id);
+                    (runtime, turn)
+                }
             };
-        Ok::<_, gml_persistence::StoreError>(
-            committed_turn_for_request(&runtime.transcript, &lookup_request_id).map(|turn| {
-                (
-                    destination_chat_id,
-                    turn,
-                    runtime.rewindable_turns.contains(&turn),
-                )
-            }),
-        )
+        Ok::<_, gml_persistence::StoreError>(turn.map(|turn| {
+            (
+                runtime.chat_id,
+                turn,
+                runtime.rewindable_turns.contains(&turn),
+            )
+        }))
     })
     .await;
 
@@ -9263,10 +9278,7 @@ async fn get_turn_stream(
                 "error": "this turn request is not running and was not committed",
             }),
         ),
-        Ok(Err(error)) => json_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &json!({"ok": false, "error": error.to_string()}),
-        ),
+        Ok(Err(error)) => history_mutation_error(error),
         Err(error) => json_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             &json!({"ok": false, "error": format!("turn lookup task failed: {error}")}),
@@ -9408,10 +9420,22 @@ async fn post_cancel_turn(
     let source_chat_id = chat_id.clone();
     let response_request_id = request_id.clone();
     let result = tokio::task::spawn_blocking(move || {
-        let source_runtime = store.load_chat(&response_scope, &source_chat_id)?;
-        let mut committed = store
-            .history_turn_receipt(&response_scope, &source_chat_id, &response_request_id)?
-            .map(|receipt| (receipt.destination_chat_id, receipt.source_turn));
+        let mut committed = match store.history_turn_receipt(
+            &response_scope,
+            &source_chat_id,
+            &response_request_id,
+        )? {
+            Some(receipt) => {
+                let runtime = committed_history_runtime(
+                    &store,
+                    &response_scope,
+                    &response_request_id,
+                    &receipt,
+                )?;
+                Some((runtime.chat_id, receipt.source_turn))
+            }
+            None => None,
+        };
         if committed.is_none() {
             if let Some(target_chat_id) =
                 commit_target.filter(|target_chat_id| target_chat_id != &source_chat_id)
@@ -9430,6 +9454,7 @@ async fn post_cancel_turn(
             }
         }
         if committed.is_none() {
+            let source_runtime = store.load_chat(&response_scope, &source_chat_id)?;
             committed =
                 committed_turn_for_request(&source_runtime.transcript, &response_request_id)
                     .map(|turn| (source_chat_id.clone(), turn));

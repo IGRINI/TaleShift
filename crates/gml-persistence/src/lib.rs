@@ -1101,6 +1101,11 @@ impl DialogStore {
                 "edit" => HistoryTurnReceiptKind::Edit,
                 "branch" => HistoryTurnReceiptKind::Branch,
                 "chapter" => HistoryTurnReceiptKind::Chapter,
+                "superseded" => {
+                    return Err(StoreError::HistoryChanged {
+                        chat_id: source_chat_id.to_owned(),
+                    })
+                }
                 other => {
                     return Err(StoreError::Payload(format!(
                         "invalid history receipt kind: {other}"
@@ -1317,12 +1322,7 @@ impl DialogStore {
                      WHERE guest_id = ?1 AND chat_id = ?2 AND turn_no >= ?3",
                     rusqlite::params![runtime.guest_id, runtime.chat_id, prepared.turn],
                 )?;
-                tx.execute(
-                    "DELETE FROM dialog_history_turn_receipts
-                     WHERE guest_id = ?1 AND source_chat_id = ?2
-                       AND destination_chat_id = ?2 AND source_turn >= ?3",
-                    rusqlite::params![runtime.guest_id, runtime.chat_id, prepared.turn],
-                )?;
+                retire_history_receipts(&tx, &runtime.guest_id, &runtime.chat_id, prepared.turn)?;
             }
             PreparedHistoryKind::Branch { title } => {
                 if chat_exists(&tx, &runtime.guest_id, &runtime.chat_id)? {
@@ -1554,6 +1554,7 @@ impl DialogStore {
              WHERE guest_id = ?1 AND chat_id = ?2 AND turn_no >= ?3",
             rusqlite::params![guest_id, chat_id, turn],
         )?;
+        retire_history_receipts(&tx, guest_id, chat_id, turn)?;
         self.save_in_transaction(&tx, &mut runtime)?;
         runtime.rewindable_turns = checkpoint_turns(&tx, guest_id, chat_id)?;
         tx.commit()?;
@@ -1720,10 +1721,10 @@ impl DialogStore {
         )?;
         tx.execute(
             "DELETE FROM dialog_history_turn_receipts
-             WHERE guest_id = ?1
-               AND (source_chat_id = ?2 OR destination_chat_id = ?2)",
+             WHERE guest_id = ?1 AND source_chat_id = ?2",
             rusqlite::params![guest_id, chat_id],
         )?;
+        retire_history_receipts(&tx, guest_id, &chat_id, 1)?;
         chat_search::delete_document(&tx, guest_id, &chat_id)?;
         let active = active_chat_id(&tx, guest_id)?;
         let mut new_active = active.clone();
@@ -2146,6 +2147,21 @@ fn upsert_turn_checkpoint(
             &checkpoint.player_text,
             &checkpoint.snapshot_json,
         ],
+    )?;
+    Ok(())
+}
+
+fn retire_history_receipts(
+    tx: &rusqlite::Transaction<'_>,
+    guest_id: &str,
+    destination_chat_id: &str,
+    from_turn: i64,
+) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE dialog_history_turn_receipts
+         SET kind = 'superseded', player_text = '', destination_chat_id = ''
+         WHERE guest_id = ?1 AND destination_chat_id = ?2 AND source_turn >= ?3",
+        rusqlite::params![guest_id, destination_chat_id, from_turn],
     )?;
     Ok(())
 }

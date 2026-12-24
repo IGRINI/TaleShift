@@ -29,6 +29,8 @@ mod tts_api;
 mod model_fork;
 #[path = "contract/chapters.rs"]
 mod chapters;
+#[path = "contract/history_retry.rs"]
+mod history_retry;
 #[path = "contract/atlas_edits.rs"]
 mod atlas_edits;
 #[path = "contract/deferred_visuals.rs"]
