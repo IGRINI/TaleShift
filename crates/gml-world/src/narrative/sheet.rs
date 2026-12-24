@@ -181,9 +181,10 @@ impl Sheet {
     pub(super) fn learn(&mut self, mut new: Technique) -> Result<()> {
         new.validate()?;
         new.school = self.skill_key(&new.school);
+        self.check_school(&new.school, None, new.spell_power)?;
         if std::iter::once(&new.name).chain(&new.aliases).any(|name| {
             let key = self.school_key(name);
-            self.skills.contains_key(&key) || key == new.school
+            self.skills.contains_key(&key) || key == new.school || super::magic::is_combined(&key)
         }) {
             return Err("a technique needs a distinct name from the skill".into());
         }
@@ -289,7 +290,17 @@ pub(super) fn sheet_facts(sheet: &Value, id: &str) -> Result<Vec<Fact>> {
 }
 
 pub fn validate_sheet(sheet: &Value) -> Result<()> {
-    Sheet::read(sheet)?;
+    let hero = Sheet::read(sheet)?;
+    for key in hero.skills.keys() {
+        hero.check_school(key, hero.skill_types.get(key).copied(), None)?;
+    }
+    for technique in &hero.techniques {
+        hero.check_school(
+            &hero.school_key(&technique.school),
+            None,
+            technique.spell_power,
+        )?;
+    }
     sheet_facts(sheet, "player")?;
     Ok(())
 }

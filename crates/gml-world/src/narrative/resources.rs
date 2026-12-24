@@ -318,6 +318,7 @@ impl NarrativeState {
             return Err("technique must use its recorded school".into());
         }
         let kind = hero.skill_types.get(&key);
+        hero.check_school(&key, kind.copied(), None)?;
         let minutes = args["training_minutes"].as_u64().map(|total| {
             let prior = self.training_minutes(&key, turn);
             total.saturating_sub(u64::from(prior))
@@ -346,12 +347,15 @@ impl NarrativeState {
             if fixed.is_some() && supplied.is_some() && fixed != supplied {
                 return Err(format!("use the technique's recorded {power_key}"));
             }
-            let price = fixed
+            let power = fixed
                 .or(supplied)
                 .ok_or_else(|| {
                     format!("supply {power_key} per use and {count_key} for repetitions")
-                })?
-                .cost();
+                })?;
+            if resource == Resource::Mana {
+                hero.check_school(&key, None, Some(power))?;
+            }
+            let price = power.cost();
             if fields.contains_key("training_minutes") && !fields.contains_key(count_key) {
                 return Err(format!(
                     "supply {count_key} for the training session, including repeated attempts"

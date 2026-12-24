@@ -16,6 +16,18 @@
   "background": "Background",
   "current_appearance": "Appearance",
   "skills": "Skills",
+  "schoolDiscovered": "School discovered",
+  "schoolLocked": "Train all parent schools first",
+  "castingRank": "Casting rank {{rank}}/70 · Maximum power — {{power}}",
+  "power": {
+    "minor": "minor",
+    "simple": "simple",
+    "standard": "standard",
+    "major": "major",
+    "master": "master",
+    "archmage": "archmage",
+    "divine": "divine"
+  },
   "basicMagic": "Basics of {{school}} magic",
   "advancedMagic": "Advanced {{school}} magic",
   "mastery": "{{name}} · mastery",

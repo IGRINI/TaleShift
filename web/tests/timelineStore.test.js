@@ -461,6 +461,17 @@ test("a deferred illustration keeps its turn position while a later turn is show
   assert.equal(store.updateIllustration("pic-1", "/image-files/run/retry.png"), false);
 });
 
+test("a discovery stays visible when the school earns more XP that turn", () => {
+  const store = createTimeline();
+  for (const revision of [1, 2]) {
+    store.dispatch({ kind: "skill_xp", data: { turn: 8, revision, skill: "lightning magic",
+      xp: revision, xp_per_level: 30, xp_earned: 1, rank: 0, discovered: revision === 1 } });
+  }
+  const [award] = store.getSnapshot()[0].awards;
+  assert.equal(award.discovered, true);
+  assert.equal(award.xp_earned, 2);
+});
+
 test("one XP card per turn combines repeated awards, retains other skills and rolls back", () => {
   const skill = (revision, name, xp, earned, rank, extra = {}) => ({
     kind: extra.previous_rank != null ? "skill_gain" : "skill_xp",

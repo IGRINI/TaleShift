@@ -205,6 +205,17 @@ test("mana and stamina stay together above skills even with a separate technique
   assert.doesNotMatch(render(Sheet, { narrativeSheet: { skills: {} } }), /sheet-resources/);
 });
 
+test("a new combined school explains the fusion and distinguishes casting rank from progress", () => {
+  const parents = [{ skill: "air magic", rank: 53 }, { skill: "earth magic", rank: 29 }];
+  const row = { skill: "lightning magic", rank: 0, stage: "basic", parents, effective_rank: 17,
+    max_spell_power: "major", xp: 3, xp_earned: 3, xp_per_level: 30, discovered: true };
+  assert.match(render(SkillXpCard, { awards: [row] }), /School discovered.*air magic \+ earth magic/);
+  const sheet = { skills: { "lightning magic": 0 }, skill_progress: { "lightning magic": row } };
+  assert.match(render(NarrativeSkills, { sheet }), /air magic \(53\) \+ earth magic \(29\).*Casting rank 17\/70.*major/);
+  row.effective_rank = null;
+  assert.match(render(NarrativeSkills, { sheet }), /Train all parent schools first/);
+});
+
 test("experience card localizes fractional awards and shows level rollover and mastery", () => {
   const awards = [
     { skill: "фехтование", skill_type: "physical", xp_earned: 2.2, xp: 2.2, xp_per_level: 30, previous_rank: 5, rank: 5 },

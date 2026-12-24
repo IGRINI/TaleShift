@@ -58,6 +58,34 @@ fn mage() -> Session {
 }
 
 #[tokio::test]
+async fn combined_training_emits_one_discovery_and_accounts_for_the_childs_minutes() {
+    let mut s = mage();
+    let _ = run_tool_collect(
+        &mut s,
+        "advance_time",
+        &json!({"minutes":15,"reason":"Ice practice"}),
+    )
+    .await;
+    let lesson = json!({"op":"practice","args":{"skill":"магия воды","combine_with":["магия воздуха"],
+        "focus":"Freezing mist","reason":"Cold wind","training_minutes":15,"casts":1,"spell_power":"simple","request_id":"ice"}});
+    let (events, result) = run_tool_collect(&mut s, "narrative_action", &lesson).await;
+    let gain = events
+        .iter()
+        .find(|e| e.kind == "skill_gain")
+        .unwrap_or_else(|| panic!("{}", result.model));
+    let data = json!(gain)["data"].clone();
+    assert_eq!(data["discovered"], true);
+    assert_eq!(data["skill"], "магия льда");
+    assert_eq!(data["parents"][0]["rank"], 29);
+    assert_eq!(data["xp_earned"], 30.6);
+    let (replay, _) = run_tool_collect(&mut s, "narrative_action", &lesson).await;
+    assert!(!replay.iter().any(|e| e.kind == "skill_gain"));
+    let (_,extra) = run_tool_collect(&mut s,"narrative_action",&json!({"op":"practice","args":{
+        "skill":"магия воды","focus":"Wave","reason":"test","training_minutes":1,"casts":1,"spell_power":"minor","request_id":"extra"}})).await;
+    assert!(extra.model.contains("Only 0 minutes"), "{}", extra.model);
+}
+
+#[tokio::test]
 async fn one_water_session_uses_the_earned_expert_rank_and_charges_only_once() {
     let mut s = mage();
     let _ = run_tool_collect(

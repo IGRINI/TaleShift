@@ -78,7 +78,12 @@ pub(super) fn execute(session: &mut Session, args: &Value, sink: &Sink) -> ToolE
             .as_str()
             .or_else(|| input["technique"].as_str()),
     ) {
-        if !state.classified_skill(skill) {
+        let blend = match state.combined_skill(op, &input) {
+            Ok(key) => key,
+            Err(reason) => return error(&reason),
+        };
+        let skill = blend.as_deref().unwrap_or(skill);
+        if blend.is_none() && !state.classified_skill(skill) {
             return error("Use classify_skill first with skill and skill_type. Then retry training without advancing time again.");
         }
         let elapsed = session
@@ -132,6 +137,11 @@ fn emit_practice(turn: i64, result: &Value, sink: &Sink) {
         data["xp_earned"] = practice["xp_earned"].clone();
         data["xp"] = progress["xp"].clone();
         data["xp_per_level"] = progress["xp_per_level"].clone();
+        if let Some(parents) = progress.get("parents") {
+            data["parents"] = parents.clone();
+            data["effective_rank"] = progress["effective_rank"].clone();
+            data["discovered"] = json!(practice["discovered"] == true);
+        }
         sink.emit(ev(kind, None, data, None));
     }
 }
@@ -153,12 +163,18 @@ pub(super) fn downtime(session: &mut Session, args: &Value, sink: &Sink) -> Tool
     for row in result["training"].as_array().unwrap() {
         let practice = &row["practice"];
         active += row["active_minutes"].as_u64().unwrap_or_default();
-        skills.push(json!({
+        let mut summary = json!({
             "skill":practice["skill"], "minutes":row["active_minutes"],
             "rank":practice["progress"]["rank"], "stage":practice["progress"]["stage"],
             "xp_earned":practice["xp_earned"],
             "mana_spent":row["mana_spent"], "stamina_spent":row["stamina_spent"]
-        }));
+        });
+        if let Some(rank) = practice["progress"].get("effective_rank") {
+            summary["effective_rank"] = rank.clone();
+            summary["max_spell_power"] = practice["progress"]["max_spell_power"].clone();
+            summary["discovered"] = json!(practice["discovered"] == true);
+        }
+        skills.push(summary);
     }
     if result["replayed"] != true {
         session.turn_time_advances.push(json!({

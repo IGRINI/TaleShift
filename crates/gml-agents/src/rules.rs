@@ -125,12 +125,18 @@ fn with_teacher_schema() -> Value {
     json!({"type":"boolean","description":"Set true only when a teacher actively instructs the player during this exercise. Doubles training XP automatically. Omit for self-study or ordinary skill use."})
 }
 
+fn combination_schema() -> Value {
+    json!({"type":"array","minItems":1,"maxItems":3,"uniqueItems":true,"items":{"type":"string"},
+        "description":"Other parent schools or spells fused with skill in ONE player cast. Include each parent once. The engine finds the resulting school and credits it. Omit for separate casts."})
+}
+
 fn downtime_tool() -> Value {
     let count = json!({"type":"integer","minimum":1});
     let exercise = json!({
         "type":"object","additionalProperties":false,"required":["skill","minutes"],
         "properties":{
             "skill":{"type":"string","description":"One discipline, using the existing key when known."},
+            "combine_with":combination_schema(),
             "skill_type":skill_type_schema(),
             "minutes":count, "with_teacher":with_teacher_schema(),
             "spell_power":power_schema(),"casts":count,
@@ -178,6 +184,7 @@ fn narrative_tool() -> Value {
                 "approach":{"type":"string","description":"How the actor pursues the whole intent at their current rank. Preserve the requested scope even on a first attempt."},
                 "ability":ability,
                 "skill":{"type":"string","description":"Use the main discipline key from skill_progress. Reuse the same school for all its spells and exercises. For a new discipline use a broad name such as air magic or fencing."},
+                "combine_with":combination_schema(),
                 "skill_type":skill_type_schema(),
                 "spell_power":power_schema(),"exertion":power_schema(),
                 "repetitions":{"type":"integer","minimum":1,"description":"Number of physical efforts in this action."},

@@ -2,6 +2,8 @@ Generate one named NPC for the diceless Narrative ruleset. Return a JSON object 
 
 Use flat integer ratings, for example "narrative":{"abilities":{"str":10,"dex":12,"con":10,"int":16,"wis":13,"cha":11},"skills":{"artifice":28,"trade":7},"skill_types":{"artifice":"magical"}}. Every ability and skill value must be an integer. Never nest rank, score, stage, training or progress objects inside these maps. Optional skill_types is a separate map keyed by skill name with values physical, magical, hybrid, intellectual or social.
 
+<% include "rulesets/narrative/magic.prompt.md" %>
+
 Use one skill per broad discipline or magic school. All gusts use air magic, sparks and flames use fire magic, and lunges and parries use fencing. Reserve techniques for exceptional independent capabilities with unique=true and the parent skill key as school.
 
 Put visible worn and wielded gear in top-level equipment_slots, separate from current_appearance. Use only occupied slots with public item descriptions: head, body, legs, gloves, amulet, ring_1, ring_2, back, feet, shirt, main_hand and off_hand or both_hands for one two-handed weapon.

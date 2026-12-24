@@ -1,6 +1,7 @@
 mod downtime;
 mod facts;
 mod geography;
+mod magic;
 mod progression;
 mod resolution;
 mod resources;
@@ -413,6 +414,7 @@ impl NarrativeState {
                 let key = sheet.skill_key(name);
                 let kind: sheet::SkillType = serde_json::from_value(args["skill_type"].clone())
                     .map_err(|e| e.to_string())?;
+                sheet.check_school(&key, Some(kind), None)?;
                 sheet.skills.entry(key.clone()).or_default();
                 sheet.skill_types.insert(key.clone(), kind);
                 Ok(json!({"skill":key,"skill_type":kind}))
@@ -602,20 +604,48 @@ impl World {
         } else {
             None
         };
-        let charge =
-            state.prepare_costs(self.time.absolute_minutes.max(0) as u64, op, &mut action, turn)?;
+        let blend = state.combined_skill(op, &action)?;
         let mut next = self.narrative.take().unwrap();
+        let discovery = if let Some(key) = blend {
+            action.as_object_mut().unwrap().remove("combine_with");
+            action["skill"] = json!(key);
+            next.actors
+                .get_mut("player")
+                .unwrap()
+                .discover(&key)
+                .then_some(key)
+        } else {
+            None
+        };
         let previous_reserves = next.reserves.clone();
-        next.sync_resources(self);
-        let spent = charge.spent();
-        let mut result = match next.enact(self, op, id, &action, turn, spent) {
+        let attempt = next
+            .prepare_costs(
+                self.time.absolute_minutes.max(0) as u64,
+                op,
+                &mut action,
+                turn,
+            )
+            .and_then(|charge| {
+                next.sync_resources(self);
+                let result = next.enact(self, op, id, &action, turn, charge.spent())?;
+                Ok((result, charge))
+            });
+        let (mut result, charge) = match attempt {
             Ok(result) => result,
             Err(error) => {
+                if let Some(key) = &discovery {
+                    let hero = next.actors.get_mut("player").unwrap();
+                    hero.skills.remove(key);
+                    hero.skill_types.remove(key);
+                }
                 next.reserves = previous_reserves;
                 self.narrative = Some(next);
                 return Err(error);
             }
         };
+        if discovery.is_some() {
+            result["practice"]["discovered"] = json!(true);
+        }
         next.apply_costs(self, charge, &mut result);
         if let Some(spend) = ammunition {
             result["ammo"] = self.spend_ammunition(spend);

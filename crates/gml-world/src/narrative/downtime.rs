@@ -45,6 +45,7 @@ struct Ammo {
 #[serde(deny_unknown_fields)]
 struct Drill {
     skill: String,
+    combine_with: Option<Vec<String>>,
     skill_type: Option<SkillType>,
     minutes: NonZeroU32,
     #[serde(default)]
@@ -57,6 +58,7 @@ struct Drill {
 
 struct Exercise {
     key: String,
+    discovered: bool,
     end_offset: u64,
     cost: Value,
     minutes: NonZeroU32,
@@ -75,7 +77,15 @@ impl NarrativeState {
                 return Err("invalid skill name".into());
             }
             let hero = self.actors.get_mut("player").unwrap();
-            let key = hero.skill_key(&drill.skill);
+            let mut discovered = false;
+            let key = if let Some(others) = &drill.combine_with {
+                let key = hero.blend(&drill.skill, others)?;
+                discovered = hero.discover(&key);
+                key
+            } else {
+                hero.skill_key(&drill.skill)
+            };
+            hero.check_school(&key, drill.skill_type, drill.spell_power)?;
             if !keys.insert(key.clone()) {
                 return Err(format!(
                     "combine daily training for {key} into one exercise"
@@ -102,7 +112,7 @@ impl NarrativeState {
                 .ok_or("training duration overflow")?;
             offset += u64::from(drill.minutes.get());
             let mut cost = json!({
-                "skill": drill.skill, "training_minutes": u64::from(prior) + u64::from(drill.minutes.get()),
+                "skill": if drill.combine_with.is_some() { &key } else { &drill.skill }, "training_minutes": u64::from(prior) + u64::from(drill.minutes.get()),
                 "spell_power": drill.spell_power, "casts": drill.casts,
                 "exertion": drill.exertion, "repetitions": drill.repetitions
             });
@@ -111,6 +121,7 @@ impl NarrativeState {
                 .retain(|_, value| !value.is_null());
             schedule.push(Exercise {
                 key,
+                discovered,
                 end_offset: offset,
                 cost,
                 minutes,
@@ -278,6 +289,9 @@ impl World {
                 spent: exercise.spent,
             };
             next.credit(self, &exercise.key, turn, activity, &mut exercise.result);
+            if exercise.discovered {
+                exercise.result["practice"]["discovered"] = json!(true);
+            }
             exercise.result["revision"] = json!(next.revision);
             training.push(exercise.result);
         }

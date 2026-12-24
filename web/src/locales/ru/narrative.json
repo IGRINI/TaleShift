@@ -21,6 +21,18 @@
   "mastery": "{{name}} · мастерство",
   "practice": "Практика до повышения · {{done}} из {{needed}}",
   "experienceGained": "Полученный опыт",
+  "schoolDiscovered": "Открыта школа",
+  "schoolLocked": "Нужно развить все родительские школы",
+  "castingRank": "Сила школы {{rank}}/70 · Максимальная мощность — {{power}}",
+  "power": {
+    "minor": "малая",
+    "simple": "простая",
+    "standard": "обычная",
+    "major": "высокая",
+    "master": "мастерская",
+    "archmage": "архимагическая",
+    "divine": "божественная"
+  },
   "levelShort": "Ур. {{level}}",
   "maxLevel": "Макс. уровень",
   "gainTurn": "Ход {{turn}}",

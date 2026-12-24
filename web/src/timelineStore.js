@@ -246,6 +246,7 @@ export function createTimeline() {
       if (previous && previous.revision >= d.revision) return;
       const row = {
         ...d,
+        ...(previous?.discovered && { discovered: true }),
         previous_rank: previous?.previous_rank ?? d.previous_rank ?? d.rank,
         xp_earned: Math.round(((previous?.xp_earned ?? 0) + d.xp_earned) * 10) / 10,
       };

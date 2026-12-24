@@ -271,11 +271,7 @@ impl NarrativeState {
         }
         let sheet = self.sheet(world, actor)?;
         let skill = skill.map(|name| sheet.skill_key(name));
-        let training = skill
-            .as_ref()
-            .and_then(|s| sheet.skills.get(s))
-            .copied()
-            .unwrap_or(0);
+        let training = skill.as_deref().map_or(Ok(0), |key| sheet.training(key))?;
         let ability_score = sheet.abilities[&ability];
         let kind = skill.as_ref().and_then(|key| sheet.skill_types.get(key));
         let scopes = world.narrative_scopes();
@@ -453,7 +449,7 @@ impl NarrativeState {
             .filter(|_| c.training_minutes.is_some() && opponent.is_none());
         if let Some(skill) = session_skill {
             self.credit(world, skill, turn, activity, &mut award);
-            let rank = self.actors["player"].skills[skill];
+            let rank = self.actors["player"].training(skill)?;
             actor.score += i64::from(rank) - i64::from(actor.training);
             actor.training = rank;
         }

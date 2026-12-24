@@ -45,6 +45,22 @@ const skillIcons = {
   magical: "sparkles", physical: "target", hybrid: "bolt", intellectual: "book", social: "users",
 };
 
+function Combination({ progress, compact = false }) {
+  const { t } = useTranslation("narrative");
+  if (!Array.isArray(progress?.parents)) return null;
+  const parents = progress.parents.map(({ skill, rank }) =>
+    compact ? skill : skill + " (" + rank + ")").join(" + ");
+  return (
+    <small className="skill-combination">
+      {progress.discovered && <b>{t("schoolDiscovered")} · </b>}
+      {parents}
+      {!compact && <span>{progress.effective_rank == null ? t("schoolLocked") : t("castingRank", {
+        rank: progress.effective_rank, power: t("power." + progress.max_spell_power),
+      })}</span>}
+    </small>
+  );
+}
+
 export function SkillXpCard({ awards }) {
   const { t, i18n } = useTranslation("narrative");
   const number = new Intl.NumberFormat(i18n.resolvedLanguage || i18n.language, { maximumFractionDigits: 1 });
@@ -72,6 +88,7 @@ export function SkillXpCard({ awards }) {
                 </div>
                 <strong>+{number.format(row.xp_earned)} XP</strong>
               </div>
+              <Combination progress={row} compact />
               <div className="skill-xp-line">
                 <div className="skill-xp-bar" role="progressbar" aria-label={name}
                   aria-valuemin={0} aria-valuemax={row.xp_per_level} aria-valuenow={current} aria-valuetext={progress}>
@@ -135,6 +152,7 @@ export function NarrativeSkills({ sheet }) {
               {Array.from({ length: 10 }, (_, i) => <i key={i} className={i < level ? "earned" : ""} />)}
             </div>
             {kind && <small>{t("types." + kind)}</small>}
+            <Combination progress={progress} />
             {progress && rank < 70 && <small>
               {t("practice", { done: progress.practice_turns, needed: progress.needed })}
               {progress.xp != null && <> · {t("xp", { xp: progress.xp, total: progress.xp_per_level })}</>}

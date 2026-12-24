@@ -76,7 +76,7 @@ pub(super) struct Activity {
     pub spent: u64,
 }
 
-fn discipline(key: &str) -> Cow<'_, str> {
+pub(super) fn discipline(key: &str) -> Cow<'_, str> {
     let key = key
         .strip_suffix(" · мастерство")
         .or_else(|| key.strip_suffix(" · mastery"))
@@ -120,16 +120,19 @@ impl Sheet {
             return name;
         }
         let base = discipline(&name);
+        let id = super::magic::school_id(&name);
         self.skills
             .keys()
-            .find(|key| discipline(key) == base)
+            .find(|key| {
+                discipline(key) == base || id.is_some() && super::magic::school_id(key) == id
+            })
             .cloned()
             .unwrap_or_else(|| base.into_owned())
     }
 
     pub(super) fn skill_key(&self, name: &str) -> String {
         let key = self.school_key(name);
-        if self.skills.contains_key(&key) {
+        if self.skills.contains_key(&key) || super::magic::is_combined(&key) {
             return key;
         }
         if let Some(t) = self.techniques.iter().find(|t| t.has_name(name)) {
@@ -155,6 +158,7 @@ impl NarrativeState {
             hero.techniques[i].school.clone_from(&key);
             hero.skills.entry(key).or_default();
         }
+        hero.prepare_magic();
     }
 
     pub(super) fn restore_legacy_gains(&mut self) {
@@ -253,6 +257,7 @@ impl NarrativeState {
         if let Some(kind) = self.actors["player"].skill_types.get(key) {
             row["skill_type"] = json!(kind);
         }
+        self.actors["player"].show_combination(key, &mut row);
         row
     }
 
