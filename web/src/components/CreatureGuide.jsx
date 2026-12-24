@@ -1,3 +1,4 @@
+import { maxCreatureStrength } from "../bestiaryRegistry.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { creatureLootRows, creatureTypeLabel } from "./CreatureLootFields.jsx";
@@ -49,7 +50,7 @@ function GuideDetails({ card, open, version, busy, ...art }) {
         <h2>{card.name}</h2>
         <p>{card.description}</p>
         <dl className="guide-metrics">
-          <div><dt>{t("speciesStrength")}</dt><dd>{card.strength}/10</dd></div>
+          <div><dt>{t("speciesStrength")}</dt><dd>{card.strength}/{maxCreatureStrength}</dd></div>
           <div><dt>{t("initiative")}</dt><dd>{card.initiative}/4</dd></div>
           <div><dt>{t("aggression")}</dt><dd><Temper level={card.aggression} /></dd></div>
           <div><dt>{t("speech")}</dt><dd>{t(card.can_speak ? "yes" : "no")}</dd></div>

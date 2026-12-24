@@ -1,3 +1,4 @@
+import { maxCreatureStrength } from "../bestiaryRegistry.js";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import Icon from "./Icon.jsx";
@@ -69,7 +70,7 @@ export function CreatureForm({ creature, duplicate, busy, onSubmit }) {
     {[["description", 4000], ["behavior", 2000], ["intelligence", 240]].map(([key, max]) =>
       <label key={key}>{t(key)}<textarea required maxLength={max} value={card[key]} onChange={e => set(key, e.target.value)} /></label>)}
     <div className="book-fields book-scores">
-      <label>{t("strength")}<input type="number" min="1" max="10" required value={card.strength} onChange={e => set("strength", e.target.value === "" ? "" : Number(e.target.value))} /></label>
+      <label>{t("strength")}<input type="number" min="1" max={maxCreatureStrength} required aria-describedby="strength-guide" value={card.strength} onChange={e => set("strength", e.target.value === "" ? "" : Number(e.target.value))} /><small id="strength-guide">{t("strengthGuide")}</small></label>
       <label>{t("aggression")}<select value={card.aggression} onChange={e => set("aggression", Number(e.target.value))}>
         {[0,1,2,3,4].map(n => <option key={n} value={n}>{t("temper." + n)}</option>)}</select></label>
       <label>{t("initiative")}<input type="number" min="0" max="4" required value={card.initiative} onChange={e => set("initiative", e.target.value === "" ? "" : Number(e.target.value))} /></label>

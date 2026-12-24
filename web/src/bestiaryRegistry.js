@@ -1,3 +1,4 @@
+export const maxCreatureStrength = 15;
 export const registryColumns = ["name", "creature_type", "size", "strength", "aggression", "loot_type", "loot_quality"];
 export const initialSort = { key: "strength", descending: true };
 

@@ -12,6 +12,7 @@ pub use loot::{LootQuality, LootType, STANDARD_CREATURE_TYPES};
 pub use size::CreatureSize;
 
 pub const PACK_FORMAT: &str = "taleshift.bestiary.v1";
+pub const MAX_STRENGTH: u8 = 15;
 pub const MAX_PACK_SIZE: usize = 256;
 pub const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_PACK_BYTES: usize = 16 * 1024 * 1024;
@@ -183,9 +184,12 @@ impl CreatureTemplate {
                 return Err(format!("{}: invalid {key}", self.id));
             }
         }
-        if !(1..=10).contains(&self.strength) || self.aggression > 4 || self.initiative > 4 {
+        if !(1..=MAX_STRENGTH).contains(&self.strength)
+            || self.aggression > 4
+            || self.initiative > 4
+        {
             return Err(format!(
-                "{}: strength is 1–10; aggression and initiative are 0–4",
+                "{}: strength is 1–{MAX_STRENGTH}; aggression and initiative are 0–4",
                 self.id
             ));
         }
@@ -344,9 +348,13 @@ impl BestiaryQuery {
         {
             return Err("invalid bestiary collection id".into());
         }
-        if self.min_strength.is_some_and(|n| !(1..=10).contains(&n))
-            || self.max_strength.is_some_and(|n| !(1..=10).contains(&n))
-            || self.min_strength.unwrap_or(1) > self.max_strength.unwrap_or(10)
+        if self
+            .min_strength
+            .is_some_and(|n| !(1..=MAX_STRENGTH).contains(&n))
+            || self
+                .max_strength
+                .is_some_and(|n| !(1..=MAX_STRENGTH).contains(&n))
+            || self.min_strength.unwrap_or(1) > self.max_strength.unwrap_or(MAX_STRENGTH)
             || self.aggression.is_some_and(|n| n > 4)
         {
             return Err("invalid bestiary strength range or aggression".into());
@@ -428,7 +436,7 @@ pub fn creature_schema() -> serde_json::Value {
             "loot_type":{"type":"string","enum":LootType::ALL,"description":"Usual source of loot on defeat. Use none for a species with no ordinary drops."},
             "loot_notes":{"type":"string","minLength":1,"maxLength":600,"description":"Species-specific examples and physical limits, e.g. one full-sized pelt, paired fangs or equipment actually carried."},
             "size":{"type":"string","enum":CreatureSize::ALL,"description":"Physical scale of a typical adult of this species. Tiny: hand or forearm scale; small: child or small dog; medium: adult human; large: horse; huge: elephant; gargantuan: building or larger. Choose independently of strength."},
-            "strength":{"type":"integer","minimum":1,"maximum":10,"description":"Relative individual encounter strength: 1 fragile, 3 trained, 5 formidable, 7 exceptional, 10 legendary."},
+            "strength":{"type":"integer","minimum":1,"maximum":MAX_STRENGTH,"description":"Relative individual encounter strength: 1 fragile, 3 trained, 5 formidable, 7 exceptional, 10 legendary, 11–12 archmage rival, 13–14 demigod, 15 world threat. Above 10, specify trained skills for signature attacks and defenses, limits and exploitable weaknesses."},
             "aggression":{"type":"integer","minimum":0,"maximum":4,"description":"Disposition: 0 avoids violence, 1 defensive, 2 confrontational if challenged, 3 hostile, 4 actively hunts."},
             "initiative":{"type":"integer","minimum":0,"maximum":4,"description":"Propensity to initiate an encounter: 0 retreats, 2 reacts to its trigger, 4 acts at the first opportunity."},
             "intelligence":text,"can_speak":{"type":"boolean"},

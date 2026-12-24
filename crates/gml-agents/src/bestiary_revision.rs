@@ -112,7 +112,7 @@ mod tests {
             json!({"id":"replacement"}),
             json!({"image":""}),
             json!({"unknown":1}),
-            json!({"strength":11}),
+            json!({"strength":16}),
         ] {
             let edits = json!({"edits":[{"id":cards[0].id,"changes":changes}]});
             assert!(apply_edits(&cards[..1], edits.as_object().unwrap().clone()).is_err());

@@ -142,6 +142,20 @@ fn starters_distinguish_strength_social_behavior_and_aggression() {
 }
 
 #[test]
+fn high_strength_search_matches_card_limits() {
+    assert_eq!(creature_schema()["properties"]["strength"]["maximum"], 15);
+    let mut query = BestiaryQuery {
+        min_strength: Some(11),
+        ..Default::default()
+    };
+    query.validate().unwrap();
+    query.max_strength = Some(15);
+    query.validate().unwrap();
+    query.max_strength = Some(16);
+    assert!(query.validate().is_err());
+}
+
+#[test]
 fn packs_reject_unusable_cards_before_import() {
     let template = starter_pack().creatures.remove(0);
     let mut broken = template.clone();
@@ -150,7 +164,12 @@ fn packs_reject_unusable_cards_before_import() {
     let mut broken = template.clone();
     broken.id = "../deer".into();
     assert!(broken.validate().is_err());
-    for (field, invalid) in [("strength", 0), ("initiative", 5), ("aggression", 5)] {
+    for (field, invalid) in [
+        ("strength", 0),
+        ("strength", 16),
+        ("initiative", 5),
+        ("aggression", 5),
+    ] {
         let mut raw = serde_json::to_value(&template).unwrap();
         raw[field] = invalid.into();
         let broken: gml_world::bestiary::CreatureTemplate = serde_json::from_value(raw).unwrap();

@@ -1,3 +1,4 @@
+import { maxCreatureStrength } from "../bestiaryRegistry.js";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import Icon from "./Icon.jsx";
@@ -22,7 +23,7 @@ export function MemberFilters({ filters, onChange, onReset, registry }) {
       <CreatureSizeField filter value={filters.size} onChange={value => change("size", value)} />
       {!registry && <CreatureTypeField filter value={filters.creature_type} onChange={value => change("creature_type", value)} />}
       {["biome", "faction", "group", "min_strength", "max_strength"].map(key =>
-        <label key={key}>{t(key)}<input type={key.includes("strength") ? "number" : "text"} min="1" max="10" value={filters[key]} onChange={e => change(key, e.target.value)} /></label>)}
+        <label key={key}>{t(key)}<input type={key.includes("strength") ? "number" : "text"} min="1" max={maxCreatureStrength} value={filters[key]} onChange={e => change(key, e.target.value)} /></label>)}
       <label>{t("aggression")}<select value={filters.aggression} onChange={e => change("aggression", e.target.value)}>
         <option value="">{t("any")}</option>{[0,1,2,3,4].map(n => <option key={n} value={n}>{t("temper." + n)}</option>)}
       </select></label>

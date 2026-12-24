@@ -100,6 +100,7 @@
   "working": "Working…",
   "loading": "Loading creatures…",
   "empty": "No creatures match these filters.",
+  "strengthGuide": "10 legendary, 11–12 archmage rival, 13–14 demigod, 15 world threat. In Narrative each level above 10 grants +1 to trained skill checks.",
   "strength": "Strength",
   "creatureType": "Creature type",
   "loot": "Loot",

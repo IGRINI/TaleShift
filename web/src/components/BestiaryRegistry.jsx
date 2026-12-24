@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { autoUpdate, computePosition, flip, offset, shift } from "@floating-ui/dom";
 import { useTranslation } from "react-i18next";
-import { initialSort, registryColumns, registryRows, registryTypes } from "../bestiaryRegistry.js";
+import { maxCreatureStrength, initialSort, registryColumns, registryRows, registryTypes } from "../bestiaryRegistry.js";
 import { maxBestiaryPackSize } from "../bestiaryFeed.js";
 import { useCreatureFeed } from "./BestiaryFeed.jsx";
 import { MemberFilters, portraitUrl, PortraitStatus } from "./BestiaryBrowse.jsx";
@@ -190,7 +190,7 @@ export function CreatureRegistry({ result, version, busy, selected, selectedCoun
         </button></td>
         <td className="col-creature_type">{creatureTypeLabel(t, card.creature_type) || "—"}</td>
         <td className="col-size">{t("sizes." + (card.size || "medium"))}</td>
-        <td className="col-strength"><span className="registry-strength"><i style={{ "--power": card.strength * 10 + "%" }} />{card.strength}</span></td>
+        <td className="col-strength"><span className="registry-strength"><i style={{ "--power": card.strength * 100 / maxCreatureStrength + "%" }} />{card.strength}</span></td>
         <td className="col-aggression"><Temper level={card.aggression} /></td>
         <td className="col-loot_type">{card.loot_type ? t("lootTypes." + card.loot_type) : "—"}</td>
         <td className="col-loot_quality" data-quality={card.loot_quality}>{card.loot_quality ? t("qualities." + card.loot_quality) : "—"}</td>

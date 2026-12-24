@@ -21,6 +21,7 @@ pub(crate) fn instances_schema() -> Value {
 
 pub fn schema(campaign: Option<gml_types::Ruleset>) -> Value {
     let creature = creature_schema();
+    let strength = creature["properties"]["strength"].clone();
     let text = json!({"type":"string"});
     let number = json!({"type":"integer"});
     let list = json!({"type":"array","items":text});
@@ -31,7 +32,7 @@ pub fn schema(campaign: Option<gml_types::Ruleset>) -> Value {
         "count":{"type":"integer","minimum":1,"description":"Number of distinct species to generate, default one."},
         "query":{"type":"object","additionalProperties":false,"properties":{
             "q":text,"biome":text,"faction":text,"group":text,"creature_type":text,"aggression":number,"size":creature["properties"]["size"],
-            "min_strength":number,"max_strength":number,"offset":number,"limit":number}},
+            "min_strength":strength,"max_strength":strength,"offset":number,"limit":number}},
         "creatures":{"type":"array","description":"Author one species or a whole pack. Use stable ids. Use public physical details for description, and GM knowledge in facts.","items":creature}
     });
     let description = if campaign.is_none() {

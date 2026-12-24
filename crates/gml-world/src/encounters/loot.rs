@@ -1,4 +1,4 @@
-use crate::bestiary::{CreatureSize, CreatureTemplate, LootQuality, LootType};
+use crate::bestiary::{CreatureSize, CreatureTemplate, LootQuality, LootType, MAX_STRENGTH};
 use crate::canon::ids::DetRng;
 use crate::helpers::{item_head, ITEM_DESC_SEP};
 use crate::{SceneItem, World};
@@ -125,7 +125,7 @@ fn species_drop_chance(card: &CreatureTemplate, quality: LootQuality) -> u8 {
     if card.loot_type == Some(LootType::None) {
         return 0;
     }
-    10 + 5 * card.strength.saturating_sub(1) + 7 * quality.rank()
+    (10 + 5 * card.strength.saturating_sub(1) + 7 * quality.rank()).min(100)
 }
 
 fn quality_label(quality: LootQuality, locale: ContentLocale) -> &'static str {
@@ -324,8 +324,8 @@ impl World {
             let details = item.details.trim();
             let strength = card.strength;
             let details = match locale {
-                ContentLocale::Russian => format!("{details} Количество: {amount}. Качество: {grade}. Размер существа: {size}, сила: {strength}/10."),
-                ContentLocale::English => format!("{details} Quantity: {amount}. Quality: {grade}. Creature size: {size}, strength: {strength}/10."),
+                ContentLocale::Russian => format!("{details} Количество: {amount}. Качество: {grade}. Размер существа: {size}, сила: {strength}/{MAX_STRENGTH}."),
+                ContentLocale::English => format!("{details} Quantity: {amount}. Quality: {grade}. Creature size: {size}, strength: {strength}/{MAX_STRENGTH}."),
             };
             if let Some(code) = &item.material {
                 let source = crate::economy::Source {

@@ -84,6 +84,8 @@ struct Side {
     ability_score: u8,
     skill: Option<String>,
     training: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    strength_bonus: Option<u8>,
     score: i64,
     factors: Vec<Fact>,
 }
@@ -122,6 +124,9 @@ impl Decision {
             if gm || s.actor == reader && s.factors.iter().all(|f| f.visible(reader)) {
                 view["ability_score"] = json!(s.ability_score);
                 view["training"] = json!(s.training);
+                if let Some(bonus) = s.strength_bonus {
+                    view["strength_bonus"] = json!(bonus);
+                }
                 view["score"] = json!(s.score);
             }
             if gm && s.skill.is_some() {
@@ -319,13 +324,21 @@ impl NarrativeState {
             }
         }
         let edge: i64 = factors.iter().map(|f| i64::from(f.edge)).sum();
-        let score = (i64::from(ability_score) - 10).div_euclid(2) + i64::from(training) + edge;
+        let strength_bonus = world
+            .present_creature(actor)
+            .filter(|c| training > 0 && c.template.strength > 10)
+            .map(|c| c.template.strength - 10);
+        let score = (i64::from(ability_score) - 10).div_euclid(2)
+            + i64::from(training)
+            + edge
+            + i64::from(strength_bonus.unwrap_or_default());
         Ok(Side {
             actor: actor.into(),
             ability,
             ability_score,
             skill,
             training,
+            strength_bonus,
             score,
             factors,
         })

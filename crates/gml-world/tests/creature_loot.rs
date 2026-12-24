@@ -33,15 +33,17 @@ fn drop_rates_increase_with_strength_and_quality_without_advancing_combat_dice()
     let proposal = json!({"items":[hide()]});
     let mut stronger = 0;
     let mut successful_drops = 0;
-    for strength in 1..=10 {
-        let mut rarer = 0;
+    for strength in 1..=15 {
         for quality in LootQuality::ALL {
             let id = format!("doe_{strength}_{}", quality.rank());
             spawn(&mut world, &id, strength, quality, LootType::NaturalTrophy);
             let result = world.defeat_creature(&id, &proposal).unwrap();
             successful_drops += result["loot"]["items"].as_array().unwrap().len();
             let chance = result["loot"]["species_chance"].as_u64().unwrap();
-            assert!(chance > rarer && chance <= 100);
+            assert!(
+                chance
+                    == (10 + 5 * u64::from(strength - 1) + 7 * u64::from(quality.rank())).min(100)
+            );
             if quality == LootQuality::Junk {
                 if strength == 1 {
                     assert_eq!(chance, 10);
@@ -49,10 +51,9 @@ fn drop_rates_increase_with_strength_and_quality_without_advancing_combat_dice()
                 assert!(chance > stronger);
                 stronger = chance;
             }
-            rarer = chance;
         }
     }
-    assert!((1..70).contains(&successful_drops));
+    assert!((1..105).contains(&successful_drops));
     assert_eq!(world.rng_state(), rng);
 }
 
@@ -70,7 +71,7 @@ fn no_species_loot_and_world_law_are_independent_and_replay_safe() {
         assert_eq!(receipt["loot"]["world_chance"], 100);
         assert_eq!(world.scene.items.len(), 1);
         let item = world.scene.items[0].clone();
-        assert!(item.details.contains("epic") && item.details.contains("7/10"));
+        assert!(item.details.contains("epic") && item.details.contains("7/15"));
         assert!(item.name.contains("Mana crystal"));
         assert!(world.present_creature(id).is_none());
         world.take_item(&item.item_id, "", "collect").unwrap();
@@ -145,7 +146,7 @@ fn world_chance_can_change_the_species_yield_and_never_duplicates_the_same_hide(
     assert_eq!(settled["loot"]["species_chance"], 100);
     assert_eq!(settled["loot"]["items"][0]["name"], "Deer hide");
     let details = settled["loot"]["items"][0]["details"].as_str().unwrap();
-    assert!(details.contains("rare") && details.contains("medium") && details.contains("3/10"));
+    assert!(details.contains("rare") && details.contains("medium") && details.contains("3/15"));
     spawn(
         &mut world,
         "second",
@@ -171,6 +172,35 @@ fn world_chance_can_change_the_species_yield_and_never_duplicates_the_same_hide(
     assert!(world.present_creature("second").is_none());
     assert_eq!(second_defeat["loot"]["items"], json!([]));
     assert_eq!(world.scene.items.len(), 2);
+}
+
+#[test]
+fn high_strength_boosts_only_trained_creature_defenses() {
+    for (strength, skill, expected) in [
+        (10, "guard", 3),
+        (11, "guard", 4),
+        (15, "guard", 8),
+        (15, "dodge", 0),
+    ] {
+        let mut world = world();
+        let mut card = starter_pack().creatures.remove(0);
+        card.strength = strength;
+        card.abilities.insert("str".into(), 10);
+        card.skills.insert("guard".into(), 3);
+        card.validate().unwrap();
+        let guard =
+            CreatureInstance::from_template("guard", "Guard", "forest", Arc::new(card), true)
+                .unwrap();
+        world.creatures.insert("guard".into(), guard);
+        world.activate_narrative(&json!({"player_character":{"name":"Scout","abilities":{"str":18},"skills":{"push":2}}})).unwrap();
+        let check = json!({"intent":"Break through","approach":"Push past","ability":"str","skill":"push",
+            "opponent":"guard","opposition_ability":"str","opposition_skill":skill,
+            "stakes":{"success":[{"subject":"guard","key":"off_balance","text":"Stumbles"}]}});
+        let result = world
+            .narrative_action("resolve", "shove", &check, 1)
+            .unwrap();
+        assert_eq!(result["assessment"]["resistance"], expected, "{result}");
+    }
 }
 
 #[test]

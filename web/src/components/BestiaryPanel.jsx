@@ -1,3 +1,4 @@
+import { maxCreatureStrength } from "../bestiaryRegistry.js";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { bestiaryProgress, runBestiaryAction, subscribeBestiary } from "../bestiaryActivity.js";
 import { useTranslation } from "react-i18next";
@@ -58,7 +59,7 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
           <input value={filters[key]} onChange={e => setFilter(key, e.target.value)} />
         </label>)}
         {["min_strength", "max_strength"].map(key => <label key={key}>{t(key)}
-          <input type="number" min="1" max="10" value={filters[key]} onChange={e => setFilter(key, e.target.value)} />
+          <input type="number" min="1" max={maxCreatureStrength} value={filters[key]} onChange={e => setFilter(key, e.target.value)} />
         </label>)}
         <label>{t("aggression")}<select value={filters.aggression} onChange={e => setFilter("aggression", e.target.value)}>
           <option value="">{t("any")}</option>{[0,1,2,3,4].map(level => <option key={level} value={level}>{t("temper." + level)}</option>)}
@@ -112,7 +113,7 @@ export default function BestiaryPanel({ worlds = [], fixedWorld, binding, onClos
           <p>{c.description}</p>
           <dl><dt>{t("size")}</dt><dd>{t("sizes." + (c.size ?? "medium"))}</dd>
             {creatureLootRows(t, c).filter(([, value]) => value).map(([key, value]) => <div key={key}><dt>{t(key)}</dt><dd>{value}</dd></div>)}
-            <dt>{t("strength")}</dt><dd>{c.strength}/10</dd><dt>{t("aggression")}</dt><dd>{t("temper." + c.aggression)}</dd>
+            <dt>{t("strength")}</dt><dd>{c.strength}/{maxCreatureStrength}</dd><dt>{t("aggression")}</dt><dd>{t("temper." + c.aggression)}</dd>
             <dt>{t("initiative")}</dt><dd>{c.initiative}/4</dd><dt>{t("speech")}</dt><dd>{t(c.can_speak ? "yes" : "no")}</dd></dl>
           <details><summary>{t("profile")}</summary>
             <p>{c.behavior}</p><dl>{[["intelligence",c.intelligence],["biome",c.biomes?.join(", ")],["faction",c.factions?.join(", ")],["group",c.groups?.join(", ")],
