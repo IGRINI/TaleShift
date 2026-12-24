@@ -1902,6 +1902,7 @@ dependencies = [
  "rcgen",
  "reqwest 0.12.28",
  "rten",
+ "rusqlite",
  "rustls",
  "rustls-pemfile",
  "serde",

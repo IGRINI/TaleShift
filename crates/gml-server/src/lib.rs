@@ -1859,23 +1859,18 @@ where
     }
 }
 
-/// Mutate one explicit chat and persist the resulting runtime before releasing
-/// its per-chat lock. `/turn` loads from SQLite, so separating mutation from
-/// save would let a concurrent turn observe and later overwrite stale state.
-async fn with_chat_saved<T, F>(state: &AppState, chat_id: String, f: F) -> Result<T, Response>
+async fn with_owned_chat<T, F>(state: &AppState, chat_id: String, f: F) -> Result<T, Response>
 where
     T: Send + 'static,
-    F: FnOnce(&mut DialogRuntime) -> T + Send + 'static,
+    F: FnOnce(&DialogStore, DialogRuntime) -> Result<T, gml_persistence::StoreError> + Send + 'static,
 {
     let scope = chat_scope_id();
-    let lock = state.chat_lock(&chat_id);
-    let _guard = lock.lock().await;
+    let guard = state.chat_lock(&chat_id).lock_owned().await;
     let store = state.store.clone();
-    let res = tokio::task::spawn_blocking(move || {
-        store.with_runtime(&scope, &chat_id, |runtime| {
-            let value = f(runtime);
-            store.save(runtime).map(|()| value)
-        })
+    tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        let runtime = store.take_for_update(&scope, &chat_id)?;
+        f(&store, runtime)
     })
     .await
     .map_err(|error| {
@@ -1883,19 +1878,28 @@ where
             StatusCode::INTERNAL_SERVER_ERROR,
             &json!({"ok": false, "error": format!("join error: {error}")}),
         )
-    })?;
+    })?
+    .map_err(history_mutation_error)
+}
 
-    match res {
-        Ok(Some(Ok(value))) => Ok(value),
-        Ok(Some(Err(error))) | Err(error) => Err(json_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &json!({"ok": false, "error": error.to_string()}),
-        )),
-        Ok(None) => Err(json_response(
-            StatusCode::NOT_FOUND,
-            &json!({"ok": false, "error": "chat not found"}),
-        )),
-    }
+async fn with_chat_saved<T, E, F>(
+    state: &AppState,
+    chat_id: String,
+    f: F,
+) -> Result<Result<T, E>, Response>
+where
+    T: Send + 'static,
+    E: Send + 'static,
+    F: FnOnce(&mut DialogRuntime) -> Result<T, E> + Send + 'static,
+{
+    with_owned_chat(state, chat_id, move |store, mut runtime| {
+        let result = f(&mut runtime);
+        if result.is_ok() {
+            store.save_owned(runtime)?;
+        }
+        Ok(result)
+    })
+    .await
 }
 
 /// `ensure_client(dialog)` — lazily attach a live client to the session.
@@ -7927,6 +7931,7 @@ async fn post_cmd(State(state): State<AppState>, body: Bytes) -> Response {
                     rt.turn_count = 0;
                 }
                 "constraint" if !arg2.is_empty() => {
+                    rt.session.world.scene.constraints.push(arg2.clone());
                     rt.session.world.constraints.push(arg2.clone());
                 }
                 "event" if !arg2.is_empty() => {
@@ -11706,15 +11711,18 @@ where
     };
     let cfg = state.config.clone();
     let settings = state.settings.clone();
-    match with_chat_saved(state, chat_id, move |rt| f(rt, &cfg, &settings)).await {
-        Ok(v) => {
-            // Some mutators (npc) signal failure via ok:false; surface 400.
-            if v.get("ok").and_then(Value::as_bool) == Some(false) {
-                json_response(StatusCode::BAD_REQUEST, &v)
-            } else {
-                ok_json(&v)
-            }
+    match with_chat_saved(state, chat_id, move |rt| {
+        let value = f(rt, &cfg, &settings);
+        if value["ok"] == false {
+            Err(value)
+        } else {
+            Ok(value)
         }
+    })
+    .await
+    {
+        Ok(Ok(value)) => ok_json(&value),
+        Ok(Err(value)) => json_response(StatusCode::BAD_REQUEST, &value),
         Err(resp) => resp,
     }
 }

@@ -60,6 +60,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 rten = { version = "0.24.0", default-features = false, features = ["onnx_format"] }
 
 [dev-dependencies]
+rusqlite = { workspace = true }
 gml-mock = { workspace = true }
 async-trait = { workspace = true }
 tower = { version = "0.5", features = ["util"] }

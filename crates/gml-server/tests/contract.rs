@@ -48,6 +48,8 @@ mod narrative_play;
 mod quest_journal;
 #[path = "contract/character_notes.rs"]
 mod character_notes;
+#[path = "contract/chat_writes.rs"]
+mod chat_writes;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -121,6 +121,41 @@ async fn register(state: &AppState, path: &str, request: Value) -> (StatusCode, 
 }
 
 #[tokio::test]
+async fn preview_and_partial_registration_leave_ammunition_names_unchanged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let id = create(&state).await;
+    let mut rt = state.store.load_chat("shared", &id).unwrap();
+    let inventory = vec!["Bolts × 3".to_owned()];
+    rt.session.world.player_character.inventory = inventory.clone();
+    state.store.save_owned(rt).unwrap();
+    let path = format!("/chats/{id}/economy/register");
+    let item = json!({"name":"Bolts × 3","spec":{"kind":"bolt","material":"wood","quantity":3}});
+    for (body, status) in [
+        (
+            json!({"turn_count":0,"items":[item],"preview":true}),
+            StatusCode::OK,
+        ),
+        (
+            json!({"turn_count":0,"items":[item,item]}),
+            StatusCode::CONFLICT,
+        ),
+    ] {
+        assert_eq!(register(&state, &path, body).await.0, status);
+        let cached = state
+            .store
+            .with_runtime("shared", &id, |rt| {
+                rt.session.world.player_character.inventory.clone()
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(cached, inventory);
+    }
+    let body = json!({"turn_count":0,"items":[item]});
+    assert_eq!(register(&state, &path, body).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn registering_existing_goods_preserves_the_saved_game_and_rejects_stale_or_partial_batches()
 {
     let tmp = tempfile::tempdir().unwrap();

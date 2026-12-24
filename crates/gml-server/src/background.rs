@@ -3,7 +3,7 @@ use std::future::Future;
 use futures::{stream, StreamExt};
 use gml_persistence::DialogRuntime;
 
-use crate::{with_chat, with_chat_saved, AppState};
+use crate::{with_chat, with_owned_chat, AppState};
 
 pub(crate) fn schedule<Job, Output, Execution>(
     state: &AppState,
@@ -44,7 +44,11 @@ pub(crate) fn schedule<Job, Output, Execution>(
                 let chat_id = chat_id.clone();
                 work.push(async move {
                     let output = execute(state.clone(), job).await;
-                    with_chat_saved(&state, chat_id, move |runtime| publish(runtime, output)).await
+                    with_owned_chat(&state, chat_id, move |store, mut runtime| {
+                        publish(&mut runtime, output);
+                        store.save_owned(runtime)
+                    })
+                    .await
                 });
             }
             let completed: Vec<_> = stream::iter(work).buffer_unordered(4).collect().await;

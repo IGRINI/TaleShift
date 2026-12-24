@@ -65,11 +65,11 @@ where
 async fn save<T, F>(state: &AppState, chat_id: &str, f: F) -> Result<T, ImageServiceError>
 where
     T: Send + 'static,
-    F: FnOnce(&mut DialogRuntime) -> T + Send + 'static,
+    F: FnOnce(&mut DialogRuntime) -> Result<T, ImageServiceError> + Send + 'static,
 {
     with_chat_saved(state, chat_id.to_string(), f)
         .await
-        .map_err(chat_missing)
+        .map_err(|response| ImageServiceError::new(response.status(), "could not save visual"))?
 }
 
 async fn draw(
@@ -207,12 +207,12 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
     .await?;
     let (key, variant) = (plan.key, plan.variant);
     crate::image_debug::stage("save_visual");
-    let saved = save(state, chat_id, move |runtime| {
+    save(state, chat_id, move |runtime| {
         if !still_present(runtime, &plan.origin)
             || !super::scene::still_matches(&runtime.session.world, &key, &variant)
             || runtime.visual_assets.locations.get(&key).map(|a| &a.url) != plan.replaces.as_ref()
         {
-            return false;
+            return Err(changed());
         }
         runtime
             .visual_assets
@@ -221,10 +221,9 @@ async fn location(state: &AppState, chat_id: &str, wanted: &str) -> Result<(), I
         runtime.visual_assets.locations.insert(key, asset);
         let turn = runtime.turn_count;
         decorate_turn_scene_visuals(runtime, turn);
-        true
+        Ok(())
     })
-    .await?;
-    saved.then_some(()).ok_or_else(changed)
+    .await
 }
 
 pub(super) struct PortraitPlan {
@@ -253,15 +252,13 @@ impl PortraitPlan {
         chat_id: &str,
         image: DialogVisualAsset,
     ) -> Result<(), ImageServiceError> {
-        let store = state.store.clone();
-        with_chat(state, chat_id.to_owned(), move |runtime| {
+        save(state, chat_id, move |runtime| {
             let candidate = self.candidate;
             if !still_present(runtime, &self.origin)
                 || !candidate.matches_character(&runtime.session.world)
             {
                 return Err(changed());
             }
-            let previous = runtime.visual_assets.clone();
             if !merge_redraw(
                 &mut runtime.visual_assets,
                 &candidate,
@@ -273,17 +270,9 @@ impl PortraitPlan {
             if self.new_base {
                 super::deferred::base_replaced(runtime, &candidate.key);
             }
-            if let Err(error) = store.save(runtime) {
-                runtime.visual_assets = previous;
-                return Err(ImageServiceError::new(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    error.to_string(),
-                ));
-            }
             Ok(())
         })
         .await
-        .map_err(|response| ImageServiceError::new(response.status(), "could not access chat"))?
     }
 }
 
@@ -383,12 +372,11 @@ async fn illustration(
                 != current.as_ref().map(|p| &p.base)
             || illustrations::find(runtime, &id).is_none_or(|(_, data)| data != original)
         {
-            return None;
+            return Err(changed());
         }
-        illustrations::replace_picture(runtime, &id, &asset)
+        illustrations::replace_picture(runtime, &id, &asset).ok_or_else(changed)
     })
-    .await?
-    .ok_or_else(changed)
+    .await
 }
 
 /// `POST /visuals/regenerate` — `{kind, key?}` for the active chat; answers with

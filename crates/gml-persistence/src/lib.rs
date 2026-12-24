@@ -1907,21 +1907,48 @@ impl DialogStore {
         }
     }
 
-    /// Ensure the chat is loaded into the cache (no-op if already present or
-    /// missing).
+    /// Call under the per-chat writer lock. Publish with `save_owned` or drop
+    /// the detached runtime to leave readers on the last committed version.
+    pub fn take_for_update(
+        &self,
+        guest_id: &str,
+        chat_id: &str,
+    ) -> Result<DialogRuntime, StoreError> {
+        let cached = self
+            .cache
+            .lock()
+            .expect("cache mutex poisoned")
+            .remove(&(guest_id.to_owned(), chat_id.to_owned()));
+        let Some(mut runtime) = cached else {
+            return self.load_chat(guest_id, chat_id);
+        };
+        self.resolve_first_portraits(&mut runtime)?;
+        self.refresh_model_window(&mut runtime.session);
+        Ok(runtime)
+    }
+
     fn ensure_cached(&self, guest_id: &str, chat_id: &str) -> Result<(), StoreError> {
-        {
-            let cache = self.cache.lock().expect("cache mutex poisoned");
-            if cache.contains_key(&(guest_id.to_string(), chat_id.to_string())) {
-                return Ok(());
-            }
+        self.with_cached_entry(guest_id, chat_id, |_| Ok(())).map(|_| ())
+    }
+
+    fn with_cached_entry<T>(
+        &self,
+        guest_id: &str,
+        chat_id: &str,
+        f: impl FnOnce(&mut DialogRuntime) -> Result<T, StoreError>,
+    ) -> Result<Option<T>, StoreError> {
+        let key = (guest_id.to_owned(), chat_id.to_owned());
+        let mut cache = self.cache.lock().expect("cache mutex poisoned");
+        if let Some(rt) = cache.get_mut(&key) {
+            return f(rt).map(Some);
         }
+        drop(cache);
         match self.load_chat(guest_id, chat_id) {
             Ok(rt) => {
-                self.cache_put(rt);
-                Ok(())
+                let mut cache = self.cache.lock().expect("cache mutex poisoned");
+                f(cache.entry(key).or_insert(rt)).map(Some)
             }
-            Err(StoreError::ChatNotFound(_)) => Ok(()),
+            Err(StoreError::ChatNotFound(_)) => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -1953,14 +1980,11 @@ impl DialogStore {
         chat_id: &str,
         f: impl FnOnce(&mut DialogRuntime) -> T,
     ) -> Result<Option<T>, StoreError> {
-        self.ensure_cached(guest_id, chat_id)?;
-        let mut cache = self.cache.lock().expect("cache mutex poisoned");
-        let Some(rt) = cache.get_mut(&(guest_id.to_string(), chat_id.to_string())) else {
-            return Ok(None);
-        };
-        self.resolve_first_portraits(rt)?;
-        self.refresh_model_window(&mut rt.session);
-        Ok(Some(f(rt)))
+        self.with_cached_entry(guest_id, chat_id, |rt| {
+            self.resolve_first_portraits(rt)?;
+            self.refresh_model_window(&mut rt.session);
+            Ok(f(rt))
+        })
     }
 
     pub fn refresh_model_window(&self, session: &mut Session) {

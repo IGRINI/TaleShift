@@ -1,4 +1,4 @@
-use super::{chat_scope_id, json_response, ok_json, AppState, ModelBinding};
+use super::{json_response, ok_json, with_owned_chat, AppState, ModelBinding};
 use axum::{
     extract::{ConnectInfo, Path, State},
     http::{HeaderMap, StatusCode},
@@ -81,49 +81,31 @@ pub(super) async fn register(
             &json!({"ok":false,"error":"Provide 1 to 100 existing items"}),
         );
     }
-    let lock = state.chat_lock(&id);
-    let guard = lock.lock_owned().await;
-    let store = state.store.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        let _guard = guard;
-        store.with_runtime(&chat_scope_id(), &id, |rt| -> Result<Value, String> {
-            if rt.turn_count != batch.turn_count {
-                return Err("Chat changed; reload before registering".into());
-            }
-            let prior = rt.session.world.economy.clone();
-            let revision = rt.session.world.player_character.card_revision;
-            let registered = batch.items.into_iter()
-                .map(|item| rt.session.world.register_good(&item.name, item.spec))
-                .collect::<Result<Vec<_>, _>>();
-            let outcome = registered.and_then(|items| {
-                if !batch.preview {
-                    rt.session.world.player_character.card_revision += 1;
-                    store.save(rt).map_err(|why| why.to_string())?;
-                }
-                Ok(json!({
-                    "ok": true, "preview": batch.preview, "items": items,
-                    "turn_count":rt.turn_count, "wallet": rt.session.world.player_character.wallet
-                }))
-            });
-            if batch.preview || outcome.is_err() {
-                rt.session.world.economy = prior;
-                rt.session.world.player_character.card_revision = revision;
-            }
-            outcome
-        })
-    }).await;
-    match result {
-        Ok(Ok(Some(Ok(value)))) => ok_json(&value),
-        Ok(Ok(Some(Err(why)))) => {
-            json_response(StatusCode::CONFLICT, &json!({"ok":false,"error":why}))
+    let result = with_owned_chat(&state, id, move |store, mut rt| {
+        if rt.turn_count != batch.turn_count {
+            return Ok(Err("Chat changed; reload before registering".to_owned()));
         }
-        Ok(Ok(None)) => json_response(
-            StatusCode::NOT_FOUND,
-            &json!({"ok":false,"error":"Unknown chat"}),
-        ),
-        _ => json_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &json!({"ok":false,"error":"Failed to register goods"}),
-        ),
+        let mut items = Vec::with_capacity(batch.items.len());
+        for item in batch.items {
+            match rt.session.world.register_good(&item.name, item.spec) {
+                Ok(registered) => items.push(registered),
+                Err(error) => return Ok(Err(error)),
+            }
+        }
+        let result = json!({
+            "ok": true, "preview": batch.preview, "items": items,
+            "turn_count": rt.turn_count, "wallet": rt.session.world.player_character.wallet
+        });
+        if !batch.preview {
+            rt.session.world.player_character.card_revision += 1;
+            store.save_owned(rt)?;
+        }
+        Ok(Ok(result))
+    })
+    .await;
+    match result {
+        Ok(Ok(value)) => ok_json(&value),
+        Ok(Err(why)) => json_response(StatusCode::CONFLICT, &json!({"ok":false,"error":why})),
+        Err(response) => response,
     }
 }

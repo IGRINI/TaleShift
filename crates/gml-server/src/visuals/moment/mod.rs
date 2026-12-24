@@ -9,7 +9,9 @@ use serde_json::json;
 use super::english::{prepared_shot, Shot};
 use super::prompt_model::PromptModel;
 use super::references::{render_prepared, Picture};
-use crate::{image_debug, json_response, ok_json, with_chat, AppState, ImageServiceError};
+use crate::{
+    image_debug, json_response, ok_json, with_chat, with_chat_saved, AppState, ImageServiceError,
+};
 
 mod input;
 mod references;
@@ -112,25 +114,17 @@ async fn generate(
     }
     let image = draw(state, &input).await?;
     image_debug::stage("save_visual");
-    let store = state.store.clone();
-    with_chat(state, chat_id.into(), move |runtime| {
+    with_chat_saved(state, chat_id.into(), move |runtime| {
         if !input.still_current(runtime) {
             return Err(changed());
         }
-        let previous = runtime.visual_assets.scene_moment.replace(SceneMoment {
+        runtime.visual_assets.scene_moment = Some(SceneMoment {
             location: input.location,
             scene_id: input.scene_id,
             background: input.background,
             cast: input.subjects.into_iter().map(|s| s.id).collect(),
             image,
         });
-        if let Err(error) = store.save(runtime) {
-            runtime.visual_assets.scene_moment = previous;
-            return Err(ImageServiceError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                error.to_string(),
-            ));
-        }
         Ok(())
     })
     .await
