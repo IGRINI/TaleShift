@@ -31,6 +31,9 @@ use gml_orchestrator::{run_tool_collect, ClientFactory, Session};
 use gml_stories::StoryStore;
 use gml_world::{Npc, PassageDirectionality, Place, Provenance, Transition, World};
 
+#[path = "canon_tools_dispatch/narrative_npc.rs"]
+mod narrative_npc;
+
 fn factory() -> ClientFactory {
     Arc::new(|| Arc::new(MockClient::new()) as Arc<dyn Backend>)
 }
@@ -51,7 +54,7 @@ fn default_story_seed() -> serde_json::Value {
 struct IdentityBackend {
     inner: MockClient,
     identity: SessionIdentity,
-    scripted_json: Option<Map<String, Value>>,
+    scripted_json: Vec<Map<String, Value>>,
     seen_json_messages: Option<Arc<Mutex<Vec<Value>>>>,
 }
 
@@ -62,7 +65,7 @@ impl IdentityBackend {
         IdentityBackend {
             inner,
             identity: SessionIdentity::new(),
-            scripted_json: None,
+            scripted_json: vec![],
             seen_json_messages: None,
         }
     }
@@ -73,7 +76,7 @@ impl IdentityBackend {
         IdentityBackend {
             inner,
             identity: SessionIdentity::new(),
-            scripted_json: Some(scripted_json),
+            scripted_json: vec![scripted_json],
             seen_json_messages: None,
         }
     }
@@ -84,7 +87,7 @@ impl IdentityBackend {
         IdentityBackend {
             inner,
             identity: SessionIdentity::new(),
-            scripted_json: None,
+            scripted_json: vec![],
             seen_json_messages: Some(seen_json_messages),
         }
     }
@@ -134,12 +137,12 @@ impl Backend for IdentityBackend {
         think: Option<bool>,
         reasoning_role: &str,
     ) -> Result<Map<String, Value>, BackendError> {
-        if let Some(seen) = &self.seen_json_messages {
-            seen.lock()
-                .expect("seen_json_messages lock")
-                .push(messages.clone());
-        }
-        if let Some(scripted_json) = &self.scripted_json {
+        let index = self.seen_json_messages.as_ref().map_or(0, |seen| {
+            let mut seen = seen.lock().expect("seen_json_messages lock");
+            seen.push(messages.clone());
+            seen.len() - 1
+        });
+        if let Some(scripted_json) = self.scripted_json.get(index) {
             return Ok(scripted_json.clone());
         }
         self.inner.chat_json(messages, think, reasoning_role).await

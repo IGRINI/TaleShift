@@ -8,6 +8,7 @@
 
 mod dnd;
 mod narrative;
+mod npc_sheet;
 mod air_routes;
 mod bestiary;
 mod trophies;
@@ -5342,17 +5343,9 @@ async fn run_generate_npc(session: &mut Session, args: &Value, sink: &Sink) -> T
 
     // 4. Dedicated generator client + rolling history/anti-repeat snapshot.
     let client = session.ensure_character_generator_client();
-    let recent = session.character_generator_anti_repeat.clone();
-    let history = session.character_generator_messages.clone();
-    let generated = match gml_agents::generate_character(
-        client.as_ref(),
-        &mut session.world,
-        &request_payload,
-        &recent,
-        &history,
-    )
-    .await
-    {
+    let result = npc_sheet::generate_and_commit(session, client.as_ref(), &request_payload).await;
+    session.remember_character_generator_client();
+    let (generated, applied) = match result {
         Ok(data) => data,
         Err(e) => {
             sink.emit(ev(
@@ -5370,16 +5363,9 @@ async fn run_generate_npc(session: &mut Session, args: &Value, sink: &Sink) -> T
             );
         }
     };
-    session.character_generator_client = Some(client);
-    session.remember_character_generator_client();
-
-    let generated_value = Value::Object(generated.clone());
-    session.record_character_generator_exchange(&request_payload, &generated_value);
-
-    // 5. Atomic staged-canon commit + card insert.
-    let applied = commit_generated_npc(session, &request_payload, &generated_value);
     let applied_ok = applied.get("ok").and_then(Value::as_bool).unwrap_or(false);
     if applied_ok {
+        session.record_character_generator_exchange(&request_payload, &generated);
         if let Some(key) = generated
             .get("anti_repeat_key")
             .and_then(Value::as_str)
@@ -5652,10 +5638,9 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
         actor.home_place_id = home_place_id.clone();
     }
     if let Some(state) = &mut session.world.narrative {
-        let mut sheet = generated.get("narrative").cloned().unwrap_or_else(||json!({}));
-        if !sheet.is_object() {return json!({"ok":false,"committed":false,"reason":"invalid Narrative NPC sheet"});}
-        sheet["name"]=json!(name);
-        if let Err(reason)=state.add_npc(&npc_id,&sheet) {return json!({"ok":false,"committed":false,"reason":reason});}
+        if let Err(reason) = npc_sheet::insert(state, &npc_id, &name, &generated["narrative"]) {
+            return json!({"ok":false,"committed":false,"code":npc_sheet::INVALID,"reason":reason});
+        }
     }
     session.world.world_canon = staged;
 
