@@ -39,6 +39,18 @@ fn both_rulesets_receive_the_player_notation_as_system_guidance() {
 }
 
 #[test]
+fn both_rulesets_prompt_for_unaddressed_witnesses() {
+    for campaign in [world(), World::new_campaign_for_locale(gml_types::ContentLocale::Russian)] {
+        let messages = gm_policy_request_messages(&campaign, &[], "", GmRequestPolicy::default());
+        assert!(messages.as_array().unwrap().iter().any(|message| {
+            message["role"] == "system"
+                && content(message).contains("call ask_npc for the relevant present named witness even if nobody addressed them")
+                && content(message).contains("without knowing how it happened")
+        }));
+    }
+}
+
+#[test]
 fn default_policy_adds_only_the_rating_block() {
     let world = world();
     let messages = gm_policy_request_messages(&world, &[], "", GmRequestPolicy::default());

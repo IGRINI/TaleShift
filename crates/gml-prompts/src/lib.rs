@@ -779,7 +779,7 @@ mod tests {
     // The selected response language is injected separately at request time.
     const GM_SYSTEM_SHA: &str = "520813a012181cbf9f645ec75a44992a5056e2be349627df272fd2f0f335fab9";
     const NPC_SYSTEM_STATIC_SHA: &str =
-        "2217ff4483380a1102ee6b9a4d584cb2fc915dba60c1bb744c166fa6f1221ca6";
+        "dad49977cea1f82de15bb59024fc650fcaa1adfa604861729a822259b075879e";
     const NPC_CARD_TEMPLATE_SHA: &str =
         "7996b4189350ed25fac6bfafa96d3fff4fe00e6f1ef15576403ef2a4b331a147";
     const NPC_COMPACT_SYSTEM_SHA: &str =
@@ -808,8 +808,8 @@ mod tests {
     fn npc_system_static_byte_identical() {
         assert_bytes_eq!(npc_system_static(), "NPC_SYSTEM_STATIC.txt");
         assert_eq!(sha256_hex(NPC_SYSTEM_STATIC), NPC_SYSTEM_STATIC_SHA);
-        assert_eq!(NPC_SYSTEM_STATIC.chars().count(), 6870);
-        assert_eq!(NPC_SYSTEM_STATIC.len(), 6870);
+        assert_eq!(NPC_SYSTEM_STATIC.chars().count(), 7474);
+        assert_eq!(NPC_SYSTEM_STATIC.len(), 7474);
     }
 
     #[test]

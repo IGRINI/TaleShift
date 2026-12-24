@@ -397,7 +397,8 @@ fn build_gm_tools_for_ruleset(ruleset: Ruleset) -> Vec<Value> {
             "Ask one present, able-to-hear named NPC for their own speech and visible action. \
     WHEN TO CALL: the player addresses, questions, threatens, orders, bargains with, \
     attacks, follows, or otherwise demands a personal reaction from that NPC; or the \
-    NPC must decide/speak/act/show emotion/move for themselves. If the player's latest \
+    NPC witnesses something unusual even without being addressed, or must \
+    decide/speak/act/show emotion/move for themselves. If the player's latest \
     message contains a present NPC's name and asks or accuses them, call this before \
     final narration. DO NOT CALL when the latest action first needs a player-facing \
     reality correction for a missing item, spell, feature, training, authority, body \
