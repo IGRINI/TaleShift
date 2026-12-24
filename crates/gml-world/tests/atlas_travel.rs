@@ -76,12 +76,12 @@ fn teleport_is_instant_and_only_returns_to_an_established_gateway() {
     let origin = world.encounter_place_id().to_owned();
     let before = world.world_canon.clone();
     let trip = world.plan_atlas_trip(far).unwrap();
-    assert_eq!((trip.mode, trip.minutes), ("teleport", 0));
+    assert_eq!((trip.mode.as_str(), trip.minutes), ("teleport", 0));
     assert_eq!(
         world
             .travel_atlas_checked(&origin, far, 1, Some("walk"))
             .unwrap_err(),
-        "stale"
+        "no_route"
     );
     assert_eq!(world.world_canon, before);
     world
@@ -101,7 +101,11 @@ fn teleport_is_instant_and_only_returns_to_an_established_gateway() {
     assert_eq!(world.plan_atlas_trip(from).unwrap().mode, "teleport");
     fact(&mut world, "restriction.teleport");
     assert_ne!(
-        world.plan_atlas_trip(from).ok().map(|plan| plan.mode),
+        world
+            .plan_atlas_trip(from)
+            .ok()
+            .map(|plan| plan.mode)
+            .as_deref(),
         Some("teleport")
     );
     let before = world.world_canon.clone();
@@ -621,4 +625,56 @@ fn remote_site_bonus_scales_with_distance_and_rounds_up_in_bronze() {
     offer["reward_coins"] = json!({"bronze":u64::MAX});
     assert!(world.offer_quest(&offer).is_err());
     assert_eq!(world.quests.len(), 1);
+}
+
+#[test]
+fn movement_list_and_travel_use_the_same_visible_capabilities() {
+    let (mut world, _, to) = campaign(0);
+    let modes = |w: &World| {
+        w.movement_modes()
+            .into_iter()
+            .map(|m| m.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(modes(&world), ["walk", "run"]);
+    fact(&mut world, "ability.flight.magic");
+    fact(&mut world, "movement.skis.12");
+    world
+        .narrative_action(
+            "record_fact",
+            "secret",
+            &json!({
+                "reason":"Unknown to the player",
+                "fact":{"subject":"player","key":"movement.hidden.20","text":"Secret","readers":[]}
+            }),
+            1,
+        )
+        .unwrap();
+    assert_eq!(modes(&world), ["walk", "run", "magic", "movement.skis.12"]);
+    let state = world.player_state_export();
+    assert_eq!(
+        state["player_character"]["movement_modes"][3]["transport"],
+        "Traveler"
+    );
+    let walking = world.plan_atlas_mode(to, "walk").unwrap();
+    let running = world.plan_atlas_mode(to, "run").unwrap();
+    let skiing = world.plan_atlas_mode(to, "movement.skis.12").unwrap();
+    assert_eq!(running.minutes * 2, walking.minutes);
+    assert!(skiing.minutes < running.minutes);
+    assert!(world.plan_atlas_mode(to, "movement.hidden.20").is_err());
+    fact(&mut world, "restriction.flight");
+    assert!(!modes(&world).iter().any(|m| m == "magic"));
+    let before = world.world_canon.clone();
+    assert!(world
+        .travel_atlas_checked(&walking.origin, to, 1, Some("magic"))
+        .is_err());
+    assert_eq!(world.world_canon, before);
+    let trip = world
+        .travel_atlas_checked(&walking.origin, to, 1, Some("run"))
+        .unwrap();
+    assert_eq!(trip.mode, "run");
+    assert_eq!(
+        world.world_canon.clock_minutes,
+        before.clock_minutes + running.minutes
+    );
 }

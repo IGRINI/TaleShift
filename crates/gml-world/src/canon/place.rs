@@ -81,7 +81,7 @@ impl Place {
             .insert(if open { "open_sky" } else { "closed_sky" }.into());
     }
 
-    pub(crate) fn sky_access(&self) -> Option<bool> {
+    pub fn sky_access(&self) -> Option<bool> {
         if self.has_flag("shell") || self.has_flag("closed_sky") || self.has_flag("no_fly") {
             return Some(false);
         }

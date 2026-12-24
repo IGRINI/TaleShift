@@ -268,6 +268,9 @@ impl Session {
         }
         m.insert("world_query_seen".into(), Value::Object(world_query_seen));
 
+        if !self.movement_mode.is_empty() {
+            m.insert("movement_mode".into(), json!(self.movement_mode));
+        }
         m.insert("last_player_action".into(), json!(self.last_player_action));
         m.insert("sid".into(), json!(self.sid_counter));
 
@@ -492,6 +495,7 @@ impl Session {
         }
         session.world_query_seen = world_query_seen;
 
+        session.movement_mode = s(&data, "movement_mode");
         session.last_player_action = s(&data, "last_player_action");
         session.sid_counter = i(&data, "sid");
         session.events = json_list(data.get("events").unwrap_or(&Value::Null))

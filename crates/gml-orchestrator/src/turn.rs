@@ -301,7 +301,6 @@ async fn drive(
 ) -> TurnOutcome {
     let mut journal_turn_state = None;
     let mut map_departure = None;
-    let mut map_question = None;
     let (source, selection) = match (entry, player_text.split_once(' ')) {
         (TurnEntry::Fresh, Some(("/quest", raw))) => {
             journal_turn_state = Some(TurnToolState::new(session));
@@ -313,13 +312,10 @@ async fn drive(
             state.exclusive_movement = true;
             journal_turn_state = Some(state);
             let before = (session.world.time_export(), session.world.world_canon.clock_minutes);
-            let selection = atlas::player_input(&mut session.world, session.turn + 1, raw)
-                .map(|(label, context, question)| {
-                    if question.is_none() {
-                        map_departure = Some(before);
-                    }
-                    map_question = question;
-                    Some((label, context))
+            let selection = atlas::player_input(&mut session.world, session.turn + 1, raw, &session.movement_mode)
+                .map(|pair| {
+                    map_departure = Some(before);
+                    Some(pair)
                 });
             ("Atlas", selection)
         }
@@ -393,6 +389,14 @@ async fn drive(
                 session.gm_messages.push(json!({"role":"user","content":session.world.encounter_context()}));
             }
             narrative::note_conditions(session);
+            if decision.is_none() {
+                if let Some(mode) = session.world.movement_mode(&session.movement_mode) {
+                    let context = json!({"movement_mode":mode});
+                    session.gm_messages.push(json!({"role":"user","content":format!(
+                        "Player's selected movement for this action (including local exits and travel). Use it when moving unless the action explicitly specifies a different method. Selection alone never initiates movement. Do not ask for a mode. If blocked, explain why. {context}"
+                    )}));
+                }
+            }
             session.gm_messages.push(gml_agents::gm_user_message(player_text));
             if let Some((_, result)) = &decision {
                 session.gm_messages.push(json!({"role":"user","content":result}));
@@ -408,13 +412,6 @@ async fn drive(
         TurnEntry::Resume { player_event_index } => {
             session.turn_player_event = Some(player_event_index);
         }
-    }
-
-    if let Some(question) = map_question {
-        question.ask(session, sink, include_player_options_tool);
-        finalize_turn_time(session);
-        session.commit_turn_without_memory_consolidation();
-        return TurnOutcome::Completed;
     }
 
     let mut fell_through = true;
@@ -1248,7 +1245,7 @@ async fn run_executable_tool(
         "set_scene" => run_set_scene(session, args, sink),
         "move_player" => run_move_player(session, args, sink).await,
         "travel_to" => {
-            if args["teleport"] == true && !air_routes::teleport_requested(&session.last_player_action) {
+            if args["teleport"] == true && !air_routes::wants_teleport(session) {
                 return tool_error(
                     "travel_to",
                     "No explicit teleport in the current action. Respect the player's chosen movement.",
@@ -1267,7 +1264,7 @@ async fn run_executable_tool(
             outcome.result
         }
         "relocate_player" if session.world.narrative.is_some()
-            && air_routes::teleport_requested(&session.last_player_action)
+            && air_routes::wants_teleport(session)
             && !session.world.relocation_basis(arg_str(args, "destination_place_id"), arg_str(args, "cause_fact_id")) => {
             tool_error(
                 name,
@@ -2987,7 +2984,9 @@ async fn run_travel_to(session: &mut Session, args: &Value, sink: &Sink) -> Trav
     );
     let before_time = session.world.time_export();
     let before_clock_minutes = session.world.world_canon.clock_minutes;
-    let events = match engine::apply(&mut candidate_canon, &proposed, session.turn) {
+    let transport = air_routes::transport(session);
+    let speed = air_routes::ground_speed(transport.as_ref());
+    let events = match engine::apply_at_speed(&mut candidate_canon, &proposed, session.turn, speed) {
         Ok(events) => events,
         Err(rejection) => {
             return reject_travel_to(
@@ -2999,6 +2998,9 @@ async fn run_travel_to(session: &mut Session, args: &Value, sink: &Sink) -> Trav
         }
     };
     session.world.world_canon = candidate_canon;
+    if let Some(mode) = transport {
+        session.world.move_ridden_mount(&mode);
+    }
     if let Some(summary) = generated_geography.as_ref() {
         sink.emit(ev(
             event_kind::WORLD_STATE_UPDATE,
@@ -3045,7 +3047,7 @@ async fn run_travel_to(session: &mut Session, args: &Value, sink: &Sink) -> Trav
         "title": title,
         "network_id": plan.network_id,
         "link_ids": plan.link_ids,
-        "total_time_minutes": plan.total_time_minutes,
+        "total_time_minutes": engine::travel_minutes(plan.total_time_minutes, speed),
         "risk": plan.risk,
         "elapsed_minutes": elapsed_minutes,
         "clock_minutes": session.world.world_canon.clock_minutes,
@@ -3570,8 +3572,13 @@ from the player's current place.";
 
     let before_time = session.world.time_export();
     let before_clock_minutes = session.world.world_canon.clock_minutes;
-    match engine::apply(&mut session.world.world_canon, &proposed, session.turn) {
+    let transport = air_routes::transport(session);
+    let speed = air_routes::ground_speed(transport.as_ref());
+    match engine::apply_at_speed(&mut session.world.world_canon, &proposed, session.turn, speed) {
         Ok(events) => {
+            if let Some(mode) = transport {
+                session.world.move_ridden_mount(&mode);
+            }
             // LOCKED DECISION #2: rebuild the live scene FROM the canon.
             let elapsed_minutes = sync_canon_move_time(
                 session,
@@ -5069,6 +5076,8 @@ fn commit_generated_location(
     ));
 
     let mut committed_events = Vec::new();
+    let transport = air_routes::transport(session);
+    let speed = air_routes::ground_speed(transport.as_ref());
     for (action, reason) in actions {
         if let Action::MovePlayer { transition_id } = &action {
             if let Err(reason) = air_routes::check_passage(session, transition_id, args) {
@@ -5077,7 +5086,7 @@ fn commit_generated_location(
         }
         let mut proposed = ProposedAction::new(action, "location_generator", &reason);
         proposed.scope = event_scope.clone();
-        match engine::apply(&mut staged, &proposed, session.turn) {
+        match engine::apply_at_speed(&mut staged, &proposed, session.turn, speed) {
             Ok(mut events) => committed_events.append(&mut events),
             Err(rejection) => {
                 return json!({
@@ -5116,6 +5125,9 @@ fn commit_generated_location(
     let event_id = location_event.event_id.clone();
     let event_seq = location_event.seq;
     session.world.world_canon = staged;
+    if let Some(mode) = transport {
+        session.world.move_ridden_mount(&mode);
+    }
 
     let mut memory_ids = Vec::new();
     if !memory_note.is_empty() {

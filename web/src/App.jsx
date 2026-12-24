@@ -46,6 +46,7 @@ import QuestJournal from "./components/QuestJournal.jsx";
 import CharacterNotes from "./components/CharacterNotes.jsx";
 import Toasts, { useToasts } from "./components/Toasts.jsx";
 import BestiaryScreen from "./components/BestiaryScreen.jsx";
+import { useMovement } from "./useMovement.js";
 import WorldMapScreen from "./components/WorldMapScreen.jsx";
 import LocationMapOverlay from "./components/LocationMapOverlay.jsx";
 import { normalizeEntities } from "./entityContext.js";
@@ -364,6 +365,8 @@ export default function App() {
   useEffect(() => () => turnAbortRef.current?.abort(), []);
   const [chats, setChats] = useState([]);
   const [activeChatId, setActiveChatId] = useState("");
+  const movement = useMovement(activeChatId, srv.playerCharacter);
+  const selectedMode = movement.selected.id;
   // Current value for async flows (turn re-attach) that outlive the closure
   // they were created in.
   const activeChatIdRef = useRef("");
@@ -896,7 +899,9 @@ export default function App() {
 
       const attemptChatId = textValue(retryOptions?.chatId) || activeChatId;
       const history = retryOptions?.history || null;
+      const movementMode = retryOptions.movementMode || selectedMode;
       const failedAttempt = {
+        movementMode,
         chatId: attemptChatId,
         text,
         requestId,
@@ -1048,6 +1053,7 @@ export default function App() {
           ? streamTurn(text, requestId, handleTurnEvent, {
               signal: controller.signal,
               legacyResume,
+              movementMode,
               chatId: attemptChatId,
               history,
             })
@@ -1281,6 +1287,7 @@ export default function App() {
     },
     [
       activeChatId,
+      selectedMode,
       busy,
       chatActionBusy,
       contextUsage,
@@ -2293,6 +2300,7 @@ export default function App() {
       return;
     }
     void sendTurn(retryableTurn.text, retryableTurn.requestId, {
+      movementMode: retryableTurn.movementMode,
       legacyResume: retryableTurn.legacyResume === true,
       history: retryableTurn.history || null,
       chatId: retryableTurn.chatId,
@@ -2734,7 +2742,7 @@ export default function App() {
         {/* дровер смонтирован во всех вьюхах: на мобилке он носит навигацию
             разделов; на десктопе вне игры прячется CSS'ом (.sidebar-off-game) */}
         {mainView === "atlas" ? (
-          <WorldMapScreen chatId={activeChatId} worlds={worlds} initialWorldId={atlasTarget.worldId}
+          <WorldMapScreen movementMode={selectedMode} chatId={activeChatId} worlds={worlds} initialWorldId={atlasTarget.worldId}
             quests={srv.quests} initialHex={atlasTarget.chatId === activeChatId ? atlasTarget.hex : null}
             busy={interactionBusy} onReturn={requestMappedLocationTravel}
             onTravel={command => {
@@ -2912,6 +2920,7 @@ export default function App() {
                 locked={interactionBusy}
               />
               <ScenePanel
+                movement={movement} movementDisabled={interactionBusy || !activeChatId}
                 onEquipmentTurn={!interactionBusy && activeChatId ? sendTurn : undefined}
                 mapAvailable={locationMapAvailable}
                 onOpenMap={openLocationMap}

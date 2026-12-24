@@ -41,6 +41,20 @@ pub fn apply(
     proposed: &ProposedAction,
     turn: i64,
 ) -> Result<Vec<CanonEvent>, Rejection> {
+    apply_at_speed(canon, proposed, turn, 5)
+}
+
+pub fn travel_minutes(minutes: i64, speed: u32) -> i64 {
+    let speed = u128::from(speed.max(1));
+    (minutes.max(0) as u128 * 5).div_ceil(speed).min(i64::MAX as u128) as i64
+}
+
+pub fn apply_at_speed(
+    canon: &mut WorldCanon,
+    proposed: &ProposedAction,
+    turn: i64,
+    speed: u32,
+) -> Result<Vec<CanonEvent>, Rejection> {
     // Mandatory gate: reject before any mutation.
     Validator::validate(canon, &proposed.action)?;
 
@@ -68,7 +82,7 @@ pub fn apply(
 
     let committed: Vec<CanonEvent> = match &proposed.action {
         Action::MovePlayer { transition_id } => {
-            apply_move_player(canon, transition_id, turn, &reason)
+            apply_move_player(canon, transition_id, turn, &reason, speed)
         }
         Action::TravelPlayer {
             destination_place_id,
@@ -79,6 +93,7 @@ pub fn apply(
             network_id.as_deref(),
             turn,
             &reason,
+            speed,
         ),
         Action::RelocatePlayer {
             destination_place_id,
@@ -632,6 +647,7 @@ fn apply_move_player(
     transition_id: &str,
     turn: i64,
     reason: &str,
+    speed: u32,
 ) -> Vec<CanonEvent> {
     // The validator guarantees that the endpoint and profile are complete.
     let (from_place, to_place, stored_time, stored_risk) = {
@@ -653,7 +669,7 @@ fn apply_move_player(
             route_id: transition_id.to_string(),
             from_place,
             to_place,
-            duration_minutes: stored_time,
+            duration_minutes: travel_minutes(stored_time, speed),
             risk,
             event_kind: "move_player",
             extra_effects: Vec::new(),
@@ -745,6 +761,7 @@ fn apply_travel_player(
     requested_network_id: Option<&str>,
     turn: i64,
     reason: &str,
+    speed: u32,
 ) -> Vec<CanonEvent> {
     let plan = navigation::plan_travel(canon, destination_place_id, requested_network_id)
         .expect("validated travel plan");
@@ -758,10 +775,11 @@ fn apply_travel_player(
         ),
     );
     let risk = travel::TravelRisk::parse(&plan.risk).expect("validated travel plan risk");
+    let duration = travel_minutes(plan.total_time_minutes, speed);
     let extra_effects = vec![
         format!("travel_network:{}", plan.network_id),
         format!("travel_links:{}", plan.link_ids.join(",")),
-        format!("travel_minutes:{}", plan.total_time_minutes),
+        format!("travel_minutes:{duration}"),
         format!("risk:{}", plan.risk),
     ];
     execute_player_travel(
@@ -770,7 +788,7 @@ fn apply_travel_player(
             route_id,
             from_place: plan.origin_place_id.clone(),
             to_place: plan.destination_place_id.clone(),
-            duration_minutes: plan.total_time_minutes,
+            duration_minutes: duration,
             risk,
             event_kind: "travel_player",
             extra_effects,
@@ -866,6 +884,7 @@ fn execute_player_travel(
                     plan,
                     &situation.site_id,
                     situation.elapsed_minutes,
+                    travel.duration_minutes,
                 ));
             }
             let now = canon.clock_minutes;
@@ -925,20 +944,28 @@ fn active_journey_at_situation(
     plan: &TravelPlan,
     place_id: &str,
     elapsed_minutes: i64,
+    duration_minutes: i64,
 ) -> ActiveJourney {
     let mut journey = ActiveJourney::from_plan(canon, journey_id, plan)
         .expect("validated travel plan can create an active journey");
     let mut elapsed_on_route = elapsed_minutes.max(0);
+    let mut base_minutes = 0_i128;
+    let mut previous = 0;
+
     for (index, link_id) in plan.link_ids.iter().enumerate() {
         let link = canon
             .travel_link(link_id)
             .expect("validated travel plan link");
-        if elapsed_on_route < link.time_cost_minutes {
+        base_minutes += i128::from(link.time_cost_minutes);
+        let end = (base_minutes * i128::from(duration_minutes) / i128::from(plan.total_time_minutes.max(1))) as i64;
+        let cost = end - previous;
+        previous = end;
+        if elapsed_on_route < cost {
             journey.next_link_index = index;
-            journey.remaining_minutes_on_link = link.time_cost_minutes - elapsed_on_route;
+            journey.remaining_minutes_on_link = cost - elapsed_on_route;
             break;
         }
-        elapsed_on_route -= link.time_cost_minutes;
+        elapsed_on_route -= cost;
     }
     journey.elapsed_minutes = elapsed_minutes.max(0);
     journey.interrupt_at(place_id);

@@ -310,6 +310,7 @@ test("streamTurn sends a staged history mutation", async (t) => {
 
   await streamTurn("Иду другим путём", requestId, () => {}, {
     chatId: "source-chat",
+    movementMode: "run",
     history: { kind: "branch", turn: 3, title: "Другой путь" },
   });
 
@@ -317,6 +318,7 @@ test("streamTurn sends a staged history mutation", async (t) => {
     text: "Иду другим путём",
     request_id: requestId,
     chat_id: "source-chat",
+    movement_mode: "run",
     history: { kind: "branch", turn: 3, title: "Другой путь" },
   });
 });

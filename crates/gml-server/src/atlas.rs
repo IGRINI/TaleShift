@@ -41,15 +41,24 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/chats/{id}/atlas/travel", get(travel_preview))
 }
 
+#[derive(Deserialize)]
+struct TravelPreview {
+    x: u16,
+    y: u16,
+    mode: Option<String>,
+}
+
 async fn travel_preview(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Query(destination): Query<AtlasHex>,
+    Query(query): Query<TravelPreview>,
 ) -> Result<Response, Response> {
     let view = with_cached_chat(&state, id, move |rt| {
         let world = &rt.session.world;
         let canon = &world.world_canon;
-        let mut preview = match world.plan_atlas_trip(destination) {
+        let destination = AtlasHex { x: query.x, y: query.y };
+        let mode = query.mode.as_deref().unwrap_or("walk");
+        let mut preview = match world.plan_atlas_mode(destination, mode) {
             Ok(trip) => json!({"ok":true,"trip":trip}),
             Err(reason) => {
                 let gate = canon
@@ -60,7 +69,7 @@ async fn travel_preview(
                 json!({"ok":true,"unavailable":reason,"gateway":gate})
             }
         };
-        let landings = world.atlas_landings(destination);
+        let landings = world.atlas_landings_for(destination, Some(mode));
         if !landings.is_empty() || preview["trip"].is_object() || matches!(preview["unavailable"].as_str(), Some("gateway" | "no_route")) {
             preview["landings"] = json!(landings);
             let site = canon.atlas.as_ref().and_then(|atlas| atlas.sites.iter().find(|site| {

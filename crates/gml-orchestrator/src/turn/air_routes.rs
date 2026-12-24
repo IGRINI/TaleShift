@@ -58,13 +58,79 @@ fn explicit_action(input: &str, pattern: &regex::Regex) -> bool {
         })
 }
 
+pub(super) fn selected(session: &Session) -> &str {
+    let mode = session.movement_mode.as_str();
+    if mode.is_empty() {
+        return "";
+    }
+    static WALK: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"\b(?:пешком|шагом|иду пешком|walk|walking|on foot)\b").unwrap()
+    });
+    static RUN: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"\b(?:бегом|(?:по|до|при|у|вы|за|под|от|в)?бегу|бежим|run|running|sprint)\b",
+        )
+        .unwrap()
+    });
+    let text = &session.last_player_action;
+    if teleport_requested(text) {
+        "teleport"
+    } else if requested(text) {
+        if airborne(mode) {
+            mode
+        } else {
+            ""
+        }
+    } else if explicit_action(text, &RUN) {
+        "run"
+    } else if explicit_action(text, &WALK) {
+        "walk"
+    } else {
+        mode
+    }
+}
+
+fn airborne(mode: &str) -> bool {
+    matches!(mode, "wings" | "magic" | "flying_mount" | "airship")
+}
+
+pub(super) fn wants_teleport(session: &Session) -> bool {
+    selected(session) == "teleport" || teleport_requested(&session.last_player_action)
+}
+
+fn wants_flight(session: &Session) -> bool {
+    airborne(selected(session)) || requested(&session.last_player_action)
+}
+
+pub(super) fn transport(session: &Session) -> Option<gml_world::atlas_travel::MovementMode> {
+    let choice = selected(session);
+    if choice.is_empty() || choice == "walk" {
+        return None;
+    }
+    session.world.movement_mode(choice)
+}
+
+pub(super) fn ground_speed(mode: Option<&gml_world::atlas_travel::MovementMode>) -> u32 {
+    mode.filter(|m| !m.airborne() && m.speed > 0)
+        .map_or(5, |m| m.speed)
+}
+
 const INTENT_REQUIRED: &str = "The current player action does not explicitly request flight. Do not fly, charge flight costs or invent a flight ability. Honor the requested ground movement using a normal route, or explain the obstacle.";
 
 pub(super) fn check_direct_mode(session: &Session, args: &Value) -> Option<ToolExecutionResult> {
     if args["teleport"] == true {
         return None;
     }
-    if !requested(&session.last_player_action) {
+    if wants_teleport(session) && session.world.narrative.is_some() {
+        return Some(tool_error(
+            "travel_to",
+            "Use teleport=true for the selected teleportation mode.",
+            None,
+            "teleport_required",
+            &[],
+        ));
+    }
+    if !wants_flight(session) {
         return (!args["flight_method"].is_null()
             || !args["elapsed_minutes"].is_null()
             || args["open_sky_confirmed"] == true)
@@ -91,7 +157,9 @@ pub(super) fn check_direct_mode(session: &Session, args: &Value) -> Option<ToolE
             &[],
         ));
     }
-    if matches!(arg_str(args, "flight_method"), "magic" | "wings")
+    let method = arg_str(args, "flight_method");
+    if airborne(method)
+        && (!airborne(selected(session)) || method == selected(session))
         && args["elapsed_minutes"].as_i64().is_some_and(|m| m > 0)
         && args["network_id"].is_null()
     {
@@ -99,7 +167,7 @@ pub(super) fn check_direct_mode(session: &Session, args: &Value) -> Option<ToolE
     }
     Some(tool_error(
         "travel_to",
-        "The player chose flight. No movement or time was committed. Correct the call now: supply the available flight_method (magic or wings) and positive elapsed_minutes, omit network_id. For a planned hex use world_atlas travel with the chosen air mode. If flight is unavailable, stay here and explain why.",
+        "The player chose flight. No movement or time was committed. Correct the call now: supply the selected available flight_method and positive elapsed_minutes, omit network_id. For a planned hex use world_atlas travel with the chosen air mode. If flight is unavailable, stay here and explain why.",
         None,
         "flight_parameters_required",
         &[],
@@ -108,8 +176,18 @@ pub(super) fn check_direct_mode(session: &Session, args: &Value) -> Option<ToolE
 
 pub(super) fn check_atlas_mode(session: &Session, args: &Value) -> Option<ToolExecutionResult> {
     let mode = arg_str(args, "mode");
-    let flying = matches!(mode, "wings" | "magic" | "airship" | "flying_mount");
-    if mode == "teleport" || flying == requested(&session.last_player_action) {
+    let choice = selected(session);
+    if !choice.is_empty() && choice != mode {
+        return Some(tool_error(
+            "world_atlas",
+            "Use the selected movement mode.",
+            None,
+            "movement_mode_mismatch",
+            &[],
+        ));
+    }
+    let flying = airborne(mode);
+    if mode == "teleport" || flying == wants_flight(session) {
         return None;
     }
     let (message, code) = if flying {
@@ -127,13 +205,41 @@ pub(super) fn check_atlas_mode(session: &Session, args: &Value) -> Option<ToolEx
 }
 
 pub(super) fn check_passage(session: &Session, id: &str, args: &Value) -> Result<(), String> {
+    let choice = selected(session);
+    let method = args["flight_method"].as_str();
+    if session.world.air_route(id) && airborne(choice) && method.is_some_and(|m| m != choice) {
+        return Err("Use the selected flight method.".into());
+    }
     let access = session
         .world
-        .flight_access(id, args["flight_method"].as_str())?;
-    if access.is_some() && !requested(&session.last_player_action) {
+        .flight_access(id, method.or_else(|| airborne(choice).then_some(choice)))?;
+    if access.is_some() && !wants_flight(session) {
         return Err(INTENT_REQUIRED.into());
     }
     let canon = &session.world.world_canon;
+    if access.is_none()
+        && session.world.narrative.is_some()
+        && canon.transition(id).is_some_and(|edge| {
+            canon
+                .place(&edge.to_place)
+                .is_some_and(|p| p.is_visited() && p.sky_access() == Some(true))
+                && canon
+                    .place(&edge.from_place)
+                    .is_some_and(|p| p.sky_access() == Some(true))
+        })
+        && airborne(choice)
+    {
+        return Err(
+            "Use travel_to with the selected flight method for this open-air destination.".into(),
+        );
+    }
+    if choice == "teleport"
+        && canon
+            .transition(id)
+            .is_some_and(|edge| canon.place(&edge.to_place).is_some_and(|p| p.is_visited()))
+    {
+        return Err("Use travel_to with teleport=true for the selected destination.".into());
+    }
     if access.is_none()
         && session.world.narrative.is_some()
         && canon.transition(id).is_some_and(|edge| {
@@ -142,7 +248,7 @@ pub(super) fn check_passage(session: &Session, id: &str, args: &Value) -> Result
                 .zip(canon.atlas_hex_for_place(&edge.to_place))
                 .is_some_and(|(from, to)| from != to)
         })
-        && requested(&session.last_player_action)
+        && wants_flight(session)
     {
         return Err("The player chose flight. Use a flight to the target hex or a visited open-air place instead of a ground crossing.".into());
     }
@@ -163,6 +269,7 @@ pub(super) fn fly(
     let origin = session.world.world_canon.player_place_id.clone();
     let before_time = session.world.time_export();
     let before_clock = session.world.world_canon.clock_minutes;
+    let transport = session.world.movement_mode(method);
     let proposed = ProposedAction::new(
         Action::FlyPlayer {
             destination_place_id: destination.into(),
@@ -177,6 +284,9 @@ pub(super) fn fly(
         Ok(events) => events,
         Err(err) => return reject_travel_to(destination, &err.code, err.reason, sink),
     };
+    if let Some(mode) = transport {
+        session.world.move_ridden_mount(&mode);
+    }
     let elapsed = sync_canon_move_time(session, sink, before_time, before_clock, "", reason);
     session.world.refresh_scene_from_canon();
     sink.emit(ev(

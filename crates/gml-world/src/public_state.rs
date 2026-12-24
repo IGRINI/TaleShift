@@ -405,6 +405,7 @@ impl World {
         }
         let entities = self.entity_refs();
         let mut player_character = self.player_character_export(true);
+        player_character["movement_modes"] = json!(self.movement_modes());
         let choices = self.player_character.equipment_choices();
         if !choices.is_empty() {
             player_character["equipment_choices"] = json!(choices);

@@ -240,6 +240,7 @@ impl TurnRequestKey {
 /// same work; anything else is a conflicting reuse of the id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TurnFingerprint {
+    movement_mode: String,
     text: String,
     legacy_resume: bool,
     history: Option<TurnHistoryMutation>,
@@ -8065,6 +8066,7 @@ enum TurnHistoryMutation {
 }
 
 struct TurnExecutionRequest {
+    movement_mode: String,
     scope: String,
     chat_id: String,
     text: String,
@@ -8602,6 +8604,7 @@ async fn execute_turn(
     control: Arc<TurnControl>,
 ) -> TurnDone {
     let TurnExecutionRequest {
+        movement_mode,
         scope,
         chat_id,
         text,
@@ -8756,6 +8759,13 @@ async fn execute_turn(
         }
     };
 
+    if !legacy_resume {
+        if !movement_mode.is_empty() && rt.session.world.movement_mode(&movement_mode).is_none() {
+            send_turn_error(&control, "Movement mode unavailable".into());
+            return TurnDone::failed(request_id, false);
+        }
+        rt.session.movement_mode = movement_mode;
+    }
     let resume_checkpoint = if legacy_resume {
         let Some(checkpoint) = legacy_resume_checkpoint(&rt, &text) else {
             send_turn_error(&control, LEGACY_RESUME_REJECTED.to_string());
@@ -9022,7 +9032,9 @@ async fn post_turn(State(state): State<AppState>, body: Bytes) -> Response {
     };
     let control_key = TurnRequestKey::new(&scope, &chat_id, &request_id);
     let fallback_chat_id = chat_id.clone();
+    let movement_mode = body_str(&data, "movement_mode");
     let fingerprint = TurnFingerprint {
+        movement_mode: movement_mode.clone(),
         text: text.clone(),
         legacy_resume,
         history: history.clone(),
@@ -9044,6 +9056,7 @@ async fn post_turn(State(state): State<AppState>, body: Bytes) -> Response {
                 let turn_handle = tokio::spawn(execute_turn(
                     state,
                     TurnExecutionRequest {
+                        movement_mode,
                         scope,
                         chat_id,
                         text,
@@ -12377,6 +12390,7 @@ mod chat_concurrency_tests {
 
     fn test_fingerprint() -> TurnFingerprint {
         TurnFingerprint {
+            movement_mode: String::new(),
             text: "Проверка границы сохранения".to_string(),
             legacy_resume: false,
             history: None,

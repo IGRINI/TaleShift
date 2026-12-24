@@ -501,3 +501,62 @@ async fn flight_belongs_to_a_local_path_and_live_sources_survive_loading() {
         applied.full
     );
 }
+
+#[tokio::test]
+async fn selected_flight_applies_to_generic_location_requests_without_changing_the_action() {
+    let mut s = outdoor_session();
+    fact(&mut s, "gift", "player", "ability.flight.wings");
+    fact(&mut s, "spell", "player", "ability.flight.magic");
+    s.movement_mode = "wings".into();
+    s.last_player_action = "Я хочу перейти в [[loc:roof|Крыша]].".into();
+    let before = s.world.world_canon.clock_minutes;
+    let mut wrong = flight("roof");
+    wrong["flight_method"] = json!("magic");
+    let (_, refused) = run_tool_collect(&mut s, "travel_to", &wrong).await;
+    assert!(refused.model.contains("flight_parameters_required"));
+    s.last_player_action = "Иду пешком на крышу".into();
+    let (_, refused) = run_tool_collect(&mut s, "travel_to", &flight("roof")).await;
+    assert!(refused.model.contains("flight_not_requested"));
+    s.last_player_action = "Я хочу перейти в [[loc:roof|Крыша]].".into();
+    let (_, result) = run_tool_collect(&mut s, "travel_to", &flight("roof")).await;
+    assert_eq!(
+        s.world.world_canon.player_place_id, "roof",
+        "{}",
+        result.model
+    );
+    assert_eq!(s.world.world_canon.clock_minutes, before + 7);
+}
+
+#[tokio::test]
+async fn running_scales_local_exit_time_without_rewriting_the_route() {
+    let mut s = outdoor_session();
+    let canon = &mut s.world.world_canon;
+    let action = Action::CreatePassage {
+        passage_id: "stairs".into(),
+        forward_transition_id: "stairs".into(),
+        reverse_transition_id: String::new(),
+        from_place: canon.player_place_id.clone(),
+        to_place: "roof".into(),
+        directionality: PassageDirectionality::OneWay,
+        forward_label: "stairs".into(),
+        reverse_label: String::new(),
+        kind: "path".into(),
+        time_cost: 9,
+        risk: "none".into(),
+    };
+    canon::apply(canon, &ProposedAction::new(action, "gm", "path"), 1).unwrap();
+    let before = canon.clock_minutes;
+    s.movement_mode = "run".into();
+    s.last_player_action = "Go to the roof".into();
+    let (_, result) = run_tool_collect(&mut s, "move_player", &move_args("stairs")).await;
+    assert_eq!(
+        s.world.world_canon.player_place_id, "roof",
+        "{}",
+        result.model
+    );
+    assert_eq!(s.world.world_canon.clock_minutes, before + 5);
+    assert_eq!(
+        s.world.world_canon.transition("stairs").unwrap().time_cost,
+        9
+    );
+}

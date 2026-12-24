@@ -155,13 +155,13 @@ impl Validator {
                 flight_method,
                 open_sky_confirmed,
             } => {
-                if !matches!(flight_method.as_str(), "wings" | "magic")
+                if !matches!(flight_method.as_str(), "wings" | "magic" | "flying_mount" | "airship")
                     || *elapsed_minutes <= 0
                     || canon.clock_minutes.checked_add(*elapsed_minutes).is_none()
                 {
                     return Err(Rejection::new(
                         "invalid_flight",
-                        "Flight requires wings or magic and a positive duration.",
+                        "Flight requires a valid method and a positive duration.",
                     ));
                 }
                 if destination_place_id == &canon.player_place_id

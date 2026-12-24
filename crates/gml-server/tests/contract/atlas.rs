@@ -103,7 +103,7 @@ async fn atlas_teleport_preview_matches_the_confirmed_turn_without_advancing_tim
     let preview = body(
         get(
             &state,
-            &format!("{path}/travel?x={}&y={}", start.x, start.y),
+            &format!("{path}/travel?mode=teleport&x={}&y={}", start.x, start.y),
         )
         .await,
     );
@@ -124,13 +124,13 @@ async fn atlas_teleport_preview_matches_the_confirmed_turn_without_advancing_tim
 }
 
 #[tokio::test]
-async fn atlas_plan_asks_first_then_travels_once_by_the_chosen_method() {
-    use super::{assert_successful_done, install_identity_spy, post_turn_request, sse_payloads};
+async fn atlas_uses_selected_pace_without_asking_or_switching_to_vehicle() {
+    use super::{assert_successful_done, install_identity_spy, sse_payloads};
     use gml_world::atlas::WorldAtlas;
 
     let tmp = tempfile::tempdir().unwrap();
     let mut state = mock_state(&tmp);
-    let spy = install_identity_spy(&mut state);
+    let _spy = install_identity_spy(&mut state);
     state
         .settings
         .update(json!({"gm_suggest_options":true}).as_object());
@@ -152,68 +152,31 @@ async fn atlas_plan_asks_first_then_travels_once_by_the_chosen_method() {
         ]}}))
         .unwrap();
     let before = world.world_canon.clock_minutes;
-    let discoveries = world.world_canon.atlas_discovery.clone();
     let walking = world.plan_atlas_mode(end, "walk").unwrap();
+    let running = world.plan_atlas_mode(end, "run").unwrap();
+    assert!(running.minutes < walking.minutes);
     state.store.save_owned(runtime).unwrap();
-    let path = format!("/chats/{chat}/atlas/travel");
-    let preview = body(get(&state, &format!("{path}?x={}&y={}", end.x, end.y)).await);
-    assert_eq!(preview["trip"]["mode"], "vehicle");
-    assert_eq!(preview["plan"]["destination"], json!(end));
-    assert!(
-        body(get(&state, &format!("{path}?x={}&y={}", start.x, start.y)).await)["plan"].is_null()
-    );
-    let command = format!(
-        "/atlas {}",
-        json!({"plan":true,"origin":preview["plan"]["origin"],
-        "destination":end,"label":"I want to go there."})
-    );
-    let (_, response) = post_turn_request(&state, &command, Some("plan")).await;
+    let path = format!("/chats/{chat}/atlas/travel?x={}&y={}", end.x, end.y);
+    assert_eq!(body(get(&state, &path).await)["trip"]["mode"], "walk");
+    let preview = body(get(&state, &format!("{path}&mode=run")).await);
+    assert_eq!(preview["trip"]["mode"], "run");
+    assert_eq!(preview["trip"]["minutes"], running.minutes);
+    assert_eq!(body(get(&state, &format!("{path}&mode=wings")).await)["unavailable"], "mode_unavailable");
+    let command = format!("/atlas {}", json!({"origin":running.origin,
+        "destination":end,"mode":"run","label":"I run there."}));
+    let (_, response) = super::post(&state, "/turn", json!({
+        "text":command,"movement_mode":"run","request_id":"run"
+    })).await;
+    let response = String::from_utf8(response).unwrap();
     assert_successful_done(&response);
     let frames = sse_payloads(&response);
-    assert!(
-        frames
-            .iter()
-            .any(|e| e["kind"] == "gm_narration" && e["data"].as_str().unwrap().contains('?')),
-        "{frames:?}"
-    );
-    assert!(frames
-        .iter()
-        .any(|e| e["kind"] == "player_options"
-            && e["data"]["options"].as_array().unwrap().len() >= 4));
-    assert!(!frames
-        .iter()
-        .any(|e| e["kind"] == "time" || e["kind"] == "scene_update"));
-    let saved = state.store.load_chat("shared", &chat).unwrap();
-    let canon = &saved.session.world.world_canon;
-    assert_eq!(canon.planned_destination, Some(end));
-    assert_eq!(canon.player_place_id, walking.origin);
-    assert_eq!(canon.clock_minutes, before);
-    assert_eq!(canon.atlas_discovery, discoveries);
-    spy.lock()
-        .unwrap()
-        .scripted_calls
-        .push_back(gml_types::ParsedCall::new(
-            "world_atlas",
-            json!({"op":"travel","center":end,"mode":"walk"})
-                .as_object()
-                .unwrap()
-                .clone(),
-            "walk",
-        ));
-    let (_, answer) = post_turn_request(&state, "On foot.", Some("answer")).await;
-    assert_successful_done(&answer);
-    assert_eq!(
-        sse_payloads(&answer)
-            .iter()
-            .filter(|e| e["kind"] == "time")
-            .count(),
-        1
-    );
+    assert_eq!(frames.iter().filter(|e| e["kind"] == "time").count(), 1);
+    assert!(!frames.iter().any(|e| e["kind"] == "player_options"));
     let saved = state.store.load_chat("shared", &chat).unwrap();
     let canon = &saved.session.world.world_canon;
     assert_eq!(canon.planned_destination, None);
     assert_eq!(canon.atlas_hex_for_place(&canon.player_place_id), Some(end));
-    assert_eq!(canon.clock_minutes, before + walking.minutes);
+    assert_eq!(canon.clock_minutes, before + running.minutes);
 }
 
 #[tokio::test]
@@ -298,7 +261,7 @@ async fn atlas_flight_can_correct_ground_calls_in_the_same_turn() {
     assert_eq!(canon.clock_minutes, before + flight.minutes);
     assert_eq!(canon.planned_destination, None);
     assert_eq!(canon.player_place_id, "market");
-    let path = format!("/chats/{chat}/atlas/travel?x={}&y={}", start.x, start.y);
+    let path = format!("/chats/{chat}/atlas/travel?mode=magic&x={}&y={}", start.x, start.y);
     let preview = body(get(&state, &path).await);
     let landing = preview["landings"]
         .as_array()

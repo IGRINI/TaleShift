@@ -17,6 +17,12 @@ impl NarrativeState {
         })
     }
 
+    pub(crate) fn movement_facts(&self) -> impl Iterator<Item = &Fact> {
+        self.facts.values().filter(|f| {
+            f.subject == "player" && f.key.starts_with("movement.") && f.visible("player")
+        })
+    }
+
     pub(crate) fn travel_fact(&self, key: &str) -> Option<&str> {
         self.facts
             .get(&format!("player/{key}"))
@@ -109,7 +115,7 @@ impl NarrativeState {
             .is_some_and(|f| f.subject == destination && f.key == "relocation.player")
     }
 
-    pub(crate) fn show_air_edge(&self, row: &mut Value, id: &str) {
+    pub(crate) fn show_air_edge(&self, row: &mut Value, id: &str, can_fly: bool) {
         if !self
             .facts
             .get(&format!("{id}/route.flight"))
@@ -119,7 +125,7 @@ impl NarrativeState {
         }
         row["requires_flight"] = json!(true);
         row["transition_id"] = json!(id);
-        if self.flight_source_for(None, "player").is_err() {
+        if !can_fly {
             row["passable"] = json!(false);
         }
     }
@@ -182,7 +188,24 @@ impl World {
         method: Option<&str>,
     ) -> Result<Option<(&'static str, &str)>, String> {
         match self.narrative.as_ref().filter(|s| s.air_route(id)) {
-            Some(state) => state.flight_source(method).map(Some),
+            Some(state) => {
+                let source = state.flight_source(method);
+                if source.is_ok() || matches!(method, Some("wings" | "magic")) {
+                    return source.map(Some);
+                }
+                for mode in self.movement_modes() {
+                    if !mode.airborne() || method.is_some_and(|id| id != mode.id) {
+                        continue;
+                    }
+                    if mode.id == "airship" {
+                        return Ok(Some(("airship", "player/transport.airship")));
+                    }
+                    if let Some(mount) = mode.mount.and_then(|id| self.creatures.get(&id)) {
+                        return Ok(Some(("flying_mount", &mount.id)));
+                    }
+                }
+                source.map(Some)
+            }
             None => Ok(None),
         }
     }
@@ -201,9 +224,19 @@ impl World {
             .narrative
             .as_ref()
             .ok_or("Direct flight requires Narrative rules.")?;
-        state.flight_source(Some(method))?;
+        let mode = self
+            .movement_mode(method)
+            .filter(|m| m.airborne())
+            .ok_or("Flight requires a usable flight capability or transport.")?;
+        if state.is_taken_out("player") || state.restricted("player", "movement") {
+            return Err("Movement is currently blocked.".into());
+        }
         for id in [self.world_canon.player_place_id.as_str(), destination] {
-            if !self.flight_endpoint_allowed(id, method) {
+            if !mode
+                .flight_checks
+                .iter()
+                .all(|key| self.flight_endpoint_allowed(id, key))
+            {
                 return Err("Takeoff and landing require open sky and unrestricted flight.".into());
             }
         }
@@ -299,7 +332,9 @@ impl World {
             .is_some_and(|edge| edge.from_place == self.world_canon.player_place_id)
         {
             if let Some(state) = &self.narrative {
-                state.show_air_edge(row, id);
+                if state.air_route(id) {
+                    state.show_air_edge(row, id, self.flight_access(id, None).is_ok());
+                }
             }
         }
     }

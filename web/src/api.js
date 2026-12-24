@@ -243,8 +243,8 @@ export const api = {
   worlds: (ruleset) => getJSON(withQuery("/worlds", { ruleset_id: ruleset })),
 
   worldAtlasSummary: (id, signal) => getJSON(withQuery(`/worlds/${encodeURIComponent(id)}/atlas`, { summary: "true" }), { signal }),
-  atlasTravel: (id, { x, y }, signal) =>
-    getJSON(withQuery(`/chats/${encodeURIComponent(id)}/atlas/travel`, { x, y }), { signal }),
+  atlasTravel: (id, { x, y, mode }, signal) =>
+    getJSON(withQuery(`/chats/${encodeURIComponent(id)}/atlas/travel`, { x, y, mode }), { signal }),
   worldAtlas: (scope, id, { fog, dungeonFog, preview }, signal) =>
     getJSON(withQuery(`/${scope === "world" ? "worlds" : "chats"}/${encodeURIComponent(id)}/atlas`, {
       fog: String(fog), dungeon_fog: String(dungeonFog), preview_x: preview?.x,
@@ -761,12 +761,13 @@ export async function streamTurn(
   text,
   requestId,
   onEvent,
-  { signal, legacyResume = false, chatId = "", history = null } = {}
+  { signal, legacyResume = false, chatId = "", history = null, movementMode = "" } = {}
 ) {
   if (!requestId || typeof onEvent !== "function") {
     throw turnStreamError(apiText("invalidTurnRequest", "Invalid turn request"), false);
   }
   const body = { text, request_id: requestId };
+  if (movementMode) body.movement_mode = movementMode;
   if (legacyResume === true) body.legacy_resume = true;
   if (String(chatId || "").trim()) body.chat_id = String(chatId).trim();
   if (history && (history.kind === "edit" || history.kind === "branch")) {

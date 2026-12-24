@@ -1,5 +1,6 @@
 import { useContext, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { atlasCommand, movementLabel } from "../movement.js";
 import { api } from "../api.js";
 import { atlasBiomes, artPending, biomeId, biomeLabel } from "../atlasGeneration.js";
 import { VisibilityContext } from "../devSettings.js";
@@ -19,27 +20,26 @@ function Toggle({ checked, onChange, children, disabled }) {
     onChange={e => onChange(e.target.checked)} />{children}</label>;
 }
 
-function useTravelPreview(chatId, selected, revision) {
+function useTravelPreview(chatId, selected, revision, mode) {
   const [result, setResult] = useState(null);
   const [retry, setRetry] = useState(0);
   const { x, y } = selected || {};
-  const key = JSON.stringify([chatId, x, y, revision, retry]);
+  const key = JSON.stringify([chatId, x, y, mode, revision, retry]);
   useEffect(() => {
     if (!chatId || x == null || y == null) return;
     const controller = new AbortController();
-    api.atlasTravel(chatId, { x, y }, controller.signal).then(data => {
+    api.atlasTravel(chatId, { x, y, mode }, controller.signal).then(data => {
       if (!controller.signal.aborted) setResult({ key, data: data.ok ? data : { error: true } });
     }).catch(() => {
       if (!controller.signal.aborted) setResult({ key, data: { error: true } });
     });
     return () => controller.abort();
-  }, [chatId, x, y, key]);
+  }, [chatId, x, y, key, mode]);
   return { preview: result?.key === key ? result.data : null, retry: () => setRetry(n => n + 1) };
 }
 
-function TravelAction({ selected, onTravel, onReturn, busy, preview, retry, landing, onLanding, fly }) {
+function TravelAction({ onReturn, busy, preview, retry, landing, onLanding, depart }) {
   const { t } = useTranslation("atlas");
-  const { x, y } = selected;
   if (!preview) return <p className="atlas-note" role="status">{t("travel.planning")}</p>;
   if (preview.error) return <button className="btn small" onClick={retry}>{t("retry")}</button>;
   const { unavailable, gateway, landings } = preview;
@@ -48,7 +48,7 @@ function TravelAction({ selected, onTravel, onReturn, busy, preview, retry, land
     {t("travel.landing")}
     <select className="control" disabled={busy} value={landing?.place_id || ""}
       onChange={event => onLanding(landings.find(place => place.place_id === event.target.value))}>
-      <option value="">{t("travel.defaultDestination")}</option>
+      {preview.trip && <option value="">{t("travel.defaultDestination")}</option>}
       {landings.map(place => <option key={place.place_id} value={place.place_id}>{place.name}</option>)}
     </select>
   </label>;
@@ -58,17 +58,14 @@ function TravelAction({ selected, onTravel, onReturn, busy, preview, retry, land
     {unavailable === "gateway" && gateway && <button className="btn small" disabled={busy}
       onClick={() => onReturn(gateway)}>{t("travel.return", { name: gateway.title })}</button>}
   </>;
-  const method = [t("travel." + trip.mode), trip.transport].filter(Boolean).join(" · ");
+  const method = movementLabel(t, { id: trip.mode, transport: trip.transport });
   const teleport = trip.mode === "teleport";
   const duration = teleport ? t("travel.instant") : t("travel.duration", { hours: Math.floor(trip.minutes / 60), minutes: trip.minutes % 60 });
-  const label = t(teleport ? "travel.teleportAction" : "travel.action", { x, y });
   return <div className="atlas-trip">
     {picker}
     <strong>{method}</strong>
     <span>{t("travel.distance", { km: trip.kilometers })} · {duration}</span>
-    <button type="button" className="btn" disabled={busy} onClick={landing ? fly : () => onTravel(
-      "/atlas " + JSON.stringify({ origin: trip.origin, destination: trip.destination, mode: trip.mode, label })
-    )}><Icon name={trip.mode === "walk" ? "walk" : "map"} size={15} />{t(landing ? "travel.fly" : teleport ? "travel.teleportGo" : "travel.go")}</button>
+    <button type="button" className="btn" disabled={busy} onClick={depart}><Icon name={trip.mode === "walk" ? "walk" : "map"} size={15} />{t(landing ? "travel.fly" : teleport ? "travel.teleportGo" : "travel.go")}</button>
   </div>;
 }
 
@@ -148,21 +145,14 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
   const data = current?.data;
   const atlas = data?.atlas;
   const campaign = !isWorld && atlas && current.campaignRevision === campaignRevision ? travel : null;
-  const route = useTravelPreview(campaign?.chatId, selected, campaignRevision);
+  const route = useTravelPreview(campaign?.chatId, selected, campaignRevision, campaign?.movementMode);
   const plan = campaign && route.preview?.plan;
   const [pickedLanding, setPickedLanding] = useState(null);
-  const landing = route.preview?.landings?.includes(pickedLanding) ? pickedLanding : null;
-  function planTravel() {
-    const { origin, destination, site } = plan;
-    if (landing) {
-      const label = t("travel.flyTo", { ...destination, name: landing.name });
-      campaign.onTravel("/atlas " + JSON.stringify({
-        origin, destination, mode: landing.mode, landing_place_id: landing.place_id, label,
-      }));
-      return;
-    }
-    const label = t(site ? "travel.planSite" : "travel.plan", { ...destination, site });
-    campaign.onTravel("/atlas " + JSON.stringify({ plan: true, origin, destination, label }));
+  const landing = route.preview?.landings?.includes(pickedLanding) ? pickedLanding
+    : !route.preview?.trip ? route.preview?.landings?.[0] : null;
+  const trip = landing ? { ...plan, ...landing } : route.preview?.trip;
+  function depart() {
+    if (campaign && trip) campaign.onTravel(atlasCommand(t, trip, landing));
   }
   const geography = useMemo(() => atlasGeography(atlas), [atlas]);
   const targets = useMemo(() => questMarkers(quests, geography.tiles), [quests, geography]);
@@ -270,8 +260,8 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
         geography={geography} showGeography={showGeography} grid={grid} markers={markers} showLabels={showLabels} artUrl={artUrl}
         selected={selected} onSelect={setSelected} focus={focus} currentHex={data.current_hex}
         questTargets={showQuests ? targets : []}
-        selectionAction={plan && <button className="btn primary" type="button" disabled={campaign.busy}
-          onClick={planTravel} title={landing ? landing.name : t("travel.askHint")}><Icon name={landing ? "map" : "walk"} size={15} />{t(landing ? "travel.fly" : "travel.ask")}</button>} />
+        selectionAction={campaign && trip && <button className="btn primary" type="button" disabled={campaign.busy}
+          onClick={depart} title={landing?.name || movementLabel(t, { id: trip.mode, transport: trip.transport })}><Icon name={landing ? "map" : "walk"} size={15} />{t(landing ? "travel.fly" : "travel.go")}</button>} />
         : <div className="atlas-placeholder" role="status">{current ? (current.error || t("noAtlas")) : t("loading")}
           {current?.error && <button className="btn" onClick={() => setRevision(n => n + 1)}>{t("retry")}</button>}</div>}
       {atlas && <div className="atlas-map-footer">
@@ -297,7 +287,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
       </details>
       {atlas && <Inspector atlas={atlas} geography={geography} selected={selected} onFocus={cell => { setSelected(cell); setFocus(cell); }}
         quests={selectedTarget?.quests}
-        travel={campaign && { ...campaign, ...route, landing, onLanding: setPickedLanding, fly: planTravel }}
+        travel={campaign && { ...campaign, ...route, landing, onLanding: setPickedLanding, depart }}
         onPreview={isWorld && !pending ? previewDiscovery : null} />}
       <details className="atlas-section">
         <summary>{t("debug")}</summary>
@@ -349,7 +339,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
 }
 
 export default function WorldMapScreen({ chatId, chatTitle, chatWorldId, chatWorldTitle, worlds, initialWorldId, quests, initialHex, loading, imageEnabled,
-  turnRevision, onOpenLibrary, binding, onWorldUpdated, drafts, setDrafts, onTravel, onReturn, busy }) {
+  turnRevision, onOpenLibrary, binding, onWorldUpdated, drafts, setDrafts, onTravel, onReturn, busy, movementMode }) {
   const { t } = useTranslation("atlas");
   const { mapEditor } = useContext(VisibilityContext);
   const [choice, setChoice] = useState(() => {
@@ -382,7 +372,7 @@ export default function WorldMapScreen({ chatId, chatTitle, chatWorldId, chatWor
     </div>
     {source ? <AtlasPanel key={source.key} canEdit={mapEditor} scope={source.scope} id={source.id} imageEnabled={imageEnabled}
       quests={source.scope === "chat" ? quests : []} initialHex={source.scope === "chat" ? initialHex : null}
-      travel={onTravel && { chatId, onTravel, onReturn, busy }}
+      travel={onTravel && { chatId, onTravel, onReturn, busy, movementMode }}
       turnRevision={turnRevision} binding={binding} onWorldUpdated={onWorldUpdated} draft={source.scope === "world" && drafts.get(source.id)}
       setDraft={update => setDrafts(previous => {
         const next = new Map(previous);

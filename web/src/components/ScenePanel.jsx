@@ -4,6 +4,7 @@ import { sceneVisualKey } from "../sceneVisualKey.js";
 import { sceneInventory } from "../sceneInventory.js";
 import CoinBalance from "./CoinBalance.jsx";
 import { GoodDetails, MaterialCatalog } from "./Goods.jsx";
+import { movementLabel } from "../movement.js";
 import Icon from "./Icon.jsx";
 import { ZoomableImage } from "./ImagePreview.jsx";
 import NpcTooltip from "./NpcTooltip.jsx";
@@ -101,7 +102,19 @@ function Inventory({ inventory, wallet, goods, inventoryRef }) {
   );
 }
 
-function HeroCard({ character, name, hpText, onOpen, saveCharacterControl, onRegenerate }) {
+function MovementPicker({ movement, disabled }) {
+  const { t } = useTranslation("atlas");
+  return <label className="scene-movement">
+    <Icon name="walk" size={16} />
+    <select value={movement.selected.id} disabled={disabled} aria-label={t("travel.method")}
+      title={movementLabel(t, movement.selected)} onChange={event => movement.select(event.target.value)}>
+      {movement.options.map(mode => <option key={mode.id} value={mode.id}>{movementLabel(t, mode)}</option>)}
+    </select>
+    <Icon name="chevron-down" size={14} />
+  </label>;
+}
+
+function HeroCard({ movement, movementDisabled, character, name, hpText, onOpen, saveCharacterControl, onRegenerate }) {
   const { t } = useTranslation("game");
   const hp = character?.hp;
   const role = [
@@ -136,6 +149,7 @@ function HeroCard({ character, name, hpText, onOpen, saveCharacterControl, onReg
         </button>
         {saveCharacterControl}
       </div>
+      {movement && <MovementPicker movement={movement} disabled={movementDisabled} />}
     </section>
   );
 }
@@ -186,6 +200,7 @@ export default function ScenePanel({
   scene,
   narrativeSheet,
   narrativeFacts = [],
+  movement, movementDisabled,
   playerCharacter,
   npcs = [],
   statusLabels = {},
@@ -241,7 +256,7 @@ export default function ScenePanel({
         </button>
         <div className="scene-content">
           {(pcName || saveCharacterControl) && (
-            <HeroCard character={playerCharacter} name={pcName || t("scene.characterFallback")} hpText={hpText}
+            <HeroCard movement={movement} movementDisabled={movementDisabled} character={playerCharacter} name={pcName || t("scene.characterFallback")} hpText={hpText}
               onOpen={() => setDetail("character")} onRegenerate={onRegenerate} saveCharacterControl={saveCharacterControl} />
           )}
           {(sceneClickable || date) && (

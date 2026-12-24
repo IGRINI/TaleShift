@@ -1,3 +1,6 @@
+mod movement;
+pub use movement::MovementMode;
+
 use crate::atlas::{AtlasHex, Biome, WorldAtlas};
 use crate::bestiary::{CreatureSize, CreatureTemplate};
 use crate::{Place, Provenance, World, WorldCanon};
@@ -12,7 +15,7 @@ pub struct AtlasTrip {
     pub destination: AtlasHex,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub landing_place_id: Option<String>,
-    pub mode: &'static str,
+    pub mode: String,
     pub transport: String,
     pub kilometers: u32,
     pub minutes: i64,
@@ -141,11 +144,18 @@ impl World {
     }
 
     pub fn atlas_landings(&self, destination: AtlasHex) -> Vec<Value> {
+        self.atlas_landings_for(destination, None)
+    }
+
+    pub fn atlas_landings_for(&self, destination: AtlasHex, mode: Option<&str>) -> Vec<Value> {
+        if mode.is_some_and(|id| !self.movement_mode(id).is_some_and(|m| m.airborne())) {
+            return Vec::new();
+        }
         self.world_canon.places.values()
             .filter(|p| p.is_visited() && p.sky_access() == Some(true)
                 && self.world_canon.atlas_hex_for_place(&p.place_id) == Some(destination))
             .filter_map(|p| {
-                let trip = self.plan_trip(destination, false, None, Some(&p.place_id)).ok()?;
+                let trip = self.plan_trip(destination, false, mode, Some(&p.place_id)).ok()?;
                 Some(json!({"place_id":p.place_id,"name":p.name,"mode":trip.mode,
                     "minutes":trip.minutes,"kilometers":trip.kilometers,"transport":trip.transport}))
             })
@@ -201,7 +211,7 @@ impl World {
                 origin: canon.player_place_id.clone(),
                 destination,
                 landing_place_id: None,
-                mode: "teleport",
+                mode: "teleport".into(),
                 transport: String::new(),
                 kilometers: u32::from(from.distance(destination))
                     * u32::from(atlas.settings.km_per_hex),
@@ -233,65 +243,14 @@ impl World {
                 true
             }
         };
-        let mut air = None;
-        let mut ground = accepts("walk").then_some((5u32, "walk", "", None));
-        let mut consider_air = |speed, mode, name, mount| {
-            if accepts(mode) && air.as_ref().is_none_or(|&(best, _, _, _)| speed > best) {
-                air = Some((speed, mode, name, mount));
-            }
-        };
-        if let Some(s) = state {
-            for (method, speed) in [("wings", 35), ("magic", 45)] {
-                if s.flight_source(Some(method)).is_ok() && can_fly(method) {
-                    consider_air(speed, method, "", None);
-                }
-            }
-            if let Some(name) = s
-                .travel_fact("transport.airship")
-                .filter(|_| can_fly("vehicle") && !s.restricted("player", "vehicle"))
-            {
-                consider_air(65, "airship", name, None);
-            }
-            if let Some(name) = s
-                .travel_fact("transport.vehicle")
-                .filter(|_| accepts("vehicle") && !s.restricted("player", "vehicle"))
-            {
-                ground = Some((25, "vehicle", name, None));
-            }
-        }
-        for c in self.creatures.values().filter(|c| {
-            c.player_mount && c.active && c.visible && c.place_id == canon.player_place_id
-        }) {
-            if !self.healthy_mount(&c.id)
-                || state.is_some_and(|s| s.restricted("player", "riding"))
-                || required_rank(&c.template).is_none_or(|required| self.riding_rank() < required)
-            {
-                continue;
-            }
-            let skill = |key| u32::from(c.template.skills.get(key).copied().unwrap_or_default());
-            if let Some(method) = flight(&c.template) {
-                if can_fly(method)
-                    && can_fly("mount")
-                    && state.is_none_or(|s| {
-                        !s.restricted(&c.id, "flight")
-                            && !s.restricted(&c.id, &format!("flight.{method}"))
-                    })
-                {
-                    consider_air(
-                        32 + 3 * skill("flight"),
-                        "flying_mount",
-                        &c.name,
-                        Some(&c.id),
-                    );
-                }
-                if !c.template.skills.contains_key("running") {
-                    continue;
-                }
-            }
-            let speed = 10 + skill("running");
-            if accepts("mount") && ground.is_none_or(|(best, _, _, _)| speed > best) {
-                ground = Some((speed, "mount", &c.name, Some(&c.id)));
-            }
+        let modes = self.movement_modes();
+        let candidates = modes.iter().filter(|m| accepts(&m.id) && m.id != "teleport");
+        let air = candidates.clone().filter(|m| m.airborne() && m.flight_checks.iter().all(|key| can_fly(key)))
+            .max_by_key(|m| m.speed);
+        let ground = candidates.filter(|m| !m.airborne() && (requested.is_some() || m.id != "run"))
+            .max_by_key(|m| m.speed);
+        if requested.is_some() && air.is_none() && ground.is_none() {
+            return Err("mode_unavailable");
         }
         let (choice, path) = if let Some(air) = air {
             (air, atlas.hex_path(from, destination, false))
@@ -309,7 +268,7 @@ impl World {
                     .ok_or("no_route")?,
             )
         };
-        let (speed, mode, transport, mount) = choice;
+        let speed = choice.speed;
         let kilometers = (path.len() as u32 - 1) * u32::from(atlas.settings.km_per_hex);
         let minutes = (u64::from(kilometers) * 60).div_ceil(u64::from(speed)) as i64;
         if minutes == 0 || canon.clock_minutes.checked_add(minutes).is_none() {
@@ -319,11 +278,11 @@ impl World {
             origin: canon.player_place_id.clone(),
             destination,
             landing_place_id: landing.map(str::to_owned),
-            mode,
-            transport: transport.into(),
+            mode: choice.id.clone(),
+            transport: choice.transport.clone(),
             kilometers,
             minutes,
-            mount: mount.cloned(),
+            mount: choice.mount.clone(),
             path,
         })
     }
@@ -345,10 +304,7 @@ impl World {
         turn: i64,
         expected_mode: Option<&str>,
     ) -> Result<AtlasTrip, &'static str> {
-        let trip = self.plan_trip(destination, expected_mode.is_some(), None, None)?;
-        if expected_mode.is_some_and(|mode| mode != trip.mode) {
-            return Err("stale");
-        }
+        let trip = self.plan_trip(destination, expected_mode.is_some(), expected_mode, None)?;
         self.commit_atlas_trip(Some(origin), trip, turn)
     }
 
@@ -371,11 +327,7 @@ impl World {
         if expected_origin.is_none() && self.world_canon.planned_destination != Some(destination) {
             return Err("no_matching_selection");
         }
-        let requested = expected_origin.is_none().then_some(mode);
-        let trip = self.plan_trip(destination, false, requested, Some(landing))?;
-        if trip.mode != mode {
-            return Err("stale");
-        }
+        let trip = self.plan_trip(destination, false, Some(mode), Some(landing))?;
         self.commit_atlas_trip(expected_origin, trip, turn)
     }
 
@@ -415,7 +367,7 @@ impl World {
         canon
             .atlas_discovery
             .reveal_path(canon.atlas.as_ref().unwrap(), &trip.path);
-        crate::canon::engine::arrive_atlas(canon, &id, trip.minutes, turn, trip.mode);
+        crate::canon::engine::arrive_atlas(canon, &id, trip.minutes, turn, &trip.mode);
         self.time.absolute_minutes = canon.clock_minutes;
         self.time.last_advance_minutes = trip.minutes;
         if let Some(mount) = &trip.mount {
