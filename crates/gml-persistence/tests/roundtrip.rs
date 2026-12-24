@@ -77,6 +77,52 @@ fn runtime_from_payload_value(payload: &Value) -> DialogRuntime {
 }
 
 #[test]
+fn cache_miss_cannot_restore_an_old_snapshot_after_consecutive_writes() {
+    use std::sync::{mpsc, Mutex};
+    use std::time::Duration;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (started, wait) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let gate = Arc::new(Mutex::new(None));
+    let on_load = gate.clone();
+    let factory: ClientFactory = Arc::new(move || {
+        let blocked: Option<mpsc::Receiver<()>> = on_load.lock().unwrap().take();
+        if let Some(blocked) = blocked {
+            started.send(()).unwrap();
+            blocked.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        client()
+    });
+    let store = Arc::new(
+        DialogStore::new(
+            tmp.path().join("dialogs.sqlite3").to_string_lossy(),
+            factory,
+            Arc::new(Config::from_env()),
+        )
+        .unwrap(),
+    );
+    let chat = store.get_active("shared").unwrap();
+    let mut first = store.take_for_update("shared", &chat).unwrap();
+    *gate.lock().unwrap() = Some(resume);
+    let reader = store.clone();
+    let id = chat.clone();
+    let read = std::thread::spawn(move || {
+        reader
+            .with_runtime("shared", &id, |rt| rt.session.last_player_action.clone())
+            .unwrap()
+    });
+    wait.recv_timeout(Duration::from_secs(10)).unwrap();
+    first.session.last_player_action = "new action".into();
+    store.save_owned(first).unwrap();
+    drop(store.take_for_update("shared", &chat).unwrap());
+    release.send(()).unwrap();
+    assert_eq!(read.join().unwrap().as_deref(), Some("new action"));
+    let latest = store.take_for_update("shared", &chat).unwrap();
+    assert_eq!(latest.session.last_player_action, "new action");
+}
+
+#[test]
 fn legacy_fate_dialog_resumes_as_narrative_and_saves_as_version_three() {
     let (store, _dir) = temp_store();
     let mut payload: Value = serde_json::from_str(&read_compact()).unwrap();

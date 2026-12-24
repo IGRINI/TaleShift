@@ -7432,7 +7432,7 @@ async fn post_delete_chat(State(state): State<AppState>, AxPath(id): AxPath<Stri
     // cancel the live turns and cross the same fence the cancel endpoint
     // uses: after this, each turn either committed already (and gets deleted
     // with the chat) or can no longer commit.
-    let _delete_guard = state.turn_registry.begin_chat_delete(&scope, &chat_id);
+    let delete_guard = state.turn_registry.begin_chat_delete(&scope, &chat_id);
     let live_turns = state.turn_registry.live_for_chat(&scope, &chat_id);
     if !live_turns.is_empty() {
         for control in &live_turns {
@@ -7456,7 +7456,10 @@ async fn post_delete_chat(State(state): State<AppState>, AxPath(id): AxPath<Stri
     let settings = state.settings.clone();
     let content_locale = response_content_locale(&state);
     let store = state.store.clone();
+    let guard = state.chat_lock(&chat_id).lock_owned().await;
     let res = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        let _delete_guard = delete_guard;
         let result = store.delete_chat(&scope, &chat_id)?;
         if result.get("deleted").and_then(Value::as_bool) != Some(true) {
             let reason = result
@@ -9224,7 +9227,7 @@ async fn get_turn_stream(
         Err(response) => return response,
     };
     let key = TurnRequestKey::new(&scope, &chat_id, &request_id);
-    if let Some(control) = state.turn_registry.get(&key) {
+    if let Some(control) = state.turn_registry.get(&key).filter(|c| !c.is_finished()) {
         return turn_feed_response(control, request_id, chat_id);
     }
 
@@ -12701,6 +12704,25 @@ mod chat_concurrency_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn delete_waits_for_a_detached_chat_write() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = state(&tmp);
+        let scope = chat_scope_id();
+        let chat = state.store.get_active(&scope).unwrap();
+        let guard = state.chat_lock(&chat).lock_owned().await;
+        let runtime = state.store.take_for_update(&scope, &chat).unwrap();
+        let mut delete = Box::pin(post_delete_chat(State(state.clone()), AxPath(chat.clone())));
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(100), &mut delete)
+            .await
+            .is_err());
+        assert!(state.store.chat_exists(&scope, &chat).unwrap());
+        state.store.save_owned(runtime).unwrap();
+        drop(guard);
+        assert_eq!(delete.await.status(), StatusCode::OK);
+        assert!(!state.store.chat_exists(&scope, &chat).unwrap());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn debug_mutation_saves_resolved_chat_during_active_switch() {
         let tmp = tempfile::tempdir().unwrap();
         let state = state(&tmp);
@@ -12737,14 +12759,11 @@ mod chat_concurrency_tests {
                 .activate_chat(&switch_scope, &chat_b)
                 .expect("activate B")
         });
-        // Activation updates SQLite before it reaches the cache currently held
-        // by the mutation. This deterministically exercises the old race.
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(switch.await.unwrap());
         release_tx.send(()).unwrap();
 
         let response = mutation.await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        assert!(switch.await.unwrap());
 
         let saved_a = state.store.load_chat(&scope, &chat_a).unwrap();
         assert_eq!(saved_a.session.last_player_action, "ACTIVE_SWITCH_SENTINEL");

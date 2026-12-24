@@ -235,6 +235,12 @@ enum PreparedHistoryKind {
     Branch { title: String },
 }
 
+#[derive(Default)]
+struct RuntimeCache {
+    entries: HashMap<(String, String), DialogRuntime>,
+    invalidations: u64,
+}
+
 /// `class DialogStore` — SQLite-backed, content-addressed dialog persistence.
 pub struct DialogStore {
     db_path: String,
@@ -252,7 +258,7 @@ pub struct DialogStore {
     /// observe an empty scope and create a different initial chat.
     active_state_lock: Mutex<()>,
     /// In-memory cache, updated after each DB write (mirrors Python `_cache`).
-    cache: Mutex<HashMap<(String, String), DialogRuntime>>,
+    cache: Mutex<RuntimeCache>,
     /// Config carrier for the embeddings purge on delete (best-effort).
     config: Arc<Config>,
 }
@@ -297,7 +303,7 @@ impl DialogStore {
             default_binding,
             default_connector: None,
             active_state_lock: Mutex::new(()),
-            cache: Mutex::new(HashMap::new()),
+            cache: Mutex::default(),
             config,
         };
         store.init_db()?;
@@ -334,7 +340,7 @@ impl DialogStore {
             default_binding,
             default_connector,
             active_state_lock: Mutex::new(()),
-            cache: Mutex::new(HashMap::new()),
+            cache: Mutex::default(),
             config,
         };
         drop(default_client);
@@ -1915,12 +1921,7 @@ impl DialogStore {
         guest_id: &str,
         chat_id: &str,
     ) -> Result<DialogRuntime, StoreError> {
-        let cached = self
-            .cache
-            .lock()
-            .expect("cache mutex poisoned")
-            .remove(&(guest_id.to_owned(), chat_id.to_owned()));
-        let Some(mut runtime) = cached else {
+        let Some(mut runtime) = self.cache_remove(guest_id, chat_id) else {
             return self.load_chat(guest_id, chat_id);
         };
         self.resolve_first_portraits(&mut runtime)?;
@@ -1940,17 +1941,21 @@ impl DialogStore {
     ) -> Result<Option<T>, StoreError> {
         let key = (guest_id.to_owned(), chat_id.to_owned());
         let mut cache = self.cache.lock().expect("cache mutex poisoned");
-        if let Some(rt) = cache.get_mut(&key) {
-            return f(rt).map(Some);
-        }
-        drop(cache);
-        match self.load_chat(guest_id, chat_id) {
-            Ok(rt) => {
-                let mut cache = self.cache.lock().expect("cache mutex poisoned");
-                f(cache.entry(key).or_insert(rt)).map(Some)
+        loop {
+            if let Some(rt) = cache.entries.get_mut(&key) {
+                return f(rt).map(Some);
             }
-            Err(StoreError::ChatNotFound(_)) => Ok(None),
-            Err(e) => Err(e),
+            let observed = cache.invalidations;
+            drop(cache);
+            let loaded = match self.load_chat(guest_id, chat_id) {
+                Ok(rt) => rt,
+                Err(StoreError::ChatNotFound(_)) => return Ok(None),
+                Err(e) => return Err(e),
+            };
+            cache = self.cache.lock().expect("cache mutex poisoned");
+            if observed == cache.invalidations {
+                return f(cache.entries.entry(key).or_insert(loaded)).map(Some);
+            }
         }
     }
 
@@ -1959,18 +1964,20 @@ impl DialogStore {
         self.cache
             .lock()
             .expect("cache mutex poisoned")
+            .entries
             .insert(key, runtime);
     }
 
-    fn cache_remove(&self, guest_id: &str, chat_id: &str) {
-        self.cache
-            .lock()
-            .expect("cache mutex poisoned")
-            .remove(&(guest_id.to_string(), chat_id.to_string()));
+    fn cache_remove(&self, guest_id: &str, chat_id: &str) -> Option<DialogRuntime> {
+        let mut cache = self.cache.lock().expect("cache mutex poisoned");
+        cache.invalidations = cache.invalidations.wrapping_add(1);
+        cache.entries.remove(&(guest_id.to_owned(), chat_id.to_owned()))
     }
 
     fn cache_clear(&self) {
-        self.cache.lock().expect("cache mutex poisoned").clear();
+        let mut cache = self.cache.lock().expect("cache mutex poisoned");
+        cache.invalidations = cache.invalidations.wrapping_add(1);
+        cache.entries.clear();
     }
 
     /// Run a closure with a mutable reference to a cached runtime, loading it

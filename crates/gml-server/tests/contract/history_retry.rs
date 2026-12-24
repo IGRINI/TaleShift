@@ -40,6 +40,34 @@ async fn assert_superseded(state: &AppState, body: &Value) {
 }
 
 #[tokio::test]
+async fn unread_stream_cannot_replay_an_edit_that_has_been_replaced() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let chat = seed_completed_turn_checkpoint(&state, "Look around");
+    let edit = json!({"chat_id":chat,"request_id":"early","text":"Read the map",
+        "history":{"kind":"edit","turn":1}});
+    let unread = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/turn")
+                .header("content-type", "application/json")
+                .body(Body::from(edit.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unread.status(), StatusCode::OK);
+    wait_for_committed_turn(&state, &chat, "early").await;
+    let later = json!({"chat_id":chat,"request_id":"later","text":"Follow the path",
+        "history":{"kind":"edit","turn":1}});
+    assert_eq!(turn(&state, &later).await["ok"], true);
+    let response = get(&state, &format!("/turn/early/stream?chat_id={chat}")).await;
+    assert_eq!(response.0, StatusCode::CONFLICT);
+    drop(unread);
+}
+
+#[tokio::test]
 async fn delayed_edit_retry_cannot_truncate_newer_history_after_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);
