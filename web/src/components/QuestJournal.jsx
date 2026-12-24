@@ -1,31 +1,38 @@
 import { useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { questHex } from "../questMap.js";
 import CoinBalance from "./CoinBalance.jsx";
 import Icon from "./Icon.jsx";
 import "./quest-journal.css";
 
-function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, onDecision, onTravel }) {
+function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, onDecision, onTravel, onShowHex }) {
   const { t } = useTranslation("game", { keyPrefix: "questJournal" });
   const confirmation = useRef(null);
   const questionId = useId();
   const noteId = useId();
   const active = quest.status === "active";
   const offered = quest.status === "offered";
-  const hex = quest.destination_hex ?? quest.travel_hex;
+  const hex = questHex(quest);
   const canTravel = active && !quest.arrived && quest.destination &&
     (!quest.destination_id || quest.destination_id !== currentLocation);
   return (
     <details className="quest-entry" open={initiallyOpen}>
       <summary>
         <strong>{quest.title}</strong>
-        <span className={"quest-status quest-status--" + quest.status}>{t("status." + quest.status)}</span>
+        <span className={"quest-status quest-status--" + quest.status}>{t("status." + quest.status)}
+          {hex && <span className="quest-summary-hex"> · {t("hex", hex)}</span>}
+        </span>
         <Icon name="chevron-down" size={14} className="quest-caret" />
       </summary>
       <div className="quest-entry-body">
         <p>{quest.description}</p>
         <dl>
           <div><dt>{t("giver")}</dt><dd>{quest.giver}</dd></div>
-          <div><dt>{t("destination")}</dt><dd>{quest.destination}{hex && ` (${hex.x}, ${hex.y})`}
+          <div><dt>{t("destination")}</dt><dd>{quest.destination}
+            {hex && <button className="quest-hex" type="button" onClick={() => onShowHex(hex)}
+              title={t("showHex", hex)} aria-label={t("showHex", hex)}>
+              <Icon name="map" size={14} />{t("hex", hex)}
+            </button>}
             {quest.arrived && <span className="quest-arrived"><Icon name="check" size={13} />{t("visited")}</span>}
           </dd></div>
           <div><dt>{t("difficulty")}</dt><dd>{t("difficulties." + quest.difficulty)}</dd></div>
@@ -75,7 +82,7 @@ function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, on
   );
 }
 
-export default function QuestJournal({ quests, busy, currentLocation, onTurn, onTravel }) {
+export default function QuestJournal({ quests, busy, currentLocation, onTurn, onTravel, onShowHex }) {
   const { t } = useTranslation("game", { keyPrefix: "questJournal" });
   const { t: atlas } = useTranslation("atlas");
   const dialog = useRef(null);
@@ -110,7 +117,7 @@ export default function QuestJournal({ quests, busy, currentLocation, onTurn, on
 
   function entry(quest, initiallyOpen = false) {
     return <QuestEntry key={quest.id} quest={quest} initiallyOpen={initiallyOpen}
-      actionsDisabled={busy} currentLocation={currentLocation} onDecision={decide} onTravel={travel} />;
+      actionsDisabled={busy} currentLocation={currentLocation} onDecision={decide} onTravel={travel} onShowHex={onShowHex} />;
   }
 
   return (

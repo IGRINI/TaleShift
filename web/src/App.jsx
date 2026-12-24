@@ -381,7 +381,7 @@ export default function App() {
   const [worldsLoading, setWorldsLoading] = useState(true);
   const [worldsError, setWorldsError] = useState("");
   const [selectedWorldId, setSelectedWorldId] = useState("");
-  const [atlasWorldId, setAtlasWorldId] = useState("");
+  const [atlasTarget, setAtlasTarget] = useState({});
   const [atlasDrafts, setAtlasDrafts] = useState(() => new Map());
   const unsavedMap = Array.from(atlasDrafts.values()).some(draft => draft.atlas !== draft.base);
   useEffect(() => {
@@ -1561,11 +1561,12 @@ export default function App() {
     setStatus("");
     setMainView("bestiary");
   }, []);
-  const showAtlas = () => {
-    setAtlasWorldId(mainView === "world-studio" ? selectedWorldId : "");
+  const openAtlas = target => {
+    setAtlasTarget(target);
     setStatus("");
     setMainView("atlas");
   };
+  const showAtlas = () => openAtlas({ worldId: mainView === "world-studio" ? selectedWorldId : "" });
 
   // ---- studios ----
   const openWorldStudio = useCallback(
@@ -2739,7 +2740,8 @@ export default function App() {
         {/* дровер смонтирован во всех вьюхах: на мобилке он носит навигацию
             разделов; на десктопе вне игры прячется CSS'ом (.sidebar-off-game) */}
         {mainView === "atlas" ? (
-          <WorldMapScreen chatId={activeChatId} worlds={worlds} initialWorldId={atlasWorldId}
+          <WorldMapScreen chatId={activeChatId} worlds={worlds} initialWorldId={atlasTarget.worldId}
+            quests={srv.quests} initialHex={atlasTarget.chatId === activeChatId ? atlasTarget.hex : null}
             busy={interactionBusy} onReturn={requestMappedLocationTravel}
             onTravel={command => {
               if (interactionBusy || turnInFlightRef.current) return;
@@ -2935,6 +2937,7 @@ export default function App() {
                 {activeChatId && <QuestJournal
                   key={activeChatId}
                   quests={srv.quests}
+                  onShowHex={hex => openAtlas({ chatId: activeChatId, hex })}
                   busy={interactionBusy}
                   currentLocation={srv.scene?.location_id}
                   onTurn={sendTurn}

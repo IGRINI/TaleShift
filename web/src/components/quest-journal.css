@@ -78,6 +78,22 @@
 .quest-status--offered { color: var(--brand-text); }
 .quest-status--active, .quest-arrived { color: var(--ok); }
 .quest-status--failed { color: var(--danger); }
+.quest-entry[open] .quest-summary-hex { display: none; }
+.quest-summary-hex { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.quest-hex {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--brand-text);
+  cursor: pointer;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.quest-hex:hover { text-decoration: underline; }
 .quest-entry-body { display: grid; gap: 14px; padding: 2px 14px 14px; font-size: 13px; line-height: 1.5; }
 .quest-entry-body p, .quest-entry-body dl, .quest-entry-body dd, .quest-entry-body ul { margin: 0; }
 .quest-entry-body p { white-space: pre-line; }

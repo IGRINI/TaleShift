@@ -508,6 +508,7 @@ fn hex_contracts_track_actual_travel_and_keep_objectives_separate() {
     world.travel_atlas(&origin, to, 1).unwrap();
     let journal = world.player_quests();
     assert_eq!(journal[0]["arrived"], true);
+    assert_eq!(journal[0]["map_hex"], json!(to));
     assert!(journal[0].get("travel_hex").is_none());
     assert_eq!(journal[1]["arrived"], false);
     assert_eq!(world.accept_quest("later").unwrap()["arrived"], true);
@@ -542,14 +543,31 @@ fn journal_routes_to_a_remote_site_only_after_its_location_is_public() {
         "destination":"Outpost","destination_id":id,"difficulty":"easy","reward":"Badge","objectives":["Deliver"]});
     let view = world.offer_quest(&offer).unwrap();
     assert!(view.get("travel_hex").is_none());
+    assert!(view.get("map_hex").is_none());
     let canon = &mut world.world_canon;
     canon
         .atlas_discovery
         .learn_site(canon.atlas.as_ref().unwrap(), &id);
     let view = world.accept_quest("parcel").unwrap();
     assert_eq!(view["travel_hex"], json!(hex));
+    assert_eq!(view["map_hex"], json!(hex));
     assert!(view.get("destination_id").is_none());
     assert_eq!(view["arrived"], false);
+}
+
+#[test]
+fn local_quest_place_is_mapped_without_a_travel_route() {
+    let (mut world, from, _) = campaign(0);
+    let offer = json!({"id":"parcel","title":"Delivery","giver":"Guild","description":"Deliver the parcel",
+        "destination":"Yard","destination_id":world.encounter_place_id(),"difficulty":"easy","reward":"Badge","objectives":["Deliver"]});
+    world.offer_quest(&offer).unwrap();
+    world.accept_quest("parcel").unwrap();
+    let view = &world.player_quests()[0];
+    assert_eq!(view["map_hex"], json!(from));
+    assert_eq!(view["arrived"], true);
+    assert!(view.get("travel_hex").is_none());
+    assert!(view.get("travel_origin").is_none());
+    assert!(json!(world.quests)[0].get("map_hex").is_none());
 }
 
 #[test]

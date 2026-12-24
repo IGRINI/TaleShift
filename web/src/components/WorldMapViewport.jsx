@@ -102,7 +102,27 @@ function svgPoint(svg, clientX, clientY) {
   return matrix && new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
 }
 
-export default function WorldMapViewport({ atlas, geography, showGeography, grid, markers, showLabels, labels = atlas.labels, artUrl, selected, onSelect, onActivate, onPaintStroke, paintColor, focus, currentHex, selectionAction }) {
+export function QuestBadge() {
+  return <>
+    <circle r="3.5" fill="#ffbf43" stroke="#48270e" strokeWidth=".65" />
+    <path d="M0 -1.9V.35M0 1.85v.05" stroke="#38230c" strokeWidth="1.15" strokeLinecap="round" />
+  </>;
+}
+
+function QuestHighlight({ hex, quests, index }) {
+  const { x, y } = hexCenter(hex.x, hex.y);
+  const outline = hexPath(hex.x, hex.y);
+  return <g className="atlas-quest-highlight" data-quest-index={index} strokeLinejoin="round">
+    <title>{quests.map(quest => quest.title).join("\n")}</title>
+    <g transform={`translate(${x} ${y}) scale(.86) translate(${-x} ${-y})`}>
+      <path d={outline} fill="#ffbf43" fillOpacity=".18" stroke="#48270e" strokeWidth="3.8" vectorEffect="non-scaling-stroke" />
+      <path d={outline} fill="none" stroke="#ffbf43" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+    </g>
+    <g transform={`translate(${x + 5.5} ${y - 5.5})`}><QuestBadge /></g>
+  </g>;
+}
+
+export default function WorldMapViewport({ atlas, geography, showGeography, grid, markers, showLabels, labels = atlas.labels, artUrl, selected, onSelect, onActivate, onPaintStroke, paintColor, focus, currentHex, selectionAction, questTargets = [] }) {
   const { t } = useTranslation("atlas");
   const id = useId();
   const svg = useRef(null);
@@ -181,7 +201,9 @@ export default function WorldMapViewport({ atlas, geography, showGeography, grid
       drag.current = { id: event.pointerId, cells: new Map(), last: null };
       extendStroke(drag.current, event);
     } else {
-      drag.current = { id: event.pointerId, px: event.clientX, py: event.clientY, camera, scale: matrix.a, moved: false, panOnly };
+      const marker = event.target.closest("[data-quest-index]");
+      const questHex = marker && questTargets[marker.dataset.questIndex].hex;
+      drag.current = { id: event.pointerId, px: event.clientX, py: event.clientY, camera, scale: matrix.a, moved: false, panOnly, questHex };
     }
     event.currentTarget.setPointerCapture(event.pointerId);
   }
@@ -208,7 +230,7 @@ export default function WorldMapViewport({ atlas, geography, showGeography, grid
     cancelGesture();
     if (d.moved || d.panOnly) return;
     const at = svgPoint(svg.current, event.clientX, event.clientY);
-    if (at) (onActivate || onSelect)(hitHex(at.x, at.y, atlas.width, atlas.height));
+    if (at) (onActivate || onSelect)(d.questHex || hitHex(at.x, at.y, atlas.width, atlas.height));
   }
   function stepZoom(factor) {
     setCamera(c => clampCamera({ ...c, zoom: c.zoom * factor }, bounds));
@@ -245,10 +267,12 @@ export default function WorldMapViewport({ atlas, geography, showGeography, grid
       {showLabels && <MapLabels atlas={atlas} labels={labels} geography={geography} markers={symbols}
         bounds={bounds} scale={fitScale * zoom} camera={camera} viewport={viewport} />}
       {strokePath && <path d={strokePath} fill={paintColor} fillOpacity=".85" stroke="white" strokeWidth=".45" pointerEvents="none" />}
+      {selected && <path d={hexPath(selected.x, selected.y)} fill="none" stroke="#ffe8aa" strokeWidth="2" vectorEffect="non-scaling-stroke" />}
       {currentHex && <path d={hexPath(currentHex.x, currentHex.y)} fill="none" stroke="#a8e8fd" strokeWidth="2.2" strokeDasharray="4 1.5" vectorEffect="non-scaling-stroke">
         <title>{t("currentHex")}</title>
       </path>}
-      {selected && <path d={hexPath(selected.x, selected.y)} fill="none" stroke="#ffe8aa" strokeWidth="2" vectorEffect="non-scaling-stroke" />}
+      {questTargets.map(({ hex, quests }, index) =>
+        <QuestHighlight key={hex.x + "," + hex.y} hex={hex} quests={quests} index={index} />)}
     </svg>
     {anchor && <div className="atlas-selection-action" style={{
       left: `clamp(0px, ${anchor.left}px - 100px, 100% - 200px)`,

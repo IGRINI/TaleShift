@@ -314,13 +314,15 @@ impl World {
             }
             canon.atlas_hex_for_place(id)
         });
-        if let Some(hex) = target.filter(|hex| {
-            canon
+        if let Some(hex) = target {
+            fields.insert("map_hex".into(), json!(hex));
+            if canon
                 .atlas_hex_for_place(&canon.player_place_id)
-                .is_some_and(|here| here != *hex)
-        }) {
-            fields.insert("travel_hex".into(), json!(hex));
-            fields.insert("travel_origin".into(), json!(canon.player_place_id));
+                .is_some_and(|here| here != hex)
+            {
+                fields.insert("travel_hex".into(), json!(hex));
+                fields.insert("travel_origin".into(), json!(canon.player_place_id));
+            }
         }
         view
     }

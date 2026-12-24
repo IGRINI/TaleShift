@@ -311,6 +311,8 @@
     "empty": "No open quests. Ask a guild or someone nearby about work.",
     "giver": "Quest giver",
     "destination": "Destination",
+    "hex": "Hex ({{x}}, {{y}})",
+    "showHex": "Show hex ({{x}}, {{y}}) on the world map",
     "difficulty": "Difficulty",
     "reward": "Reward",
     "travelBonus": "Travel pay included",
