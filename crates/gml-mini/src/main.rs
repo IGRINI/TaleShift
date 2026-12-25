@@ -1,96 +1,23 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod placement;
 mod server;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "macos")]
+use tauri::window::{Effect, EffectsBuilder};
+
 use tauri::{
     menu::MenuBuilder,
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    window::{Effect, EffectsBuilder},
-    AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent,
+    AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-const WIDTH: f64 = 372.;
-const HEIGHT: f64 = 690.;
-#[cfg(any(windows, target_os = "macos"))]
-const CORNER_RADIUS: f64 = 26.;
-
-#[derive(Default)]
-struct Expanded(AtomicBool);
-
-fn bounds(
-    origin: PhysicalPosition<i32>,
-    work: PhysicalSize<u32>,
-    scale: f64,
-    wide: bool,
-    top: bool,
-) -> (PhysicalSize<u32>, PhysicalPosition<i32>) {
-    let pixels = |n: f64| (n * scale).round() as u32;
-    let margin = pixels(12.).min(work.width / 4).min(work.height / 4);
-    let width = pixels(if wide { 840. } else { WIDTH }).min(work.width - 2 * margin);
-    let height = pixels(if wide { 860. } else { HEIGHT }).min(work.height - 2 * margin);
-    let x = origin.x + (work.width - margin - width) as i32;
-    let y = origin.y
-        + if top {
-            margin
-        } else {
-            work.height - margin - height
-        } as i32;
-    (
-        PhysicalSize::new(width, height),
-        PhysicalPosition::new(x, y),
-    )
-}
-
-#[cfg(windows)]
-fn clip_backdrop(window: &WebviewWindow, size: PhysicalSize<u32>, scale: f64) {
-    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
-
-    let Ok(hwnd) = window.hwnd() else { return };
-    let diameter = (2. * CORNER_RADIUS * scale).round() as i32;
-    unsafe {
-        let region = CreateRoundRectRgn(
-            0,
-            0,
-            size.width as i32 + 1,
-            size.height as i32 + 1,
-            diameter,
-            diameter,
-        );
-        if !region.is_invalid() && SetWindowRgn(hwnd, Some(region), true) == 0 {
-            let _ = DeleteObject(region.into());
-        }
-    }
-}
-
-fn position(window: &WebviewWindow, wide: bool, cursor: bool) -> tauri::Result<()> {
-    let monitor = if cursor {
-        let p = window.cursor_position()?;
-        window.monitor_from_point(p.x, p.y)?
-    } else {
-        window.current_monitor()?
-    };
-    if let Some(monitor) = monitor.or(window.primary_monitor()?) {
-        let work = monitor.work_area();
-        let (size, pos) = bounds(
-            work.position,
-            work.size,
-            monitor.scale_factor(),
-            wide,
-            cfg!(target_os = "macos"),
-        );
-        window.set_size(size)?;
-        window.set_position(pos)?;
-        #[cfg(windows)]
-        clip_backdrop(window, size, monitor.scale_factor());
-    }
-    Ok(())
+fn hide(window: &WebviewWindow) -> tauri::Result<()> {
+    placement::remember(window);
+    window.hide()
 }
 
 fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
-    let wide = window.state::<Expanded>().0.load(Ordering::Relaxed);
-    position(window, wide, true)?;
     window.unminimize()?;
     window.show()?;
     window.set_focus()
@@ -99,7 +26,7 @@ fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
 fn toggle(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("pulse") {
         if window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false) {
-            let _ = window.hide();
+            let _ = hide(&window);
         } else {
             let _ = reveal(&window);
         }
@@ -117,15 +44,9 @@ enum Action {
 #[tauri::command]
 fn mini_window(window: WebviewWindow, action: Action) -> tauri::Result<()> {
     match action {
-        Action::Hide => window.hide(),
+        Action::Hide => hide(&window),
         Action::Drag => window.start_dragging(),
-        Action::Resize => {
-            let state = window.state::<Expanded>();
-            let wide = !state.0.load(Ordering::Relaxed);
-            position(&window, wide, false)?;
-            state.0.store(wide, Ordering::Relaxed);
-            Ok(())
-        }
+        Action::Resize => placement::toggle_size(&window),
     }
 }
 
@@ -136,12 +57,13 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     let window = WebviewWindowBuilder::new(app, "pulse", WebviewUrl::App("index.html".into()))
         .title("TaleShift Mini")
-        .inner_size(WIDTH, HEIGHT)
+        .inner_size(placement::WIDTH, placement::HEIGHT)
         .visible(false)
         .decorations(false)
         .shadow(false)
         .transparent(true)
-        .resizable(false)
+        .resizable(true)
+        .min_inner_size(placement::MIN_WIDTH, placement::MIN_HEIGHT)
         .skip_taskbar(true)
         .disable_drag_drop_handler()
         .on_navigation(move |url| handle.state::<server::Server>().allows(url))
@@ -152,31 +74,20 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             tauri::webview::NewWindowResponse::Deny
         })
         .build()?;
-    #[cfg(target_os = "windows")]
-    let _ = window.set_effects(EffectsBuilder::new().effect(Effect::Acrylic).build());
     #[cfg(target_os = "macos")]
     let _ = window.set_effects(
         EffectsBuilder::new()
             .effect(Effect::Popover)
             .state(tauri::window::EffectState::Active)
-            .radius(CORNER_RADIUS)
+            .radius(26.)
             .build(),
     );
 
     let panel = window.clone();
     window.on_window_event(move |event| {
-        #[cfg(windows)]
-        if let WindowEvent::ScaleFactorChanged {
-            scale_factor,
-            new_inner_size,
-            ..
-        } = event
-        {
-            clip_backdrop(&panel, *new_inner_size, *scale_factor);
-        }
         if let WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
-            let _ = panel.hide();
+            let _ = hide(&panel);
         }
     });
 
@@ -217,6 +128,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             _ => {}
         })
         .build(app)?;
+    placement::restore(&window)?;
     reveal(&window)?;
     Ok(())
 }
@@ -225,30 +137,20 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| toggle(app)))
         .manage(server::Server::default())
-        .manage(Expanded::default())
+        .manage(placement::Compact::default())
         .invoke_handler(tauri::generate_handler![
             server::connect,
             server::server_hint,
             mini_window
         ])
         .setup(setup)
-        .run(tauri::generate_context!())
-        .expect("TaleShift Mini");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn anchored_to_the_work_area_at_native_dpi() {
-        let origin = PhysicalPosition::new(-1440, 40);
-        let work = PhysicalSize::new(1440, 920);
-        let (size, pos) = bounds(origin, work, 1.25, false, false);
-        assert_eq!(size, PhysicalSize::new(465, 863));
-        assert_eq!(pos, PhysicalPosition::new(-480, 82));
-        let (size, pos) = bounds(origin, work, 2., true, true);
-        assert_eq!(size, PhysicalSize::new(1392, 872));
-        assert_eq!(pos, PhysicalPosition::new(-1416, 64));
-    }
+        .build(tauri::generate_context!())
+        .expect("TaleShift Mini")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                if let Some(window) = app.get_webview_window("pulse") {
+                    placement::remember(&window);
+                }
+            }
+        });
 }

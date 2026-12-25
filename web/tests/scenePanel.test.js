@@ -40,6 +40,15 @@ test("the collapsed check journal shows a count only when history is available",
   assert.doesNotMatch(html, /Reach the pier/);
 });
 
+test("the Mini rail check button keeps the journal name accessible and only shows the count", () => {
+  const state = { history: [{ id: "one" }, { id: "two" }] };
+  const html = render(Journal, { state, compact: true });
+  assert.match(html, /aria-label="Why it happened · 2"/);
+  assert.match(html, /class="check-count">2<\/span>/);
+  assert.doesNotMatch(html, />Why it happened</);
+  assert.equal(render(Journal, { state: { history: [] }, compact: true }), "");
+});
+
 test("checks show the latest explanation first and only the ratings disclosed by the game", () => {
   const html = render(CheckList, {
     playerName: "Lena", npcs: [{ id: "guard_id", label: "Watchman" }],

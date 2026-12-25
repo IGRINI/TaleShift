@@ -249,7 +249,9 @@ Mini is a separate tray or menu bar client. It loads the compact UI from an upda
 
 Enter the server origin, including its port, for example `http://127.0.0.1:8000`. Use the server computer's LAN address from another machine. HTTPS requires a trusted certificate. The client remembers the last successful address. Before the first connection you can set `TALESHIFT_SERVER`. Right-click the tray or menu bar icon and choose **Server…** to change it, or **Quit TaleShift Mini** to exit.
 
-Click the icon to toggle the window. The diagonal arrows switch between the 372 × 690 widget and the expanded layout. Use the clock for games, the portrait for your character and **+** by the input for the model picker.
+Click the icon to show or hide Mini. Drag the header or empty space in the left rail to move the window. Drag the edges to resize it. Mini starts at 372 × 690 and remembers its size and position across restarts. At 620 pixels wide, the scene appears beside the chat. The diagonal arrows also switch between the compact and expanded layouts.
+
+The left rail has the character portrait, the **Why it happened** journal (question mark), the context ring and the clock for switching games. Use **+** by the input for the model picker.
 
 ## Important limitations
 

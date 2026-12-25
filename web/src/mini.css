@@ -19,10 +19,10 @@ html.mini {
   background: linear-gradient(155deg,#414f61,#16212c 65%,#253c43);
 }
 html.mini-native, .mini body { background: transparent; }
-.mini body { border-radius: var(--mini-radius); overflow: hidden; }
+.mini body { border-radius: var(--mini-radius); overflow: hidden; clip-path: inset(0 round var(--mini-radius)); }
 .mini .app {
   border-radius: inherit;
-  background: radial-gradient(ellipse at 2% 2%,#d9edff1d,transparent 55%),rgba(9,15,28,.72);
+  background: radial-gradient(ellipse at 2% 2%,#d9edff1d,transparent 55%),rgba(24,29,40,.88);
   overflow: hidden;
 }
 .mini #root { border-radius: inherit; }
@@ -78,7 +78,21 @@ html.mini-native, .mini body { background: transparent; }
 .mini .mini-health { display: grid; width: 30px; gap: 4px; color: var(--brand-text); text-align: center; font-size: 11px; font-weight: 650; }
 .mini .mini-health progress { height: 4px; border-radius: 5px; overflow: hidden; }
 .mini .mini-rail hr { flex: none; width: 26px; height: 1px; margin: 5px 0 1px; border: 0; background: var(--border-1); }
-.mini .mini-spacer { flex: 1; }
+.mini .mini-spacer { flex: 1; align-self: stretch; cursor: grab; }
+.mini .mini-rail .narrative-journal { margin: 0; width: 34px; }
+.mini .mini-rail :is(.check-launch,.context-ring) {
+  display: grid; place-items: center; position: relative; flex: none; margin: 0; padding: 0;
+  width: 34px; height: 34px; border: 0; border-radius: 50%; background: none; cursor: pointer;
+}
+.mini .mini-rail :is(.check-launch,.context-ring):is(:hover,:focus-visible,[aria-expanded="true"]) {
+  background: #ffffff15; color: var(--brand-text);
+}
+.mini .mini-rail .check-launch .ico { color: inherit; }
+.mini .mini-rail .check-launch .check-count {
+  position: absolute; top: -1px; right: -3px; min-width: 15px; padding: 1px 3px;
+  font: 600 10px/13px var(--font-ui); color: var(--brand-text); background: var(--surface-2); border-radius: 8px;
+}
+.mini .mini-rail .context-ring svg { width: 18px; height: 18px; }
 .mini .app-body:has(.chat-sidebar.is-open, .mini-bag, .wd-modal) { z-index: 6; }
 .mini .app .chat-sidebar {
   display: flex; position: fixed; inset: 0 auto 0 0; width: min(350px,calc(100vw - 34px));
@@ -100,7 +114,7 @@ html.mini-native, .mini body { background: transparent; }
 .mini .scene-panel-summary > .ico:first-child { color: var(--brand-text); }
 .mini .scene-summary-main { min-width: 0; }
 .mini .scene-summary-caret { margin: 0; }
-.mini .scene-summary-meta { display: flex; align-items: center; gap: 5px; font-size: 11.5px; margin-left: auto; order: 2; }
+.mini .scene-summary-meta { display: flex; flex: none; align-items: center; gap: 5px; font-size: 11.5px; margin-left: auto; order: 2; }
 .mini .scene-summary-meta::before { display: none; }
 .mini .scene-panel.is-open { background: var(--surface-1); }
 .mini .scene-panel .tablet-clock { display: none; }
@@ -114,6 +128,12 @@ html.mini-native, .mini body { background: transparent; }
 .mini .mini-bag .scene-inventory { padding: 0; border-top: 0; }
 .mini .mini-bag .scene-inventory > summary { display: none; }
 .mini .scene-content .game-context-bar { grid-column: 1; padding-inline: 0; height: auto; }
+.mini .game-context-map span { display: none; }
+.mini .game-badges { flex-wrap: wrap; gap: 4px 10px; }
+.mini .game-badge:first-child { flex-basis: 100%; }
+.mini .game-badge:nth-child(2) { border: 0; padding: 0; }
+.mini .game-badge:not(:first-child) { max-width: calc(50% - 5px); }
+.mini .game-badges .game-badge:last-child { display: flex; padding-left: 8px; }
 .mini .scene-content { grid-template-columns: minmax(0,1fr); grid-template-rows: auto; }
 .mini .scene-content .scene-log { grid-area: auto; }
 .mini .chat-scroller, .mini .player-input-layer { scrollbar-gutter: auto; scrollbar-width: thin; }
@@ -146,7 +166,7 @@ html.mini-native, .mini body { background: transparent; }
 .mini .composer-actions { bottom: 5.5px; right: 5.5px; gap: 1px; }
 .mini .composer #send { width: 35px; height: 35px; border-radius: 50%; }
 .mini #send:disabled:not([data-mode="stop"]) { opacity: .8; }
-.mini #status:not(:has(.context-ring)):has(> div:empty) { display: none; }
+.mini #status:has(> div:empty) { display: none; }
 .mini .quick-replies { gap: 3px; }
 .mini .quick-replies-list { gap: 6px; max-height: min(18vh,110px); }
 .mini .quick-reply { background: #ffffff10; font-size: 11.5px; font-weight: 510; border-radius: 17px; padding: 7px 10px; }
@@ -174,8 +194,8 @@ html.mini-native, .mini body { background: transparent; }
   .mini .mini-window { margin-left: 0; }
   .mini .header-nav-btn span { position: static; clip-path: none; width: auto; height: auto; }
   .mini .chat-pane .chat-pane-body {
-    display: grid; grid-template-columns: minmax(230px,38%) minmax(0,1fr);
-    grid-template-rows: minmax(0,1fr) auto auto;
+    display: grid; grid-template-columns: clamp(230px,38%,320px) minmax(0,1fr);
+    grid-template-rows: minmax(0,1fr) auto;
   }
   .mini .chat-pane-body > .scene-panel {
     display: flex; grid-area: 1 / 1 / -1 / 2; max-height: none; height: 100%; width: 100%;
@@ -185,9 +205,8 @@ html.mini-native, .mini body { background: transparent; }
   .mini .scene-panel:not(.is-open) .scene-content { display: grid; }
   .mini .scene-content { padding: 12px; }
   .mini .chat-pane-body > .chat { grid-area: 1 / 2; }
-  .mini .chat-pane-body > .narrative-journal { grid-area: 2 / 2; }
-  .mini .chat-pane-body > footer { grid-area: 3 / 2; }
-  .mini .chat-pane-body:has(.scene-panel.is-open) > :is(.chat,.narrative-journal,footer) { visibility: visible; }
+  .mini .chat-pane-body > footer { grid-area: 2 / 2; }
+  .mini .chat-pane-body:has(.scene-panel.is-open) > :is(.chat,footer) { visibility: visible; }
 }
 @media (max-width: 355px) {
   html.mini { --mini-rail: 44px; }
@@ -195,6 +214,6 @@ html.mini-native, .mini body { background: transparent; }
   .mini .chat-inner { padding: 0 10px; }
   .mini .composer .player-input-layer { font-size: 13px; }
 }
-@media (max-height: 490px) {
-  .mini .mini-rail { gap: 3px; padding-block: 6px; }
+@media (max-height: 520px) {
+  .mini .mini-rail { gap: clamp(1px, 8vh - 34px, 7px); padding-block: 6px; }
 }

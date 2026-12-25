@@ -17,11 +17,12 @@ function Control({ label, icon, onClick, disabled, children }) {
 
 export function MiniWindowButtons() {
   const { t } = useTranslation("common");
-  const [wide, setWide] = useState(window.innerWidth > 600);
+  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 620px)").matches);
   useEffect(() => {
-    const resize = () => setWide(window.innerWidth > 600);
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
+    const query = window.matchMedia("(min-width: 620px)");
+    const resize = () => setWide(query.matches);
+    query.addEventListener("change", resize);
+    return () => query.removeEventListener("change", resize);
   }, []);
   if (!window.__TAURI__) return null;
   return <div className="mini-window">
@@ -32,7 +33,7 @@ export function MiniWindowButtons() {
 }
 
 export default function MiniRail({
-  panel, setPanel, onChats, onSettings, children, playerCharacter, narrativeSheet, scene, ...detail
+  panel, setPanel, onChats, onSettings, children, indicators, playerCharacter, narrativeSheet, scene, ...detail
 }) {
   const { t } = useTranslation("game");
   const hero = playerCharacter || narrativeSheet;
@@ -67,7 +68,10 @@ export default function MiniRail({
       <Control icon="bag" label={inventory} onClick={() => setPanel("bag")} disabled={!hero} />
       {children}
       <Control icon="users" label={t("scenePanel.nearby")} onClick={() => setPanel("scene")} disabled={!scene} />
-      <div className="mini-spacer" />
+      <div className="mini-spacer" onMouseDown={event => {
+        if (event.button === 0) windowAction("drag");
+      }} />
+      {indicators}
       <Control icon="clock" label={t("history.gamesAria")} onClick={onChats} />
       <Control icon="sliders" label={t("settings:title")} onClick={onSettings} />
     </aside>

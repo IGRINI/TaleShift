@@ -68,7 +68,7 @@ export function CheckList({ history, playerName, npcs }) {
   </div>;
 }
 
-export default function NarrativeJournal({ state, playerName, npcs = [] }) {
+export default function NarrativeJournal({ state, playerName, npcs = [], compact = false }) {
   const { t } = useTranslation("narrative");
   const id = useId();
   const anchor = useRef(null);
@@ -80,13 +80,15 @@ export default function NarrativeJournal({ state, playerName, npcs = [] }) {
     const node = panel.current;
     const trigger = anchor.current;
     return autoUpdate(trigger, node, () => {
-      const { left, bottom, width } = trigger.getBoundingClientRect();
+      const rect = trigger.getBoundingClientRect();
+      const left = compact ? rect.right + 10 : rect.left;
+      const bottom = compact ? Math.min(window.innerHeight - 8, Math.max(220, rect.bottom)) : rect.bottom;
       node.style.left = left + "px";
-      node.style.width = width + "px";
+      node.style.width = (compact ? Math.min(460, window.innerWidth - left - 10) : rect.width) + "px";
       node.style.bottom = Math.max(8, window.innerHeight - bottom) + "px";
       node.style.maxHeight = Math.min(window.innerHeight * 0.65, bottom - 8, 520) + "px";
     });
-  }, [open, count]);
+  }, [open, count, compact]);
   if (!count) return null;
   const title = <>
     <Icon name="scroll" size={15} />
@@ -94,8 +96,10 @@ export default function NarrativeJournal({ state, playerName, npcs = [] }) {
     <span className="check-count">{count}</span>
   </>;
   return <div className="narrative-journal" ref={anchor}>
-    <button className="check-launch" type="button" popoverTarget={id} aria-expanded={open} aria-haspopup="dialog">
-      {title}<Icon name="chevron-up" size={14} />
+    <button className="check-launch" type="button" popoverTarget={id} aria-expanded={open} aria-haspopup="dialog"
+      title={compact ? t("journal") : undefined} aria-label={compact ? t("journal") + " · " + count : undefined}>
+      {compact ? <><Icon name="help" size={20} /><span className="check-count">{count}</span></>
+        : <>{title}<Icon name="chevron-up" size={14} /></>}
     </button>
     <div className="check-panel" id={id} role="dialog" aria-label={t("journal")} ref={panel} popover="auto"
       onToggle={event => setOpen(event.newState === "open")}>

@@ -98,7 +98,7 @@ function percent(used, limit) {
   return Math.max(0, Math.min(100, Math.round((u / l) * 100)));
 }
 
-function ContextRing({ context, modelWindow }) {
+export function ContextRing({ context, modelWindow, placement = "left" }) {
   const { t, i18n } = useTranslation("game");
   const { active, limit, check, compact } = chapterBudget(context, modelWindow);
   if (!limit) return null;
@@ -114,7 +114,7 @@ function ContextRing({ context, modelWindow }) {
   return (
     <Tooltip
       className="context-ring"
-      placement="left"
+      placement={placement}
       pinnable
       content={<div className="ui-tip-head"><b>{title}</b><span>{tokens}</span></div>}
     >
@@ -767,7 +767,7 @@ export default function Composer({
           <div id="status">
             <div>{compaction ? <CompactProgress value={compaction} /> :
               status ? <><span className="pulse" />{status}</> : null}</div>
-            <ContextRing context={contextUsage} modelWindow={modelWindow} />
+            {!isMini && <ContextRing context={contextUsage} modelWindow={modelWindow} />}
           </div>
         </div>
         {vis.tokenCards ? <RunUsage run={runUsage} /> : null}

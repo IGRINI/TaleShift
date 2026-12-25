@@ -8,7 +8,13 @@ body {
   padding: 48px 26px 8px;
   font: 14px/1.5 system-ui, sans-serif;
   color: #fffcf8;
-  background: linear-gradient(150deg,#49536085,transparent 58%),rgba(9,15,28,.83);
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(150deg,#49536085,transparent 58%),rgba(24,29,40,.88);
   border-radius: 26px;
 }
 header { position: absolute; inset: 3px 6px auto; height: 45px; text-align: right; cursor: grab; }

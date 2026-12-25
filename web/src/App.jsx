@@ -30,7 +30,7 @@ import Header from "./components/Header.jsx";
 import { isMini } from "./mini.js";
 import MiniRail from "./components/MiniRail.jsx";
 import Chat from "./components/Chat.jsx";
-import Composer from "./components/Composer.jsx";
+import Composer, { ContextRing } from "./components/Composer.jsx";
 import DebugPanel from "./components/DebugPanel.jsx";
 import ChatHistorySidebar from "./components/ChatHistorySidebar.jsx";
 import WorldArchitectPanel from "./components/WorldArchitectPanel.jsx";
@@ -2674,6 +2674,11 @@ export default function App() {
     [models, srv.modelBinding]
   );
   const interactionBusy = busy || chatActionBusy || initialStateLoading || !!pendingTurn;
+  const modelWindow = currentModel?.context_window || currentModel?.max_context_window || 0;
+  const checkJournal = srv.narrative && (
+    <NarrativeJournal key={`check-journal-${activeChatId}`} compact={isMini}
+      state={srv.narrative} playerName={srv.playerCharacter?.name} npcs={srv.npcs} />
+  );
   const mapChat = chats.find(chat => sameChatId(chat.id, activeChatId));
   const isGame = mainView === "chat";
   const locationMapAvailable = hasLocationGraph(srv.locationGraph);
@@ -2794,6 +2799,7 @@ export default function App() {
         {isMini && (
           <MiniRail panel={miniPanel} setPanel={setMiniPanel} onChats={toggleChats}
             onSettings={() => setSettingsOpen(true)}
+            indicators={<>{checkJournal}<ContextRing context={contextUsage} modelWindow={modelWindow} placement="right" /></>}
             playerCharacter={srv.playerCharacter} narrativeSheet={srv.narrative?.player_character}
             scene={srv.scene} sceneFacts={srv.narrative?.facts?.filter(f => f.subject !== "player")}
             npcs={srv.npcs} statusLabels={srv.statusLabels}
@@ -3004,8 +3010,7 @@ export default function App() {
                   onRegenerateVisual={onRegenerateVisual}
                 />
               </SpeechContext.Provider>}
-              {srv.narrative && <NarrativeJournal key={`check-journal-${activeChatId}`} state={srv.narrative}
-                playerName={srv.playerCharacter?.name} npcs={srv.npcs} />}
+              {!isMini && checkJournal}
               <Composer
                 key={isMini ? `composer-${activeChatId}` : "composer"}
                 drafts={miniDrafts}
@@ -3022,7 +3027,7 @@ export default function App() {
                 playerOptions={playerOptions}
                 runUsage={runUsage}
                 contextUsage={contextUsage}
-                modelWindow={currentModel?.context_window || currentModel?.max_context_window || 0}
+                modelWindow={modelWindow}
                 speechToTextEnabled={speechToTextEnabled}
                 localStt={localStt}
                 speechMuted={speechMuted}
