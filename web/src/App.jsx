@@ -2690,7 +2690,7 @@ export default function App() {
   const sceneBackgroundUrl = isGame ? textValue(srv.scene?.image_url) : "";
   const gameContext = (
     <GameContextBar
-      key={activeChatId}
+      key={`game-context-${activeChatId}`}
       time={srv.time}
       onToggleChats={mobile ? undefined : toggleChats}
       chatsOpen={chatsOpen}
@@ -3004,10 +3004,10 @@ export default function App() {
                   onRegenerateVisual={onRegenerateVisual}
                 />
               </SpeechContext.Provider>}
-              {srv.narrative && <NarrativeJournal key={activeChatId} state={srv.narrative}
+              {srv.narrative && <NarrativeJournal key={`check-journal-${activeChatId}`} state={srv.narrative}
                 playerName={srv.playerCharacter?.name} npcs={srv.npcs} />}
               <Composer
-                key={isMini ? activeChatId : "composer"}
+                key={isMini ? `composer-${activeChatId}` : "composer"}
                 drafts={miniDrafts}
                 onSend={send}
                 onInterruptReading={readingTurn ? interruptReading : undefined}
