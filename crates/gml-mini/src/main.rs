@@ -13,6 +13,8 @@ use tauri::{
 
 const WIDTH: f64 = 372.;
 const HEIGHT: f64 = 690.;
+#[cfg(any(windows, target_os = "macos"))]
+const CORNER_RADIUS: f64 = 26.;
 
 #[derive(Default)]
 struct Expanded(AtomicBool);
@@ -41,6 +43,27 @@ fn bounds(
     )
 }
 
+#[cfg(windows)]
+fn clip_backdrop(window: &WebviewWindow, size: PhysicalSize<u32>, scale: f64) {
+    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+
+    let Ok(hwnd) = window.hwnd() else { return };
+    let diameter = (2. * CORNER_RADIUS * scale).round() as i32;
+    unsafe {
+        let region = CreateRoundRectRgn(
+            0,
+            0,
+            size.width as i32 + 1,
+            size.height as i32 + 1,
+            diameter,
+            diameter,
+        );
+        if !region.is_invalid() && SetWindowRgn(hwnd, Some(region), true) == 0 {
+            let _ = DeleteObject(region.into());
+        }
+    }
+}
+
 fn position(window: &WebviewWindow, wide: bool, cursor: bool) -> tauri::Result<()> {
     let monitor = if cursor {
         let p = window.cursor_position()?;
@@ -59,6 +82,8 @@ fn position(window: &WebviewWindow, wide: bool, cursor: bool) -> tauri::Result<(
         );
         window.set_size(size)?;
         window.set_position(pos)?;
+        #[cfg(windows)]
+        clip_backdrop(window, size, monitor.scale_factor());
     }
     Ok(())
 }
@@ -114,6 +139,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .inner_size(WIDTH, HEIGHT)
         .visible(false)
         .decorations(false)
+        .shadow(false)
         .transparent(true)
         .resizable(false)
         .skip_taskbar(true)
@@ -133,12 +159,21 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         EffectsBuilder::new()
             .effect(Effect::Popover)
             .state(tauri::window::EffectState::Active)
-            .radius(26.)
+            .radius(CORNER_RADIUS)
             .build(),
     );
 
     let panel = window.clone();
     window.on_window_event(move |event| {
+        #[cfg(windows)]
+        if let WindowEvent::ScaleFactorChanged {
+            scale_factor,
+            new_inner_size,
+            ..
+        } = event
+        {
+            clip_backdrop(&panel, *new_inner_size, *scale_factor);
+        }
         if let WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
             let _ = panel.hide();

@@ -23,18 +23,9 @@ html.mini-native, .mini body { background: transparent; }
 .mini .app {
   border-radius: inherit;
   background: radial-gradient(ellipse at 2% 2%,#d9edff1d,transparent 55%),rgba(9,15,28,.72);
-  border: 1px solid #ffffff50;
-  box-shadow: inset 1px 2px 3px #ffffff38,inset -2px -1px 5px #fff2,inset 0 0 19px #e3feff0f;
   overflow: hidden;
 }
 .mini #root { border-radius: inherit; }
-.mini .app::after {
-  content: ""; pointer-events: none; position: absolute; inset: -1px; border-radius: inherit;
-  padding: 1.5px; z-index: 20;
-  background: linear-gradient(145deg,#fff,#ffffff50 10%,#fff0 22%,#fff6 47%,#fff0 70%,#fff1 91%,#fffc);
-  mask: linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
-  mask-composite: exclude;
-}
 .mini .app > header {
   display: flex; padding: 10px 9px; gap: 5px; align-items: center;
   height: var(--header-h); min-height: var(--header-h); background: transparent; border-color: var(--border-1);
