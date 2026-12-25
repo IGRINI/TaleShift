@@ -63,7 +63,7 @@ function Wallet({ wallet, money }) {
   );
 }
 
-function Inventory({ inventory, wallet, goods, inventoryRef }) {
+export function Inventory({ inventory, wallet, goods, inventoryRef }) {
   const { t } = useTranslation("game");
   const { items, money } = sceneInventory(inventory, wallet);
   const known = new Map((goods || []).map(good => [good.name, good]));
@@ -194,6 +194,7 @@ function Nearby({ present, creatures, onRegenerate }) {
 }
 
 export default function ScenePanel({
+  miniContext,
   time,
   mapAvailable,
   onOpenMap,
@@ -241,7 +242,7 @@ export default function ScenePanel({
     present.length || scene?.items?.length || scene?.exits?.length);
   const hp = playerCharacter?.hp;
   const hpText = [hp?.current, hp?.max].filter(x => x != null && String(x).trim()).join(" / ");
-  if (!date && !sceneClickable && !pcName && !creatures.length && !saveCharacterControl && !children) return null;
+  if (!date && !sceneClickable && !pcName && !creatures.length && !saveCharacterControl && !children && !miniContext) return null;
 
   return (
     <>
@@ -250,11 +251,12 @@ export default function ScenePanel({
           aria-expanded={expanded} aria-label={expanded ? t("scenePanel.collapseAria") : t("scenePanel.expandAria")}>
           <Icon name={expanded ? "arrow-left" : "pin"} size={13} />
           <span className="scene-summary-main">{expanded ? t("scenePanel.back") : sceneTitle || t("scene.title")}</span>
-          {!expanded && timeOfDay && <span className="scene-summary-meta">{timeOfDay}</span>}
-          {pcName && <span className="scene-summary-meta">{pcName}{hpText && " · " + hpText}</span>}
+          {!expanded && timeOfDay && <span className="scene-summary-meta">{miniContext && <Icon name="moon" size={14} />}{timeOfDay}</span>}
+          {!miniContext && pcName && <span className="scene-summary-meta">{pcName}{hpText && " · " + hpText}</span>}
           <Icon name={expanded ? "chevron-up" : "chevron-down"} size={14} className="scene-summary-caret" />
         </button>
         <div className="scene-content">
+          {miniContext}
           {(pcName || saveCharacterControl) && (
             <HeroCard movement={movement} movementDisabled={movementDisabled} character={playerCharacter} name={pcName || t("scene.characterFallback")} hpText={hpText}
               onOpen={() => setDetail("character")} onRegenerate={onRegenerate} saveCharacterControl={saveCharacterControl} />

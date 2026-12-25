@@ -1,4 +1,5 @@
 import Icon from "./Icon.jsx";
+import { isMini } from "../mini.js";
 import PlayerTextInput from "./PlayerTextInput.jsx";
 import { trackComposerViewport } from "../composerViewport.js";
 import RewindDialog from "./RewindDialog.jsx";
@@ -320,6 +321,7 @@ function QuickReplies({ playerOptions, busy, onPick }) {
 }
 
 export default function Composer({
+  drafts,
   onSend,
   onInterruptReading,
   chatId,
@@ -340,7 +342,12 @@ export default function Composer({
   onToggleSpeech,
 }) {
   const { t } = useTranslation("game");
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(() => drafts?.get(chatId) || "");
+  useEffect(() => {
+    if (!drafts || !chatId) return;
+    if (value) drafts.set(chatId, value);
+    else drafts.delete(chatId);
+  }, [value, chatId, drafts]);
   const [rewind, setRewind] = useState(null);
   useEffect(() => setRewind(null), [chatId]);
   const ref = useRef(null);
@@ -675,12 +682,18 @@ export default function Composer({
               </button>
             )}
             <div className="inp-wrap">
+              {isMini && (
+                <button type="button" className="icon-btn mini-plus" popoverTarget="mini-tools"
+                  title={t("common:mini.tools")} aria-label={t("common:mini.tools")}>
+                  <Icon name="plus" size={20} />
+                </button>
+              )}
               <PlayerTextInput
                 id="inp"
                 inputRef={ref}
                 rows={1}
                 value={value}
-                placeholder={t("composer.placeholder")}
+                placeholder={t(isMini ? "common:mini.placeholder" : "composer.placeholder")}
                 autoComplete="off"
                 onValueChange={setValue}
                 onKeyDown={onKeyDown}

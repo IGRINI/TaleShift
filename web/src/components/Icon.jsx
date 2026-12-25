@@ -3,6 +3,10 @@
 // <Icon name="mic" size={16} /> наследует currentColor.
 
 const P = {
+  expand: <path d="M4 14v6h6M14 4h6v6M4 20l6-6m4-4 6-6" />,
+  shrink: <path d="M4 14h6v6M14 4v6h6M4 20l6-6m4-4 6-6" />,
+  flag: <path d="M5 21V4c6-4 8 4 15 0v10c-7 4-9-4-15 0" />,
+  moon: <path d="M20.5 14.2a8.6 8.6 0 0 1-10.7-10.7 8.7 8.7 0 1 0 10.7 10.7Z" />,
   // навигация / шелл
   "panel-left": <><rect x="3" y="4.5" width="18" height="15" rx="2" /><path d="M9.5 4.5v15" /></>,
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,

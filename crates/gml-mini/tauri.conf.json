@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "TaleShift Mini",
+  "version": "0.1.0",
+  "identifier": "io.github.igrini.taleshift.mini",
+  "build": {
+    "frontendDist": "launcher"
+  },
+  "app": {
+    "windows": [],
+    "withGlobalTauri": true,
+    "macOSPrivateApi": true,
+    "security": {
+      "capabilities": [
+        {
+          "identifier": "launcher",
+          "windows": ["pulse"],
+          "permissions": ["allow-server-hint", "allow-connect", "allow-mini-window"]
+        }
+      ],
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg", "nsis"],
+    "category": "Game",
+    "icon": ["../gml-app/icons/icon.png", "../gml-app/icons/icon.ico", "../gml-app/icons/icon.icns"]
+  }
+}

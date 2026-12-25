@@ -27,6 +27,8 @@ import {
   clearSpeechCache,
 } from "./ttsStore.js";
 import Header from "./components/Header.jsx";
+import { isMini } from "./mini.js";
+import MiniRail from "./components/MiniRail.jsx";
 import Chat from "./components/Chat.jsx";
 import Composer from "./components/Composer.jsx";
 import DebugPanel from "./components/DebugPanel.jsx";
@@ -300,6 +302,9 @@ export default function App() {
   const dev = useDevSettings();
   const visibility = useMemo(() => computeVisibility(dev), [dev]);
   const { mobile, tablet, open: chatsOpen, toggle: toggleChats, closeDrawer: closeChatsOnMobile } = useGameSidebar();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [miniPanel, setMiniPanel] = useState(null);
+  const miniDrafts = useMemo(() => isMini ? new Map() : null, []);
   const visibleMessages = useMemo(
     () => {
       const visible = messages.filter((m) => isMessageVisible(m, visibility));
@@ -2683,12 +2688,60 @@ export default function App() {
     activeChatId, srv.playerCharacter, srv.charRef, characters, onSaveCharacter
   );
   const sceneBackgroundUrl = isGame ? textValue(srv.scene?.image_url) : "";
+  const gameContext = (
+    <GameContextBar
+      key={activeChatId}
+      time={srv.time}
+      onToggleChats={mobile ? undefined : toggleChats}
+      chatsOpen={chatsOpen}
+      story={contextStory}
+      world={contextWorld}
+      procedural={contextProcedural}
+      onEquipmentTurn={!interactionBusy && activeChatId ? sendTurn : undefined}
+      narrativeSheet={srv.narrative?.player_character}
+      playerCharacter={srv.playerCharacter}
+      scene={srv.scene}
+      npcs={srv.npcs}
+      statusLabels={srv.statusLabels}
+      mapAvailable={locationMapAvailable}
+      onOpenMap={openLocationMap}
+      onExportJson={onExportJson}
+      chapters={srv.chapters}
+      canFinishChapter={mapChat?.turn_count > (srv.chapters.at(-1)?.end_turn || 0)}
+      onFinishChapter={finishChapter}
+      onOpenSave={onActivateChat}
+      chats={chats}
+      onReset={() => sendCommand("/reset", { fromMenu: true })}
+      onRegenerate={canRegenerateVisuals ? onRegenerateVisual : undefined}
+      basePortraitActions={basePortraitActions}
+      saveCharacterControl={saveCharacterControl}
+      locked={interactionBusy || !!initialGameError || !activeChatId}
+    />
+  );
+  const journals = (
+    <>
+      {activeChatId && <QuestJournal compact={isMini}
+        key={activeChatId}
+        quests={srv.quests}
+        onShowHex={hex => openAtlas({ chatId: activeChatId, hex })}
+        busy={interactionBusy}
+        currentLocation={srv.scene?.location_id}
+        onTurn={sendTurn}
+        onTravel={requestMappedLocationTravel}
+      />}
+      {activeChatId && <CharacterNotes compact={isMini} key={"notes-" + activeChatId}
+        chatId={activeChatId} name={srv.playerCharacter?.name} />}
+    </>
+  );
 
   return (
     <VisibilityContext.Provider value={visibility}>
     <div className="app">
-      {sceneBackgroundUrl && <SceneBackground url={sceneBackgroundUrl} />}
+      {!isMini && sceneBackgroundUrl && <SceneBackground url={sceneBackgroundUrl} />}
       <Header
+        settingsOpen={settingsOpen}
+        setSettingsOpen={setSettingsOpen}
+        onMiniSheet={isMini && (srv.playerCharacter || srv.narrative?.player_character) ? () => setMiniPanel("character") : undefined}
         onRefreshHeaderModels={refreshHeaderModels}
         modelChangeBusy={interactionBusy || !activeChatId}
         onSaveEndpoint={saveConnectorEndpoint}
@@ -2738,6 +2791,18 @@ export default function App() {
         />
         {/* дровер смонтирован во всех вьюхах: на мобилке он носит навигацию
             разделов; на десктопе вне игры прячется CSS'ом (.sidebar-off-game) */}
+        {isMini && (
+          <MiniRail panel={miniPanel} setPanel={setMiniPanel} onChats={toggleChats}
+            onSettings={() => setSettingsOpen(true)}
+            playerCharacter={srv.playerCharacter} narrativeSheet={srv.narrative?.player_character}
+            scene={srv.scene} sceneFacts={srv.narrative?.facts?.filter(f => f.subject !== "player")}
+            npcs={srv.npcs} statusLabels={srv.statusLabels}
+            onEquipmentTurn={!interactionBusy && activeChatId ? sendTurn : undefined}
+            onRegenerate={canRegenerateVisuals ? onRegenerateVisual : undefined}
+            basePortraitActions={basePortraitActions} saveCharacterControl={saveCharacterControl}>
+            {journals}
+          </MiniRail>
+        )}
         {mainView === "atlas" ? (
           <WorldMapScreen movementMode={selectedMode} chatId={activeChatId} worlds={worlds} initialWorldId={atlasTarget.worldId}
             quests={srv.quests} initialHex={atlasTarget.chatId === activeChatId ? atlasTarget.hex : null}
@@ -2889,35 +2954,9 @@ export default function App() {
         ) : (
           <main className="chat-pane">
             <div className="chat-pane-body">
-              <GameContextBar
-                key={activeChatId}
-                time={srv.time}
-                onToggleChats={mobile ? undefined : toggleChats}
-                chatsOpen={chatsOpen}
-                story={contextStory}
-                world={contextWorld}
-                procedural={contextProcedural}
-                onEquipmentTurn={!interactionBusy && activeChatId ? sendTurn : undefined}
-                narrativeSheet={srv.narrative?.player_character}
-                playerCharacter={srv.playerCharacter}
-                scene={srv.scene}
-                npcs={srv.npcs}
-                statusLabels={srv.statusLabels}
-                mapAvailable={locationMapAvailable}
-                onOpenMap={openLocationMap}
-                onExportJson={onExportJson}
-                chapters={srv.chapters}
-                canFinishChapter={mapChat?.turn_count > (srv.chapters.at(-1)?.end_turn || 0)}
-                onFinishChapter={finishChapter}
-                onOpenSave={onActivateChat}
-                chats={chats}
-                onReset={() => sendCommand("/reset", { fromMenu: true })}
-                onRegenerate={canRegenerateVisuals ? onRegenerateVisual : undefined}
-                basePortraitActions={basePortraitActions}
-                saveCharacterControl={saveCharacterControl}
-                locked={interactionBusy || !!initialGameError || !activeChatId}
-              />
+              {!isMini && gameContext}
               <ScenePanel
+                miniContext={isMini ? gameContext : null}
                 movement={movement} movementDisabled={interactionBusy || !activeChatId}
                 onEquipmentTurn={!interactionBusy && activeChatId ? sendTurn : undefined}
                 mapAvailable={locationMapAvailable}
@@ -2937,17 +2976,7 @@ export default function App() {
                 momentDisabled={interactionBusy}
                 basePortraitActions={basePortraitActions}
               >
-                {activeChatId && <QuestJournal
-                  key={activeChatId}
-                  quests={srv.quests}
-                  onShowHex={hex => openAtlas({ chatId: activeChatId, hex })}
-                  busy={interactionBusy}
-                  currentLocation={srv.scene?.location_id}
-                  onTurn={sendTurn}
-                  onTravel={requestMappedLocationTravel}
-                />}
-                {activeChatId && <CharacterNotes key={"notes-" + activeChatId}
-                  chatId={activeChatId} name={srv.playerCharacter?.name} />}
+                {!isMini && journals}
               </ScenePanel>
               {initialGameError ? (
                 <div className="chat game-load-error" role="alert">
@@ -2978,6 +3007,8 @@ export default function App() {
               {srv.narrative && <NarrativeJournal key={activeChatId} state={srv.narrative}
                 playerName={srv.playerCharacter?.name} npcs={srv.npcs} />}
               <Composer
+                key={isMini ? activeChatId : "composer"}
+                drafts={miniDrafts}
                 onSend={send}
                 onInterruptReading={readingTurn ? interruptReading : undefined}
                 chatId={activeChatId}

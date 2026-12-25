@@ -1,4 +1,11 @@
 {
+  "mini": {
+    "hide": "Hide",
+    "expand": "Expand window",
+    "restore": "Back to widget",
+    "tools": "Model, connection and settings",
+    "placeholder": "Your action…"
+  },
   "actions": {
     "cancel": "Cancel",
     "cancelAction": "Cancel",

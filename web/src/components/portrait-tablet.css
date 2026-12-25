@@ -7,8 +7,8 @@
     max-width: 26vw; overflow-wrap: anywhere;
   }
   .tablet-clock strong, .tablet-clock .ico { display: block; color: var(--warn); font-size: 17px; }
-  .chat-pane-body:has(.scene-panel:not(.is-open) .tablet-action) .game-context-map { display: none; }
-  .scene-panel:not(.is-open) {
+  :where(html:not(.mini)) .chat-pane-body:has(.scene-panel:not(.is-open) .tablet-action) .game-context-map { display: none; }
+  :where(html:not(.mini)) .scene-panel:not(.is-open) {
     .scene-content { display: contents; }
     .scene-content > :not(.scene-log), .scene-inventory, .quest-preview, .scene-group-kicker,
     .scene-summary-meta, :is(.notes-launch, .quest-launch) > .ico:last-child { display: none; }

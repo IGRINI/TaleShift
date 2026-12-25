@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+import { isMini } from "./mini.js";
 
 const storageKey = "gmlab.chatsOpen";
 const portraitTablet = "(min-width: 701px) and (max-width: 1220px) and (orientation: portrait)";
-export const drawerQuery = "(max-width: 700px), " + portraitTablet;
+export const drawerQuery = isMini ? "all" : "(max-width: 700px), " + portraitTablet;
 
 function readDesktopPreference() {
   try {
@@ -46,5 +47,5 @@ export default function useGameSidebar() {
     setOpen(open => !open);
   }, [mobile]);
 
-  return { mobile, tablet, open: mobile ? drawerOpen : desktopOpen, toggle, closeDrawer };
+  return { mobile, tablet: !isMini && tablet, open: mobile ? drawerOpen : desktopOpen, toggle, closeDrawer };
 }

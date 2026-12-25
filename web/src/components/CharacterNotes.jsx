@@ -109,14 +109,15 @@ function NotesEditor({ chatId, name, onClose }) {
   );
 }
 
-export default function CharacterNotes({ chatId, name }) {
+export default function CharacterNotes({ chatId, name, compact = false }) {
   const { t } = useTranslation("game");
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   return (
     <section className="scene-group">
-      <button type="button" className="notes-launch" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        <Icon name="pen" size={16} />{t("notes.title")}<Icon name="chevron-right" size={14} />
+      <button type="button" className={compact ? "icon-btn" : "notes-launch"} aria-haspopup="dialog"
+        aria-label={t("notes.title")} title={t("notes.title")} onClick={() => setOpen(true)}>
+        {compact ? <Icon name="scroll" size={18} /> : <><Icon name="pen" size={16} />{t("notes.title")}<Icon name="chevron-right" size={14} /></>}
       </button>
       {open && <NotesEditor chatId={chatId} name={name} onClose={close} />}
     </section>

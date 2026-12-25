@@ -1,4 +1,5 @@
 import Icon from "./Icon.jsx";
+import { isMini } from "../mini.js";
 import { useRef, useState, useEffect, useCallback, forwardRef, useMemo } from "react";
 import { Virtuoso } from "react-virtuoso";
 import Message from "./Message.jsx";
@@ -66,6 +67,23 @@ export default function Chat({
       && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     virtuoso.current?.scrollToIndex({ index: "LAST", align: "end", behavior: reduce ? "auto" : behavior });
   }, []);
+
+  useEffect(() => {
+    if (!isMini) return;
+    let frame;
+    function resize() {
+      if (!atBottomRef.current || pausedRef.current) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!pausedRef.current) scrollToBottom();
+      });
+    }
+    window.addEventListener("resize", resize);
+    return () => {
+      window.removeEventListener("resize", resize);
+      cancelAnimationFrame(frame);
+    };
+  }, [scrollToBottom]);
 
   // Wire user-intent listeners onto Virtuoso's scroller. An upward wheel/drag suspends
   // auto-stick immediately, so streaming text stops yanking the view back down; reaching the
@@ -172,6 +190,7 @@ export default function Chat({
             </div>
           )}
           alignToBottom
+          followOutput={isMini && (atBottom => atBottom && !pausedRef.current ? "auto" : false)}
           skipAnimationFrameInResizeObserver
           atBottomThreshold={120}
           atBottomStateChange={onAtBottom}

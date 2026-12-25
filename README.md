@@ -239,6 +239,18 @@ For dictation, use the `https://` address printed under `LAN` and allow micropho
 
 LAN mode accepts connections from private and link-local IPv4 addresses without a login. Use it on a trusted network. For access over the internet, use a reverse proxy with TLS and authentication.
 
+### TaleShift Mini for Windows and macOS
+
+Mini is a separate tray or menu bar client. It loads the compact UI from an updated TaleShift server. Chats, models and inference stay on the server. Closing or hiding the window keeps the current game and draft open.
+
+- On the server, rebuild the web UI and start the server as above. Use `-Lan` for another computer on your trusted network.
+- On Windows, run `.\mini.cmd`. It builds the client on first use with the project's MSVC toolchain. Use `.\mini.cmd -BuildOnly` after client changes. You can also run `target\fast\gml-mini.exe` by itself with WebView2 installed.
+- On macOS, with Xcode command line tools and Rust installed, run `cargo run --locked -p gml-mini`. To package a local app with Tauri CLI 2, run `cd crates/gml-mini` then `cargo tauri build --bundles app`. The transparent window uses the macOS private API feature for direct distribution.
+
+Enter the server origin, including its port, for example `http://127.0.0.1:8000`. Use the server computer's LAN address from another machine. HTTPS requires a trusted certificate. The client remembers the last successful address. Before the first connection you can set `TALESHIFT_SERVER`. Right-click the tray or menu bar icon and choose **Server…** to change it, or **Quit TaleShift Mini** to exit.
+
+Click the icon to toggle the window. The diagonal arrows switch between the 372 × 690 widget and the expanded layout. Use the clock for games, the portrait for your character and **+** by the input for the model picker.
+
 ## Important limitations
 
 - To dictate, tap the microphone, speak and tap stop. Review the draft before sending. Browser recording requires HTTPS or localhost. Local transcription over LAN HTTP can use an audio file instead.

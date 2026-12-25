@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TaleShift Mini</title>
+  <link rel="stylesheet" href="launcher.css">
+  <script defer src="launcher.js"></script>
+</head>
+<body>
+  <header><button id="hide" type="button">−</button></header>
+  <form>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+      <rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/>
+      <path d="M6 6.5h2M6 17.5h2M12 10v4"/>
+    </svg>
+    <h1></h1>
+    <p id="hint"></p>
+    <label for="address"></label>
+    <input id="address" inputmode="url" required spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="http://127.0.0.1:8000">
+    <button id="submit"></button>
+    <p id="status" role="status"></p>
+  </form>
+</body>
+</html>

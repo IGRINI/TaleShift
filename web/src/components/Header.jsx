@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { isMini, windowAction } from "../mini.js";
+import { MiniWindowButtons } from "./MiniRail.jsx";
 import { useTranslation } from "react-i18next";
 import { resolveUiLanguage } from "../i18n/index.js";
 import Icon from "./Icon.jsx";
@@ -255,6 +256,9 @@ function ConnectorSettingsCard({
 }
 
 export default function Header({
+  settingsOpen,
+  setSettingsOpen,
+  onMiniSheet,
   modelChangeBusy,
   onRefreshHeaderModels,
   onSaveEndpoint,
@@ -285,7 +289,6 @@ export default function Header({
   onConnectorLogout,
 }) {
   const { i18n, t } = useTranslation(["common", "connectors", "settings"]);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const interfaceLanguage = resolveUiLanguage(i18n.resolvedLanguage || i18n.language);
 
   const binding = normalizeModelBinding(modelBinding || {
@@ -303,9 +306,16 @@ export default function Header({
   const isStudio = mainView.endsWith("-studio");
 
   return (
-    <header>
+    <header onMouseDown={isMini ? event => {
+      if (event.button === 0 && event.target === event.currentTarget) windowAction("drag");
+    } : undefined}>
       <div className="header-left">
-      {showChatToggle && onToggleChats && (
+      {onMiniSheet ? (
+        <button type="button" className="icon-btn" onClick={onMiniSheet}
+          aria-label={t("game:scenePanel.characterSheet")} title={t("game:scenePanel.characterSheet")}>
+          <Icon name="panel-left" size={20} />
+        </button>
+      ) : showChatToggle && onToggleChats && (
         <Tooltip
           className="tooltip-wrap"
           tipClassName="ui-tip-wrap"
@@ -334,12 +344,12 @@ export default function Header({
           </button>
         </Tooltip>
       )}
-      <h1>
+      {!isMini && <h1>
         <span className="logo-tile" aria-hidden="true">
           <Icon name="d20" size={24} className="logo-mark" />
         </span>
         <span>Tale<b>Shift</b></span>
-      </h1>
+      </h1>}
       </div>
       <nav className="header-nav" aria-label={t("common:nav.sections")}>
         <button
@@ -349,7 +359,7 @@ export default function Header({
           onClick={onNavGame}
           aria-current={isGame ? "page" : undefined}
         >
-          <Icon name="d20" size={14} />
+          <Icon name={isMini ? "message" : "d20"} size={14} />
           <span>{t("common:nav.game")}</span>
         </button>
         <button type="button" className={"header-nav-btn" + (isAtlas ? " active" : "")}
@@ -373,7 +383,8 @@ export default function Header({
           <Icon name="paw" size={14} /><span>{t("bestiary:title")}</span>
         </button>
       </nav>
-      <div className="header-right">
+      {isMini && <MiniWindowButtons />}
+      <div className="header-right" id={isMini ? "mini-tools" : undefined} popover={isMini ? "auto" : undefined}>
       <HeaderStatus connector={conn} status={sidecarStatus} />
       {!isStudio && (
         <HeaderModelPicker binding={binding} connectors={connectors} models={models} speed={srv.gameSpeed}
@@ -394,7 +405,10 @@ export default function Header({
         >
           <button
             className="icon-btn"
-            onClick={() => setSettingsOpen(true)}
+            onClick={event => {
+              if (isMini) event.currentTarget.closest("[popover]")?.hidePopover();
+              setSettingsOpen(true);
+            }}
             aria-label={t("settings:title")}
           >
             <Icon name="sliders" size={16} />

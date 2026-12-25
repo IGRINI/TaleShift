@@ -1,0 +1,16 @@
+[package]
+name = "gml-mini"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "TaleShift Mini desktop client"
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-single-instance = "=2.4.4"
+reqwest.workspace = true
+serde.workspace = true
+open.workspace = true
+
+[build-dependencies]
+tauri-build = "2"

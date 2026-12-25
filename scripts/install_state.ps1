@@ -83,6 +83,7 @@ function Get-GmlFileSetFingerprint([string]$RepoRoot, [object[]]$Files) {
 function Get-GmlSourceFingerprint([string]$RepoRoot, [switch]$WebOnly) {
     $files = New-Object System.Collections.Generic.List[object]
     $tauriGenerated = (Join-Path $RepoRoot "crates\gml-app\gen") + [IO.Path]::DirectorySeparatorChar
+    $miniClient = (Join-Path $RepoRoot "crates\gml-mini") + [IO.Path]::DirectorySeparatorChar
     $inputs = @("web\index.html", "web\package.json", "web\package-lock.json", "web\vite.config.js")
     $directories = @("web\src", "web\public")
     if (-not $WebOnly) {
@@ -99,7 +100,8 @@ function Get-GmlSourceFingerprint([string]$RepoRoot, [switch]$WebOnly) {
         $directory = Join-Path $RepoRoot $relative
         if (Test-Path -LiteralPath $directory -PathType Container) {
             foreach ($file in Get-ChildItem -LiteralPath $directory -File -Recurse) {
-                if (-not $file.FullName.StartsWith($tauriGenerated, [StringComparison]::OrdinalIgnoreCase)) {
+                if (-not $file.FullName.StartsWith($tauriGenerated, [StringComparison]::OrdinalIgnoreCase) -and
+                    -not $file.FullName.StartsWith($miniClient, [StringComparison]::OrdinalIgnoreCase)) {
                     $files.Add($file)
                 }
             }

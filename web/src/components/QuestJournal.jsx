@@ -82,7 +82,7 @@ function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, on
   );
 }
 
-export default function QuestJournal({ quests, busy, currentLocation, onTurn, onTravel, onShowHex }) {
+export default function QuestJournal({ quests, busy, currentLocation, onTurn, onTravel, onShowHex, compact = false }) {
   const { t } = useTranslation("game", { keyPrefix: "questJournal" });
   const { t: atlas } = useTranslation("atlas");
   const dialog = useRef(null);
@@ -122,7 +122,12 @@ export default function QuestJournal({ quests, busy, currentLocation, onTurn, on
 
   return (
     <section className="scene-group scene-quests">
-      <div className="quest-heading">
+      {compact ? (
+        <button type="button" className="icon-btn" title={t("title")} aria-label={t("title")}
+          aria-haspopup="dialog" onClick={() => dialog.current.showModal()}>
+          <Icon name="flag" size={18} />
+        </button>
+      ) : <div className="quest-heading">
         {current && <h3 className="scene-group-kicker">{t("current")}</h3>}
         <button type="button" className="quest-launch" aria-haspopup="dialog" title={t("title")}
           onClick={() => dialog.current.showModal()}>
@@ -131,8 +136,8 @@ export default function QuestJournal({ quests, busy, currentLocation, onTurn, on
           {openQuests.length > 0 && <span className="quest-count">{openQuests.length}</span>}
           <Icon name="chevron-right" size={14} />
         </button>
-      </div>
-      {current && (
+      </div>}
+      {!compact && current && (
         <button type="button" className="quest-preview" aria-haspopup="dialog" onClick={() => dialog.current.showModal()}>
           <Icon name="target" size={16} />
           <span>
