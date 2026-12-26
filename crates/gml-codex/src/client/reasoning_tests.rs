@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn compact_override_uses_only_its_own_advertised_levels_and_keeps_lite_context() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = Config::from_env();
+    cfg.codex_compact_model = "gpt-5.6-luna".into();
+    let cfg = Arc::new(cfg);
+    let settings = Arc::new(RuntimeSettings::new(&cfg, dir.path().join("settings.json")));
+    settings.update(json!({"compact_reasoning_effort":"minimal"}).as_object());
+    let client = CodexClient::new(cfg, settings);
+    client.set_model("main");
+    let payload = || client.payload(&json!([]), None, Some(true), true, "compact");
+    client
+        .protocols
+        .update(&[json!({"id":"main","supported_reasoning_levels":["minimal"]})]);
+    assert_eq!(payload()["reasoning"], json!({"context":"all_turns"}));
+    client.protocols.update(&[json!({
+        "id":"gpt-5.6-luna","supported_reasoning_levels":["minimal"]
+    })]);
+    assert_eq!(payload()["reasoning"]["effort"], "minimal");
+}
+
+#[test]
 fn catalog_gates_requests_by_actual_role_model_without_rewriting_saved_preferences() {
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = Config::from_env();

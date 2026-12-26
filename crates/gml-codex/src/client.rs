@@ -112,6 +112,7 @@ impl ModelProtocols {
 /// The Codex Responses API client.
 pub struct CodexClient {
     protocols: Arc<ModelProtocols>,
+    compact_discovery: OnceCell<()>,
     responses_url: String,
     models_url: String,
     http: Transport,
@@ -164,6 +165,7 @@ impl CodexClient {
 
         CodexClient {
             protocols,
+            compact_discovery: OnceCell::new(),
             responses_url,
             models_url,
             http,
@@ -198,6 +200,27 @@ impl CodexClient {
     pub fn prompt_cache_key(&self) -> String {
         self.identity
             .prompt_cache_key(&self.cfg.codex_prompt_cache_key)
+    }
+
+    async fn request_payload(
+        &self,
+        messages: &Value,
+        tools: Option<&Value>,
+        think_flag: Option<bool>,
+        json_mode: bool,
+        reasoning_role: &str,
+    ) -> Value {
+        if reasoning_role == Role::Compact.as_str() {
+            self.compact_discovery
+                .get_or_init(|| async {
+                    let model = self.model_for_role(reasoning_role);
+                    if self.protocols.get(&model).is_none() {
+                        self.list_models().await;
+                    }
+                })
+                .await;
+        }
+        self.payload(messages, tools, think_flag, json_mode, reasoning_role)
     }
 
     /// `_payload(messages, tools, think, json_mode, reasoning_role)` — build the
@@ -331,11 +354,11 @@ impl CodexClient {
             Some(_) => Map::new(),
         };
         if let Some(level) = reasoning.get("effort").and_then(Value::as_str) {
-            if level == "default"
-                || protocol
-                    .as_ref()
-                    .is_some_and(|p| !p.efforts.iter().any(|e| e == level))
-            {
+            let supported = match &protocol {
+                Some(p) => p.efforts.iter().any(|e| e == level),
+                None => reasoning_role != Role::Compact.as_str(),
+            };
+            if level == "default" || !supported {
                 reasoning.clear();
             }
         }
@@ -665,7 +688,9 @@ impl Backend for CodexClient {
         think_flag: Option<bool>,
         reasoning_role: &str,
     ) -> Result<ChatOutput, BackendError> {
-        let payload = self.payload(messages, tools, think_flag, false, reasoning_role);
+        let payload = self
+            .request_payload(messages, tools, think_flag, false, reasoning_role)
+            .await;
         let mut sink = gml_llm::NullSink;
         let (result, elapsed_ms) = self
             .collect_stream(&payload, &mut sink, sse_channel::CONTENT)
@@ -686,7 +711,9 @@ impl Backend for CodexClient {
         think_flag: Option<bool>,
         reasoning_role: &str,
     ) -> Result<Map<String, Value>, BackendError> {
-        let payload = self.payload(messages, None, think_flag, true, reasoning_role);
+        let payload = self
+            .request_payload(messages, None, think_flag, true, reasoning_role)
+            .await;
         let mut sink = gml_llm::NullSink;
         let (result, elapsed_ms) = self
             .collect_stream(&payload, &mut sink, sse_channel::CONTENT)
@@ -724,7 +751,9 @@ impl Backend for CodexClient {
         reasoning_role: &str,
         sink: &mut (dyn DeltaSink + Send),
     ) -> Result<ChatStreamOutput, BackendError> {
-        let payload = self.payload(messages, tools, think_flag, false, reasoning_role);
+        let payload = self
+            .request_payload(messages, tools, think_flag, false, reasoning_role)
+            .await;
         let (result, elapsed_ms) = self
             .collect_stream(&payload, sink, sse_channel::CONTENT)
             .await?;
@@ -747,7 +776,9 @@ impl Backend for CodexClient {
         sink: &mut (dyn DeltaSink + Send),
     ) -> Result<JsonStreamOutput, BackendError> {
         // chat_json_stream forwards only "content" deltas (content_channel="content").
-        let payload = self.payload(messages, None, think_flag, true, reasoning_role);
+        let payload = self
+            .request_payload(messages, None, think_flag, true, reasoning_role)
+            .await;
         // Wrap the sink to drop thinking deltas (Python only yields "content").
         let mut filtered = ContentOnlySink { inner: sink };
         let (result, elapsed_ms) = self
