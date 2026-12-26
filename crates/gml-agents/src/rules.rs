@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 use gml_types::Ruleset;
+use indexmap::IndexMap;
 use serde_json::{json, Value};
 
 const SHARED_TOOLS: &[&str] = &[
@@ -62,8 +64,33 @@ pub fn tools(
     if ruleset == Ruleset::DndLegacy {
         return crate::gm_request_tools(native_search, loaded, options, pictures);
     }
-    let mut list: Vec<_> = crate::tools::gm_tool_catalog_for(ruleset).into_iter()
-        .filter(|(name, _)| permits(ruleset, name) && (name != "ask_player" || options))
+    let mut list: Vec<_> = narrative_shared_tools()
+        .iter()
+        .filter(|(name, _)| options || name.as_str() != "ask_player")
+        .map(|(_, tool)| tool.clone())
+        .collect();
+    list.push(narrative_tool());
+    list.push(downtime_tool());
+    if pictures {
+        list.extend(crate::pictures::build_picture_gm_tools());
+    }
+    list
+}
+
+pub fn shared_tool_parameters(ruleset: Ruleset, name: &str) -> Option<&'static Value> {
+    static LEGACY: LazyLock<IndexMap<String, Value>> = LazyLock::new(crate::gm_tool_catalog);
+    let catalog = match ruleset {
+        Ruleset::DndLegacy => &*LEGACY,
+        Ruleset::Narrative => narrative_shared_tools(),
+    };
+    catalog.get(name)?.get("function")?.get("parameters")
+}
+
+fn narrative_shared_tools() -> &'static IndexMap<String, Value> {
+    static TOOLS: LazyLock<IndexMap<String, Value>> = LazyLock::new(|| {
+        let ruleset = Ruleset::Narrative;
+        crate::tools::gm_tool_catalog_for(ruleset).into_iter()
+        .filter(|(name, _)| permits(ruleset, name))
         .map(|(name, mut schema)| {
             match name.as_str() {
                 "travel_to" => {
@@ -86,14 +113,10 @@ pub fn tools(
                     "Patch the player or an existing NPC using only the listed fields for that target. For player gear use economy equip or unequip. For NPC gear replace equipment_slots. For other visible changes write the complete current_appearance without gear in the same turn before narrating it. Append or remove permanent traits with distinctive_features_add or distinctive_features_remove. If a patch fails, correct it and retry. Use {action} for mechanical changes and scoped facts."
                 ));
             }
-            schema
-        }).collect();
-    list.push(narrative_tool());
-    list.push(downtime_tool());
-    if pictures {
-        list.extend(crate::pictures::build_picture_gm_tools());
-    }
-    list
+            (name, schema)
+        }).collect()
+    });
+    &TOOLS
 }
 
 pub(crate) fn coin_schema() -> Value {

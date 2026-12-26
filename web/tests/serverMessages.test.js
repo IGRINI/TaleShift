@@ -45,6 +45,15 @@ test("structured server messages support nested payloads and params", async () =
   assert.equal(serverMessageDetail(error), "database internals");
 });
 
+test("saved flight corrections explain the movement choice without tool instructions", async () => {
+  const raw = "Use travel_to with the selected flight method for this open-air destination.";
+  for (const [locale, hint] of [["en", /on foot/], ["ru", /пешком/]]) {
+    const message = localizeServerMessage(raw, await localeTranslator(locale));
+    assert.match(message, hint);
+    assert.doesNotMatch(message, /travel_to/);
+  }
+});
+
 test("legacy Russian server errors are localized without exposing raw detail", async () => {
   const t = await localeTranslator("en");
   const raw = "Ошибка вызова модели: provider secret detail";

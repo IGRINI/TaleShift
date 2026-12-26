@@ -333,6 +333,81 @@ fn has_ask_player_tool_event(events: &[Event]) -> bool {
 }
 
 #[test]
+fn selected_flight_can_recover_from_a_ground_exit_in_one_turn() {
+    use gml_world::canon::{self, Action, PassageDirectionality, Place, ProposedAction};
+
+    let flight = json!({
+        "destination_place_id": "post", "flight_method": "magic", "elapsed_minutes": 2,
+        "open_sky_confirmed": true, "reason": "Fly back to the post"
+    });
+    let client = Arc::new(ScriptedGm::new(
+        vec![
+            Move::Tool {
+                content: String::new(),
+                call: ("move_player".into(), json!({"transition_id":"path"})),
+            },
+            Move::Tool {
+                content: String::new(),
+                call: ("travel_to".into(), flight.clone()),
+            },
+            Move::Final("You land at the post.".into()),
+        ],
+        None,
+    ));
+    let mut s = session(client);
+    s.world
+        .activate_narrative(&json!({"player_character":{"name":"Ari"},"scene":{"open_sky":true}}))
+        .unwrap();
+    s.world
+        .narrative_action(
+            "record_fact",
+            "gift",
+            &json!({"reason":"Learned flight","fact":{"subject":"player","key":"ability.flight.magic","text":"Flight","readers":["player"]}}),
+            1,
+        )
+        .unwrap();
+    s.movement_mode = "magic".into();
+    let canon = &mut s.world.world_canon;
+    let mut post = Place {
+        place_id: "post".into(),
+        name: "Guard post".into(),
+        kind: "field".into(),
+        ..Default::default()
+    };
+    post.mark_visited();
+    canon.insert_place(post);
+    let path = Action::CreatePassage {
+        passage_id: "path".into(),
+        forward_transition_id: "path".into(),
+        reverse_transition_id: String::new(),
+        from_place: canon.player_place_id.clone(),
+        to_place: "post".into(),
+        directionality: PassageDirectionality::OneWay,
+        forward_label: "Path to guard post".into(),
+        reverse_label: String::new(),
+        kind: "path".into(),
+        time_cost: 9,
+        risk: "none".into(),
+    };
+    canon::apply(canon, &ProposedAction::new(path, "gm", "path"), 1).unwrap();
+    let before = canon.clock_minutes;
+    s.world.refresh_scene_from_canon();
+    let dir = tempfile::tempdir().unwrap();
+    let settings = RuntimeSettings::new(&Config::from_env(), dir.path().join("settings.json"));
+    let events = tokio_block_on(run_turn(&mut s, &settings, "Иду к посту"));
+    let tools: Vec<_> = s.gm_messages.iter().filter(|m| m["role"] == "tool").collect();
+    assert!(tools[0]["content"].as_str().unwrap().contains("flight_required"), "{tools:?}");
+    assert_eq!(s.world.world_canon.player_place_id, "post", "{tools:?}");
+    assert_eq!(s.world.world_canon.clock_minutes, before + 2);
+    assert!(!events.iter().any(|e| e.kind == "error"));
+    let recorded = s.gm_messages.iter().find_map(|m| {
+        let call = &m["tool_calls"][0]["function"];
+        (call["name"] == "travel_to").then(|| call["arguments"].as_str().unwrap())
+    }).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(recorded).unwrap(), flight);
+}
+
+#[test]
 fn downtime_returns_one_summary_to_the_next_gm_request() {
     let client = Arc::new(ScriptedGm::new(
         vec![

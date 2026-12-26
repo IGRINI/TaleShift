@@ -528,7 +528,7 @@ async fn drive(
             break;
         }
 
-        let calls = normalize_tool_calls(&calls, &format!("gm_{sid}"));
+        let calls = normalize_tool_calls(session.world.ruleset(), &calls, &format!("gm_{sid}"));
         turn_tool_state.travel_scheduled_in_batch = calls.iter().any(|call| {
             call_targets_tool(call, "travel_to")
                 || (call_targets_tool(call, "world_atlas")
@@ -960,7 +960,11 @@ fn finalize_turn_time(session: &mut Session) {
 // =========================================================================
 
 /// `_normalize_tool_calls(calls, world, id_prefix)`.
-fn normalize_tool_calls(calls: &[ParsedCall], id_prefix: &str) -> Vec<ParsedCall> {
+fn normalize_tool_calls(
+    ruleset: gml_types::Ruleset,
+    calls: &[ParsedCall],
+    id_prefix: &str,
+) -> Vec<ParsedCall> {
     let mut out = Vec::new();
     for (idx, call) in calls.iter().enumerate() {
         let call_id = if call.id.trim().is_empty() {
@@ -969,7 +973,7 @@ fn normalize_tool_calls(calls: &[ParsedCall], id_prefix: &str) -> Vec<ParsedCall
             call.id.clone()
         };
         let normalized_args =
-            normalize_tool_args(&call.name, &Value::Object(call.arguments.clone()));
+            normalize_tool_args(ruleset, &call.name, &Value::Object(call.arguments.clone()));
         let args_map = match normalized_args {
             Value::Object(m) => m,
             _ => Map::new(),
@@ -3513,7 +3517,13 @@ from the player's current place.";
         })
     {
         if let Err(reason) = air_routes::check_passage(session, &transition_id, args) {
-            return reject_dynamic_passage_tool("move_player","flight_required",reason,sink,&[("transition_id",json!(transition_id))]);
+            return tool_error(
+                "move_player",
+                &reason,
+                None,
+                "flight_required",
+                &[("transition_id", json!(transition_id))],
+            );
         }
         let has_exact_risk = gml_world::canon::travel::TravelRisk::parse(&route.risk).is_some();
         let destination_is_shell = !route.to_place.is_empty()
@@ -6028,7 +6038,11 @@ async fn npc_turn_stream_with_tools(
             )));
         }
 
-        let calls = normalize_tool_calls(&output.calls, &format!("npc_{sid}_{hop}"));
+        let calls = normalize_tool_calls(
+            session.world.ruleset(),
+            &output.calls,
+            &format!("npc_{sid}_{hop}"),
+        );
         messages.push(assistant_with_tool_calls(output.assistant_msg, &calls));
 
         for call in &calls {

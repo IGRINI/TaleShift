@@ -5,6 +5,7 @@
 
 use serde_json::{Map, Value};
 
+use gml_types::Ruleset;
 use gml_world::World;
 
 use crate::helpers::{
@@ -993,30 +994,17 @@ fn normalize_ask_player_args(value: &Value) -> Value {
     Value::Object(out)
 }
 
-/// `_tool_parameters_schema(world, name)` — looks up the static GM tool catalog.
-fn tool_parameters_schema(name: &str) -> Option<Value> {
-    let catalog = gml_agents::gm_tool_catalog();
-    let tool = catalog.get(name)?;
-    let function = tool.get("function")?;
-    let schema = function.get("parameters")?;
-    if schema.is_object() {
-        Some(schema.clone())
-    } else {
-        None
-    }
-}
-
 /// `_normalize_tool_args(name, args, parameters_schema)`.
-pub fn normalize_tool_args(name: &str, args: &Value) -> Value {
+pub fn normalize_tool_args(ruleset: Ruleset, name: &str, args: &Value) -> Value {
     let args_obj = match args {
         Value::Object(_) => args,
         _ => return Value::Object(Map::new()),
     };
-    let schema = match tool_parameters_schema(name) {
+    let schema = match gml_agents::rules::shared_tool_parameters(ruleset, name) {
         Some(s) => s,
         None => return args_obj.clone(),
     };
-    let normalized = compact_tool_value(&schema, args_obj, true);
+    let normalized = compact_tool_value(schema, args_obj, true);
     let mut normalized = match normalized {
         Value::Object(_) => normalized,
         _ => return Value::Object(Map::new()),

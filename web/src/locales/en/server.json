@@ -8,6 +8,7 @@
     "insufficient_funds": "There is not enough money in the wallet for this payment.",
     "invalid_payment": "The wallet balance could not be updated.",
     "missing_item": "The item is missing from the inventory.",
+    "ground_exit_during_flight": "The ground route was skipped because flight was selected. To walk, choose Walk or say “on foot”.",
     "generic": "The action could not be completed.",
     "invalid_portrait_file": "Choose a PNG, JPEG or WebP file that opens as an image.",
     "portrait_file_too_large": "Choose an image of {{mib}} MiB or less.",
