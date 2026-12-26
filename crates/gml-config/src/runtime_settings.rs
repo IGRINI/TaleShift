@@ -971,6 +971,7 @@ impl RuntimeSettings {
             "gm_suggest_options",
             "tts_enabled",
             "tts_autoplay",
+            "tts_sync_text",
             "image_enabled",
             IMAGE_DEBUG,
             CREATIVE_MODE,
@@ -1312,6 +1313,7 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
         "tts_autoplay".into(),
         Value::from(config::env_bool("GM_TTS_AUTOPLAY", false)),
     );
+    defaults.insert("tts_sync_text".into(), Value::from(false));
     defaults.insert(
         "rag_provider".into(),
         Value::from(if cfg.rag_enabled { "local" } else { "off" }),
@@ -1512,6 +1514,7 @@ mod tests {
         assert_eq!(d.get("gm_suggest_options"), Some(&Value::from(false)));
         assert_eq!(d.get("tts_enabled"), Some(&Value::from(false)));
         assert_eq!(d.get("tts_autoplay"), Some(&Value::from(false)));
+        assert_eq!(d.get("tts_sync_text"), Some(&Value::from(false)));
         assert_eq!(d.get("image_enabled"), Some(&Value::from(true)));
         assert_eq!(
             d.get("image_provider"),
@@ -1519,6 +1522,18 @@ mod tests {
         );
         assert_eq!(d.get("max_tool_hops"), Some(&Value::from(0i64)));
         assert_eq!(d.get("max_output_tokens"), Some(&Value::from(0i64)));
+    }
+
+    #[test]
+    fn speech_text_sync_is_opt_in_and_persists() {
+        let (rs, _dir) = temp_settings();
+        rs.update(serde_json::json!({"tts_enabled": true}).as_object());
+        assert_eq!(rs.get()["tts_sync_text"], false);
+        for enabled in [true, false] {
+            rs.update(serde_json::json!({"tts_sync_text": enabled}).as_object());
+            assert_eq!(rs.get()["tts_sync_text"], enabled);
+            assert_eq!(rs.get()["tts_enabled"], true);
+        }
     }
 
     #[test]

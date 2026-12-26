@@ -459,9 +459,12 @@ export default function App() {
   const cast = useRef(null);
   const speechRef = useRef({});
   useEffect(() => {
-    speechRef.current = { enabled: speechEnabled, roleProvider, autoplay: settings.tts_autoplay, model: settings.voicestudio_model };
+    speechRef.current = {
+      enabled: speechEnabled, roleProvider, autoplay: settings.tts_autoplay,
+      model: settings.voicestudio_model, syncText: settings.tts_sync_text,
+    };
     if (!roleProvider) activeTurnRef.current?.speech?.skip();
-  }, [speechEnabled, roleProvider, settings.tts_autoplay, settings.voicestudio_model]);
+  }, [speechEnabled, roleProvider, settings.tts_autoplay, settings.voicestudio_model, settings.tts_sync_text]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -977,6 +980,7 @@ export default function App() {
         chatId: attemptChatId,
         provider,
         model: speechRef.current.model,
+        syncText: speechRef.current.syncText,
         dispatch: publishEvent,
         onError: stage => {
           void api.reportSpeechError(stage);
@@ -1112,7 +1116,7 @@ export default function App() {
           setTurnGenerating(false);
           if (terminal.ok && !terminal.cancelled) {
             setStatus("");
-            if (activeTurn.speech && !activeTurn.cancelling) {
+            if (activeTurn.speech?.syncText && !activeTurn.cancelling) {
               setReadingTurn(true);
               await activeTurn.speech.finish();
               setReadingTurn(false);

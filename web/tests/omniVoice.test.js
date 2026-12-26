@@ -66,6 +66,7 @@ test("only explicit NPC actions direct the next speech, never the GM or later be
 function controlledTurn() {
   const visible = [], requests = [], playing = [];
   const turn = createSpokenTurn({
+    syncText: true,
     provider, chatId, model: "omnivoice", dispatch: event => visible.push(event), onError: assert.fail,
     request: async (part, { signal }) => requests.push({ text: part.text, signal }),
     play: (key, part, start) => new Promise(end => playing.push({ key, part, start, end })),
@@ -125,6 +126,7 @@ test("a missing sentence keeps its text while the next one plays", async () => {
   const visible = [], errors = [], spoken = [];
   const gm = narration("Свет погас. Никого. Слышишь?");
   const turn = createSpokenTurn({
+    syncText: true,
     provider, chatId, dispatch: ev => visible.push(ev.data), onError: error => errors.push(error),
     request: async () => {},
     play: async (_, part, start) => {

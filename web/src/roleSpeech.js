@@ -80,7 +80,10 @@ function writeLine(item, dispatch) {
   write();
 }
 
-export function createSpokenTurn({ chatId, provider = "openai", model = "omnivoice", dispatch, onError, play = playRoleSegment, request = postTts }) {
+export function createSpokenTurn({
+  chatId, provider = "openai", model = "omnivoice", syncText = false,
+  dispatch, onError, play = playRoleSegment, request = postTts,
+}) {
   const queue = [];
   const seen = new Set();
   const spoken = new Map();
@@ -125,7 +128,7 @@ export function createSpokenTurn({ chatId, provider = "openai", model = "omnivoi
           if (active !== item) return;
           part.started = true;
           spoken.set(item.key, index + 1);
-          writeLine(item, dispatch);
+          if (syncText) writeLine(item, dispatch);
           prefetch();
         });
         if (active !== item) return;
@@ -140,7 +143,7 @@ export function createSpokenTurn({ chatId, provider = "openai", model = "omnivoi
           if (!notified) onError(outcome);
           notified = true;
         }
-        if (item.parts.length > 1 && (item.timer != null || !part.started)) showPart(item, dispatch);
+        if (syncText && item.parts.length > 1 && (item.timer != null || !part.started)) showPart(item, dispatch);
         item.parts.shift();
         prefetch();
       }
@@ -151,24 +154,24 @@ export function createSpokenTurn({ chatId, provider = "openai", model = "omnivoi
   }
 
   return {
+    syncText,
     accept(event, roster) {
-      if (disabled) {
-        dispatch(event);
-        return;
-      }
+      if (disabled || !syncText) dispatch(event);
+      if (disabled) return;
       if (event.kind === "delta" && ["npc_speech", "gm_narration"].includes(event.data?.channel)) return;
       const key = event.sid + (event.kind === "npc_speech" ? ":npc" : ":narration");
       const parts = seen.has(key) ? [] : speechParts(partsFor(event, chatId, roster, provider), model);
       if (parts.length) seen.add(key);
+      if (!syncText && !parts.length) return;
       if (!parts.length && !queue.length) {
         dispatch(event);
         return;
       }
       const count = parts.length;
       const skip = spoken.get(key) || 0;
-      const written = skip && skip < count
+      const written = syncText && skip && skip < count
         ? lineText(visiblePart({ event, parts: parts.slice(skip - 1), count })).length : 0;
-      queue.push({ key, parts: parts.slice(skip), event, count, shown: false, written });
+      queue.push({ key, parts: parts.slice(skip), event, count, shown: !syncText, written });
       if (parts.length) prefetch();
       if (!active) draining = drain();
     },

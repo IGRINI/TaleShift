@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as tick } from "node:timers/promises";
 import { createSpokenTurn, prepareCast } from "../src/roleSpeech.js";
-import { clearSpeechCache, gmSegments, npcSegments } from "../src/ttsStore.js";
+import { clearSpeechCache, gmSegments, npcSegments, ttsAutoReset } from "../src/ttsStore.js";
 
 const roster = [
   { id: "a", name: "Ира", physical_type: "высокая", current_appearance: "седая", secret: "hidden" },
@@ -67,11 +67,40 @@ test("VoiceStudio prepares and plays all roles locally, including actions and re
   assert.equal(replay[0].body.provider, provider);
 });
 
+test("text and options stream immediately by default while speech plays in order", async () => {
+  const visible = [], playing = [];
+  const turn = createSpokenTurn({
+    chatId: "chat", dispatch: ev => visible.push(ev), onError: assert.fail,
+    request: async () => {},
+    play: (_, part, start) => new Promise(end => playing.push({ part, start, end })),
+  });
+  const events = [
+    { kind: "delta", data: { channel: "npc_speech", text: "Ти" } },
+    npc,
+    { kind: "delta", data: { channel: "gm_narration", text: "Дверь" } },
+    gm,
+    { kind: "player_options", data: ["Постучать"] },
+  ];
+  for (const event of events) turn.accept(event, roster);
+  assert.equal(turn.syncText, false);
+  assert.deepEqual(visible, events);
+  for (const [i, text] of ["Тише", "кивает", gm.data].entries()) {
+    assert.equal(playing.length, i + 1);
+    assert.equal(playing[i].part.text, text);
+    playing[i].start();
+    playing[i].end("ended");
+    await tick();
+  }
+  await turn.finish();
+  assert.deepEqual(visible, events);
+});
+
 test("voice requests precede display, roles alternate in order and reconnect avoids double playback", async () => {
   const visible = [];
   const requests = [];
   const playing = [];
   const turn = createSpokenTurn({
+    syncText: true,
     chatId: "chat", dispatch: ev => visible.push(ev), onError: assert.fail,
     request: async part => requests.push(part),
     play: (key, part, start) => new Promise(end => playing.push({ key, part, start, end })),
@@ -108,6 +137,7 @@ test("muting aborts current and prefetched generation and releases all pending t
   const signals = [];
   const visible = [];
   const turn = createSpokenTurn({
+    syncText: true,
     chatId: "chat", dispatch: ev => visible.push(ev), onError: assert.fail,
     request: (part, { signal }) => {
       signals.push(signal);
@@ -117,6 +147,7 @@ test("muting aborts current and prefetched generation and releases all pending t
   });
   turn.accept(npc, roster);
   turn.accept(gm, roster);
+  assert.deepEqual(visible, []);
   turn.skip();
   await turn.finish();
   assert.equal(signals.length, 2);
@@ -131,6 +162,7 @@ test("a failed synthesis leaves the turn readable and warns only once", async ()
   const visible = [];
   let errors = 0;
   const turn = createSpokenTurn({
+    syncText: true,
     chatId: "chat", dispatch: ev => visible.push(ev), onError: () => errors++,
     request: async () => { throw new Error("offline"); },
     play: (key, part) => part.request.catch(() => "error"),
@@ -184,7 +216,7 @@ test("stopping a line still silences the remaining auto-play queue", async () =>
   assert.deepEqual(visible, [npc, gm]);
 });
 
-function streamingTurn(t) {
+function streamingTurn(t, syncText) {
   const visible = [];
   const starts = [];
   const streams = [];
@@ -204,6 +236,7 @@ function streamingTurn(t) {
     delete globalThis.window;
   });
   const turn = createSpokenTurn({
+    syncText,
     chatId: "chat", dispatch: ev => visible.push(ev), onError: assert.fail,
     request: async () => new Response(new ReadableStream({ start(controller) { streams.push(controller); } }),
       { headers: { "content-type": "audio/pcm" } }),
@@ -211,8 +244,24 @@ function streamingTurn(t) {
   return { turn, visible, starts, streams };
 }
 
-test("sending during the final read stops audio and publishes the remaining turn before new input", async t => {
+test("a new turn stops background audio without publishing old text again", async t => {
   const { turn, visible, starts, streams } = streamingTurn(t);
+  turn.accept(gm, roster);
+  turn.accept(npc, roster);
+  assert.deepEqual(visible, [gm, npc]);
+  streams[0].enqueue(new Uint8Array([0, 3]));
+  await tick();
+  ttsAutoReset();
+  const next = { kind: "player", data: "Continue" };
+  visible.push(next);
+  await turn.finish();
+  assert.equal(starts[0].stopped, true);
+  streams.forEach(stream => stream.close());
+  assert.deepEqual(visible, [gm, npc, next]);
+});
+
+test("sending during the final read stops audio and publishes the remaining turn before new input", async t => {
+  const { turn, visible, starts, streams } = streamingTurn(t, true);
   const line = { ...gm, data: gm.data.repeat(10) };
   turn.accept(line, roster);
   turn.accept(npc, roster);
@@ -236,7 +285,7 @@ test("sending during the final read stops audio and publishes the remaining turn
 });
 
 test("stream completion after the last audio buffer ends still advances playback", async t => {
-  const { turn, visible, starts, streams } = streamingTurn(t);
+  const { turn, visible, starts, streams } = streamingTurn(t, true);
   turn.accept(gm, roster);
   turn.accept({ ...gm, sid: "3" }, roster);
   await tick();

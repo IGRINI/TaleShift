@@ -252,6 +252,8 @@
     "suggestOptions": "Suggest actions",
     "tts": "Read dialogue aloud",
     "ttsAutoplay": "Autoplay dialogue in order",
+    "ttsSyncText": "Sync text with speech",
+    "ttsSyncTextHint": "Reveal text as it’s read aloud. When off, text appears immediately, even while audio is loading.",
     "images": "Generate images",
     "imageProvider": "Provider",
     "imageCatalogLoading": "Loading ComfyUI models…",

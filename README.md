@@ -44,6 +44,8 @@ In **Settings → Game → Narration style**, choose a conversational or atmosph
 
 Use **Interface & sound** to change the interface language, scene background and speech playback. The interface language, background and visibility switches under **Developer** take effect immediately in this browser. Choose **Save** for game, model, speech and image settings. You can switch sections without losing pending changes.
 
+By default, text and response options appear as soon as they arrive while speech plays in the background. To reveal text as it's read aloud, enable **Sync text with speech** under **Interface & sound** and save. This option is available for OmniVoice, VoiceStudio and OpenAI.
+
 Requested illustrations are queued. Play can continue while an image is being drawn. The finished picture appears in its original message.
 
 - stream narrative and dialogue;

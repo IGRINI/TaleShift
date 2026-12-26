@@ -148,6 +148,10 @@ function InterfaceSettings({ draft, set, ttsKey, studio, studioSaved, studioRead
             : { tts_enabled: true, tts_provider: provider,
               ...(["omnivoice", "voicestudio"].includes(provider)
                 ? { voicestudio_model: provider === "omnivoice" ? "omnivoice" : "voxcpm2" } : {}) })} />
+        {["omnivoice", "voicestudio", "openai"].includes(provider) && (
+          <Toggle label={t("general.ttsSyncText")} hint={t("general.ttsSyncTextHint")}
+            checked={draft.tts_sync_text} onChange={tts_sync_text => set({ tts_sync_text })} />
+        )}
         {provider === "openai" && (
           <>
             <p className="settings-note">{t("speech.billing")}</p>
