@@ -264,7 +264,7 @@ To disable the Mini App, remove `GM_TELEGRAM_PORT` from `.env` and restart the s
 
 ### TaleShift Mini for Windows and macOS
 
-Mini is a separate tray or menu bar client. It loads the compact UI from an updated TaleShift server. Chats, models and inference stay on the server. Closing or hiding the window keeps the current game and draft open.
+Mini is a separate desktop client. It loads the compact UI from an updated TaleShift server. Chats, models and inference stay on the server. Closing or minimizing the window keeps the current game and draft open.
 
 - On the server, rebuild the web UI and start the server as above. Use `-Lan` for another computer on your trusted network.
 - On Windows, run `.\mini.cmd`. It builds the client on first use with the project's MSVC toolchain. Use `.\mini.cmd -BuildOnly` after client changes. You can also run `target\fast\gml-mini.exe` by itself with WebView2 installed.
@@ -272,7 +272,9 @@ Mini is a separate tray or menu bar client. It loads the compact UI from an upda
 
 Enter the server origin, including its port, for example `http://127.0.0.1:8000`. Use the server computer's LAN address from another machine. HTTPS requires a trusted certificate. The client remembers the last successful address. Before the first connection you can set `TALESHIFT_SERVER`. Right-click the tray or menu bar icon and choose **Server…** to change it, or **Quit TaleShift Mini** to exit.
 
-Click the icon to show or hide Mini. Drag the header or empty space in the left rail to move the window. Drag the edges to resize it. Mini starts at 372 × 690 and remembers its size and position across restarts. At 620 pixels wide, the scene appears beside the chat. The diagonal arrows also switch between the compact and expanded layouts.
+On Windows, click the Mini taskbar button to bring the window forward or minimize it when active. The button stays on the taskbar when you close the window or click **−**. You can also toggle Mini from the Windows system tray or the macOS menu bar.
+
+Drag the header or empty space in the left rail to move the window. Drag the edges to resize it. Mini starts at 372 × 690 and remembers its size and position across restarts. At 620 pixels wide, the scene appears beside the chat. The diagonal arrows also switch between the compact and expanded layouts.
 
 The left rail has the character portrait, the **Why it happened** journal (question mark), the context ring and the clock for switching games. Tap the model name with the lightning bolt to choose a model and its supported speeds. The speaker at the top right toggles narration. Choose the travel method next to the chat input. These controls are shared with the mobile layout.
 

@@ -18,7 +18,10 @@ pub struct Placement {
 }
 
 #[derive(Default)]
-pub struct Compact(Mutex<Option<Placement>>);
+pub struct History {
+    normal: Mutex<Option<Placement>>,
+    compact: Mutex<Option<Placement>>,
+}
 
 impl Placement {
     fn read(window: &WebviewWindow) -> tauri::Result<Self> {
@@ -79,12 +82,21 @@ impl Placement {
     }
 }
 
-fn save(window: &WebviewWindow) -> tauri::Result<()> {
+pub fn track(window: &WebviewWindow) -> tauri::Result<()> {
     if window.is_minimized()? || window.is_maximized()? {
         return Ok(());
     }
     let rect = Placement::read(window)?;
     if rect.width > 0. && rect.height > 0. {
+        *window.state::<History>().normal.lock().unwrap() = Some(rect);
+    }
+    Ok(())
+}
+
+fn save(window: &WebviewWindow) -> tauri::Result<()> {
+    track(window)?;
+    let normal = *window.state::<History>().normal.lock().unwrap();
+    if let Some(rect) = normal {
         let dir = window.path().app_config_dir()?;
         fs::create_dir_all(&dir)?;
         fs::write(dir.join("window.json"), serde_json::to_vec(&rect)?)?;
@@ -149,7 +161,7 @@ pub fn toggle_size(window: &WebviewWindow) -> tauri::Result<()> {
     }
     if let Some(monitor) = window.current_monitor()? {
         let rect = Placement::read(window)?;
-        let next = rect.toggle(&mut window.state::<Compact>().0.lock().unwrap());
+        let next = rect.toggle(&mut window.state::<History>().compact.lock().unwrap());
         next.apply(window, &monitor)?;
     }
     Ok(())

@@ -12,9 +12,15 @@ use tauri::{
     AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
+const USE_TASKBAR: bool = cfg!(windows);
+
 fn hide(window: &WebviewWindow) -> tauri::Result<()> {
     placement::remember(window);
-    window.hide()
+    if USE_TASKBAR {
+        window.minimize()
+    } else {
+        window.hide()
+    }
 }
 
 fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
@@ -64,7 +70,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .transparent(true)
         .resizable(true)
         .min_inner_size(placement::MIN_WIDTH, placement::MIN_HEIGHT)
-        .skip_taskbar(true)
+        .skip_taskbar(!USE_TASKBAR)
         .disable_drag_drop_handler()
         .on_navigation(move |url| handle.state::<server::Server>().allows(url))
         .on_new_window(|url, _| {
@@ -84,11 +90,15 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let panel = window.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
+    window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             let _ = hide(&panel);
         }
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) if USE_TASKBAR => {
+            let _ = placement::track(&panel);
+        }
+        _ => {}
     });
 
     let menu = MenuBuilder::new(app)
@@ -137,7 +147,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| toggle(app)))
         .manage(server::Server::default())
-        .manage(placement::Compact::default())
+        .manage(placement::History::default())
         .invoke_handler(tauri::generate_handler![
             server::connect,
             server::server_hint,
