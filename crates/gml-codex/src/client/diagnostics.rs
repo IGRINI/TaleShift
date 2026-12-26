@@ -36,9 +36,10 @@ impl RequestLog {
 
     pub(super) fn transport(&self, stage: &str, error: reqwest::Error) -> BackendError {
         let cause = match () {
-            _ if error.is_connect() && error.is_timeout() => "connect_timeout",
+            _ if error.is_connect() => {
+                crate::transport::retryable_connection(&error).unwrap_or("connection")
+            }
             _ if error.is_timeout() => "timeout",
-            _ if error.is_connect() => "connection",
             _ if error.is_decode() => "decode",
             _ if error.is_body() => "body",
             _ if error.is_builder() => "builder",

@@ -1,3 +1,5 @@
+use std::error::Error;
+use std::io::ErrorKind;
 use std::time::Duration;
 
 use gml_config::Config;
@@ -36,6 +38,37 @@ fn client(url: &str) -> Client {
     builder.build().expect("build Codex HTTP client")
 }
 
+pub(crate) fn retryable_connection(error: &reqwest::Error) -> Option<&'static str> {
+    if !error.is_connect() {
+        return None;
+    }
+    if error.is_timeout() {
+        return Some("connect_timeout");
+    }
+    let mut source = error.source();
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            match io.kind() {
+                ErrorKind::InvalidData | ErrorKind::InvalidInput | ErrorKind::PermissionDenied => {
+                    return None;
+                }
+                ErrorKind::ConnectionReset => return Some("connection_reset"),
+                ErrorKind::ConnectionAborted => return Some("connection_aborted"),
+                ErrorKind::ConnectionRefused => return Some("connection_refused"),
+                ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable => {
+                    return Some("unreachable");
+                }
+                ErrorKind::UnexpectedEof | ErrorKind::BrokenPipe => {
+                    return Some("connection_closed")
+                }
+                _ => {}
+            }
+        }
+        source = cause.source();
+    }
+    Some("connection")
+}
+
 fn provider(host: &'static str) -> ClientBuilder {
     let builder = Client::builder().connect_timeout(CONNECT_TIMEOUT);
     #[cfg(windows)]
@@ -45,18 +78,17 @@ fn provider(host: &'static str) -> ClientBuilder {
     let retry = reqwest::retry::for_host(host)
         .max_retries_per_request(CONNECT_RETRIES)
         .classify_fn(move |attempt| {
-            if attempt.uri().host() == Some(host)
-                && attempt
-                    .error()
-                    .and_then(|e| e.downcast_ref::<reqwest::Error>())
-                    .is_some_and(|e| e.is_connect() && e.is_timeout())
+            if attempt.uri().host() != Some(host) {
+                return attempt.success();
+            }
+            if let Some(cause) = attempt
+                .error()
+                .and_then(|e| e.downcast_ref::<reqwest::Error>())
+                .and_then(retryable_connection)
             {
                 #[cfg(windows)]
                 resolver.refresh();
-                tracing::warn!(
-                    host,
-                    "Codex connection timed out, retrying with a new lookup"
-                );
+                tracing::warn!(host, cause, "Retrying Codex connection with a new lookup");
                 attempt.retryable()
             } else {
                 attempt.success()

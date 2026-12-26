@@ -10,14 +10,18 @@ use super::*;
 
 struct Lookup {
     address: SocketAddr,
-    stalled: usize,
+    failures: usize,
+    failure: Option<ErrorKind>,
     calls: AtomicUsize,
 }
 
 impl Resolve for Lookup {
     fn resolve(&self, name: Name) -> Resolving {
         assert_eq!(name.as_str(), "codex.test");
-        if self.calls.fetch_add(1, Ordering::SeqCst) < self.stalled {
+        if self.calls.fetch_add(1, Ordering::SeqCst) < self.failures {
+            if let Some(kind) = self.failure {
+                return Box::pin(std::future::ready(Err(std::io::Error::from(kind).into())));
+            }
             return Box::pin(std::future::pending());
         }
         let addrs: Addrs = Box::new(std::iter::once(self.address));
@@ -25,11 +29,15 @@ impl Resolve for Lookup {
     }
 }
 
-async fn fixture(stalled: usize) -> (Client, TcpListener, Arc<Lookup>) {
+async fn fixture(
+    failures: usize,
+    failure: Option<ErrorKind>,
+) -> (Client, TcpListener, Arc<Lookup>) {
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let lookup = Arc::new(Lookup {
         address: server.local_addr().unwrap(),
-        stalled,
+        failures,
+        failure,
         calls: AtomicUsize::new(0),
     });
     let client = provider("codex.test")
@@ -65,24 +73,72 @@ async fn response(server: TcpListener, reply: &'static [u8]) {
 }
 
 #[tokio::test]
-async fn connection_timeouts_repeat_lookup_before_sending_the_turn() {
-    let (client, server, lookup) = fixture(2).await;
+async fn timeouts_and_early_connection_losses_repeat_lookup_before_sending_the_turn() {
+    for failure in [
+        None,
+        Some(ErrorKind::ConnectionReset),
+        Some(ErrorKind::UnexpectedEof),
+    ] {
+        let (client, server, lookup) = fixture(2, failure).await;
+        let send = client
+            .post("http://codex.test/responses")
+            .body("turn")
+            .send();
+        let (result, ()) = tokio::join!(
+            send,
+            response(server, b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+        );
+        assert!(result.unwrap().status().is_success());
+        assert_eq!(lookup.calls.load(Ordering::SeqCst), 3);
+    }
+}
+
+#[tokio::test]
+async fn closed_tls_handshakes_retry_without_posting_a_turn() {
+    let (client, server, lookup) = fixture(0, None).await;
+    let close_during_handshake = async {
+        for _ in 0..=CONNECT_RETRIES {
+            let (mut socket, _) = server.accept().await.unwrap();
+            let mut record = [0; 5];
+            socket.read_exact(&mut record).await.unwrap();
+            assert_eq!(record[0], 22);
+            let length = u16::from_be_bytes([record[3], record[4]]) as usize;
+            socket.read_exact(&mut vec![0; length]).await.unwrap();
+            socket.shutdown().await.unwrap();
+        }
+    };
     let send = client
-        .post("http://codex.test/responses")
+        .post("https://codex.test/responses")
         .body("turn")
         .send();
-    let (result, ()) = tokio::join!(
+    let (result, closed) = tokio::join!(
         send,
-        response(server, b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+        tokio::time::timeout(Duration::from_secs(3), close_during_handshake)
     );
-    assert!(result.unwrap().status().is_success());
+    let error = result.unwrap_err();
+    assert!(error.is_connect() && !error.is_timeout());
     assert_eq!(lookup.calls.load(Ordering::SeqCst), 3);
+    closed.unwrap();
+}
+
+#[tokio::test]
+async fn connection_validation_failures_are_final() {
+    for kind in [ErrorKind::InvalidData, ErrorKind::PermissionDenied] {
+        let (client, _server, lookup) = fixture(usize::MAX, Some(kind)).await;
+        let err = client
+            .get("http://codex.test/models")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(err.is_connect());
+        assert_eq!(lookup.calls.load(Ordering::SeqCst), 1);
+    }
 }
 
 #[tokio::test]
 async fn unavailable_models_endpoint_has_a_bounded_connection_budget() {
     assert!(CONNECT_TIMEOUT * (CONNECT_RETRIES + 1) < MODELS_TIMEOUT);
-    let (client, _server, lookup) = fixture(usize::MAX).await;
+    let (client, _server, lookup) = fixture(usize::MAX, None).await;
     let error = client
         .get("http://codex.test/models")
         .send()
@@ -109,7 +165,7 @@ async fn provider_errors_and_drops_after_sending_never_replay_the_turn() {
             Some(200),
         ),
     ] {
-        let (client, server, lookup) = fixture(0).await;
+        let (client, server, lookup) = fixture(0, None).await;
         let send = client
             .post("http://codex.test/responses")
             .body("turn")
