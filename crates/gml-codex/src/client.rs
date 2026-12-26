@@ -10,11 +10,13 @@
 //! backend does NOT use JA3 impersonation today; see PORT_PLAN §1.3 / §3.2).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::Instant;
 
 use async_trait::async_trait;
+use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
 use serde_json::{json, Map, Value};
+use tokio::sync::OnceCell;
 
 use gml_config::{Config, Role, RuntimeSettings};
 use gml_llm::backend::{
@@ -29,6 +31,7 @@ use crate::responses::{
     split_messages_for_responses, think,
 };
 use crate::stream::{channel as sse_channel, StreamAccumulator, StreamResult};
+use crate::transport::Transport;
 
 mod diagnostics;
 mod images;
@@ -37,8 +40,17 @@ mod reasoning_tests;
 
 const RESPONSES_LITE_HEADER: &str = "x-openai-internal-codex-responses-lite";
 
-#[derive(Clone, Default)]
-pub(crate) struct ModelProtocols(Arc<RwLock<HashMap<String, ModelProtocol>>>);
+#[derive(Default)]
+pub(crate) struct ModelProtocols {
+    entries: RwLock<HashMap<String, ModelProtocol>>,
+    pending: Mutex<Weak<ModelLookup>>,
+}
+
+struct ModelLookup {
+    authorization: Option<HeaderValue>,
+    account: Option<HeaderValue>,
+    result: OnceCell<Result<Value, BackendError>>,
+}
 
 #[derive(Clone, Default)]
 struct ModelProtocol {
@@ -49,8 +61,27 @@ struct ModelProtocol {
 }
 
 impl ModelProtocols {
+    fn lookup(&self, headers: &HeaderMap) -> Arc<ModelLookup> {
+        let authorization = headers.get(AUTHORIZATION);
+        let account = headers.get("chatgpt-account-id");
+        let mut pending = self.pending.lock().expect("pending Codex models lock");
+        if let Some(lookup) = pending.upgrade() {
+            if lookup.authorization.as_ref() == authorization && lookup.account.as_ref() == account
+            {
+                return lookup;
+            }
+        }
+        let lookup = Arc::new(ModelLookup {
+            authorization: authorization.cloned(),
+            account: account.cloned(),
+            result: OnceCell::new(),
+        });
+        *pending = Arc::downgrade(&lookup);
+        lookup
+    }
+
     pub fn update(&self, rows: &[Value]) {
-        let mut protocols = self.0.write().expect("model protocols lock");
+        let mut protocols = self.entries.write().expect("model protocols lock");
         for protocol in protocols.values_mut() {
             protocol.speeds.clear();
         }
@@ -70,7 +101,7 @@ impl ModelProtocols {
     }
 
     fn get(&self, model: &str) -> Option<ModelProtocol> {
-        self.0
+        self.entries
             .read()
             .expect("model protocols lock")
             .get(model)
@@ -80,10 +111,10 @@ impl ModelProtocols {
 
 /// The Codex Responses API client.
 pub struct CodexClient {
-    protocols: ModelProtocols,
+    protocols: Arc<ModelProtocols>,
     responses_url: String,
     models_url: String,
-    http: reqwest::Client,
+    http: Transport,
     model: Mutex<String>,
     reasoning_effort: Mutex<Option<String>>,
     game_speed: Mutex<gml_llm::GameSpeed>,
@@ -103,26 +134,19 @@ impl CodexClient {
     /// "prefer a persisted per-install uuid") rather than a fresh per-process
     /// one. See [`crate::install_id::installation_id`].
     pub fn new(cfg: Arc<Config>, settings: Arc<RuntimeSettings>) -> Self {
-        Self::with_protocols(cfg, settings, ModelProtocols::default())
+        let http = Transport::new(&cfg);
+        Self::with_shared(cfg, settings, Arc::default(), http)
     }
 
-    pub(crate) fn with_protocols(
+    pub(crate) fn with_shared(
         cfg: Arc<Config>,
         settings: Arc<RuntimeSettings>,
-        protocols: ModelProtocols,
+        protocols: Arc<ModelProtocols>,
+        http: Transport,
     ) -> Self {
         let base = cfg.codex_base_url.trim_end_matches('/').to_string();
         let responses_url = format!("{base}/responses");
         let models_url = format!("{base}/models");
-
-        // httpx.Timeout(connect=10, read=None, write=60, pool=None): no read
-        // timeout (streaming must run indefinitely). reqwest has no read timeout
-        // by default; we only set the connect timeout.
-        let http = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(20))
-            .pool_idle_timeout(None)
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
 
         let model = {
             // self._model = config.CODEX_MODEL or config.MODEL
@@ -367,7 +391,7 @@ impl CodexClient {
         accept_sse: bool,
         use_responses_lite: bool,
     ) -> Result<reqwest::header::HeaderMap, BackendError> {
-        let credential = oauth::ensure_fresh_credential(&self.http, &self.cfg)
+        let credential = oauth::ensure_fresh_credential(&self.http.auth, &self.cfg)
             .await
             .map_err(BackendError::new)?;
 
@@ -453,6 +477,7 @@ impl CodexClient {
             .inspect_err(|_| log.failure("auth"))?;
         let resp = self
             .http
+            .api
             .post(&self.responses_url)
             .headers(headers)
             .json(payload)
@@ -626,10 +651,9 @@ impl Backend for CodexClient {
     }
 
     async fn list_models(&self) -> Vec<Value> {
-        // Python raises on failure; the Backend signature returns Vec. Surface an
-        // empty list rather than panicking (callers treat empty as "no models").
-        // The error path is exercised only on live calls.
-        let rows = self.list_models_inner().await.unwrap_or_default();
+        let Ok(rows) = self.list_models_inner().await else {
+            return Vec::new();
+        };
         self.protocols.update(&rows);
         rows
     }
@@ -770,19 +794,18 @@ fn sort_models_for_picker(models: &mut [Value]) {
 }
 
 impl CodexClient {
-    /// `list_models()` — the live model listing (fallible, like Python).
-    pub(crate) async fn list_models_inner(&self) -> Result<Vec<Value>, BackendError> {
-        let log = diagnostics::RequestLog::new("models");
-        let headers = self
-            .auth_headers(false, false)
-            .await
-            .inspect_err(|_| log.failure("auth"))?;
+    async fn fetch_models(
+        &self,
+        headers: HeaderMap,
+        log: &diagnostics::RequestLog,
+    ) -> Result<Value, BackendError> {
         let resp = self
             .http
+            .api
             .get(&self.models_url)
             .headers(headers)
             .query(&[("client_version", &self.cfg.codex_client_version)])
-            .timeout(std::time::Duration::from_secs(20))
+            .timeout(crate::transport::MODELS_TIMEOUT)
             .send()
             .await
             .map_err(|error| log.transport("send", error))?;
@@ -793,10 +816,24 @@ impl CodexClient {
                 resp.status().as_u16()
             )));
         }
-        let data: Value = resp
-            .json()
+        resp.json()
             .await
-            .map_err(|error| log.transport("decode", error))?;
+            .map_err(|error| log.transport("decode", error))
+    }
+
+    pub(crate) async fn list_models_inner(&self) -> Result<Vec<Value>, BackendError> {
+        let log = diagnostics::RequestLog::new("models");
+        let headers = self
+            .auth_headers(false, false)
+            .await
+            .inspect_err(|_| log.failure("auth"))?;
+        let lookup = self.protocols.lookup(&headers);
+        let data = lookup
+            .result
+            .get_or_init(|| self.fetch_models(headers, &log))
+            .await
+            .as_ref()
+            .map_err(Clone::clone)?;
         // raw_models = data.get("models") or data.get("data") or []
         let raw_models = data
             .get("models")
@@ -1026,6 +1063,20 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
+    #[test]
+    fn pending_models_do_not_cross_credential_or_account_changes() {
+        let protocols = ModelProtocols::default();
+        let mut headers = HeaderMap::new();
+        headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer first"));
+        let first = protocols.lookup(&headers);
+        assert!(Arc::ptr_eq(&first, &protocols.lookup(&headers)));
+        headers.insert("chatgpt-account-id", HeaderValue::from_static("other"));
+        let other = protocols.lookup(&headers);
+        assert!(!Arc::ptr_eq(&first, &other));
+        headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer second"));
+        assert!(!Arc::ptr_eq(&other, &protocols.lookup(&headers)));
+    }
+
     fn test_client() -> CodexClient {
         let cfg = Arc::new(Config::from_env());
         let settings = Arc::new(RuntimeSettings::new(
@@ -1222,8 +1273,9 @@ mod tests {
         let cfg = Arc::new(Config::from_env());
         let tmp = tempfile::tempdir().unwrap();
         let settings = Arc::new(RuntimeSettings::new(&cfg, tmp.path().join("settings.json")));
-        let protocols = ModelProtocols::default();
-        let client = CodexClient::with_protocols(cfg, settings, protocols.clone());
+        let protocols = Arc::new(ModelProtocols::default());
+        let http = Transport::new(&cfg);
+        let client = CodexClient::with_shared(cfg, settings, protocols.clone(), http);
         client.set_model("gpt-6.2-sol");
         let messages = json!([{"role":"user","content":"Hello"}]);
         for lite in [true, false] {

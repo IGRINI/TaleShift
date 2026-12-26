@@ -16,8 +16,8 @@ fn catalog_gates_requests_by_actual_role_model_without_rewriting_saved_preferenc
         })
         .as_object(),
     );
-    let catalog = ModelProtocols::default();
-    let client = CodexClient::with_protocols(cfg, settings.clone(), catalog.clone());
+    let client = CodexClient::new(cfg, settings.clone());
+    let catalog = &client.protocols;
     catalog.update(&[
         json!({"id":"astra","supported_reasoning_levels":[{"effort":"persistent"},"medium","ultra"]}),
         json!({"id":"luna","supported_reasoning_efforts":["medium"],"supports_reasoning_summaries":false}),
@@ -58,8 +58,8 @@ fn game_speed_is_separate_from_effort_and_gated_by_the_active_model() {
     let cfg = Arc::new(Config::from_env());
     let settings = Arc::new(RuntimeSettings::new(&cfg, dir.path().join("settings.json")));
     settings.update(json!({"gm_reasoning_effort":"high"}).as_object());
-    let catalog = ModelProtocols::default();
-    let client = CodexClient::with_protocols(cfg, settings, catalog.clone());
+    let client = CodexClient::new(cfg, settings);
+    let catalog = &client.protocols;
     let payload = |role| client.payload(&json!([]), None, Some(true), false, role);
     client.set_model("sol");
     for lite in [true, false] {

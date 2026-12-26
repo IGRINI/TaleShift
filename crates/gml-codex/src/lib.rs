@@ -33,6 +33,7 @@ mod openai_images;
 pub use openai_images::OpenAIImages;
 pub mod responses;
 pub mod stream;
+mod transport;
 
 pub use client::{usage_stats, CodexClient};
 pub use connector::CodexConnector;

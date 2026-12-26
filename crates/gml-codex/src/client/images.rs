@@ -41,6 +41,7 @@ impl CodexClient {
             .map_err(|e| ConnectorError::operation(id.clone(), e))?;
         let http = self
             .http
+            .api
             .post(format!("{base}/images/{operation}"))
             .headers(headers)
             .timeout(timeout)

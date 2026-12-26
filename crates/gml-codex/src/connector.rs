@@ -13,6 +13,7 @@ use gml_llm::{
 };
 
 use crate::client::ModelProtocols;
+use crate::transport::Transport;
 use crate::{
     ensure_fresh_credential, is_near_expiry, load_credential, revoke_credential, CodexClient,
 };
@@ -20,20 +21,29 @@ use crate::{
 pub struct CodexConnector {
     config: Arc<Config>,
     settings: Arc<RuntimeSettings>,
-    http: reqwest::Client,
-    protocols: ModelProtocols,
+    http: Transport,
+    protocols: Arc<ModelProtocols>,
     login: crate::oauth::LoginFlow,
 }
 
 impl CodexConnector {
     pub fn new(config: Arc<Config>, settings: Arc<RuntimeSettings>) -> Self {
         Self {
+            http: Transport::new(&config),
             config,
             settings,
-            http: reqwest::Client::new(),
             protocols: Default::default(),
             login: Default::default(),
         }
+    }
+
+    fn client(&self) -> CodexClient {
+        CodexClient::with_shared(
+            self.config.clone(),
+            self.settings.clone(),
+            self.protocols.clone(),
+            self.http.clone(),
+        )
     }
 
     fn id() -> ConnectorId {
@@ -84,7 +94,7 @@ impl ModelConnector for CodexConnector {
             return Ok(ConnectorAuthStatus::SignedOut);
         };
         if is_near_expiry(&credential) {
-            credential = match ensure_fresh_credential(&self.http, &self.config).await {
+            credential = match ensure_fresh_credential(&self.http.auth, &self.config).await {
                 Ok(fresh) => fresh,
                 Err(error) if error.requires_sign_in() => {
                     return Ok(ConnectorAuthStatus::Expired { message: None })
@@ -109,7 +119,7 @@ impl ModelConnector for CodexConnector {
             });
         }
         self.login
-            .start(self.http.clone(), self.config.clone(), ui_language)
+            .start(self.http.auth.clone(), self.config.clone(), ui_language)
             .await
             .map_err(|error| ConnectorError::operation(Self::id(), error))
     }
@@ -121,13 +131,13 @@ impl ModelConnector for CodexConnector {
 
     async fn logout_auth(&self) -> Result<(), ConnectorError> {
         self.login.cancel().await;
-        revoke_credential(&self.http, &self.config)
+        revoke_credential(&self.http.auth, &self.config)
             .await
             .map_err(|error| ConnectorError::operation(Self::id(), error))
     }
 
     async fn list_models(&self) -> Result<Vec<ModelDescriptor>, ConnectorError> {
-        let client = CodexClient::new(self.config.clone(), self.settings.clone());
+        let client = self.client();
         let mut models = Vec::new();
         let rows = client
             .list_models_inner()
@@ -148,7 +158,8 @@ impl ModelConnector for CodexConnector {
                 model.supported_speeds = gml_llm::GameSpeed::advertised(&value);
                 model.supported_reasoning_efforts =
                     Some(gml_config::supported_reasoning_efforts(value.as_object()));
-                model.supports_reasoning_summaries = value["supports_reasoning_summaries"].as_bool();
+                model.supports_reasoning_summaries =
+                    value["supports_reasoning_summaries"].as_bool();
                 models.push(model.with_selectable(selectable));
             }
         }
@@ -165,16 +176,11 @@ impl ModelConnector for CodexConnector {
         &self,
         request: &ImageGenerationRequest,
     ) -> Result<ImageGenerationResult, ConnectorError> {
-        let client = CodexClient::new(self.config.clone(), self.settings.clone());
-        client.generate_images(request, Self::id()).await
+        self.client().generate_images(request, Self::id()).await
     }
 
     fn create_backend(&self, model_id: &str) -> Arc<dyn Backend> {
-        let client = Arc::new(CodexClient::with_protocols(
-            self.config.clone(),
-            self.settings.clone(),
-            self.protocols.clone(),
-        ));
+        let client = Arc::new(self.client());
         client.set_model(model_id);
         client
     }
