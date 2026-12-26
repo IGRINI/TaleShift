@@ -172,6 +172,16 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
     Value::Object(data)
 }
 
+pub(super) fn chat_revision(runtime: &DialogRuntime) -> String {
+    let head = runtime
+        .transcript
+        .iter()
+        .rev()
+        .find_map(|row| row.get("request_id")?.as_str())
+        .unwrap_or_default();
+    format!("{}:{head}", runtime.turn_count)
+}
+
 /// `_chat_response(dialog, active)`.
 pub fn chat_response(runtime: &DialogRuntime, active: bool) -> Value {
     let title = if runtime.title.is_empty() {
@@ -184,6 +194,7 @@ pub fn chat_response(runtime: &DialogRuntime, active: bool) -> Value {
         "title": title,
         "preview": runtime.preview,
         "turn_count": runtime.turn_count.max(0),
+        "revision": chat_revision(runtime),
         "created_at": runtime.created_at,
         "updated_at": runtime.updated_at,
         "active": active,

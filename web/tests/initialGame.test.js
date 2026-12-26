@@ -7,26 +7,24 @@ const idle = { ok: true, chat_id: id, request_id: null };
 const running = { ...idle, request_id: "turn-42", text: "Look around", history: { kind: "edit", turn: 4 } };
 const state = { visuals: { chat_id: id } };
 const events = [{ kind: "gm_narration", data: "The lantern flickers." }];
-const session = { ok: true, chat: { id }, state, transcript: { events } };
+const session = { ok: true, chat_id: id, chat: { id, revision: "2:turn-41" }, state, transcript: { events } };
 
 test("reload during a turn uses the saved session without queuing behind the turn lock", async () => {
   const calls = [];
   const api = {
-    activeTurn: async chat => { calls.push(["discover", chat]); return running; },
-    activateChat: async chat => { calls.push(["open", chat]); return session; },
-    state: async () => { calls.push("locked state"); },
-    transcript: async () => { calls.push("locked transcript"); },
+    syncChat: async chat => { calls.push(chat); return { ...session, turn: running }; },
   };
-  assert.deepEqual(await loadInitialGame(api, id), { session, turn: running });
-  assert.deepEqual(calls, [["discover", id], ["open", id]]);
+  const result = await loadInitialGame(api, id);
+  assert.deepEqual(result.turn, running);
+  assert.deepEqual(result.session.transcript.events, events);
+  assert.deepEqual(calls, [id]);
 });
 
 test("idle reload accepts either transcript format without switching the active game", async () => {
   for (const transcript of [events, { events }]) {
     const api = {
       activeTurn: async () => idle,
-      state: async () => state,
-      transcript: async () => transcript,
+      syncChat: async chat => { assert.equal(chat, id); return { ...session, transcript }; },
     };
     const result = await loadInitialGame(api, "");
     assert.equal(result.session.chat.id, id);
@@ -36,25 +34,27 @@ test("idle reload accepts either transcript format without switching the active 
   }
 });
 
-test("a failed read rechecks for a turn started during startup and reopens the same game", async () => {
-  const turns = [idle, running];
+test("a failed scoped read never activates the game or falls back to another window's selection", async () => {
+  const calls = [];
   const api = {
-    activeTurn: async () => turns.shift(),
-    state: async () => state,
-    transcript: async () => ({ ok: false }),
-    activateChat: async chat => { assert.equal(chat, id); return session; },
+    syncChat: async chat => { calls.push(chat); throw new Error("offline"); },
+    activateChat: async () => { calls.push("activate"); return session; },
+    activeTurn: async () => { calls.push("discover"); return idle; },
   };
-  assert.deepEqual(await loadInitialGame(api, id), { session, turn: running });
+  await assert.rejects(loadInitialGame(api, id), /offline/);
+  assert.deepEqual(calls, [id]);
 });
 
 test("a different or incomplete session never replaces a failed restore with an empty chat", async () => {
-  for (const response of [{ ...session, chat: { id: "other" } }, { ...session, transcript: {} }, { ok: false }]) {
-    const api = {
-      activeTurn: async () => idle,
-      state: async () => { throw new Error("offline"); },
-      transcript: async () => ({ events: [] }),
-      activateChat: async () => response,
-    };
+  for (const response of [
+    { ...session, chat: { ...session.chat, id: "other" } },
+    { ...session, state: { visuals: { chat_id: "other" } } },
+    { ...session, turn: { ...running, chat_id: "other" } },
+    { ...session, transcript: {} },
+    { ok: true, chat_id: id },
+    { ok: false },
+  ]) {
+    const api = { syncChat: async () => response };
     await assert.rejects(loadInitialGame(api, id));
   }
 });

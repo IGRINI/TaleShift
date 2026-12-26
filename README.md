@@ -241,13 +241,15 @@ The command prints the localhost URL. Use `.\server.cmd status`, `.\server.cmd r
 
 To open the web UI on a phone or another computer on your local network, run `.\server.cmd start -Lan` and open the printed `LAN` address. This restarts a server running in localhost mode. If Windows Firewall prompts for access, allow it for private networks.
 
+Open the same game on two devices or in two windows connected to this server. Once you send a message, the other window shows it and follows the game master's reply as it arrives. When you return to a background tab, it catches up automatically. Each window keeps its own draft and stays on the game you selected there.
+
 For dictation, use the `https://` address printed under `LAN` and allow microphone access. Your browser may warn about the self-signed certificate on first use. Check the address and certificate fingerprint against `%APPDATA%\gm-lab\data\.tls\lan\gmlab-cert.pem` on the server before accepting it. Existing `http://` links still work on the same port. On HTTP, the microphone button offers to open HTTPS in a new tab.
 
 LAN mode accepts connections from private and link-local IPv4 addresses without a login. Use it on a trusted network. For access over the internet, use a reverse proxy with TLS and authentication.
 
 ### Playing in Telegram
 
-The Mini App opens the mobile TaleShift interface with your saved games, map, and new game wizard. Keep the computer running the server online. Set up models and library content there first. One Telegram account can play. The local client and the Mini App share the same games and active chat.
+The Mini App opens the mobile TaleShift interface with your saved games, map, and new game wizard. Keep the computer running the server online. Set up models and library content there first. One Telegram account can play. The Mini App opens the last game selected on the server.
 
 1. Create a bot with `/newbot` in [@BotFather](https://t.me/BotFather). Outside the installer-managed block in `.env`, set `GM_TELEGRAM_PORT=8314` and `GM_TELEGRAM_BOT_ID` (only the digits before the colon in the bot token). The server needs no bot token. If you know your numeric user ID, set `GM_TELEGRAM_USER_ID` as well.
 2. Use a dedicated HTTPS hostname. Forward the site root and all API paths to `http://127.0.0.1:8314`. Preserve Host, X-Forwarded-Proto and Cookie headers, disable caching, and stream SSE without buffering. **Keep the regular GM_PORT private** because it has no Telegram authentication.

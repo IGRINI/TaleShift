@@ -123,7 +123,7 @@ export const api = {
   createBestiaryCreature: (id, body) => _post(bestiaryPath(id, "/creatures"), body),
   updateBestiaryCreature: (id, species, creature, expected) => putJSON(bestiaryPath(id, "/creatures/" + encodeURIComponent(species)), { creature, expected }),
   removeBestiaryCreature: (id, species) => getJSON(bestiaryPath(id, "/creatures/" + encodeURIComponent(species)), { method: "DELETE" }),
-  state: ({ signal } = {}) => getJSON("/state", { signal }),
+  state: ({ signal, chatId } = {}) => getJSON(withQuery("/state", { chat_id: chatId }), { signal }),
 
   debug: () => getJSON("/debug"),
 
@@ -235,6 +235,8 @@ export const api = {
     _post(`/stories/${encodeURIComponent(storyId)}/save-protagonist`),
 
   chats: ({ signal } = {}) => getJSON("/chats", { signal }),
+  syncChat: (id, { since, signal } = {}) =>
+    getJSON(withQuery(`/chats/${encodeURIComponent(id)}/sync`, { since }), { signal, cache: "no-store" }),
 
   // Unified, cancellable search used by the global palette, Library and the
   // saved-games sidebar. `_refresh` may be supplied by a caller to invalidate
@@ -309,9 +311,6 @@ export const api = {
   architectActive: (kind, id, { signal } = {}) =>
     getJSON(withQuery("/architect/active", { kind, id }), { signal }),
 
-  // GET /turn/active?chat_id= -> {ok, chat_id, request_id|null}. The server
-  // owns turn execution, so after a reload this is the only way to learn that
-  // a turn is still running and should be re-attached instead of re-sent.
   activeTurn: (chatId, { signal } = {}) =>
     getJSON(
       withQuery("/turn/active", chatId ? { chat_id: chatId } : {}),

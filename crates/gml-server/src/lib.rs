@@ -19,6 +19,7 @@ pub use bestiary::activity::BestiaryGenerations;
 mod campaign_restart;
 mod chapters;
 mod character_notes;
+mod chat_sync;
 mod connector_endpoint;
 mod economy;
 mod image_content;
@@ -210,6 +211,7 @@ pub struct AppState {
 #[derive(Default)]
 pub struct TurnRegistry {
     controls: std::sync::Mutex<HashMap<TurnRequestKey, Weak<TurnControl>>>,
+    changed: tokio::sync::Notify,
     /// Monotonic registration order, so "the" active turn of a chat is the
     /// most recently started one when several are live.
     next_seq: std::sync::atomic::AtomicU64,
@@ -476,6 +478,7 @@ impl TurnRegistry {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let control = Arc::new(TurnControl::new(fingerprint, seq));
         controls.insert(key, Arc::downgrade(&control));
+        self.changed.notify_waiters();
         TurnRegistration::New(control)
     }
 
@@ -729,6 +732,7 @@ fn play_routes() -> Router<AppState> {
         .route("/export", get(get_export))
         .route("/sidecar/status", get(get_sidecar_status))
         .route("/chats", get(get_chats).post(post_create_chat))
+        .route("/chats/{id}/sync", get(chat_sync::get))
         .route("/chats/{id}/activate", post(post_activate_chat))
         .route("/chats/{id}/fork", post(model_fork::post))
         .route("/chats/{id}/chapter", post(chapters::post))
@@ -1976,14 +1980,16 @@ fn placeholder_html(locale: UiLocale) -> String {
     )
 }
 
-async fn get_state(State(state): State<AppState>) -> Response {
+async fn get_state(
+    State(state): State<AppState>,
+    axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
+) -> Result<Response, Response> {
     // Best-effort, once per process: sharpen the system-prompt token baseline via
     // OpenAI's input-token counter when a dev key is configured (else no-op).
     sys_tokens::ensure(&state.http);
-    match state_value(&state).await {
-        Ok(v) => ok_json(&v),
-        Err(resp) => resp,
-    }
+    let chat_id =
+        resolve_owned_turn_chat(&state, &chat_scope_id(), params.get("chat_id").cloned()).await?;
+    Ok(ok_json(&state_value_for_chat(&state, chat_id).await?))
 }
 
 /// The active chat's player-visible state, with whether a portrait is being
@@ -7257,17 +7263,9 @@ async fn post_activate_chat(State(state): State<AppState>, AxPath(id): AxPath<St
         if !store.activate_chat(&scope, &chat_id)? {
             return Ok(json!({"ok": false, "error": "chat not found"}));
         }
-        let mut out = Map::new();
-        store.with_runtime(&scope, &chat_id, |rt| {
-            out.insert("ok".to_string(), Value::Bool(true));
-            out.insert("chat".to_string(), payload::chat_response(rt, true));
-            out.insert("state".to_string(), payload::state(rt, &cfg, &settings));
-            out.insert(
-                "transcript".to_string(),
-                json!({"events": payload::replay_events(rt)}),
-            );
-        })?;
-        Ok::<Value, gml_persistence::StoreError>(Value::Object(out))
+        store
+            .with_runtime(&scope, &chat_id, |rt| chat_sync::session(rt, &cfg, &settings))?
+            .ok_or(gml_persistence::StoreError::ChatNotFound(chat_id))
     })
     .await;
     match res {
@@ -7431,6 +7429,7 @@ async fn post_delete_chat(State(state): State<AppState>, AxPath(id): AxPath<Stri
     .await;
     match res {
         Ok(Ok(mut v)) => {
+            state.turn_registry.changed.notify_waiters();
             let status = v.get("__status").and_then(Value::as_i64);
             if let Value::Object(ref mut m) = v {
                 m.remove("__status");
@@ -7836,13 +7835,17 @@ async fn post_cmd(State(state): State<AppState>, body: Bytes) -> Response {
             _ => return Ok(Err(format!("unknown or incomplete command: {cmd}"))),
         }
         let value = payload::state(&mut rt, &app.config, &app.settings);
+        let revision = payload::chat_revision(&rt);
         store.commit_active_command(rt, cmd == "reset")?;
-        Ok(Ok(value))
+        if cmd == "reset" {
+            app.turn_registry.changed.notify_waiters();
+        }
+        Ok(Ok(json!({"ok": true, "state": value, "revision": revision})))
     })
     .await;
 
     match result {
-        Ok(Ok(value)) => ok_json(&json!({"ok": true, "state": value})),
+        Ok(Ok(value)) => ok_json(&value),
         Ok(Err(error)) => package_rules::bad(error),
         Err(response) => response,
     }
@@ -8997,6 +9000,7 @@ async fn post_turn(State(state): State<AppState>, body: Bytes) -> Response {
             // Subscribers (below) only read the buffered feed.
             let driver_control = control.clone();
             let driver_request_id = request_id.clone();
+            let registry = state.turn_registry.clone();
             tokio::spawn(async move {
                 // The nested spawn turns an execute_turn panic into a
                 // JoinError instead of a feed that never terminates.
@@ -9021,6 +9025,7 @@ async fn post_turn(State(state): State<AppState>, body: Bytes) -> Response {
                     }
                 };
                 driver_control.finish(done);
+                registry.changed.notify_waiters();
             });
             control
         }
@@ -9251,22 +9256,26 @@ async fn get_active_turn(
     // (same text, same history mutation) instead of degrading an edit/branch
     // into a plain turn.
     match state.turn_registry.active_for_chat(&scope, &chat_id) {
-        Some((request_id, fingerprint)) => json_response(
-            StatusCode::OK,
-            &json!({
-                "ok": true,
-                "chat_id": chat_id,
-                "request_id": request_id,
-                "text": fingerprint.text,
-                "legacy_resume": fingerprint.legacy_resume,
-                "history": fingerprint.history.as_ref().map(turn_history_value),
-            }),
-        ),
+        Some((request_id, fingerprint)) => {
+            ok_json(&active_turn_value(&chat_id, &request_id, &fingerprint))
+        }
         None => json_response(
             StatusCode::OK,
             &json!({"ok": true, "chat_id": chat_id, "request_id": Value::Null}),
         ),
     }
+}
+
+fn active_turn_value(chat_id: &str, request_id: &str, fingerprint: &TurnFingerprint) -> Value {
+    json!({
+        "ok": true,
+        "chat_id": chat_id,
+        "request_id": request_id,
+        "text": fingerprint.text,
+        "movement_mode": fingerprint.movement_mode,
+        "legacy_resume": fingerprint.legacy_resume,
+        "history": fingerprint.history.as_ref().map(turn_history_value),
+    })
 }
 
 /// Wire shape of a history mutation, mirroring the `history` field accepted

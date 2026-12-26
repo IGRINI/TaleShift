@@ -54,6 +54,8 @@ mod quest_journal;
 mod character_notes;
 #[path = "contract/chat_writes.rs"]
 mod chat_writes;
+#[path = "contract/chat_sync.rs"]
+mod chat_sync;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};

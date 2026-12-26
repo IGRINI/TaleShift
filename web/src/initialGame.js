@@ -1,38 +1,26 @@
 import { createServerMessageError } from "./serverMessages.js";
 
-function eventsOf(transcript) {
+export function readChatUpdate(data, id, requireSession = false) {
+  if (!data?.ok || data.chat_id !== id || (data.turn && (data.turn.chat_id !== id || !data.turn.request_id))) {
+    throw createServerMessageError(data);
+  }
+  if (!requireSession && !data.chat && !data.state && !data.transcript) return { turn: data.turn };
+  const { chat, state, transcript } = data;
   const events = Array.isArray(transcript) ? transcript : transcript?.events;
-  if (transcript?.ok === false || !Array.isArray(events)) throw createServerMessageError(transcript);
-  return events;
+  if (chat?.id !== id || !chat.revision || state?.visuals?.chat_id !== id || state.ok === false ||
+      transcript?.ok === false || !Array.isArray(events)) {
+    throw createServerMessageError(data);
+  }
+  return { session: { ...data, transcript: { events } }, turn: data.turn };
 }
 
-async function discover(api, chatId) {
-  try {
-    const turn = await api.activeTurn(chatId, { signal: AbortSignal.timeout(5000) });
-    if (turn?.ok !== false && (!chatId || turn.chat_id === chatId)) return turn;
-  } catch {}
-  return null;
+export async function loadChatSession(api, id) {
+  if (!id) throw createServerMessageError({ code: "chat_not_found" });
+  const data = await api.syncChat(id, { signal: AbortSignal.timeout(15000) });
+  return readChatUpdate(data, id, true);
 }
 
 export async function loadInitialGame(api, selectedId) {
-  let turn = await discover(api, selectedId);
-  const id = selectedId || turn?.chat_id;
-  if (!turn?.request_id) {
-    try {
-      const signal = AbortSignal.timeout(8000);
-      const [state, transcript] = await Promise.all([api.state({ signal }), api.transcript({ signal })]);
-      if (!state || state.ok === false) throw createServerMessageError(state);
-      const current = state.visuals?.chat_id || state.chat_id || id;
-      if (!current || (id && current !== id)) throw createServerMessageError(state);
-      return { session: { chat: { id: current }, state, transcript: { events: eventsOf(transcript) } } };
-    } catch (error) {
-      if (!id) throw error;
-      turn = await discover(api, id);
-    }
-  }
-  const session = await api.activateChat(id, { signal: AbortSignal.timeout(15000) });
-  if (!session?.ok || session.chat?.id !== id || !session.state || session.state.ok === false) {
-    throw createServerMessageError(session);
-  }
-  return { session: { ...session, transcript: { events: eventsOf(session.transcript) } }, turn };
+  const id = selectedId || (await api.activeTurn("", { signal: AbortSignal.timeout(5000) }))?.chat_id;
+  return loadChatSession(api, id);
 }

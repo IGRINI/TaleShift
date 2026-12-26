@@ -146,6 +146,7 @@ async fn only_the_owner_can_open_the_local_campaign_and_stream_a_turn() {
         .is_none());
     for path in [
         "/chats",
+        "/chats/id/sync",
         "/state",
         "/turn/active",
         "/transcript",

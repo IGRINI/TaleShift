@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useLayoutEffect, useRef, useCallback, useSyncExternalStore } from "react";
+import { useMemo, useState, useEffect, useEffectEvent, useLayoutEffect, useRef, useCallback, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "./i18n/index.js";
 import {
@@ -12,7 +12,8 @@ import {
   streamCharacterArchitect,
 } from "./api.js";
 import { createTimeline } from "./timelineStore.js";
-import { loadInitialGame } from "./initialGame.js";
+import { loadChatSession, loadInitialGame } from "./initialGame.js";
+import { watchChat } from "./chatSync.js";
 import { createSpokenTurn, prepareCast } from "./roleSpeech.js";
 import { historicalFailedTurn, localPlayerLabel } from "./turnRetry.js";
 import {
@@ -384,6 +385,7 @@ export default function App() {
   useEffect(() => () => turnAbortRef.current?.abort(), []);
   const [chats, setChats] = useState([]);
   const [activeChatId, setActiveChatId] = useState("");
+  const [chatRevision, setChatRevision] = useState("");
   const movement = useMovement(activeChatId, srv.playerCharacter);
   const selectedMode = movement.selected.id;
   // Current value for async flows (turn re-attach) that outlive the closure
@@ -591,24 +593,14 @@ export default function App() {
     [publishServerState]
   );
 
-  const setChatsFromServer = useCallback((data) => {
-    const list = Array.isArray(data?.chats) ? data.chats : [];
-    const nextActiveChatId = activeChatIdFrom(data);
-    setChats(list);
-    setActiveChatId(nextActiveChatId || "");
-    return nextActiveChatId;
-  }, []);
-
-  const refreshChats = useCallback(async ({ signal, keepChatId } = {}) => {
+  const refreshChats = useCallback(async ({ signal } = {}) => {
     setChatsLoading(true);
     setChatsError("");
     try {
       const data = await api.chats({ signal });
       if (!data.ok) throw new Error(data.error || appText("errors.chatsLoad"));
-      if (!keepChatId) setChatsFromServer(data);
-      else if (srvRef.current.visuals?.chat_id === keepChatId) {
-        setChats(mergeChatList(data.chats, null, keepChatId));
-      }
+      const current = srvRef.current.visuals?.chat_id || activeChatIdFrom(data);
+      setChats(mergeChatList(data.chats, null, current));
       return data;
     } catch (e) {
       setChatsError(userErrorText(e, appText("errors.chatsLoad")));
@@ -616,7 +608,7 @@ export default function App() {
     } finally {
       setChatsLoading(false);
     }
-  }, [setChatsFromServer]);
+  }, []);
 
   const refreshWorlds = useCallback(async () => {
     setWorldsLoading(true);
@@ -721,8 +713,9 @@ export default function App() {
       store.dispatchMany(events);
       setPlayerOptions(playerOptionsFromEvents(events));
       setActiveChatId(nextChatId || "");
+      setChatRevision(payload.chat.revision || "");
       if (Array.isArray(payload?.chats)) {
-        setChats(payload.chats);
+        setChats(mergeChatList(payload.chats, null, nextChatId));
       } else if (payload?.chat || nextChatId) {
         setChats((prev) => mergeChatList(prev, payload?.chat, nextChatId));
       }
@@ -870,6 +863,7 @@ export default function App() {
       // reload or a lost stream); the player text is unknown until the feed
       // replays the `player` event.
       const attach = retryOptions?.attach === true;
+      const observing = attach && retryOptions.observing === true;
       if (
         (!text && !attach) ||
         turnInFlightRef.current ||
@@ -930,8 +924,10 @@ export default function App() {
         setContextUsage(previousContextUsage);
       };
 
-      ttsUnlock(); // unlock audio inside the send gesture so auto-play can sound
-      ttsAutoReset(); // each turn's auto-play chain starts fresh
+      if (!observing) {
+        ttsUnlock();
+        ttsAutoReset();
+      }
       setPlayerOptions(null);
       setBusy(true);
       setTurnGenerating(true);
@@ -976,7 +972,7 @@ export default function App() {
           setStatus(i18n.t("game:chapters.preparing"));
           return;
         }
-        const provider = speechRef.current.roleProvider;
+        const provider = !observing && speechRef.current.roleProvider;
         if (provider && attemptChatId && !activeTurn.speech && !activeTurn.cancelling) {
           activeTurn.speech = startSpeech(provider);
         }
@@ -999,7 +995,7 @@ export default function App() {
           };
         }
         const auto = speechRef.current.autoplay;
-        if (!activeTurn.speech && speechRef.current.enabled && !provider) {
+        if (!observing && !activeTurn.speech && speechRef.current.enabled && !provider) {
           const emit = (key, segs) => {
             if (ttsSeenKeys.has(key)) return;
             ttsSeenKeys.add(key);
@@ -1101,7 +1097,7 @@ export default function App() {
           }
         } catch (e) {
           activeTurn.speech?.skip();
-          if (controller.signal.aborted || isAbortError(e)) {
+          if (observing || controller.signal.aborted || isAbortError(e)) {
             if (!activeTurn.canonicalRestored) {
               restoreAttemptUi();
               restoreLiveStateCheckpoint(activeTurn.stateCheckpoint);
@@ -1165,7 +1161,7 @@ export default function App() {
           };
         }
 
-        if (terminal.cancelled === true) {
+        if (terminal.cancelled === true || (observing && !terminal.ok)) {
           if (!activeTurn.canonicalRestored) {
             restoreAttemptUi();
             restoreLiveStateCheckpoint(activeTurn.stateCheckpoint);
@@ -1214,18 +1210,13 @@ export default function App() {
           }
         }
 
-        if (terminal.replayed || legacyResume) {
-          try {
-            // Replayed requests stream no duplicate events, and a legacy resume
-            // replaces its persisted error tail. In both cases only the server's
-            // committed transcript is canonical.
-            const [nextState, transcript] = await Promise.all([api.state(), api.transcript()]);
-            const events = Array.isArray(transcript) ? transcript : transcript?.events || [];
-            store.clear();
-            store.dispatchMany(events);
-            setPlayerOptions(playerOptionsFromEvents(events));
-            setStateFromServer(nextState, { animateLocationChange: !historyMutation });
-          } catch (error) {
+        const replay = terminal.replayed || legacyResume;
+        if (!replay) store.commitTurn();
+        try {
+          const { session } = await loadChatSession(api, committedChatId);
+          restoreChatSession(session, { animateLocationChange: !historyMutation });
+        } catch (error) {
+          if (replay && !observing) {
             restoreAttemptUi();
             if (legacyResume) {
               store.rollbackTurn();
@@ -1247,29 +1238,14 @@ export default function App() {
             });
             return terminal;
           }
-        } else {
-          store.commitTurn();
-          try {
-            // Reload the canonical transcript after every committed turn. Besides
-            // exact state, it carries the rolling rewind window, so the 11th-oldest
-            // player action loses its edit/branch controls immediately.
-            const [nextState, transcript] = await Promise.all([api.state(), api.transcript()]);
-            const events = Array.isArray(transcript) ? transcript : transcript?.events || [];
-            store.clear();
-            store.dispatchMany(events);
-            setPlayerOptions(playerOptionsFromEvents(events));
-            setStateFromServer(nextState, { animateLocationChange: !historyMutation });
-          } catch (error) {
-        notify(userErrorText(error, appText("errors.turnTranscriptRefresh")));
+          if (replay) store.rollbackTurn();
+          if (!observing) {
+            notify(userErrorText(error, appText("errors.turnTranscriptRefresh")));
           }
         }
 
         setFailedTurn(null);
-        try {
-          await refreshChats();
-        } catch (error) {
-        notify(userErrorText(error, appText("errors.turnChatsRefresh")));
-        }
+        if (!observing) await refreshChats();
         return terminal;
       } finally {
         if (activeTurn.cancelPromise) {
@@ -1297,7 +1273,7 @@ export default function App() {
       applyLiveStateSync,
       restoreLiveStateCheckpoint,
       runUsage,
-      setStateFromServer,
+      restoreChatSession,
       store,
     ]
   );
@@ -1346,67 +1322,36 @@ export default function App() {
     await cancelPromise;
   }, [notify, restoreChatSession]);
 
-  // The server owns turn execution, so a turn survives page reloads and chat
-  // switches. Ask whether one is still running for this chat and re-attach to
-  // its live feed; without this a reopened tab would show the pre-turn state
-  // and invite a double send. The discovery response carries the turn's
-  // fingerprint (text/history/legacy_resume) so a later manual retry repeats
-  // the exact same work instead of degrading an edit/branch into a plain turn.
-  const resumeActiveTurn = useCallback(
-    async (chatId = "", discovered = null) => {
-      if (turnInFlightRef.current) return;
-      let active = null;
-      try {
-        active = discovered ?? await api.activeTurn(chatId);
-      } catch {
-        return; // discovery is best-effort; the turn stays reachable later
-      }
-      const requestId = textValue(active?.request_id);
-      if (!requestId || turnInFlightRef.current) return;
-      const targetChatId = textValue(active?.chat_id) || chatId;
-      // The user may have switched chats while discovery was in flight; do
-      // not stream another chat's turn into the current timeline.
-      if (
-        activeChatIdRef.current &&
-        !sameChatId(targetChatId, activeChatIdRef.current)
-      ) {
-        return;
-      }
-      const history =
-        active?.history &&
-        (active.history.kind === "edit" || active.history.kind === "branch")
-          ? {
-              kind: active.history.kind,
-              turn: active.history.turn,
-              expected_head: active.history.expected_head,
-              ...(textValue(active.history.title)
-                ? { title: textValue(active.history.title) }
-                : {}),
-            }
-          : null;
-      await sendTurn(textValue(active?.text), requestId, {
-        attach: true,
-        chatId: targetChatId,
-        legacyResume: active?.legacy_resume === true,
-        history,
-      });
-    },
-    [sendTurn]
-  );
-  // Async flows (mount effect, chat activation) must call the LATEST closure:
-  // the first-render sendTurn would restore pre-load usage/options on failure.
-  const resumeActiveTurnRef = useRef(resumeActiveTurn);
   useEffect(() => {
-    resumeActiveTurnRef.current = resumeActiveTurn;
-  }, [resumeActiveTurn]);
+    if (!pendingTurn || initialStateLoading || busy || chatActionBusy) return;
+    setPendingTurn(null);
+    if (!sameChatId(pendingTurn.chat_id, activeChatId)) return;
+    void sendTurn(pendingTurn.text, pendingTurn.request_id, {
+      attach: true,
+      observing: pendingTurn.observing,
+      chatId: activeChatId,
+      movementMode: pendingTurn.movement_mode,
+      legacyResume: pendingTurn.legacy_resume === true,
+      history: pendingTurn.history,
+    });
+  }, [pendingTurn, initialStateLoading, busy, chatActionBusy, activeChatId, sendTurn]);
+
+  const canSync = mainView === "chat" && activeChatId && !initialStateLoading && !initialGameError
+    && !busy && !chatActionBusy && !pendingTurn && !queuedMessage;
+  const applyChatUpdate = useEffectEvent((chatId, { session, turn, deleted }) => {
+    if (!canSync || turnInFlightRef.current || chatId !== activeChatId) return;
+    if (deleted) {
+      void openInitialGame();
+      return;
+    }
+    if (session) restoreChatSession(session);
+    if (turn) setPendingTurn({ ...turn, observing: true });
+  });
 
   useEffect(() => {
-    if (!pendingTurn || initialStateLoading) return;
-    setPendingTurn(null);
-    if (sameChatId(pendingTurn.chat_id, activeChatId)) {
-      void resumeActiveTurn(pendingTurn.chat_id, pendingTurn);
-    }
-  }, [pendingTurn, initialStateLoading, activeChatId, resumeActiveTurn]);
+    if (!canSync) return;
+    return watchChat(api, activeChatId, chatRevision, update => applyChatUpdate(activeChatId, update));
+  }, [canSync, activeChatId, chatRevision]);
 
   const sendCommand = useCallback(
     async (text, { chatId = activeChatId, fromMenu = false } = {}) => {
@@ -1434,6 +1379,7 @@ export default function App() {
         if (cmd === "reset") {
           store.clear();
           setPlayerOptions(null);
+          setChatRevision(data.revision);
           setStateFromServer(data.state);
           if (!fromMenu) store.pushLocal({ type: "command", text: appText("commands.newGame") });
         } else if (cmd === "new") {
@@ -1449,7 +1395,7 @@ export default function App() {
         } else if (cmd === "event") {
           store.pushLocal({ type: "command", text: appText("commands.worldEventAdded") });
         }
-        await refreshChats({ keepChatId: cmd === "new" ? data.chat.id : chatId });
+        await refreshChats();
       } catch (e) {
         if (current()) notify(userErrorText(e, fallback));
       } finally {
@@ -1502,24 +1448,9 @@ export default function App() {
         // idempotency key. If a lost terminal receipt hid a successful commit,
         // the request id in the canonical transcript proves it and no error is
         // added.
-        const [nextState, transcript, chatList] = await Promise.all([
-          api.state(),
-          api.transcript(),
-          api.chats(),
-        ]);
-        const events = Array.isArray(transcript) ? transcript : transcript?.events || [];
-        const nextChatId = textValue(chatList?.active_chat_id) || activeChatId;
-        const nextChats = Array.isArray(chatList?.chats) ? chatList.chats : chats;
-        const nextChat =
-          nextChats.find((chat) => sameChatId(chat?.id, nextChatId)) || { id: nextChatId };
-        restoreChatSession({
-          ok: true,
-          active_chat_id: nextChatId,
-          chat: nextChat,
-          chats: nextChats,
-          state: nextState,
-          transcript: Array.isArray(transcript) ? { events } : transcript,
-        });
+        const { session } = await loadChatSession(api, activeChatId);
+        restoreChatSession(session);
+        const events = session.transcript.events;
 
         const committed = events.some(
           (event) =>
@@ -1548,7 +1479,6 @@ export default function App() {
     [
       activeChatId,
       busy,
-      chats,
       chatActionBusy,
       closeChatsOnMobile,
       restoreChatSession,
@@ -1953,12 +1883,6 @@ export default function App() {
         setChatActionBusy(false);
         setStatus("");
       }
-      // The opened chat may have a turn still running server-side. Scheduled
-      // after the busy flags clear (macrotask, so React has re-rendered) —
-      // the fresh closure would otherwise see chatActionBusy=true and skip.
-      window.setTimeout(() => {
-        void resumeActiveTurnRef.current(chatId);
-      }, 0);
     },
     [activeChatId, busy, chatActionBusy, initialStateLoading, pendingTurn, initialGameError,
       restoreChatSession, refreshChats, closeChatsOnMobile, notify, notifyApiError]
@@ -1968,6 +1892,7 @@ export default function App() {
     async (chatId) => {
       if (!chatId) return;
       const wasActive = sameChatId(chatId, activeChatId);
+      setChatActionBusy(true);
       try {
         const data = await api.deleteChat(chatId);
         if (!data.ok) {
@@ -1981,7 +1906,9 @@ export default function App() {
         }
         await refreshChats();
       } catch (e) {
-      notify(userErrorText(e, appText("errors.gameDelete")));
+        notify(userErrorText(e, appText("errors.gameDelete")));
+      } finally {
+        setChatActionBusy(false);
       }
     },
     [activeChatId, restoreChatSession, refreshChats, notify, notifyApiError]
@@ -2361,7 +2288,9 @@ export default function App() {
         if (data.settings_options) {
           setSettingsOptions((prev) => ({ ...prev, ...data.settings_options }));
         }
-        if (data.state) setStateFromServer(data.state);
+        if (data.state?.visuals?.chat_id === activeChatIdRef.current && !turnInFlightRef.current) {
+          setStateFromServer(data.state);
+        }
       } catch (e) {
         throw new Error(userErrorText(e, appText("errors.settingsSave")), { cause: e });
       }
@@ -2628,7 +2557,7 @@ export default function App() {
       if (fetching || turnInFlightRef.current) return;
       fetching = true;
       try {
-        const next = await api.state();
+        const next = await api.state({ chatId: chat });
         if (!cancelled && !turnInFlightRef.current && next?.scene !== undefined
           && next.visuals?.chat_id === chat && activeChatIdRef.current === chat) {
           setStateFromServer(next);

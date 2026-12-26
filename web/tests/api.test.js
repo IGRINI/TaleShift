@@ -6,6 +6,26 @@ import { api, createTurnRequestId, streamCharacterArchitect, streamTurn, transcr
 const boundCharacter = { kind: "architect_character", character_id: "hero", request_id: "turn" };
 const savedCharacter = { ok: true, character_id: "hero", request_id: "turn", character: { id: "hero" }, messages: [] };
 
+test("chat sync and pending visuals always read the specified game without activating it", async (t) => {
+  const calls = [];
+  const { signal } = new AbortController();
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push(url);
+    assert.equal(init.signal, signal);
+    assert.equal(init.method || "GET", "GET");
+    if (url.includes("/sync")) assert.equal(init.cache, "no-store");
+    return Response.json({ ok: true });
+  });
+  await api.syncChat("chat one", { signal });
+  await api.syncChat("chat one", { since: "1:turn&two", signal });
+  await api.state({ chatId: "chat one", signal });
+  assert.deepEqual(calls, [
+    "/chats/chat%20one/sync",
+    "/chats/chat%20one/sync?since=1%3Aturn%26two",
+    "/state?chat_id=chat+one",
+  ]);
+});
+
 test("in-place commands use the displayed chat, while /new creates an independent game", async (t) => {
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
