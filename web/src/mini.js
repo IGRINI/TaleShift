@@ -1,8 +1,10 @@
+import { isTelegram } from "./telegram.js";
+
 export function miniMode(search) {
   return new URLSearchParams(search).get("mini") === "1";
 }
 
-export const isMini = typeof window !== "undefined" && miniMode(window.location?.search);
+export const isMini = !isTelegram && typeof window !== "undefined" && miniMode(window.location?.search);
 
 export function isIPad({ userAgent = "", platform = "", maxTouchPoints = 0 } = {}) {
   return /\biPad\b/i.test(userAgent)

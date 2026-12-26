@@ -360,7 +360,7 @@ export default function ChatHistorySidebar({
                   </span>
                   <span className="chat-row-preview">{chatSecondary(chat, searchActive, t)}</span>
                 </button>
-                <Tooltip
+                {onDelete && <Tooltip
                   className="tooltip-wrap"
                   tipClassName="ui-tip-wrap"
                   focusable={false}
@@ -381,7 +381,7 @@ export default function ChatHistorySidebar({
                   >
                     <Icon name="trash" size={14} />
                   </button>
-                </Tooltip>
+                </Tooltip>}
               </div>
             );
           })}

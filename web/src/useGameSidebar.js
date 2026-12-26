@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { isIPad, isMini } from "./mini.js";
+import { isTelegram } from "./telegram.js";
 
 const storageKey = "gmlab.chatsOpen";
 const sceneKey = "gmlab.miniSceneOpen";
 const narrowQuery = "(max-width: 700px)";
 const portraitQuery = "(max-width: 1220px) and (orientation: portrait)";
 const wideQuery = "(min-width: 620px)";
-export const drawerQuery = isMini || isIPad(globalThis.navigator) ? "all" : narrowQuery + ", " + portraitQuery;
+export const drawerQuery = isTelegram || isMini || isIPad(globalThis.navigator) ? "all" : narrowQuery + ", " + portraitQuery;
 
 export function gameLayout(view = window) {
   const narrow = view.matchMedia(narrowQuery).matches;
   const portrait = view.matchMedia(portraitQuery).matches;
-  const pulse = isMini || isIPad(view.navigator) || portrait;
+  const pulse = isTelegram || isMini || isIPad(view.navigator) || portrait;
   return {
     mobile: pulse || narrow,
     tablet: !isMini && pulse && !narrow,

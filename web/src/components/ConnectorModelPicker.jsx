@@ -154,7 +154,7 @@ export default function ConnectorModelPicker({
             >
               {authCancelling ? t("auth.cancelling") : t("common:actions.cancelAction")}
             </button>
-          ) : methods.map((method) => (
+          ) : !onAuthStart ? t("app:telegram.connectOnServer") : methods.map((method) => (
             <button
               key={method.id}
               type="button"

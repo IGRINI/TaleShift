@@ -439,6 +439,7 @@ export default function NewGameWizard({
       title={t("wizard.newGame")}
       subtitle={t("wizard.step", { step, total: 3 })}
       onClose={onClose}
+      onBack={() => { if (!locked) step > 1 ? goBack() : onClose(); }}
       className="wiz-modal"
       footer={footer}
     >
@@ -518,15 +519,15 @@ export default function NewGameWizard({
                   tip={storyTip(s, t, { kicker: t("badges.builtinClassic") })}
                 />
               ))}
-              <WizCard
+              {onOpenStudio && <WizCard
                 add
                 title={t("actions.createWorldBare")}
                 disabled={locked}
                 onClick={() => openStudio("world", null)}
-              />
+              />}
             </div>
             {libraryWorlds.length === 0 && builtinBundles.length === 0 && (
-              <p className="wiz-empty">{t("wizard.noWorlds")}</p>
+              <p className="wiz-empty">{t(onOpenStudio ? "wizard.noWorlds" : "app:telegram.noWorlds")}</p>
             )}
           </div>
         )}
@@ -576,12 +577,12 @@ export default function NewGameWizard({
                   desc={t("wizard.proceduralDescription")}
                   tip={storyTip(proceduralRow, t)}
                 />
-                <WizCard
+                {onOpenStudio && <WizCard
                   add
                   title={t("actions.createStoryBare")}
                   disabled={locked}
                   onClick={() => openStudio("story", { worldId: idOf(worldChoice?.id) })}
-                />
+                />}
               </div>
             </div>
           ))}
@@ -630,7 +631,7 @@ export default function NewGameWizard({
                   />
                 );
               })}
-              <WizCard
+              {onOpenStudio && <WizCard
                 add
                 title={t("actions.createCharacterBare")}
                 disabled={locked}
@@ -643,11 +644,11 @@ export default function NewGameWizard({
                     storyId: isProcedural ? "" : idOf(storyId),
                   })
                 }
-              />
+              />}
             </div>
             {!hasProtagonist && (characters || []).length === 0 && (
               <p className="wiz-hint">
-                {t("wizard.noCharacters")}
+                {t(onOpenStudio ? "wizard.noCharacters" : "app:telegram.noCharacters")}
               </p>
             )}
             {!characterOk && (characters || []).length > 0 && (

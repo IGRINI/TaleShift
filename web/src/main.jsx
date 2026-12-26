@@ -1,6 +1,8 @@
 import { createRoot } from "react-dom/client";
 import "./i18n/index.js";
 import App from "./App.jsx";
+import { isTelegram } from "./telegram.js";
+import TelegramApp from "./components/TelegramApp.jsx";
 // Порядок каскада: шрифты → токены/примитивы → экраны.
 import "./fonts.css";
 import "./theme.css";
@@ -12,5 +14,7 @@ import "./styles-visuals.css";
 import "./styles-search.css";
 import "./styles-connectors.css";
 import "./mini.css";
+import "./telegram.css";
 
-createRoot(document.getElementById("root")).render(<App />);
+const root = createRoot(document.getElementById("root"));
+root.render(isTelegram ? <TelegramApp><App /></TelegramApp> : <App />);

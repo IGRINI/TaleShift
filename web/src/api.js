@@ -1,6 +1,7 @@
 // Thin wrappers around the TaleShift Rust backend (gml-server).
 
 import { runtimeText } from "./i18n/runtime.js";
+import { isTelegram, telegramFetch } from "./telegram.js";
 import { DEFAULT_LANGUAGE } from "./i18n/catalog.js";
 import {
   createServerMessageError,
@@ -51,6 +52,7 @@ function activeUiLanguage() {
 export function uiFetch(input, init = {}) {
   const headers = new Headers(init.headers || undefined);
   headers.set("Accept-Language", activeUiLanguage());
+  if (isTelegram) return telegramFetch(input, { ...init, headers });
   return fetch(input, { ...init, headers });
 }
 

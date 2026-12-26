@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTelegramBack } from "../telegram.js";
 import { useTranslation } from "react-i18next";
 import { sceneVisualKey } from "../sceneVisualKey.js";
 import { sceneInventory } from "../sceneInventory.js";
@@ -217,6 +218,7 @@ export default function ScenePanel({
   const { t } = useTranslation("game");
   const [detail, setDetail] = useState(null);
   const [expanded, setExpanded] = useState(false);
+  useTelegramBack(expanded ? () => setExpanded(false) : null, 1);
   const panel = useRef(null);
   const mini = !!miniContext;
   useEffect(() => {

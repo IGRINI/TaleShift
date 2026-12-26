@@ -35,6 +35,7 @@ pub mod payload;
 pub mod search;
 pub mod share;
 pub mod sys_tokens;
+pub mod telegram;
 pub mod tls;
 mod visuals;
 
@@ -714,27 +715,82 @@ impl AppState {
 // router
 // =========================================================================
 
-/// `build_router(state)` — every route from `server.py` + the §5 contract.
-pub fn build_router(state: AppState) -> Router {
+fn play_routes() -> Router<AppState> {
     Router::new()
-        // GET
-        .route("/", get(get_index))
         .route("/state", get(get_state))
-        .route("/debug", get(get_debug))
-        .route("/models", get(get_models))
         .route("/connectors", get(get_connectors))
         .route("/connectors/{id}/models", get(get_connector_models))
+        .route("/search", get(search::get_search))
+        .route("/economy/catalog", get(economy::catalog))
+        .route("/transcript", get(get_transcript))
+        .route("/stories", get(get_stories))
+        .route("/characters", get(get_characters))
+        .route("/worlds", get(get_worlds))
+        .route("/export", get(get_export))
+        .route("/sidecar/status", get(get_sidecar_status))
+        .route("/chats", get(get_chats).post(post_create_chat))
+        .route("/chats/{id}/activate", post(post_activate_chat))
+        .route("/chats/{id}/fork", post(model_fork::post))
+        .route("/chats/{id}/chapter", post(chapters::post))
+        .route("/chats/{id}/save-character", post(post_save_character))
+        .route("/chats/{id}/notes", get(character_notes::get).post(character_notes::save))
+        .merge(atlas::campaign_routes())
+        .merge(bestiary::image_routes())
+        .route("/model", post(post_model))
+        .route("/cmd", post(post_cmd))
+        .route("/turn", post(post_turn))
+        .route("/turn/active", get(get_active_turn))
+        .route("/turn/{request_id}/stream", get(get_turn_stream))
+        .route("/turn/{request_id}/cancel", post(post_cancel_turn))
+        .route(
+            "/transcribe",
+            post(post_transcribe)
+                .layer(axum::extract::DefaultBodyLimit::max(TRANSCRIBE_BODY_LIMIT)),
+        )
+        .route("/tts", post(post_tts))
+        .route("/tts/playback-error", post(role_tts::playback_error))
+        .route("/tts/openai/voice", post(openai_tts::prepare))
+        .route(
+            "/tts/omnivoice/voice",
+            post(voice_studio::prepare)
+                .layer(axum::extract::DefaultBodyLimit::max(6 * 1024 * 1024)),
+        )
+        .route("/tts/voicestudio/voice", post(voice_studio::prepare))
+        .route("/visuals/regenerate", post(visuals::regen::post_regenerate))
+        .route(
+            "/chats/{id}/visuals/scene-moment",
+            post(visuals::moment::post),
+        )
+        .route(
+            "/chats/{id}/visuals/portraits/{key}/base",
+            put(visuals::upload::put_portrait_base).layer(axum::extract::DefaultBodyLimit::max(
+                share::MAX_ENTRY_UNCOMPRESSED_BYTES as usize,
+            )),
+        )
+        .route("/image-files/{run_id}/{filename}", get(get_generated_image))
+        .route("/images/{run_id}/{filename}", get(get_generated_image))
+        .route(
+            "/character-assets/{character_id}/{filename}",
+            get(get_character_asset),
+        )
+        .route("/world-assets/{world_id}/{filename}", get(get_world_asset))
+}
+
+/// `build_router(state)` — every route from `server.py` + the §5 contract.
+pub fn build_router(state: AppState) -> Router {
+    play_routes()
+        .route("/", get(get_index))
+        .route("/debug", get(get_debug))
+        .route("/models", get(get_models))
         .route("/connectors/{id}/endpoint", put(connector_endpoint::put))
         .route(
             "/connectors/{id}/auth/status",
             get(get_connector_auth_status),
         )
         .route("/settings", get(get_settings).post(post_settings))
-        .route("/search", get(search::get_search))
         .merge(bestiary::routes())
         .merge(atlas::routes())
-        .route("/transcript", get(get_transcript))
-        .route("/stories", get(get_stories).post(post_create_story))
+        .route("/stories", post(post_create_story))
         .route("/stories/{id}/draft", get(get_story_draft))
         .route("/stories/{id}/delete", post(post_delete_story))
         .route(
@@ -746,19 +802,13 @@ pub fn build_router(state: AppState) -> Router {
             "/character-architect/chat",
             post(post_character_architect_chat),
         )
-        .route("/chats", get(get_chats).post(post_create_chat))
-        .route(
-            "/characters",
-            get(get_characters).post(post_create_character),
-        )
+        .route("/characters", post(post_create_character))
         .route("/characters/{id}/architect", get(get_character_architect))
         .route("/characters/{id}/architect/turns/{request_id}", get(architect::character_result))
-        .route("/worlds", get(get_worlds).post(post_create_world))
+        .route("/worlds", post(post_create_world))
         .route("/worlds/{id}/architect", get(get_world_architect))
         .route("/world-architect/chat", post(post_world_architect_chat))
-        .route("/export", get(get_export))
         .route("/codex/status", get(get_codex_status))
-        .route("/sidecar/status", get(get_sidecar_status))
         .route("/images/catalog/{family}", get(visuals::catalog::get))
         .route(
             "/rag/openai/key",
@@ -779,26 +829,6 @@ pub fn build_router(state: AppState) -> Router {
         .route("/images/debug", get(image_debug::list))
         .route("/images/debug/references/{digest}", get(image_debug::inputs::get))
         .route("/images/debug/clear", post(image_debug::clear))
-        .route("/visuals/regenerate", post(visuals::regen::post_regenerate))
-        .route(
-            "/chats/{id}/visuals/scene-moment",
-            post(visuals::moment::post),
-        )
-        .route(
-            "/chats/{id}/visuals/portraits/{key}/base",
-            put(visuals::upload::put_portrait_base).layer(axum::extract::DefaultBodyLimit::max(
-                share::MAX_ENTRY_UNCOMPRESSED_BYTES as usize,
-            )),
-        )
-        .route("/image-files/{run_id}/{filename}", get(get_generated_image))
-        .route("/images/{run_id}/{filename}", get(get_generated_image))
-        .route(
-            "/character-assets/{character_id}/{filename}",
-            get(get_character_asset),
-        )
-        // Static world-package assets — served straight from disk, independent
-        // of the image-generation flag and the sidecar lifecycle.
-        .route("/world-assets/{world_id}/{filename}", get(get_world_asset))
         // Phase-5 share UX (docs/MODS_PACKAGES_TZ.md §"Фаза 5"): open the
         // library folder in the OS file manager, export a package to zip, and
         // import a dropped zip into the library.
@@ -817,13 +847,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/stories/{id}/export", get(get_story_export))
         .route("/characters/{id}/export", get(get_character_export))
         // POST
-        .route("/chats/{id}/activate", post(post_activate_chat))
-        .route("/chats/{id}/fork", post(model_fork::post))
-        .route("/chats/{id}/chapter", post(chapters::post))
         .route("/chats/{id}/delete", post(post_delete_chat))
-        .route("/chats/{id}/save-character", post(post_save_character))
-        .route("/chats/{id}/notes", get(character_notes::get).post(character_notes::save))
-        .route("/economy/catalog", get(economy::catalog))
         .route("/economy/quote", post(economy::estimate))
         .route("/chats/{id}/economy/register", post(economy::register))
         .route("/stories/{id}", post(post_update_story))
@@ -836,28 +860,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/characters/{id}/delete", post(post_delete_character))
         .route("/worlds/{id}", post(post_update_world))
         .route("/worlds/{id}/delete", post(post_delete_world))
-        .route("/model", post(post_model))
-        .route("/cmd", post(post_cmd))
         .route("/architect/active", get(get_architect_active))
         .route("/architect/turns/{request_id}/cancel", post(architect::cancel))
         .route("/architect/stream", get(get_architect_stream))
-        .route("/turn", post(post_turn))
-        .route("/turn/active", get(get_active_turn))
-        .route("/turn/{request_id}/stream", get(get_turn_stream))
-        .route("/turn/{request_id}/cancel", post(post_cancel_turn))
-        .route(
-            "/transcribe",
-            post(post_transcribe)
-                .layer(axum::extract::DefaultBodyLimit::max(TRANSCRIBE_BODY_LIMIT)),
-        )
-        .route("/tts", post(post_tts))
-        .route("/tts/playback-error", post(role_tts::playback_error))
-        .route("/tts/openai/voice", post(openai_tts::prepare))
-        .route(
-            "/tts/omnivoice/voice",
-            post(voice_studio::prepare)
-                .layer(axum::extract::DefaultBodyLimit::max(6 * 1024 * 1024)),
-        )
         .route("/tts/omnivoice/test", post(voice_studio::test_voice))
         .route("/tts/omnivoice/unload", post(voice_studio::unload))
         .route(
@@ -866,7 +871,6 @@ pub fn build_router(state: AppState) -> Router {
                 .post(voice_studio::narrator::action)
                 .layer(axum::extract::DefaultBodyLimit::max(6 * 1024 * 1024)),
         )
-        .route("/tts/voicestudio/voice", post(voice_studio::prepare))
         .route("/tts/voicestudio/test", post(voice_studio::test_voice))
         .route(
             "/tts/voicestudio/narrator",
@@ -12286,7 +12290,7 @@ mod chat_concurrency_tests {
         ));
     }
 
-    fn state(tmp: &tempfile::TempDir) -> AppState {
+    pub(super) fn state(tmp: &tempfile::TempDir) -> AppState {
         let mut config = Config::from_env();
         config.backend = "mock".to_string();
         config.rag_enabled = false;

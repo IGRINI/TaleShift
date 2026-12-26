@@ -1,11 +1,13 @@
 import Icon from "./Icon.jsx";
+import { useTelegramBack } from "../telegram.js";
 import { useTranslation } from "react-i18next";
 // Lightweight stacked-modal. A modal manager (DebugPanel) owns the stack and
 // closes only the TOP layer on ESC / backdrop-click, so layering stays sane.
 // Each deeper layer sits at a higher z-index and dims the one below it.
 
-export default function Modal({ title, subtitle, onClose, depth = 0, wide = false, className = "", children, footer }) {
+export default function Modal({ title, subtitle, onClose, onBack = onClose, depth = 0, wide = false, className = "", children, footer }) {
   const { t } = useTranslation("game");
+  useTelegramBack(onBack, 10 + depth);
   return (
     <div
       className="dbg-backdrop"

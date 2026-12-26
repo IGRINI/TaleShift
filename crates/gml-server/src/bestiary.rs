@@ -94,14 +94,17 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/bestiary/generate", post(generate))
         .route("/bestiary/generate/{job}/cancel", post(cancel_job))
         .route("/bestiary/jobs/{job}/cancel", post(cancel_job))
-        .route("/encounter-art/{digest}", get(encounter_image))
         .route("/bestiary/{id}", get(detail))
         .route(
             "/bestiary/{id}/image",
-            get(image)
-                .post(set_image)
-                .layer(DefaultBodyLimit::max(3 * 1024 * 1024)),
+            post(set_image).layer(DefaultBodyLimit::max(3 * 1024 * 1024)),
         )
+}
+
+pub(super) fn image_routes() -> Router<AppState> {
+    Router::new()
+        .route("/encounter-art/{digest}", get(encounter_image))
+        .route("/bestiary/{id}/image", get(image))
 }
 
 pub(super) fn check_scene(app: &AppState, world: &str, seed: &Value) -> Result<(), String> {

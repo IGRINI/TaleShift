@@ -1,4 +1,19 @@
 {
+  "telegram": {
+    "loading": "Opening your game…",
+    "outside": "Open the bot in Telegram and tap Play in the chat menu.",
+    "open": "Open in Telegram",
+    "invalid": "Telegram couldn’t verify this launch. Close the app and open it again from the bot’s menu.",
+    "unavailable": "Couldn’t connect to TaleShift. Check your connection and try again.",
+    "expired": "Your session ended. Reopen TaleShift from the bot’s menu to continue.",
+    "setup": "The bot hasn’t been linked to this server yet.",
+    "denied": "This Telegram account doesn’t have access to the games on this server.",
+    "userId": "Your Telegram ID",
+    "close": "Back to Telegram",
+    "noWorlds": "Create a world on your computer in TaleShift, then reopen the app.",
+    "noCharacters": "Create or import a character on your computer in TaleShift first.",
+    "connectOnServer": "Connect this provider in TaleShift on your computer."
+  },
   "nav": {
     "backToLibrary": "← Library"
   },

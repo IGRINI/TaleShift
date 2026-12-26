@@ -33,6 +33,10 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/worlds/{id}/atlas/art/export", post(art::export))
         .route("/worlds/{id}/atlas/reference.png", get(reference::studio))
         .route("/worlds/{id}/atlas/illustration", get(illustration::studio))
+}
+
+pub(super) fn campaign_routes() -> Router<AppState> {
+    Router::new()
         .route(
             "/chats/{id}/atlas/illustration",
             get(illustration::campaign),

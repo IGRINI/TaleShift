@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
+import { isTelegram } from "./telegram.js";
 
 const STORAGE_KEY = "gmlab.mainView";
 const MAIN_TABS = new Set(["chat", "library", "bestiary", "atlas"]);
 
 function readMainView() {
+  if (isTelegram) return "chat";
   try {
     const saved = window.sessionStorage.getItem(STORAGE_KEY);
     if (MAIN_TABS.has(saved)) return saved;

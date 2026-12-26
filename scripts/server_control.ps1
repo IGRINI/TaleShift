@@ -74,13 +74,15 @@ function Get-TaleShiftServer {
 }
 
 function Get-TaleShiftServerEndpoints {
-    $endpoints = [PSCustomObject]@{ Local = $null; Lan = $null }
+    $endpoints = [PSCustomObject]@{ Local = $null; Lan = $null; Telegram = $null }
     if (Test-Path -LiteralPath $OutputLog -PathType Leaf) {
         foreach ($line in Get-Content -LiteralPath $OutputLog -TotalCount 25) {
             if ($line -match '^TaleShift web UI: (http://[^\s]+)') {
                 $endpoints.Local = $Matches[1]
             } elseif ($line -match '^TaleShift LAN: (.+)') {
                 $endpoints.Lan = $Matches[1]
+            } elseif ($line -match '^Telegram Mini App: (.+)') {
+                $endpoints.Telegram = $Matches[1]
             }
         }
     }
@@ -106,6 +108,7 @@ function Start-TaleShiftServer {
         } else {
             Write-Host "TaleShift server is already running (PID $($existing.Id -join ', '))."
             if ($endpoints.Lan) { Write-Host "LAN: $($endpoints.Lan)" }
+            if ($endpoints.Telegram) { Write-Host "Telegram Mini App: $($endpoints.Telegram)" }
             return
         }
     }
@@ -139,6 +142,7 @@ function Start-TaleShiftServer {
             }
             Write-Host "TaleShift server is running at $($endpoints.Local) (PID $($process.Id))."
             if ($endpoints.Lan) { Write-Host "LAN: $($endpoints.Lan)" }
+            if ($endpoints.Telegram) { Write-Host "Telegram Mini App: $($endpoints.Telegram)" }
             return
         }
         Start-Sleep -Milliseconds 250
@@ -223,6 +227,7 @@ try {
                 if ($endpoints.Local -and (Test-ServerReady $endpoints.Local)) {
                     Write-Host $endpoints.Local
                     if ($endpoints.Lan) { Write-Host "LAN: $($endpoints.Lan)" }
+                    if ($endpoints.Telegram) { Write-Host "Telegram Mini App: $($endpoints.Telegram)" }
                 }
             }
         }

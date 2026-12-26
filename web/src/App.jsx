@@ -30,6 +30,7 @@ import Header from "./components/Header.jsx";
 import HeaderModelPicker from "./components/HeaderModelPicker.jsx";
 import Icon from "./components/Icon.jsx";
 import { isMini } from "./mini.js";
+import { isTelegram, useTelegramBack } from "./telegram.js";
 import MiniRail from "./components/MiniRail.jsx";
 import Chat from "./components/Chat.jsx";
 import Composer, { ContextRing } from "./components/Composer.jsx";
@@ -302,7 +303,7 @@ export default function App() {
   const store = useMemo(createTimeline, []);
   const messages = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const dev = useDevSettings();
-  const visibility = useMemo(() => computeVisibility(dev), [dev]);
+  const visibility = useMemo(() => computeVisibility(isTelegram ? null : dev), [dev]);
   const {
     mobile, tablet, pulse, wide, sceneOpen, toggleScene,
     open: chatsOpen, toggle: toggleChats, closeDrawer: closeChatsOnMobile,
@@ -2698,6 +2699,9 @@ export default function App() {
   );
   const mapChat = chats.find(chat => sameChatId(chat.id, activeChatId));
   const isGame = mainView === "chat";
+  useTelegramBack(!isGame ? showGame : null);
+  useTelegramBack(chatsOpen ? closeChatsOnMobile : null, 2);
+  useTelegramBack(locationMapOpen ? () => setLocationMapOpen(false) : null, 3);
   const locationMapAvailable = hasLocationGraph(srv.locationGraph);
   const localStt = sidecarStatus.components?.stt?.enabled ? sidecarStatus.components.stt : null;
   const speechToTextEnabled = Boolean(
@@ -2790,6 +2794,8 @@ export default function App() {
         onNavLibrary={showLibrary}
         onNavBestiary={showBestiary}
         onNavAtlas={showAtlas}
+        onNewGame={isTelegram ? () => openWizard(null) : undefined}
+        newGameDisabled={interactionBusy}
         srv={srv}
         sidecarStatus={sidecarStatus}
         connectors={connectors}
@@ -2818,7 +2824,7 @@ export default function App() {
           onClose={closeChatsOnMobile}
           onNewGame={() => openWizard(null)}
           onActivate={onActivateChat}
-          onDelete={onDeleteChat}
+          onDelete={isTelegram ? undefined : onDeleteChat}
           mainView={mainView}
           onNavGame={showGame}
           onNavLibrary={showLibrary}
@@ -2827,7 +2833,7 @@ export default function App() {
         />
         {pulse && (
           <MiniRail panel={miniPanel} setPanel={setMiniPanel} onChats={toggleChats}
-            onSettings={() => setSettingsOpen(true)}
+            onSettings={isTelegram ? undefined : () => setSettingsOpen(true)}
             indicators={<>
               {modelPicker}
               {checkJournal}
@@ -2843,7 +2849,7 @@ export default function App() {
           </MiniRail>
         )}
         {mainView === "atlas" ? (
-          <WorldMapScreen movementMode={selectedMode} chatId={activeChatId} worlds={worlds} initialWorldId={atlasTarget.worldId}
+          <WorldMapScreen movementMode={selectedMode} chatId={activeChatId} worlds={isTelegram ? [] : worlds} initialWorldId={atlasTarget.worldId}
             quests={srv.quests} initialHex={atlasTarget.chatId === activeChatId ? atlasTarget.hex : null}
             busy={interactionBusy} onReturn={requestMappedLocationTravel}
             onTravel={command => {
@@ -2853,8 +2859,8 @@ export default function App() {
             }}
             drafts={atlasDrafts} setDrafts={setAtlasDrafts}
             loading={worldsLoading || chatsLoading} imageEnabled={settings.image_enabled === true}
-            chatTitle={mapChat?.title} chatWorldId={mapChat?.world_id || srv.worldRef?.id} chatWorldTitle={mapChat?.world_title}
-            turnRevision={runUsage.turns} onOpenLibrary={showLibrary} binding={srv.modelBinding} onWorldUpdated={refreshWorlds} />
+            chatTitle={mapChat?.title} chatWorldId={!isTelegram && (mapChat?.world_id || srv.worldRef?.id)} chatWorldTitle={mapChat?.world_title}
+            turnRevision={runUsage.turns} onOpenLibrary={isTelegram ? undefined : showLibrary} binding={srv.modelBinding} onWorldUpdated={refreshWorlds} />
         ) : mainView === "bestiary" ? (
           <BestiaryScreen binding={srv.modelBinding} imageEnabled={settings.image_enabled === true} />
         ) : mainView === "library" ? (
@@ -3088,12 +3094,12 @@ export default function App() {
           connectorAuthBusyIds={connectorAuthBusyIds}
           connectorAuthCancellingIds={connectorAuthCancellingIds}
           connectorAuthPrompts={connectorAuthPrompts}
-          onConnectorAuthStart={onConnectorAuthStart}
+          onConnectorAuthStart={isTelegram ? undefined : onConnectorAuthStart}
           onConnectorAuthCancel={onConnectorAuthCancel}
           preselect={wizardPreselect}
           busy={interactionBusy}
           onLaunch={onWizardLaunch}
-          onOpenStudio={(kind, ctx) => {
+          onOpenStudio={isTelegram ? undefined : (kind, ctx) => {
             closeWizard();
             onCreateEntity(kind, ctx);
           }}

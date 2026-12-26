@@ -383,6 +383,6 @@ export default function WorldMapScreen({ chatId, chatTitle, chatWorldId, chatWor
         return next;
       })} />
       : <div className="atlas-placeholder" role="status">{t(loading ? "loading" : "noWorld")}
-        {!loading && <button className="btn" onClick={onOpenLibrary}>{t("library")}</button>}</div>}
+        {!loading && onOpenLibrary && <button className="btn" onClick={onOpenLibrary}>{t("library")}</button>}</div>}
   </main>;
 }

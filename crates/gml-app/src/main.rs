@@ -33,6 +33,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 mod server_control;
+mod telegram;
 
 #[cfg(test)]
 use gml_audio::InferenceFeatures;
@@ -165,6 +166,9 @@ ENVIRONMENT (headless --server):\n\
     GM_HTTPS            1=also enable a separate HTTPS listener (default off).\n\
     GM_HTTPS_PORT       HTTPS port (default 8443).\n\
     GM_OPEN_BROWSER=1   Open the URL in the default browser.\n\
+    GM_TELEGRAM_PORT    Separate loopback Telegram Mini App port (default off).\n\
+    GM_TELEGRAM_BOT_ID, GM_TELEGRAM_USER_ID   Numeric bot and owner IDs.\n\
+    GM_TELEGRAM_TUNNEL_TOKEN_FILE, GM_TELEGRAM_CLOUDFLARED   Optional Cloudflare Tunnel.\n\
 \n\
 ENVIRONMENT (paths, both modes — default to per-OS app-data dirs):\n\
     GM_SETTINGS_PATH, GM_DIALOG_DB, GM_RAG_CACHE_PATH,\n\
@@ -731,6 +735,9 @@ async fn run_server(lan: bool) {
         });
     }
 
+    if let Err(error) = telegram::start(app.state.clone()).await {
+        eprintln!("Telegram Mini App disabled: {error}");
+    }
     let default_binding = app.state.store.default_binding();
     let url = format!("http://{shown_host}:{port}");
     println!(

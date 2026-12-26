@@ -245,6 +245,21 @@ For dictation, use the `https://` address printed under `LAN` and allow micropho
 
 LAN mode accepts connections from private and link-local IPv4 addresses without a login. Use it on a trusted network. For access over the internet, use a reverse proxy with TLS and authentication.
 
+### Playing in Telegram
+
+The Mini App opens the mobile TaleShift interface with your saved games, map, and new game wizard. Keep the computer running the server online. Set up models and library content there first. One Telegram account can play. The local client and the Mini App share the same games and active chat.
+
+1. Create a bot with `/newbot` in [@BotFather](https://t.me/BotFather). Outside the installer-managed block in `.env`, set `GM_TELEGRAM_PORT=8314` and `GM_TELEGRAM_BOT_ID` (only the digits before the colon in the bot token). The server needs no bot token. If you know your numeric user ID, set `GM_TELEGRAM_USER_ID` as well.
+2. Use a dedicated HTTPS hostname. Forward the site root and all API paths to `http://127.0.0.1:8314`. Preserve Host, X-Forwarded-Proto and Cookie headers, disable caching, and stream SSE without buffering. **Keep the regular GM_PORT private** because it has no Telegram authentication.
+3. Run `.\server.cmd restart` (or `.\server.cmd restart -Lan` to keep LAN access). In BotFather, configure the [Menu Button](https://core.telegram.org/bots/webapps#launching-mini-apps-from-the-menu-button) with your root HTTPS URL and the label “Play”. You can also enable the Main Mini App. An ordinary link in a message does not carry launch credentials.
+4. Tap Play in the bot chat. If an owner has yet to be configured, the app displays your verified ID and keeps the games locked. Set `GM_TELEGRAM_USER_ID` to this ID, restart the server and reopen the Mini App.
+
+The server [checks Telegram’s signature](https://core.telegram.org/bots/webapps#validating-data-for-third-party-use), the bot ID and the owner ID. Launch data is valid for five minutes. Sessions expire after 12 hours or a server restart. Reopen the app from the bot to sign in again. To show a public link to the bot when visitors open the site in a browser, set `GM_TELEGRAM_BOT_USERNAME` to its username without the `@`.
+
+For [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/get-started/), create a remotely managed tunnel with a public hostname pointing to the Mini App port. Use a proxied CNAME to `<UUID>.cfargotunnel.com`. No inbound router port is required. To run the tunnel alongside the server, set `GM_TELEGRAM_CLOUDFLARED` to the cloudflared executable and `GM_TELEGRAM_TUNNEL_TOKEN_FILE` to a file containing the tunnel token outside the repository, readable only by your account. Leave both unset if you already run a separate tunnel service.
+
+To disable the Mini App, remove `GM_TELEGRAM_PORT` from `.env` and restart the server. Remove the public route and DNS record if you retire the hostname.
+
 ### TaleShift Mini for Windows and macOS
 
 Mini is a separate tray or menu bar client. It loads the compact UI from an updated TaleShift server. Chats, models and inference stay on the server. Closing or hiding the window keeps the current game and draft open.

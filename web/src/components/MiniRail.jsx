@@ -66,7 +66,7 @@ export default function MiniRail({
       }} />
       {indicators}
       <Control icon="clock" label={t("history.gamesAria")} onClick={onChats} />
-      <Control icon="sliders" label={t("settings:title")} onClick={onSettings} />
+      {onSettings && <Control icon="sliders" label={t("settings:title")} onClick={onSettings} />}
     </aside>
     {panel === "bag" ? (
       <Modal title={inventory} className="mini-bag" onClose={() => setPanel(null)}>

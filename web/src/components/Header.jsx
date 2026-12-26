@@ -273,6 +273,8 @@ export default function Header({
   onNavLibrary,
   onNavBestiary,
   onNavAtlas,
+  onNewGame,
+  newGameDisabled,
   srv,
   sidecarStatus,
   connectors,
@@ -374,7 +376,11 @@ export default function Header({
           onClick={onNavAtlas} aria-current={isAtlas ? "page" : undefined}>
           <Icon name="map" size={14} /><span>{t("atlas:title")}</span>
         </button>
-        <button
+        {onNewGame && <button type="button" className="header-nav-btn" onClick={onNewGame}
+          disabled={newGameDisabled} aria-label={t("game:history.newGameAria")} title={t("game:history.newGameAria")}>
+          <Icon name="plus" size={16} /><span>{t("game:history.newGameShort")}</span>
+        </button>}
+        {!onNewGame && <button
           type="button"
           className={"header-nav-btn" + (isLibrary ? " active" : "")}
           title={t("common:nav.library")}
@@ -383,12 +389,12 @@ export default function Header({
         >
           <Icon name="book" size={14} />
           <span>{t("common:nav.library")}</span>
-        </button>
-        <button type="button" className={"header-nav-btn" + (isBestiary ? " active" : "")}
+        </button>}
+        {!onNewGame && <button type="button" className={"header-nav-btn" + (isBestiary ? " active" : "")}
           title={t("bestiary:title")}
           onClick={onNavBestiary} aria-current={isBestiary ? "page" : undefined}>
           <Icon name="paw" size={14} /><span>{t("bestiary:title")}</span>
-        </button>
+        </button>}
       </nav>
       <div className="header-right">
       <HeaderStatus connector={conn} status={sidecarStatus} />
