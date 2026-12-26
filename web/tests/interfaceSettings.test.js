@@ -20,9 +20,9 @@ test("the old background toggle gives way to a visible scene without changing sp
     sceneBackground: false, speechMuted: true,
   });
   setSpeechMuted(true);
-  assert.deepEqual(read(), { sceneTransparency: 50, miniTransparency: 80, speechMuted: true });
+  assert.deepEqual(read(), { sceneTransparency: 50, miniTransparency: 0, speechMuted: true });
   setSceneTransparency(100);
-  assert.deepEqual(read(), { sceneTransparency: 100, miniTransparency: 80, speechMuted: true });
+  assert.deepEqual(read(), { sceneTransparency: 100, miniTransparency: 0, speechMuted: true });
 });
 
 test("Mini window transparency is independent of scene art and speech", async t => {
@@ -39,14 +39,14 @@ test("Mini window transparency is independent of scene art and speech", async t 
   setMiniTransparency(-5);
   assert.equal(read().miniTransparency, 0);
   setMiniTransparency(NaN);
-  assert.equal(read().miniTransparency, 80);
+  assert.equal(read().miniTransparency, 0);
 });
 
-for (const value of [0, 42, 100, null, "invalid"]) {
+for (const value of [0, 42, 80, 100, null, "invalid"]) {
   test(`restores the Mini window transparency setting from ${value}`, async t => {
     const { setSpeechMuted, read } = await loadSettings(t, { miniTransparency: value });
     setSpeechMuted(true);
-    assert.equal(read().miniTransparency, typeof value === "number" ? value : 80);
+    assert.equal(read().miniTransparency, typeof value === "number" ? value : 0);
   });
 }
 

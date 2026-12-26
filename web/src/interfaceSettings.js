@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 const STORAGE_KEY = "gmlab.interfaceSettings";
-export const DEFAULT_MINI_TRANSPARENCY = 80;
+export const DEFAULT_MINI_TRANSPARENCY = 0;
 const DEFAULTS = Object.freeze({ sceneTransparency: 50, miniTransparency: DEFAULT_MINI_TRANSPARENCY, speechMuted: false });
 
 function transparency(value, fallback) {
