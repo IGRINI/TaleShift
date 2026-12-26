@@ -17,15 +17,40 @@ html.mini {
   --mini-rail: 54px;
   --mini-radius: 26px;
   --mini-summary-height: 40px;
+  --mini-highlight: radial-gradient(ellipse at 2% 2%,#d9edff1d,transparent 55%);
   background: linear-gradient(155deg,#414f61,#16212c 65%,#253c43);
 }
 html.mini-native, .mini body { background: transparent; }
 .mini body { border-radius: var(--mini-radius); overflow: hidden; clip-path: inset(0 round var(--mini-radius)); }
 .mini .app {
   border-radius: inherit;
-  background: radial-gradient(ellipse at 2% 2%,#d9edff1d,transparent 55%),rgba(24,29,40,.88);
+  background: var(--mini-highlight),rgba(24,29,40,.88);
   overflow: hidden;
 }
+.mini-native .app { background: transparent; }
+.mini-window-background {
+  position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: inherit;
+  background: var(--mini-highlight),#181d28;
+}
+.mini-native :is(.chat-inner, .scene-panel, .mini-rail, .header-nav) {
+  text-shadow: 0 1px 3px #000d, 0 0 2px #000b;
+}
+.mini-native :is(.mini-rail, .header-left, .header-right, .header-nav) .ico { filter: drop-shadow(0 1px 2px #0009); }
+.mini-native .app :is(.mini-rail, .header-nav) { background-color: #10172570; }
+.mini-native .app :is(.composer .inp-wrap, .composer .scene-movement, .chat .player) { background-color: #101725a3; }
+.mini-native .settings-host { border-radius: var(--mini-radius); }
+.mini-transparency {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 5px 12px;
+  padding: 12px 14px; margin: 12px 0 8px; border-radius: 16px;
+  border: 1px solid var(--border-1); background: var(--surface-0);
+}
+.mini-transparency label { font-weight: 550; }
+.mini-transparency output { color: var(--brand-text); font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; }
+.mini-transparency input { width: 100%; min-width: 0; margin: 0; height: 30px; border-radius: 15px; accent-color: var(--brand); cursor: pointer; }
+.mini-transparency .icon-btn { justify-self: end; width: 30px; height: 30px; border-radius: 50%; }
+.mini-native .settings-host:has(.mini-transparency input:active) { background: transparent; backdrop-filter: none; }
+.mini-native .settings-modal:has(.mini-transparency input:active) { visibility: hidden; }
+.mini-transparency:has(input:active) { visibility: visible; box-shadow: var(--shadow-3); }
 .mini #root { border-radius: inherit; }
 .mini .app > header {
   display: flex; padding: 10px 9px; gap: 5px; align-items: center;

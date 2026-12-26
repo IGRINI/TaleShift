@@ -29,9 +29,9 @@ import {
 import Header from "./components/Header.jsx";
 import HeaderModelPicker from "./components/HeaderModelPicker.jsx";
 import Icon from "./components/Icon.jsx";
-import { isMini } from "./mini.js";
+import { isMini, isNativeMini } from "./mini.js";
 import { isTelegram, useTelegramBack } from "./telegram.js";
-import MiniRail from "./components/MiniRail.jsx";
+import MiniRail, { MiniWindowBackground } from "./components/MiniRail.jsx";
 import Chat from "./components/Chat.jsx";
 import Composer, { ContextRing } from "./components/Composer.jsx";
 import DebugPanel from "./components/DebugPanel.jsx";
@@ -316,7 +316,7 @@ export default function App() {
     root.classList.toggle("mini", pulse);
     root.classList.toggle("mini-mobile", pulse && !isMini);
     root.classList.toggle("mini-tablet", tablet);
-    root.classList.toggle("mini-native", isMini && !!window.__TAURI__);
+    root.classList.toggle("mini-native", isNativeMini);
     if (!pulse) setMiniPanel(null);
   }, [pulse, tablet]);
   const visibleMessages = useMemo(
@@ -2748,6 +2748,7 @@ export default function App() {
   return (
     <VisibilityContext.Provider value={visibility}>
     <div className="app">
+      {isNativeMini && <MiniWindowBackground />}
       {!isMini && sceneBackgroundUrl && <SceneBackground url={sceneBackgroundUrl} />}
       <Header
         pulse={pulse}

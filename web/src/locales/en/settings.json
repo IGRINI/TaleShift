@@ -163,6 +163,9 @@
   },
   "appearance": {
     "section": "Interface",
+    "miniDescription": "Changes apply immediately and are saved in Mini for this server.",
+    "miniTransparency": "Mini window transparency",
+    "resetTransparency": "Reset transparency to {{value}}%",
     "description": "Changes apply immediately in this browser."
   },
   "developer": {

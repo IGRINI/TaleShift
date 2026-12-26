@@ -274,6 +274,8 @@ Click the icon to show or hide Mini. Drag the header or empty space in the left 
 
 The left rail has the character portrait, the **Why it happened** journal (question mark), the context ring and the clock for switching games. Tap the model name with the lightning bolt to choose a model and its supported speeds. The speaker at the top right toggles narration. Choose the travel method next to the chat input. These controls are shared with the mobile layout.
 
+In the desktop Mini client, go to **Settings → Interface & sound → Mini window transparency**. The background starts at 80% transparency. Drag the slider to preview the window over your desktop. Text and controls stay visible. The setting is saved immediately on this device for the current server.
+
 ## Important limitations
 
 - To dictate, tap the microphone, speak and tap stop. Review the draft before sending. Browser recording requires HTTPS or localhost. Local transcription over LAN HTTP can use an audio file instead.

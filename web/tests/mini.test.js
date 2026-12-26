@@ -71,14 +71,18 @@ test("only the mini client forwards window controls", async (t) => {
     __TAURI__: { core: { invoke: (...args) => calls.push(args) } },
   };
   const desktop = await import("../src/mini.js?desktop");
+  assert.equal(desktop.isNativeMini, false);
   desktop.windowAction("hide");
   assert.equal(calls.length, 0);
   window.location.search = "?mini=1";
   const mini = await import("../src/mini.js?widget");
+  assert.equal(mini.isNativeMini, true);
   for (const action of ["hide", "resize", "drag"]) {
     mini.windowAction(action);
     assert.deepEqual(calls.pop(), ["mini_window", { action }]);
   }
   delete window.__TAURI__;
   assert.equal(mini.windowAction("hide"), undefined);
+  const browser = await import("../src/mini.js?browser");
+  assert.equal(browser.isNativeMini, false);
 });

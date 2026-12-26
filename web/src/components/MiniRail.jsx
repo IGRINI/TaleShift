@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { windowAction } from "../mini.js";
+import { useMiniTransparency } from "../interfaceSettings.js";
 import Icon from "./Icon.jsx";
 import Modal from "./Modal.jsx";
 import { Inventory } from "./ScenePanel.jsx";
@@ -13,6 +14,12 @@ function Control({ label, icon, onClick, disabled, children }) {
       {children || <Icon name={icon} size={19} />}
     </button>
   );
+}
+
+export function MiniWindowBackground() {
+  const transparency = useMiniTransparency();
+  return <div className="mini-window-background" aria-hidden="true"
+    style={{ opacity: (100 - transparency) / 100 }} />;
 }
 
 export function MiniWindowButtons({ wide }) {

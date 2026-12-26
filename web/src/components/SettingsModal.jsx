@@ -1,6 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDevSettings, setDeveloperMode, setFlag, FLAG_META } from "../devSettings.js";
+import { DEFAULT_MINI_TRANSPARENCY, setMiniTransparency, useMiniTransparency } from "../interfaceSettings.js";
+import { isNativeMini } from "../mini.js";
 import { availableLanguages, DEFAULT_LANGUAGE, resolveUiLanguage, setUiLanguage } from "../i18n/index.js";
 import { connectorAuthenticated, connectorById, connectorIdOf, modelsForConnector } from "../connectorCatalog.js";
 import { changedSettings, effortPatch, roleChoices, roleModel } from "../settingsDraft.js";
@@ -123,6 +125,25 @@ function RoleVoiceSettings({ draft, set, studio, saved, ready, testing, setTesti
   );
 }
 
+function MiniTransparencyControl() {
+  const { t } = useTranslation("settings");
+  const id = useId();
+  const value = useMiniTransparency();
+  const reset = t("appearance.resetTransparency", { value: DEFAULT_MINI_TRANSPARENCY });
+  return (
+    <div className="mini-transparency">
+      <label htmlFor={id}>{t("appearance.miniTransparency")}</label>
+      <output htmlFor={id}>{value}%</output>
+      <input id={id} type="range" min="0" max="100" step="1" value={value} aria-valuetext={`${value}%`}
+        onChange={event => setMiniTransparency(event.target.valueAsNumber)} />
+      <button type="button" className="icon-btn" title={reset} aria-label={reset}
+        disabled={value === DEFAULT_MINI_TRANSPARENCY} onClick={() => setMiniTransparency(DEFAULT_MINI_TRANSPARENCY)}>
+        <Icon name="refresh" size={15} />
+      </button>
+    </div>
+  );
+}
+
 function InterfaceSettings({ draft, set, ttsKey, studio, studioSaved, studioReady, testing, setTesting }) {
   const { i18n, t } = useTranslation("settings");
   const language = resolveUiLanguage(i18n.resolvedLanguage || i18n.language);
@@ -132,7 +153,8 @@ function InterfaceSettings({ draft, set, ttsKey, studio, studioSaved, studioRead
     <>
       <section className="settings-section">
         <h3>{t("appearance.section")}</h3>
-        <p className="settings-note">{t("appearance.description")}</p>
+        <p className="settings-note">{t(isNativeMini ? "appearance.miniDescription" : "appearance.description")}</p>
+        {isNativeMini && <MiniTransparencyControl />}
         <Field label={t("language.interface")}>
           <select value={language} onChange={event => void setUiLanguage(event.target.value)}>
             {availableLanguages.map(({ code, name }) => <option value={code} key={code}>{name}</option>)}

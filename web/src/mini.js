@@ -5,6 +5,7 @@ export function miniMode(search) {
 }
 
 export const isMini = !isTelegram && typeof window !== "undefined" && miniMode(window.location?.search);
+export const isNativeMini = isMini && !!window.__TAURI__;
 
 export function isIPad({ userAgent = "", platform = "", maxTouchPoints = 0 } = {}) {
   return /\biPad\b/i.test(userAgent)

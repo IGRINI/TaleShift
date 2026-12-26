@@ -163,6 +163,9 @@
   },
   "appearance": {
     "section": "Интерфейс",
+    "miniDescription": "Изменения применяются сразу и сохраняются в Mini для этого сервера.",
+    "miniTransparency": "Прозрачность окна Mini",
+    "resetTransparency": "Вернуть прозрачность {{value}}%",
     "description": "Изменения применяются сразу и сохраняются в этом браузере."
   },
   "developer": {

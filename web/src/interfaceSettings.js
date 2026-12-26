@@ -1,12 +1,13 @@
 import { useSyncExternalStore } from "react";
 
 const STORAGE_KEY = "gmlab.interfaceSettings";
-const DEFAULTS = Object.freeze({ sceneTransparency: 50, speechMuted: false });
+export const DEFAULT_MINI_TRANSPARENCY = 80;
+const DEFAULTS = Object.freeze({ sceneTransparency: 50, miniTransparency: DEFAULT_MINI_TRANSPARENCY, speechMuted: false });
 
-function transparency(value) {
+function transparency(value, fallback) {
   return Number.isFinite(value)
     ? Math.max(0, Math.min(100, Math.round(value)))
-    : DEFAULTS.sceneTransparency;
+    : fallback;
 }
 
 function load() {
@@ -14,7 +15,8 @@ function load() {
   try {
     const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "null");
     return {
-      sceneTransparency: transparency(saved?.sceneTransparency),
+      sceneTransparency: transparency(saved?.sceneTransparency, DEFAULTS.sceneTransparency),
+      miniTransparency: transparency(saved?.miniTransparency, DEFAULTS.miniTransparency),
       speechMuted: saved?.speechMuted === true,
     };
   } catch {
@@ -40,7 +42,11 @@ function setState(next) {
 }
 
 export function setSceneTransparency(value) {
-  setState({ ...state, sceneTransparency: transparency(value) });
+  setState({ ...state, sceneTransparency: transparency(value, DEFAULTS.sceneTransparency) });
+}
+
+export function setMiniTransparency(value) {
+  setState({ ...state, miniTransparency: transparency(value, DEFAULTS.miniTransparency) });
 }
 
 export function setSpeechMuted(speechMuted) {
@@ -58,4 +64,8 @@ export function useSpeechMuted() {
 
 export function useSceneTransparency() {
   return useSyncExternalStore(subscribe, () => state.sceneTransparency, () => DEFAULTS.sceneTransparency);
+}
+
+export function useMiniTransparency() {
+  return useSyncExternalStore(subscribe, () => state.miniTransparency, () => DEFAULTS.miniTransparency);
 }
