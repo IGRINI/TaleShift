@@ -96,12 +96,18 @@ export default function Chat({
     scrollerRef.current = el;
     if (detachScroll.current) { detachScroll.current(); detachScroll.current = null; }
     if (!el) return;
-    let touchY = 0;
+    let touchX = 0, touchY = 0;
     const onWheel = (e) => { if (e.deltaY < 0) pausedRef.current = true; };
-    const onTouchStart = (e) => { touchY = e.touches[0] ? e.touches[0].clientY : 0; };
+    const onTouchStart = (e) => {
+      touchX = e.touches[0].clientX;
+      touchY = e.touches[0].clientY;
+    };
     const onTouchMove = (e) => {
-      const y = e.touches[0] ? e.touches[0].clientY : 0;
-      if (y > touchY + 2) pausedRef.current = true;   // finger drags down => content scrolls up
+      if (e.touches.length !== 1) return;
+      const { clientX: x, clientY: y } = e.touches[0];
+      const dy = y - touchY;
+      if (dy > 2 && dy > Math.abs(x - touchX)) pausedRef.current = true;
+      touchX = x;
       touchY = y;
     };
     const onScroll = () => {

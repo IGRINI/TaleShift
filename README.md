@@ -32,6 +32,8 @@ On desktop, use the button to the left of the story title to collapse or expand 
 
 On phones in portrait and on iPad in either orientation, the normal server address opens the Mini layout. Use the top bar to switch sections and the clock on the left to switch games. At 620 pixels wide, the character and scene panel appears beside the chat. The top-left button hides or restores that panel. TaleShift remembers the choice on this device. In a narrower window, tap the location above the chat to see the scene.
 
+To open the scene panel, swipe right across the chat or swipe left starting in the left half of the screen. Swipe left on the open panel to close it.
+
 In long campaigns the GM looks for a natural chapter break. On your next action it prepares a recap, and a new chat opens once that turn succeeds. The world, character, quests, NPC memories and turn count carry over. The previous chat stays in the game list as an **Autosave** with its full transcript. Use **⋯ → End chapter** after any completed turn to switch manually. **⋯ → Campaign chronicle** lists chapter recaps, consequences, unfinished business and links to available saves. Deleting an autosave keeps its recap but removes its dialogue from the GM's search.
 
 In **Settings → Model → GM context**, choose 128K, 256K, 512K or 1M tokens. The choice applies to all campaigns from the next turn. The default is 512K unless you set an initial value through `GM_HISTORY_TOKENS`. TaleShift respects a smaller window reported by the model. For example, with 512K selected and a 500,000-token model window, chapter checks start at 375,000 tokens and compression during a scene starts at 450,000.

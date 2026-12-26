@@ -16,6 +16,7 @@ html.mini {
   --header-h: 61px;
   --mini-rail: 54px;
   --mini-radius: 26px;
+  --mini-summary-height: 40px;
   background: linear-gradient(155deg,#414f61,#16212c 65%,#253c43);
 }
 html.mini-native, .mini body { background: transparent; }
@@ -126,7 +127,10 @@ html.mini-native, .mini body { background: transparent; }
 .mini .chat-pane .chat-pane-body { display: flex; flex-direction: column; }
 .mini .scene-panel { border: 0; }
 .mini .scene-panel-summary {
-  height: 40px; align-items: center; padding: 0 15px; gap: 6px; color: var(--text-2); overflow: hidden;
+  height: var(--mini-summary-height); align-items: center; padding: 0 15px; gap: 6px; color: var(--text-2); overflow: hidden;
+}
+@media (width < 620px) {
+  .mini .chat-pane-body > .scene-panel.is-open + .chat { margin-top: var(--mini-summary-height); }
 }
 .mini .scene-panel-summary > .ico:first-child { color: var(--brand-text); }
 .mini .scene-summary-main { min-width: 0; }
@@ -259,6 +263,7 @@ html.mini-native, .mini body { background: transparent; }
 html.mini-mobile {
   --mini-radius: 0px;
   --mini-rail: clamp(48px, 14vw, 60px);
+  --mini-summary-height: 44px;
   --header-h: calc(62px + env(safe-area-inset-top));
   height: 100dvh;
 }
@@ -287,7 +292,6 @@ html.mini-mobile {
 .mini-mobile .mini-rail .check-launch .check-count { right: 0; top: 0; }
 .mini-mobile .mini-rail :is(.icon-btn,.check-launch) > .ico { width: 21px; height: 21px; }
 .mini-mobile .mini-rail .context-ring svg { width: 20px; height: 20px; }
-.mini-mobile .scene-panel-summary { height: 44px; }
 .mini-mobile .chat-pane-body > footer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 .mini-mobile .composer .player-input-layer { font-size: 16px; }
 .mini-mobile .composer #inp::placeholder { font-size: 14px; }

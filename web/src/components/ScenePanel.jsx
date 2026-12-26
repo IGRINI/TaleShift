@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sceneVisualKey } from "../sceneVisualKey.js";
 import { sceneInventory } from "../sceneInventory.js";
 import CoinBalance from "./CoinBalance.jsx";
 import { GoodDetails, MaterialCatalog } from "./Goods.jsx";
 import { movementLabel } from "../movement.js";
+import { trackSceneSwipe } from "../sceneSwipe.js";
 import Icon from "./Icon.jsx";
 import { ZoomableImage } from "./ImagePreview.jsx";
 import NpcTooltip from "./NpcTooltip.jsx";
@@ -195,6 +196,8 @@ function Nearby({ present, creatures, onRegenerate }) {
 
 export default function ScenePanel({
   miniContext,
+  wideOpen,
+  onToggleWide,
   time,
   scene,
   narrativeSheet,
@@ -214,6 +217,14 @@ export default function ScenePanel({
   const { t } = useTranslation("game");
   const [detail, setDetail] = useState(null);
   const [expanded, setExpanded] = useState(false);
+  const panel = useRef(null);
+  const mini = !!miniContext;
+  useEffect(() => {
+    if (!mini) return;
+    const area = panel.current.closest(".app-body");
+    if (!area) return;
+    return trackSceneSwipe(area, wideOpen ?? expanded, onToggleWide ?? (() => setExpanded(!expanded)));
+  }, [mini, wideOpen, onToggleWide, expanded]);
 
   const dateLabel = txt(time?.current_date_label) || (time?.day_number ? t("scenePanel.day", { count: time.day_number }) : "");
   const timeOfDay = txt(time?.time_of_day);
@@ -232,7 +243,7 @@ export default function ScenePanel({
 
   return (
     <>
-      <aside id="scene-panel" className={"scene-panel" + (expanded ? " is-open" : "")} aria-label={t("scenePanel.stateAria")}>
+      <aside id="scene-panel" ref={panel} className={"scene-panel" + (expanded ? " is-open" : "")} aria-label={t("scenePanel.stateAria")}>
         <button type="button" className="scene-panel-summary" onClick={() => setExpanded(v => !v)}
           aria-expanded={expanded} aria-label={expanded ? t("scenePanel.collapseAria") : t("scenePanel.expandAria")}>
           <Icon name={expanded ? "arrow-left" : "pin"} size={13} />

@@ -2996,6 +2996,8 @@ export default function App() {
               {!pulse && gameContext}
               <ScenePanel
                 miniContext={pulse ? gameContext : null}
+                wideOpen={wide ? sceneOpen : undefined}
+                onToggleWide={wide ? toggleScene : undefined}
                 movement={!pulse && movement} movementDisabled={interactionBusy || !activeChatId}
                 onEquipmentTurn={!interactionBusy && activeChatId ? sendTurn : undefined}
                 key={`scene-panel-${activeChatId}`}
