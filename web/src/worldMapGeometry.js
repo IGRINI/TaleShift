@@ -2,6 +2,7 @@ const RADIUS = 10;
 const HEX_WIDTH = Math.sqrt(3) * RADIUS;
 const HALF_WIDTH = HEX_WIDTH / 2;
 const ROW_STEP = RADIUS * 1.5;
+const PLAYER_ZOOM = 5;
 
 export const biomeColors = {
   ocean: "#355e72", coast: "#56858a", plains: "#a1af7b", forest: "#557e65",
@@ -24,8 +25,10 @@ export function selectionAnchor(cell, camera, viewport, scale) {
   return { left: x, top: above ? y - gap : y + gap, above };
 }
 
-export function mapBounds(width, height) {
-  return { w: (width + (height > 1 ? 0.5 : 0)) * HEX_WIDTH, h: (height - 1) * ROW_STEP + 2 * RADIUS };
+export function mapBounds(width, height, currentHex) {
+  const bounds = { w: (width + (height > 1 ? 0.5 : 0)) * HEX_WIDTH, h: (height - 1) * ROW_STEP + 2 * RADIUS };
+  if (currentHex) bounds.player = hexCenter(currentHex.x, currentHex.y);
+  return bounds;
 }
 
 export function hitHex(px, py, width, height) {
@@ -90,11 +93,31 @@ export function atlasLayers(tiles) {
   }));
 }
 
-export function clampCamera(camera, bounds) {
-  const zoom = Math.min(10, Math.max(1, camera.zoom));
-  const halfW = bounds.w / (zoom * 2), halfH = bounds.h / (zoom * 2);
-  return {
-    zoom, x: Math.max(halfW, Math.min(bounds.w - halfW, camera.x)),
-    y: Math.max(halfH, Math.min(bounds.h - halfH, camera.y)),
-  };
+export function initialCamera(bounds, focus) {
+  if (focus) return clampCamera({ ...hexCenter(focus.x, focus.y), zoom: 2 }, bounds);
+  if (bounds.player) return { ...bounds.player, zoom: PLAYER_ZOOM };
+  return { x: bounds.w / 2, y: bounds.h / 2, zoom: 1 };
+}
+
+function clampZoom(zoom) {
+  return Math.min(10, Math.max(1, zoom));
+}
+
+export function clampCamera(camera, { w, h, player }) {
+  const zoom = clampZoom(camera.zoom);
+  function limit(value, size, home = size / 2) {
+    const inset = size / (2 * zoom);
+    const focus = size / 2 + (home - size / 2) * Math.min(1, (zoom - 1) / (PLAYER_ZOOM - 1));
+    const min = Math.min(inset, focus), max = Math.max(size - inset, focus);
+    return Math.max(min, Math.min(max, value));
+  }
+  return { zoom, x: limit(camera.x, w, player?.x), y: limit(camera.y, h, player?.y) };
+}
+
+export function zoomCamera(camera, bounds, factor, anchor, point = anchor) {
+  const zoom = clampZoom(camera.zoom * factor);
+  const ratio = camera.zoom / zoom;
+  return clampCamera({
+    zoom, x: anchor.x + (camera.x - point.x) * ratio, y: anchor.y + (camera.y - point.y) * ratio,
+  }, bounds);
 }

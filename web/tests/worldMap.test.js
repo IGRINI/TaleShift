@@ -1,7 +1,37 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { api } from "../src/api.js";
-import { clampCamera, extendBrushStroke, hexCenter, hitHex, mapBounds, selectionAnchor } from "../src/worldMapGeometry.js";
+import { clampCamera, extendBrushStroke, hexCenter, hitHex, initialCamera, mapBounds, selectionAnchor, zoomCamera } from "../src/worldMapGeometry.js";
+
+test("the campaign opens at 500% on the player, including the outermost hexes", () => {
+  for (const player of [{ x: 27, y: 15 }, { x: 0, y: 0 }, { x: 63, y: 47 }]) {
+    const bounds = mapBounds(64, 48, player);
+    const camera = initialCamera(bounds);
+    assert.deepEqual(camera, { ...hexCenter(player.x, player.y), zoom: 5 });
+    const settled = clampCamera(camera, bounds);
+    assert.ok(Math.hypot(settled.x - camera.x, settled.y - camera.y) < 1e-9);
+    assert.deepEqual(zoomCamera(camera, bounds, 0.1, camera), initialCamera(mapBounds(64, 48)));
+  }
+});
+
+test("a quest link takes priority over the player and maps without a player open in full", () => {
+  const bounds = mapBounds(64, 48);
+  assert.deepEqual(initialCamera(bounds), { x: bounds.w / 2, y: bounds.h / 2, zoom: 1 });
+  const quest = { x: 26, y: 31 };
+  assert.deepEqual(initialCamera(mapBounds(64, 48, { x: 10, y: 10 }), quest), { ...hexCenter(26, 31), zoom: 2 });
+});
+
+test("pinching follows the moving midpoint, caps at 1000% and recenters at 100%", () => {
+  const bounds = { w: 400, h: 240 };
+  const camera = { x: 200, y: 120, zoom: 5 };
+  const anchor = { x: 216, y: 108 };
+  const moved = { x: 224, y: 112 };
+  assert.deepEqual(zoomCamera(camera, bounds, 1, anchor, moved), { x: 192, y: 116, zoom: 5 });
+  assert.deepEqual(zoomCamera(camera, bounds, 0.5, anchor, moved), { x: 168, y: 124, zoom: 2.5 });
+  assert.deepEqual(zoomCamera(camera, bounds, 3, anchor, moved), { x: 204, y: 112, zoom: 10 });
+  assert.deepEqual(zoomCamera(camera, bounds, 0.1, anchor, moved), { x: 200, y: 120, zoom: 1 });
+  assert.deepEqual(zoomCamera(camera, bounds, 2, anchor), { x: 208, y: 114, zoom: 10 });
+});
 
 test("the travel action tracks the selected hex through zoom and pan and hides off screen", () => {
   const cell = { x: 4, y: 3 };

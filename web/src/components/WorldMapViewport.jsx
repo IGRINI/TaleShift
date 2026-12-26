@@ -1,6 +1,6 @@
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { atlasLayers, biomeColors, clampCamera, extendBrushStroke, hexCenter, hexPath, hitHex, mapBounds, selectionAnchor } from "../worldMapGeometry.js";
+import { atlasLayers, biomeColors, clampCamera, extendBrushStroke, hexCenter, hexPath, hitHex, initialCamera, mapBounds, selectionAnchor, zoomCamera } from "../worldMapGeometry.js";
 import { mapSiteKind, siteMarkers } from "../worldMapGeography.js";
 import { knownLabels, layoutLabels } from "../worldMapLabels.js";
 import Icon from "./Icon.jsx";
@@ -102,6 +102,14 @@ function svgPoint(svg, clientX, clientY) {
   return matrix && new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
 }
 
+function pinchSpan(pointers, inverse) {
+  const [a, b] = pointers.values();
+  return {
+    center: new DOMPoint((a.x + b.x) / 2, (a.y + b.y) / 2).matrixTransform(inverse),
+    distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+  };
+}
+
 export function QuestBadge() {
   return <>
     <circle r="3.5" fill="#ffbf43" stroke="#48270e" strokeWidth=".65" />
@@ -130,9 +138,9 @@ export default function WorldMapViewport({ atlas, geography, showGeography, grid
   const [strokePath, setStrokePath] = useState("");
   const symbols = useMemo(() => markers ? siteMarkers(atlas.sites, showGeography ? geography.bridgeMarks : []) : [],
     [markers, atlas.sites, showGeography, geography.bridgeMarks]);
-  const bounds = useMemo(() => mapBounds(atlas.width, atlas.height), [atlas.width, atlas.height]);
+  const bounds = useMemo(() => mapBounds(atlas.width, atlas.height, currentHex), [atlas.width, atlas.height, currentHex?.x, currentHex?.y]);
   const full = useMemo(() => ({ x: bounds.w / 2, y: bounds.h / 2, zoom: 1 }), [bounds]);
-  const [camera, setCamera] = useState(full);
+  const [camera, setCamera] = useState(() => initialCamera(bounds, focus));
   const [viewport, setViewport] = useState({ w: 0, h: 0 });
   const fitScale = Math.min(viewport.w / bounds.w, viewport.h / bounds.h);
   const { zoom, x, y } = camera;
@@ -159,14 +167,11 @@ export default function WorldMapViewport({ atlas, geography, showGeography, grid
     const node = svg.current;
     function wheel(event) {
       event.preventDefault();
-      if (drag.current?.cells) return;
+      if (drag.current?.cells || drag.current?.pinch) return;
       const at = svgPoint(node, event.clientX, event.clientY);
       if (!at) return;
       const factor = event.deltaY < 0 ? 1.2 : 1 / 1.2;
-      setCamera(c => {
-        const z = Math.max(1, Math.min(10, c.zoom * factor));
-        return clampCamera({ zoom: z, x: at.x + (c.x - at.x) * c.zoom / z, y: at.y + (c.y - at.y) * c.zoom / z }, bounds);
-      });
+      setCamera(c => zoomCamera(c, bounds, factor, at));
     }
     node.addEventListener("wheel", wheel, { passive: false });
     return () => node.removeEventListener("wheel", wheel);
@@ -191,25 +196,44 @@ export default function WorldMapViewport({ atlas, geography, showGeography, grid
     setStrokePath("");
   }
   function start(event) {
-    if (!event.isPrimary || drag.current || (event.button !== 0 && event.button !== 1)) return;
+    if (event.button !== 0 && event.button !== 1) return;
+    const d = drag.current;
+    const touch = event.pointerType === "touch" && { x: event.clientX, y: event.clientY };
+    if (d ? !touch || !d.touch : !event.isPrimary) return;
     const matrix = svg.current.getScreenCTM();
     if (!matrix) return;
     event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    if (d) {
+      const pointers = new Map([[d.id, d.touch], [event.pointerId, touch]]);
+      const inverse = matrix.inverse();
+      drag.current = { pointers, inverse, pinch: pinchSpan(pointers, inverse), camera, scale: matrix.a };
+      setStrokePath("");
+      return;
+    }
     event.currentTarget.focus({ preventScroll: true });
     const panOnly = event.button === 1 || event.shiftKey;
     if (onPaintStroke && !panOnly) {
-      drag.current = { id: event.pointerId, cells: new Map(), last: null };
+      drag.current = { id: event.pointerId, touch, cells: new Map(), last: null };
       extendStroke(drag.current, event);
     } else {
       const marker = event.target.closest("[data-quest-index]");
       const questHex = marker && questTargets[marker.dataset.questIndex].hex;
-      drag.current = { id: event.pointerId, px: event.clientX, py: event.clientY, camera, scale: matrix.a, moved: false, panOnly, questHex };
+      drag.current = { id: event.pointerId, touch, px: event.clientX, py: event.clientY, camera, scale: matrix.a, moved: false, panOnly, questHex };
     }
-    event.currentTarget.setPointerCapture(event.pointerId);
   }
   function move(event) {
     const d = drag.current;
+    if (d?.pinch) {
+      if (!d.pointers.has(event.pointerId)) return;
+      d.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      const span = pinchSpan(d.pointers, d.inverse);
+      d.latest = zoomCamera(d.camera, bounds, span.distance / d.pinch.distance, d.pinch.center, span.center);
+      setCamera(d.latest);
+      return;
+    }
     if (!d || event.pointerId !== d.id) return;
+    if (d.touch) d.touch = { x: event.clientX, y: event.clientY };
     if (d.cells) {
       extendStroke(d, event);
       return;
@@ -220,7 +244,15 @@ export default function WorldMapViewport({ atlas, geography, showGeography, grid
   }
   function end(event) {
     const d = drag.current;
+    if (d?.pinch) {
+      if (!d.pointers.delete(event.pointerId)) return;
+      const [[id, touch]] = d.pointers;
+      const latest = d.latest || d.camera;
+      drag.current = { id, touch, px: touch.x, py: touch.y, camera: latest, scale: d.scale * latest.zoom / d.camera.zoom, moved: true, panOnly: true };
+      return;
+    }
     if (!d || event.pointerId !== d.id) return;
+    if (event.type !== "pointerup") return cancelGesture();
     if (d.cells) {
       extendStroke(d, event);
       if (d.cells.size) onPaintStroke?.(Array.from(d.cells.values()));
@@ -260,9 +292,7 @@ export default function WorldMapViewport({ atlas, geography, showGeography, grid
     <svg ref={svg} tabIndex={0} role="group" aria-label={t(onActivate ? "manual.mapControls" : "mapControls")}
       viewBox={`${x - viewW / 2} ${y - viewH / 2} ${viewW} ${viewH}`}
       onPointerDown={start} onPointerMove={move} onPointerUp={end}
-      onPointerCancel={cancelGesture} onLostPointerCapture={event => {
-        if (event.pointerId === drag.current?.id) cancelGesture();
-      }} onKeyDown={navigate}>
+      onPointerCancel={end} onLostPointerCapture={end} onKeyDown={navigate}>
       <Terrain atlas={atlas} geography={geography} showGeography={showGeography} grid={grid} markers={symbols} artUrl={artUrl} id={id} />
       {showLabels && <MapLabels atlas={atlas} labels={labels} geography={geography} markers={symbols}
         bounds={bounds} scale={fitScale * zoom} camera={camera} viewport={viewport} />}
