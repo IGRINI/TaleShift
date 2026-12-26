@@ -410,7 +410,6 @@ export const api = {
   deleteOpenaiKey: () => _post("/debug/openai_key/delete"),
 
   // --- debug-panel mutations: each returns the fresh /debug payload ---
-  debugRoll: (body) => _post("/debug/roll", body),
   addFact: (text, kind) => _post("/debug/fact", { text, kind }),
   deleteFact: (id) => _post("/debug/fact_delete", { id }),
   updatePlayer: (body) => _post("/debug/player", body),

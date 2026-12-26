@@ -4,11 +4,11 @@ use super::*;
 async fn architect_reasoning_round_trips_independently_for_each_studio() {
     let tmp = tempfile::tempdir().unwrap();
     let state = connector_state(&tmp);
-    let world = create_world_for_ruleset(&state, "World", "dnd_legacy").await;
+    let world = create_world_for_ruleset(&state, "World", "narrative_v1").await;
     let settings = state.settings.get();
     for (kind, effort) in [("world", "low"), ("story", "high"), ("character", "none")] {
         let mut request =
-            json!({"ruleset_id":"dnd_legacy","message":"Hello","reasoning_effort":effort});
+            json!({"ruleset_id":"narrative_v1","message":"Hello","reasoning_effort":effort});
         if kind != "character" {
             request["world_id"] = json!(world);
         }

@@ -162,7 +162,6 @@ function SearchResults({ result, index, catalog, origin, navigate, show }) {
 export default function LibraryScreen({
   location,
   onNavigate,
-  rulesetPicker,
   rulesetId,
   worlds = [],
   stories = [],
@@ -280,7 +279,6 @@ export default function LibraryScreen({
     <div className="library-screen">
       <div className="lib-toolbar">
         <h1>{t("title")}</h1>
-        {rulesetPicker}
         <span className="lib-fill" />
         <div className="lib-find">
           <SearchField compact value={query} onChange={setQuery} inputRef={inputRef}

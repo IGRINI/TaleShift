@@ -27,7 +27,7 @@ const FIXED_DICE_SEED: u128 = 20260622;
 /// user library. The seed is byte-identical to the built-in package.
 fn default_story_seed() -> serde_json::Value {
     let dir = tempfile::tempdir().expect("tempdir");
-    let store = StoryStore::new(dir.path()).expect("open store");
+    let store = StoryStore::with_legacy_catalog(dir.path()).expect("open store");
     store.seed("turnvale-murder").expect("Turnvale D&D fixture")
 }
 

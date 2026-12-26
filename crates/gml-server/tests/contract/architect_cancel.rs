@@ -8,7 +8,7 @@ async fn a_map_only_story_turn_commits_once_and_preserves_a_pin_after_an_externa
     state
         .settings
         .update(json!({"image_enabled":false}).as_object());
-    let world = create_world_for_ruleset(&state, "Tidewater", "dnd_legacy").await;
+    let world = create_world_for_ruleset(&state, "Tidewater", "narrative_v1").await;
     let before = state.world_store.world_version(&world).unwrap();
     let map = state.world_store.world_atlas(&world).unwrap().map;
     let site = map.sites[0].place_id.as_str();
@@ -31,7 +31,7 @@ async fn a_map_only_story_turn_commits_once_and_preserves_a_pin_after_an_externa
         &state,
         "/story-architect/chat",
         json!({
-            "world_id":world, "ruleset_id":"dnd_legacy","message":"Record the flood."
+            "world_id":world, "ruleset_id":"narrative_v1","message":"Record the flood."
         }),
     )
     .await;
@@ -94,7 +94,7 @@ async fn cancelled_and_conflicting_architect_turns_discard_all_staged_site_edits
         state
             .settings
             .update(json!({"image_enabled":false}).as_object());
-        let world_id = create_world_for_ruleset(&state, "Tidewater", "dnd_legacy").await;
+        let world_id = create_world_for_ruleset(&state, "Tidewater", "narrative_v1").await;
         let before = state.world_store.world_atlas(&world_id).unwrap().map;
         let mut site = before.sites[0].clone();
         let spy = install_identity_spy(&mut state);
@@ -120,7 +120,7 @@ async fn cancelled_and_conflicting_architect_turns_discard_all_staged_site_edits
             spy.pause_before_reply = Some((ready.clone(), release.clone()));
         }
         let request =
-            json!({"world_id":world_id, "ruleset_id":"dnd_legacy","message":"Describe the flood."});
+            json!({"world_id":world_id, "ruleset_id":"narrative_v1","message":"Describe the flood."});
         let response = build_router(state.clone())
             .oneshot(
                 Request::builder()
@@ -198,10 +198,10 @@ async fn architect_cancel_stops_each_provider_and_reuses_the_first_package_on_re
         let tmp = tempfile::tempdir().unwrap();
         let (state, gate) = gated_turn_state(&tmp);
         let mut brief =
-            json!({"ruleset_id":"dnd_legacy","message":"Original brief","reasoning_effort":"high"});
+            json!({"ruleset_id":"narrative_v1","message":"Original brief","reasoning_effort":"high"});
         if kind == "story" {
             brief["world_id"] =
-                json!(create_world_for_ruleset(&state, "World", "dnd_legacy").await);
+                json!(create_world_for_ruleset(&state, "World", "narrative_v1").await);
         }
         let route = format!("/{kind}-architect/chat");
         let response = build_router(state.clone())
@@ -285,7 +285,7 @@ async fn cancelling_a_story_turn_keeps_its_new_model_and_effort() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, gate) = gated_turn_state(&tmp);
     gate.gate.store(false, Ordering::SeqCst);
-    let world = create_world_for_ruleset(&state, "World", "dnd_legacy").await;
+    let world = create_world_for_ruleset(&state, "World", "narrative_v1").await;
     let route = "/story-architect/chat";
     let (_, first) = post(
         &state,

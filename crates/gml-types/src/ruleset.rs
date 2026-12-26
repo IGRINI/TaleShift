@@ -10,6 +10,8 @@ pub enum Ruleset {
 }
 
 impl Ruleset {
+    pub const LEGACY_DISABLED: &'static str = "The legacy D&D ruleset is disabled.";
+
     pub fn allows_npc_profile_field(self, field: &str) -> bool {
         self == Self::DndLegacy
             || !matches!(
@@ -77,7 +79,7 @@ impl Ruleset {
 
     pub fn parse(id: &str) -> Result<Self, String> {
         match id {
-            "dnd_legacy" => Ok(Self::DndLegacy),
+            "dnd_legacy" => Err(Self::LEGACY_DISABLED.into()),
             "narrative_v1" => Ok(Self::Narrative),
             _ => Err(format!("Unsupported ruleset: {id}")),
         }

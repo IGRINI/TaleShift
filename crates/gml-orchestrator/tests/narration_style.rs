@@ -265,7 +265,7 @@ async fn existing_clients_apply_live_style_only_to_player_visible_narration() {
         recorder.clone(),
         settings.clone(),
     ));
-    let seed = StoryStore::new(dir.path().join("stories"))
+    let seed = StoryStore::with_legacy_catalog(dir.path().join("stories"))
         .unwrap()
         .seed("turnvale-murder")
         .expect("Turnvale D&D fixture");

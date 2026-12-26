@@ -10,6 +10,7 @@
     "missing_item": "The item is missing from the inventory.",
     "ground_exit_during_flight": "The ground route was skipped because flight was selected. To walk, choose Walk or say “on foot”.",
     "generic": "The action could not be completed.",
+    "ruleset_disabled": "The legacy D&D ruleset is disabled.",
     "invalid_portrait_file": "Choose a PNG, JPEG or WebP file that opens as an image.",
     "portrait_file_too_large": "Choose an image of {{mib}} MiB or less.",
     "invalid_atlas_image": "Choose a readable PNG, JPEG or WebP map image.",

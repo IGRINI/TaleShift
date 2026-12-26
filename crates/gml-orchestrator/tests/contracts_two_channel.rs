@@ -26,7 +26,7 @@ use gml_orchestrator::{run_tool_collect, Session};
 /// throwaway directory, so these tests never touch the real user library.
 fn default_story_seed() -> serde_json::Value {
     let dir = tempfile::tempdir().expect("tempdir");
-    let store = gml_stories::StoryStore::new(dir.path()).expect("open store");
+    let store = gml_stories::StoryStore::with_legacy_catalog(dir.path()).expect("open store");
     store.seed("turnvale-murder").expect("Turnvale D&D fixture")
 }
 

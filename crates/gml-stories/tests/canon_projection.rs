@@ -20,7 +20,7 @@ use gml_world::World;
 /// drop when `worlds()` returns.
 fn worlds() -> Vec<(String, World)> {
     let dir = tempfile::tempdir().expect("tempdir");
-    let store = StoryStore::new(dir.path()).expect("open store");
+    let store = StoryStore::with_legacy_catalog(dir.path()).expect("open store");
     let mut out = Vec::new();
     for id in store.story_ids() {
         let seed = store.seed(&id).expect("seed");

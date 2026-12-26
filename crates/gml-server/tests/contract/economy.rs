@@ -5,7 +5,7 @@ async fn create(state: &AppState) -> String {
     let (_, response) = post(
         state,
         "/chats",
-        json!({"ruleset_id":"dnd_legacy","story_id":"turnvale-murder","activate":true}),
+        json!({"ruleset_id":"narrative_v1","story_id":"narrative-ferry","activate":true}),
     )
     .await;
     serde_json::from_slice::<Value>(&response).unwrap()["chat"]["id"]
@@ -19,7 +19,7 @@ async fn separate_planner_gets_one_species_not_history_and_caches_a_valid_plan()
     let tmp = tempfile::tempdir().unwrap();
     let mut state = mock_state(&tmp);
     let spy = install_identity_spy(&mut state);
-    let id = create(&state).await;
+    let id = bestiary_encounters::hunting_campaign(&state).await;
     let (status, _) = post(
         &state,
         "/settings",
@@ -69,6 +69,9 @@ async fn separate_planner_gets_one_species_not_history_and_caches_a_valid_plan()
         let (_, events) =
             post_turn_request(&state, "private test action", Some(&format!("t{i}"))).await;
         assert_successful_done(&events);
+        if i == 0 {
+            bestiary_encounters::take_out(&state, &id, &["doe1", "doe2"]);
+        }
         if i == 3 {
             let rt = state.store.load_chat("shared", &id).unwrap();
             assert_eq!(

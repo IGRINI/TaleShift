@@ -152,8 +152,9 @@ async fn atlas_brief_creates_its_missing_site_on_the_campaign_copy() {
 }
 
 #[tokio::test]
-async fn atlas_story_opening_and_hero_origin_survive_launch_and_reset_in_both_rulesets() {
-    for mode in ["narrative_v1", "dnd_legacy"] {
+async fn atlas_story_opening_and_hero_origin_survive_launch_and_reset() {
+    let mode = "narrative_v1";
+    {
         let tmp = tempfile::tempdir().unwrap();
         let state = mock_state(&tmp);
         let world = create_world_for_ruleset(&state, "Tidewater", mode).await;

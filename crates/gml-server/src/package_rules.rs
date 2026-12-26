@@ -1,13 +1,54 @@
 use super::{json_response, share, AppState, Response, StatusCode, PROCEDURAL_STORY_ID};
+use axum::extract::{Path, Request, State};
+use axum::middleware::Next;
 use gml_agents::architect_map::story_start_site;
 use gml_types::Ruleset;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
+pub(crate) async fn require_playable(
+    State(app): State<AppState>,
+    Path(params): Path<HashMap<String, String>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Some(id) = params.get("id") else {
+        return next.run(request).await;
+    };
+    let kind = request.uri().path().split('/').nth(1).unwrap_or_default();
+    if !matches!(kind, "chats" | "stories" | "characters" | "worlds") {
+        return next.run(request).await;
+    }
+    let id = urlencoding::decode(id).unwrap_or_else(|_| id.into()).into_owned();
+    let kind = kind.to_owned();
+    let check = tokio::task::spawn_blocking(move || {
+        let package = match kind.as_str() {
+            "chats" => return app.store.chat_exists(&super::chat_scope_id(), &id),
+            "stories" => story(&app, &id),
+            "characters" => character(&app, &id),
+            "worlds" if super::validate_world_id_segment(&id) => world(&app, &id),
+            _ => None,
+        };
+        Ok(package.as_ref().is_none_or(|value| row(value).is_ok()))
+    }).await;
+    match check {
+        Ok(Ok(true)) => next.run(request).await,
+        Ok(Ok(false)) => super::not_found(),
+        _ => json_response(StatusCode::INTERNAL_SERVER_ERROR, &json!({"error":"Could not read the campaign rules."})),
+    }
+}
+
 pub(crate) fn bad(message: impl std::fmt::Display) -> Response {
+    let message = message.to_string();
+    if message == Ruleset::LEGACY_DISABLED {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({"ok": false, "code": "ruleset_disabled", "error": message}),
+        );
+    }
     json_response(
         StatusCode::BAD_REQUEST,
-        &json!({"ok": false, "error": message.to_string()}),
+        &json!({"ok": false, "error": message}),
     )
 }
 
@@ -32,7 +73,7 @@ pub(crate) fn row(row: &Value) -> Result<Ruleset, String> {
 pub(crate) fn stored_ruleset(id: Option<&Value>) -> Result<Ruleset, String> {
     match id {
         Some(id) => read(Some(id)),
-        None => Ok(Ruleset::DndLegacy),
+        None => Err(Ruleset::LEGACY_DISABLED.into()),
     }
 }
 
@@ -48,10 +89,9 @@ pub(crate) fn world(state: &AppState, id: &str) -> Option<Value> {
 }
 
 pub(crate) fn prepare_world_for_story(world: &mut Value) -> Result<(), String> {
-    if row(world)? != Ruleset::DndLegacy {
-        gml_world::canon::authoring::normalize_world_draft(world)?;
-        gml_world::canon::authoring::validate_world_handoff(world)?;
-    }
+    row(world)?;
+    gml_world::canon::authoring::normalize_world_draft(world)?;
+    gml_world::canon::authoring::validate_world_handoff(world)?;
     Ok(())
 }
 
@@ -89,6 +129,9 @@ fn referenced_ruleset(
     mut selected: Option<Ruleset>,
     data: &Map<String, Value>,
 ) -> Result<Ruleset, String> {
+    if selected == Some(Ruleset::DndLegacy) {
+        return Err(Ruleset::LEGACY_DISABLED.into());
+    }
     for (field, lookup) in [
         ("world_id", world as fn(&AppState, &str) -> Option<Value>),
         ("story_id", story),
@@ -175,7 +218,7 @@ pub(crate) fn validate_content(content: &Value, mode: Ruleset) -> Result<(), Str
         .get("player_character")
         .or_else(|| content.get("player"))
     {
-        if !pc.is_null() || mode == Ruleset::DndLegacy {
+        if !pc.is_null() {
             validate_sheet(pc, mode)?;
         }
     }
@@ -186,11 +229,10 @@ pub(crate) fn validate_sheet(pc: &Value, mode: Ruleset) -> Result<(), String> {
     if pc.get("ruleset_id").is_some() && read(pc.get("ruleset_id"))? != mode {
         return Err("character and package belong to different rulesets".into());
     }
-    if mode == Ruleset::Narrative {
-        return gml_world::narrative_setup::validate_draft(pc);
+    if mode != Ruleset::Narrative {
+        return Err(Ruleset::LEGACY_DISABLED.into());
     }
-    gml_world::equipment::read_slots(pc.get("equipment_slots"))?;
-    Ok(())
+    gml_world::narrative_setup::validate_draft(pc)
 }
 
 pub(crate) fn start_campaign(
@@ -201,7 +243,7 @@ pub(crate) fn start_campaign(
     selected: Option<&Value>,
 ) -> Result<(), String> {
     match mode {
-        Ruleset::DndLegacy => {}
+        Ruleset::DndLegacy => return Err(Ruleset::LEGACY_DISABLED.into()),
         Ruleset::Narrative => {
             let mut opening = if seed.is_null() {
                 json!({})

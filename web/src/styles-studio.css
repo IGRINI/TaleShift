@@ -190,5 +190,4 @@ textarea.sheet-named-desc {
 .game-context-item.danger:hover { background: var(--danger-tint); }
 .game-context-item:disabled { opacity: 0.5; cursor: default; background: transparent; }
 
-.ruleset-picker { display: grid; gap: .35rem; padding: .8rem 1rem; }
 .studio-edit-fields { border: 0; margin: 0; min-width: 0; }

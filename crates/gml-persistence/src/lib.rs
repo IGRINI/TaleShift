@@ -672,7 +672,7 @@ impl DialogStore {
             .expect("active-state mutex poisoned");
         let con = self.connect()?;
         if let Some(active) = active_chat_id(&con, guest_id)? {
-            if chat_exists(&con, guest_id, &active)? {
+            if playable_chat_exists(&con, guest_id, &active)? {
                 drop(con);
                 self.ensure_cached(guest_id, &active)?;
                 return Ok(active);
@@ -722,7 +722,9 @@ impl DialogStore {
         let mut stmt = con.prepare(
             "SELECT chat_id, title, preview, turn_count, payload, created_at, updated_at
              FROM dialog_chats
-             WHERE guest_id = ?1
+             WHERE guest_id = ?1 AND chat_id IN (
+                 SELECT chat_id FROM dialog_chat_search_docs WHERE guest_id = ?1 AND playable = 1
+             )
              ORDER BY updated_at DESC, created_at DESC, chat_id DESC",
         )?;
         let rows: Vec<(String, String, String, i64, String, String, String)> = stmt
@@ -801,7 +803,7 @@ impl DialogStore {
             .expect("active-state mutex poisoned");
         let con = self.connect()?;
         if let Some(active) = active_chat_id(&con, guest_id)? {
-            if chat_exists(&con, guest_id, &active)? {
+            if playable_chat_exists(&con, guest_id, &active)? {
                 return Ok(Some(active));
             }
         }
@@ -1717,7 +1719,7 @@ impl DialogStore {
             .lock()
             .expect("active-state mutex poisoned");
         let con = self.connect()?;
-        if !chat_exists(&con, guest_id, chat_id)? {
+        if !playable_chat_exists(&con, guest_id, chat_id)? {
             return Ok(false);
         }
         set_active_chat(&con, guest_id, chat_id)?;
@@ -2046,12 +2048,12 @@ impl DialogStore {
         new_chat_id(&con, guest_id)
     }
 
-    /// Return whether `chat_id` belongs to the supplied persistence scope.
+    /// Return whether `chat_id` is playable in the supplied persistence scope.
     /// This is intentionally cheaper than rebuilding a live [`DialogRuntime`]
     /// and is used to validate explicit chat ids at HTTP request boundaries.
     pub fn chat_exists(&self, guest_id: &str, chat_id: &str) -> Result<bool, StoreError> {
         let con = self.connect()?;
-        chat_exists(&con, guest_id, chat_id)
+        playable_chat_exists(&con, guest_id, chat_id)
     }
 }
 
@@ -2085,15 +2087,26 @@ fn active_chat_id(con: &Connection, guest_id: &str) -> Result<Option<String>, St
 fn latest_chat_id(con: &Connection, guest_id: &str) -> Result<Option<String>, StoreError> {
     let row: Option<String> = con
         .query_row(
-            "SELECT chat_id FROM dialog_chats
-             WHERE guest_id = ?1
-             ORDER BY updated_at DESC, created_at DESC, chat_id DESC
+            "SELECT c.chat_id FROM dialog_chats c
+             JOIN dialog_chat_search_docs d USING (guest_id, chat_id)
+             WHERE c.guest_id = ?1 AND d.playable = 1
+             ORDER BY c.updated_at DESC, c.created_at DESC, c.chat_id DESC
              LIMIT 1",
             [guest_id],
             |r| r.get(0),
         )
         .optional()?;
     Ok(row.filter(|s| !s.is_empty()))
+}
+
+fn playable_chat_exists(con: &Connection, guest_id: &str, chat_id: &str) -> Result<bool, StoreError> {
+    Ok(con.query_row(
+        "SELECT EXISTS(SELECT 1 FROM dialog_chats c
+         JOIN dialog_chat_search_docs d USING (guest_id, chat_id)
+         WHERE c.guest_id = ?1 AND c.chat_id = ?2 AND d.playable = 1)",
+        rusqlite::params![guest_id, chat_id],
+        |r| r.get(0),
+    )?)
 }
 
 fn chat_exists(con: &Connection, guest_id: &str, chat_id: &str) -> Result<bool, StoreError> {

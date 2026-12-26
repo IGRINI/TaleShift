@@ -4,6 +4,78 @@ use gml_types::ParsedCall;
 const MODE: &str = "narrative_v1";
 
 #[tokio::test]
+async fn retired_rules_are_unavailable_even_with_direct_ids_and_old_archives() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    for path in ["/stories", "/characters", "/worlds", "/search"] {
+        let url = format!("{path}?ruleset_id=dnd_legacy");
+        assert_eq!(get(&state, &url).await.0, StatusCode::BAD_REQUEST, "{path}");
+    }
+    for path in [
+        "/chats", "/cmd", "/turn", "/worlds", "/characters", "/stories",
+        "/world-architect/chat", "/story-architect/chat", "/character-architect/chat",
+    ] {
+        let (status, body) = post(&state, path, json!({
+            "ruleset_id":"dnd_legacy","cmd":"new","arg":"Port","message":"Port","text":"Wait"
+        })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["code"], "ruleset_disabled", "{path}");
+    }
+    let world = state.world_store.create_world(json!({"title":"Legacyport"})).unwrap();
+    let id = world["id"].as_str().unwrap();
+    let (status, body) = post(&state, "/chats", json!({"world_id":id})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["code"], "ruleset_disabled");
+    assert_eq!(get(&state, &format!("/worlds/{id}/atlas")).await.0, StatusCode::NOT_FOUND);
+    let (_, body) = get(&state, "/search?scope=library&q=Legacyport").await;
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["total"], 0);
+    for marker in [None, Some("dnd_legacy")] {
+        let mut package = json!({"format":"gmlab.character/1","id":"old-pilot","title":"Old pilot",
+            "payload":{"player_character":{"name":"Pilot"}}});
+        if let Some(mode) = marker {
+            package["ruleset_id"] = json!(mode);
+        }
+        let archive = build_character_zip(package);
+        let (status, _) = post_bytes(&state, "/library/import", "application/zip", archive).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    assert!(state.character_store.lock().unwrap().get_character("old-pilot").is_err());
+    assert!(state.store.list_chats("shared").unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn retired_chats_stay_intact_and_cannot_be_activated_searched_or_played() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let active = state.store.get_active("shared").unwrap();
+    let mut legacy = state.store.load_chat("shared", &active).unwrap().session;
+    legacy.world.narrative = None;
+    let archived = state.store.create_chat(
+        "shared", Some(legacy), None, 0, Some("Legacyport"), None, true,
+    ).unwrap();
+    let saved = || state.store.load_chat("shared", &archived).unwrap().payload_json();
+    let before = saved();
+    let (_, rows) = get(&state, "/chats").await;
+    let rows: Value = serde_json::from_slice(&rows).unwrap();
+    assert_eq!(rows["active_chat_id"], active);
+    assert_eq!(rows["chats"].as_array().unwrap().len(), 1);
+    let (_, body) = get(&state, "/search?scope=chats&q=Legacyport").await;
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["total"], 0);
+    for action in ["activate", "chapter", "fork", "save-character", "delete"] {
+        let url = format!("/chats/{archived}/{action}");
+        assert_eq!(post(&state, &url, json!({})).await.0, StatusCode::NOT_FOUND, "{action}");
+    }
+    let (status, _) = post(&state, "/turn", json!({"chat_id":archived,"text":"Wait"})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(state.store.get_active("shared").unwrap(), active);
+    state.store.delete_chat("shared", &active).unwrap();
+    let fresh = state.store.get_active("shared").unwrap();
+    assert_ne!(fresh, archived);
+    assert_eq!(state.store.load_chat("shared", &fresh).unwrap().session.world.ruleset_id(), MODE);
+    assert_eq!(saved(), before);
+}
+
+#[tokio::test]
 async fn character_architect_saves_a_latent_gift_without_publishing_it() {
     let tmp = tempfile::tempdir().unwrap();
     let mut state = mock_state(&tmp);
@@ -353,7 +425,7 @@ async fn omitted_ruleset_creates_narrative_and_retired_packages_import_into_it()
     let debug = request(&state, "/debug/player", json!({"fields":{"name":"Reed","gm_notes":"Quiet plan"}})).await;
     assert_eq!(debug["player_character"]["gm_notes"], "Quiet plan");
     assert_eq!(debug["narrative"]["player_character"]["name"], "Reed");
-    assert_eq!(post(&state, "/debug/roll", json!({"next":20})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(post(&state, "/debug/roll", json!({"next":20})).await.0, StatusCode::NOT_FOUND);
     assert_eq!(post(&state, "/debug/player", json!({"fields":{"hp":{"current":10}}})).await.0, StatusCode::BAD_REQUEST);
     let (_, state_bytes) = get(&state,"/state").await;
     assert!(!String::from_utf8_lossy(&state_bytes).contains("Quiet plan"));

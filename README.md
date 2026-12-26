@@ -10,7 +10,7 @@ The current version is `0.1.0`. The project is under active development and curr
 
 ## What TaleShift can do
 
-New Game and the Library open in **Narrative** by default. Select **DnD** for a campaign with dice, armor class and spell slots. Each ruleset has its own worlds, stories and characters.
+TaleShift uses **Narrative** for all campaigns and library content. D&D is retired. Existing D&D saves and packages stay on disk and are excluded from play, search and import.
 
 Open a world cover in the **Library** to browse its stories and characters. Expand a story to see its heroes or create a character for that story. Create a hero on the world's **Characters** tab to use the world alone as their starting point. You can still choose heroes from other worlds when starting a game. The gallery also lists self-contained adventures, independent characters and any packages whose original world or story is missing.
 

@@ -1,7 +1,7 @@
 use super::*;
 
 async fn seeded_story(state: &AppState) -> String {
-    let (status, _) = post(state, "/chats", json!({"story_id":"frozen-harbor"})).await;
+    let (status, _) = post(state, "/chats", json!({"story_id":"narrative-ferry"})).await;
     assert_eq!(status, StatusCode::OK);
     seed_completed_turn_checkpoint(state, "Look around")
 }

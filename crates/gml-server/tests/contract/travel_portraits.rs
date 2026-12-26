@@ -66,6 +66,10 @@ async fn travel_redraws_the_hero_and_each_moving_companion_on_the_destination_ar
             .set_npc_presence(id, true, "", true, true, "", "")
             .unwrap();
     }
+    world.activate_narrative(&json!({
+        "player_character":{"name":"Iris"},
+        "npcs":[{"id":"guide","name":"guide"},{"id":"scout","name":"scout"},{"id":"keeper","name":"keeper"}]
+    })).unwrap();
     rt.session.world = world;
     state.store.save_owned(rt).unwrap();
 

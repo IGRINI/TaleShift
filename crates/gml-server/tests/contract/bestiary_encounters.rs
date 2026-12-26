@@ -2,6 +2,42 @@ use super::*;
 use gml_types::ParsedCall;
 use gml_world::bestiary::{starter_pack, BestiaryCatalog};
 
+pub(super) async fn hunting_campaign(state: &AppState) -> String {
+    let hero = create_character_via_api(
+        state,
+        "Scout",
+        json!({"player_character":{"name":"Scout","abilities":{"str":30},"skills":{"push":10}}}),
+    )
+    .await;
+    let (status, response) = post(
+        state,
+        "/chats",
+        json!({"story_id":"narrative-ferry","character_id":hero,"activate":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&response));
+    serde_json::from_slice::<Value>(&response).unwrap()["chat"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+pub(super) fn take_out(state: &AppState, chat: &str, ids: &[&str]) {
+    let mut rt = state.store.load_chat("shared", chat).unwrap();
+    for id in ids {
+        let check = json!({
+            "intent":"Defeat the doe","approach":"Cast a net","ability":"str","skill":"push",
+            "opponent":id,"opposition_ability":"str",
+            "stakes":{"success":[{"subject":id,"key":"condition.taken_out","text":"Defeated"}]}
+        });
+        let decision = rt.session.world
+            .narrative_action("resolve", &format!("net-{id}"), &check, rt.session.turn.try_into().unwrap())
+            .unwrap();
+        assert_eq!(decision["outcome"], "success");
+    }
+    state.store.save_owned(rt).unwrap();
+}
+
 fn call(spy: &Arc<std::sync::Mutex<IdentitySpyState>>, args: Value) {
     spy.lock()
         .unwrap()
@@ -18,16 +54,7 @@ async fn defeated_enemy_leaves_world_granted_loot_in_the_playable_scene_once() {
     let tmp = tempfile::tempdir().unwrap();
     let mut state = mock_state(&tmp);
     let spy = install_identity_spy(&mut state);
-    let (_, response) = post(
-        &state,
-        "/chats",
-        json!({"ruleset_id":"dnd_legacy","story_id":"turnvale-murder","activate":true}),
-    )
-    .await;
-    let chat = serde_json::from_slice::<Value>(&response).unwrap()["chat"]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let chat = hunting_campaign(&state).await;
     let law = "Every slain creature leaves a mana crystal matching its strength.";
     let mut runtime = state.store.load_chat("shared", &chat).unwrap();
     runtime
@@ -44,6 +71,7 @@ async fn defeated_enemy_leaves_world_granted_loot_in_the_playable_scene_once() {
     );
     let (_, spawn) = post_turn_request(&state, "Approach the deer", Some("approach")).await;
     assert_successful_done(&spawn);
+    take_out(&state, &chat, &["doe"]);
     let defeat = json!({"op":"defeat","id":"doe","loot":{"world_drop":{
         "rule":law,"chance_percent":100,"replaces_species":true,
         "items":[{"name":"Mana crystal","details":"Its light matches the animal's strength."}]}}});
@@ -93,7 +121,7 @@ async fn encounter_art_is_immutable_replayable_and_available_only_after_observat
     let (_, response) = post(
         &state,
         "/chats",
-        json!({"ruleset_id":"dnd_legacy","story_id":"turnvale-murder","activate":true}),
+        json!({"ruleset_id":"narrative_v1","story_id":"narrative-ferry","activate":true}),
     )
     .await;
     let chat = serde_json::from_slice::<Value>(&response).unwrap()["chat"]["id"]
@@ -111,7 +139,10 @@ async fn encounter_art_is_immutable_replayable_and_available_only_after_observat
     let (_, body) = get(&state, "/state").await;
     assert!(!String::from_utf8_lossy(&body).contains("data:image/"));
     let public = serde_json::from_slice::<Value>(&body).unwrap();
-    for row in public["scene"]["creatures"].as_array().unwrap() {
+    let creatures = public["scene"]["creatures"].as_array().unwrap();
+    assert!(!creatures.iter().any(|row| row["id"] == "bird"));
+    for id in ["first", "second"] {
+        let row = creatures.iter().find(|row| row["id"] == id).unwrap();
         assert_eq!(row["image"], url);
     }
     assert_eq!(

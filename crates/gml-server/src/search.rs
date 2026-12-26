@@ -1080,7 +1080,7 @@ mod tests {
         })
         .unwrap();
         let character = json!({
-            "id": "darra",
+            "id": "darra", "ruleset_id": "narrative_v1",
             "title": "Дарра",
             "payload": {
                 "player_character": {

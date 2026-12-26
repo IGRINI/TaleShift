@@ -1,4 +1,4 @@
-import { NARRATIVE } from "./RulesetPicker.jsx";
+import { NARRATIVE } from "../ruleset.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
@@ -70,46 +70,6 @@ function ActionTip({ title, note, children }) {
   );
 }
 
-// --- Управление бросками: следующий (одноразовый) + все (постоянный) ---
-function RollsControls({ override, onRun }) {
-  const { t } = useTranslation("developer");
-  const [next, setNext] = useState("");
-  const [all, setAll] = useState(override.all != null ? String(override.all) : "");
-  return (
-    <div className="dbg-form">
-      <div className="dbg-block">
-        <div className="dbg-block-head">
-          <b>{t("debug.rolls.next")}</b>
-          {override.next != null
-            ? <span className="dbg-badge on">{t("debug.rolls.dieValue", { value: override.next })}</span>
-            : <span className="dbg-badge">{t("debug.common.off")}</span>}
-        </div>
-        <p className="dbg-hint">{t("debug.rolls.nextHint")}</p>
-        <div className="dbg-row">
-          <input type="number" min="1" placeholder={t("debug.rolls.example20")} value={next} onChange={(e) => setNext(e.target.value)} />
-          <button type="button" className="btn primary" disabled={!next} onClick={() => { onRun({ next: Number(next) }); setNext(""); }}>{t("debug.common.apply")}</button>
-          <button type="button" className="btn" disabled={override.next == null} onClick={() => onRun({ next: null })}>{t("debug.common.cancel")}</button>
-        </div>
-      </div>
-      <div className="dbg-block">
-        <div className="dbg-block-head">
-          <b>{t("debug.rolls.all")}</b>
-          {override.all != null
-            ? <span className="dbg-badge on">{t("debug.rolls.dieValue", { value: override.all })}</span>
-            : <span className="dbg-badge">{t("debug.common.off")}</span>}
-        </div>
-        <p className="dbg-hint">{t("debug.rolls.allHint")}</p>
-        <div className="dbg-row">
-          <input type="number" min="1" placeholder={t("debug.rolls.example18")} value={all} onChange={(e) => setAll(e.target.value)} />
-          <button type="button" className="btn primary" disabled={!all} onClick={() => onRun({ all: Number(all) })}>{t("debug.common.enable")}</button>
-          <button type="button" className="btn" disabled={override.all == null} onClick={() => { onRun({ all: null }); setAll(""); }}>{t("debug.common.disable")}</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// --- Факты мира: добавить + список с удалением ---
 function FactsManager({ facts, onAdd, onDelete }) {
   const { t } = useTranslation("developer");
   const [text, setText] = useState("");
@@ -1261,7 +1221,7 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
     }
   }, [t]);
 
-  const runRoll = useCallback((body) => apply(api.debugRoll(body)), [apply]);
+
   const runAddFact = useCallback((text, kind) => apply(api.addFact(text, kind)), [apply]);
   const runDeleteFact = useCallback((id) => apply(api.deleteFact(id)), [apply]);
   const runUpdatePlayer = useCallback((body) => { apply(api.updatePlayer(body)); closeTop(); }, [apply, closeTop]);
@@ -1272,12 +1232,6 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
   const runRumor = useCallback((body) => apply(api.rumor(body)), [apply]);
 
   const narrative = data?.ruleset_id === NARRATIVE;
-  const override = data?.roll_override || {};
-  const rollBadge = [
-    override.next != null ? t("debug.rolls.nextShort", { value: override.next }) : "",
-    override.all != null ? t("debug.rolls.allShort", { value: override.all }) : "",
-  ].filter(Boolean).join(" · ");
-
   const title = data?.scene?.title || t("debug.panel.storyFallback");
   const npcs = asList(data?.npcs);
 
@@ -1341,9 +1295,6 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
             {tab === "overview" && (
               <div className="dbg-tabpanel">
                 <div className="dbg-controls">
-                  {!narrative && <button type="button" className="btn" onClick={() => openModal({ type: "rolls" })}>
-                    🎲 {t("debug.tabs.rolls")}{rollBadge ? ` · ${rollBadge}` : ""}
-                  </button>}
                   <button type="button" className="btn" onClick={() => setTab("story")}>🎯 {t("debug.tabs.story")}</button>
                   <button type="button" className="btn" onClick={() => setTab("scene")}>🎬 {t("debug.tabs.scene")}</button>
                   <button type="button" className="btn" onClick={() => setTab("runtime")}>⚙ {t("debug.tabs.runtime")}</button>
@@ -1458,13 +1409,6 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
       </aside>
 
       {stack.map((m, i) => {
-        if (m.type === "rolls") {
-          return (
-            <Modal key="rolls" depth={i} title={t("debug.modals.rollsTitle")} subtitle={t("debug.modals.rollsSubtitle")} onClose={closeTop}>
-              <RollsControls override={override} onRun={runRoll} />
-            </Modal>
-          );
-        }
         if (m.type === "facts") {
           return (
             <Modal key="facts" depth={i} wide title={t("debug.panel.worldFacts")} subtitle={t("debug.modals.addDelete")} onClose={closeTop}>

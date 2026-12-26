@@ -427,8 +427,6 @@ async fn build_app() -> Result<App, String> {
         tracing::warn!("world bestiary references could not be refreshed: {why}");
     }
 
-    // Filesystem story package store (source of truth for stories): materializes
-    // the three built-in default packages on first run, then scans the library.
     let story_store = Arc::new(std::sync::Mutex::new(
         StoryStore::new(StoryStore::default_root())
             .map_err(|e| format!("open story store: {e}"))?,

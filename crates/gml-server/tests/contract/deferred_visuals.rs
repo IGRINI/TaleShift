@@ -669,11 +669,11 @@ async fn architect_portrait_rewrites_the_complete_card_before_calling_the_image_
     let (state, images) = image_state_with_binding(&tmp, "xai");
     let world = state
         .world_store
-        .create_world(json!({"title":"Арка", "world_lore":{"genre":"киберпанк"}}))
+        .create_world(json!({"ruleset_id":"narrative_v1","title":"Арка", "world_lore":{"genre":"киберпанк"}}))
         .unwrap();
     let world_id = world["id"].as_str().unwrap();
     let character = state.character_store.lock().unwrap().create_character("Ива", json!({
-        "player_character":{"name":"Ива","pronouns":"F","age":"взрослая","physical_type":"высокая стройная эльфийка",
+        "ruleset_id":"narrative_v1","player_character":{"name":"Ива","pronouns":"F","age":"взрослая","physical_type":"высокая стройная эльфийка",
             "distinctive_features":"Её голос завораживает прохожих.",
             "current_appearance":format!("{}Серебряная заколка. В другой форме вырастают рога.", "Сложное описание. ".repeat(120))}
     }), Some(gml_persistence::CharacterBaseRef {id:world_id.into(), version:1}), None).unwrap();
@@ -771,7 +771,7 @@ async fn the_demo_connector_can_prepare_a_first_reference() {
         .unwrap()
         .create_character(
             "Borin",
-            json!({"player_character":{"name":"Borin","background":"a fantasy tavern"}}),
+            json!({"ruleset_id":"narrative_v1","player_character":{"name":"Borin","background":"a fantasy tavern"}}),
             None,
             None,
         )

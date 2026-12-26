@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::StoreError;
 
-const SEARCH_SCHEMA_VERSION: i64 = 1;
+const SEARCH_SCHEMA_VERSION: i64 = 2;
 const DEFAULT_LIMIT: usize = 30;
 const MAX_LIMIT: usize = 50;
 const MAX_QUERY_CHARS: usize = 160;
@@ -111,6 +111,7 @@ pub struct ChatSearchPage {
 /// Metadata extracted from the persisted session snapshot.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ChatMetadata {
+    playable: bool,
     pub story_id: String,
     pub story_title: String,
     pub world_id: String,
@@ -215,6 +216,7 @@ fn create_search_tables(con: &Connection) -> Result<(), StoreError> {
              character_id TEXT NOT NULL DEFAULT '',
              character_name TEXT NOT NULL DEFAULT '',
              kind TEXT NOT NULL DEFAULT 'chat',
+             playable INTEGER NOT NULL,
              visible_messages TEXT NOT NULL DEFAULT '',
              has_messages INTEGER NOT NULL DEFAULT 0,
              created_at TEXT NOT NULL,
@@ -297,7 +299,7 @@ pub(crate) fn upsert_document(
                  world_id = ?8, world_title = ?9,
                  character_id = ?10, character_name = ?11,
                  kind = ?12, visible_messages = ?13, has_messages = ?14,
-                 created_at = ?15, updated_at = ?16
+                 created_at = ?15, updated_at = ?16, playable = ?17
              WHERE guest_id = ?1 AND chat_id = ?2",
             params![
                 document.guest_id,
@@ -316,6 +318,7 @@ pub(crate) fn upsert_document(
                 has_messages,
                 document.created_at,
                 document.updated_at,
+                document.metadata.playable,
             ],
         )?;
         con.execute("DELETE FROM dialog_chat_search_fts WHERE rowid = ?1", [id])?;
@@ -326,10 +329,10 @@ pub(crate) fn upsert_document(
                  guest_id, chat_id, title, preview, turn_count,
                  story_id, story_title, world_id, world_title,
                  character_id, character_name, kind, visible_messages,
-                 has_messages, created_at, updated_at
+                 has_messages, created_at, updated_at, playable
              ) VALUES (
                  ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                 ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16
+                 ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17
              )",
             params![
                 document.guest_id,
@@ -348,6 +351,7 @@ pub(crate) fn upsert_document(
                 has_messages,
                 document.created_at,
                 document.updated_at,
+                document.metadata.playable,
             ],
         )?;
         con.last_insert_rowid()
@@ -421,7 +425,7 @@ pub(crate) fn search(
         conditions.push("dialog_chat_search_fts MATCH ?".to_string());
         values.push(SqlValue::Text(expression));
     }
-    conditions.push("d.guest_id = ?".to_string());
+    conditions.push("d.guest_id = ? AND d.playable = 1".to_string());
     values.push(SqlValue::Text(guest_id.to_string()));
     push_text_filter(
         &mut conditions,
@@ -651,6 +655,10 @@ pub(crate) fn metadata_from_payload(payload: &str) -> ChatMetadata {
     let character_id = text_at(world, &["char_ref", "id"]);
     let character_name = text_at(world, &["player_character", "name"]);
     ChatMetadata {
+        playable: matches!(
+            world.get("ruleset_id").and_then(Value::as_str),
+            Some("narrative_v1" | "fate_condensed_v1")
+        ),
         kind: if story_id == "procedural" {
             "world".to_string()
         } else {
@@ -830,7 +838,7 @@ impl crate::DialogStore {
              JOIN dialog_chat_search_docs d ON d.id = dialog_chat_search_fts.rowid
              JOIN json_each(?1) s ON d.chat_id = json_extract(s.value, '$[1]')
                                 AND d.turn_count = json_extract(s.value, '$[2]')
-             WHERE d.guest_id = ?2 AND dialog_chat_search_fts MATCH ?3
+             WHERE d.guest_id = ?2 AND d.playable = 1 AND dialog_chat_search_fts MATCH ?3
              ORDER BY rank LIMIT 3",
         )?;
         let rows = stmt.query_map(
@@ -896,6 +904,7 @@ mod tests {
     fn payload(visible: &str, hidden: &str) -> String {
         serde_json::to_string(&json!({
             "session": {"world": {
+                "ruleset_id": "narrative_v1",
                 "story_id": "story-1",
                 "story_title": "Тайна Тёрнвейла",
                 "world_ref": {"id": "world-1", "version": 2},
@@ -947,6 +956,41 @@ mod tests {
         assert!(meta.visible_messages.contains("алый символ"));
         assert!(meta.visible_messages.contains("Я всё видел"));
         assert!(!meta.visible_messages.contains("СЕКРЕТНЫЙ_ПАРОЛЬ"));
+    }
+
+    #[test]
+    fn rebuild_excludes_retired_chats_before_pagination_and_keeps_migratable_saves() {
+        let con = Connection::open_in_memory().unwrap();
+        create_source_schema(&con);
+        let current = payload("crossing", "");
+        let old = current.replace("narrative_v1", "dnd_legacy");
+        let fate = current.replace("narrative_v1", "fate_condensed_v1");
+        insert_source(&con, "guest", "a", &current);
+        insert_source(&con, "guest", "b", &fate);
+        insert_source(&con, "guest", "c", &old);
+        insert_source(&con, "guest", "d", r#"{"session":{"world":{}}}"#);
+        con.execute_batch(
+            "CREATE TABLE dialog_chat_search_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+             INSERT INTO dialog_chat_search_meta VALUES ('schema_version', 1);
+             CREATE TABLE dialog_chat_search_docs (id INTEGER PRIMARY KEY);",
+        ).unwrap();
+        initialize(&con).unwrap();
+        for text in ["", "crossing"] {
+            let query = ChatSearchQuery {
+                text: text.into(),
+                limit: 1,
+                sort: ChatSearchSort::Updated,
+                ..ChatSearchQuery::default()
+            };
+            let page = search(&con, "guest", &query).unwrap();
+            assert_eq!(page.total, 2);
+            assert!(page.has_more);
+            assert_eq!(page.hits[0].id, "b");
+        }
+        let saved: String = con.query_row(
+            "SELECT payload FROM dialog_chats WHERE chat_id = 'c'", [], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(saved, old);
     }
 
     #[test]

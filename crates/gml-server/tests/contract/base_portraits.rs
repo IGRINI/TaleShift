@@ -152,13 +152,7 @@ async fn uploaded_portraits_are_saved_verbatim_in_the_chosen_chat_and_used_by_sc
 }
 
 #[tokio::test]
-async fn npc_card_edits_replace_the_portrait_in_the_same_turns_replies_in_both_rulesets() {
-    for mode in [gml_types::Ruleset::DndLegacy, gml_types::Ruleset::Narrative] {
-        assert_portrait_updates(mode).await;
-    }
-}
-
-async fn assert_portrait_updates(mode: gml_types::Ruleset) {
+async fn npc_card_edits_replace_the_portrait_in_the_same_turns_replies() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, images) = image_state(&tmp);
     state
@@ -169,12 +163,9 @@ async fn assert_portrait_updates(mode: gml_types::Ruleset) {
     let mut runtime = state.store.load_chat("shared", &chat).unwrap();
     let world = &mut runtime.session.world;
     world.narrative = None;
-    if mode == gml_types::Ruleset::Narrative {
-        world.activate_narrative(&json!({
-            "player_character":{"name":"Courier"}, "npcs":{"borin":{"name":"Borin"}}
-        })).unwrap();
-    }
-    assert_eq!(world.ruleset(), mode);
+    world.activate_narrative(&json!({
+        "player_character":{"name":"Courier"}, "npcs":{"borin":{"name":"Borin"}}
+    })).unwrap();
     let borin = json!({"npc_id":"borin","name":"Borin","persona":"","voice":"","knowledge":"",
         "secret":"","goals":"","current_appearance":"In a wool coat"});
     world

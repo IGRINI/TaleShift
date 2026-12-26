@@ -35,11 +35,8 @@
 //!
 //! Story data is read ONLY from runtime FILE PACKAGES under
 //! `<root>/stories/<story_id>/story.json` (scanned by [`StoryStore`]). A user
-//! can add a story by dropping a folder — no recompile. The built-in
-//! stories (`narrative-ferry`, `frozen-harbor`, `glass-garden`, `turnvale-murder`) ship as DEFAULT
-//! packages materialized on first run.
-//!
-//! The embedded catalogs provide the source for materializing the default packages.
+//! can add a story by dropping a folder. The default store installs the
+//! Narrative starter. The legacy catalog is available for compatibility tests.
 
 mod story_store;
 pub use story_store::{StoryStore, StoryStoreError, StoryWorldRef, STORY_FORMAT};
@@ -47,18 +44,8 @@ pub use story_store::{StoryStore, StoryStoreError, StoryWorldRef, STORY_FORMAT};
 /// The Narrative starter campaign.
 pub const DEFAULT_STORY_ID: &str = "narrative-ferry";
 
-/// Embedded catalog of the three built-in D&D stories. Each element is an
-/// object `{id, title, description, seed}`.
-///
-/// This is NOT a live read path: it is consumed solely by [`StoryStore`] to
-/// materialize the three built-in default packages on first run. All live story
-/// reads go through scanned packages.
 pub(crate) const CATALOG_JSON: &str = include_str!("catalog.json");
 
-/// English projection of every built-in story. It mirrors [`CATALOG_JSON`]
-/// structurally and is used only for pristine version-1 built-ins selected by
-/// [`gml_types::ContentLocale::English`]. Russian remains the materialized
-/// compatibility package on disk.
 pub(crate) const CATALOG_EN_JSON: &str = include_str!("catalog.en.json");
 
 /// Raised when a story id is not present in the library (Python `KeyError`).
@@ -88,8 +75,16 @@ mod tests {
     /// builtins into the live library). Mirrors `story_store::tests::temp_store`.
     fn temp_store() -> (tempfile::TempDir, StoryStore) {
         let dir = tempfile::tempdir().expect("tempdir");
-        let store = StoryStore::new(dir.path()).expect("open store");
+        let store = StoryStore::with_legacy_catalog(dir.path()).expect("open store");
         (dir, store)
+    }
+
+    #[test]
+    fn default_install_materializes_only_the_narrative_starter() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = StoryStore::new(dir.path()).unwrap();
+        assert_eq!(store.story_ids(), BTreeSet::from([DEFAULT_STORY_ID.to_string()]));
+        assert!(!store.story_dir("turnvale-murder").exists());
     }
 
     #[test]

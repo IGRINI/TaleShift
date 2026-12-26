@@ -95,10 +95,6 @@
     "piece": "pcs",
     "dose": "doses"
   },
-  "ruleset": {
-    "label": "Game rules",
-    "dnd": "Ability checks, armor class and spell slots."
-  },
   "actions": {
     "cancel": "Cancel",
     "delete": "Delete",

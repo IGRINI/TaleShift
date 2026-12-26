@@ -245,6 +245,10 @@ pub fn router(state: AppState, bot: Option<NonZeroU64>, owner: Option<NonZeroU64
 
 fn routes(state: AppState, access: Access) -> Router {
     play_routes()
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::package_rules::require_playable,
+        ))
         .layer(middleware::from_fn(localize_http_error_response))
         .layer(middleware::from_fn_with_state(access.clone(), authorize))
         .route("/", get(index))

@@ -16,7 +16,6 @@ import {
   EMPTY_ARCHITECT_USAGE,
   textValue,
   normalizeVisibleMessage,
-  AutoTextarea,
   lastUserMessageText,
   useLiveSegments,
   useLocalizedFallbackMessage,
@@ -25,59 +24,13 @@ import {
   accumulateUsage,
   debugFromDone,
 } from "./architectShared.jsx";
-import {
-  asObject,
-  scalarText,
-  numText,
-  mapFromRows,
-  normalizeEntryString,
-  spellsFromRows,
-  slotsFromRows,
-  useMapRows,
-  useStringRows,
-  useSpellRows,
-  useSlotRows,
-  AbilitiesEditor,
-  MapRowsEditor,
-  NamedListEditor,
-  PronounsSelect,
-  SpellsEditor,
-  SlotsEditor,
-} from "./sheetEditors.jsx";
+import { asObject, useStringRows, NamedListEditor } from "./sheetEditors.jsx";
+import { Coin } from "./CoinBalance.jsx";
+import { coinTiers } from "../sceneInventory.js";
+import { NarrativeEditor } from "./NarrativeSheet.jsx";
+import { NARRATIVE } from "../ruleset.js";
 
-// The character architect panel (UI_REDESIGN_TZ §Студия персонажа). It is the
-// third sibling of WorldArchitectPanel / StoryArchitectPanel and shares their
-// chat/SSE machinery (architectShared.jsx). It authors a portable character
-// sheet (the `.gmchar` package's `player_character` object): the draft is the
-// flat sheet the backend's draft_player_character / edit_player_character tools
-// mutate (name, pronouns, class_role, level, background, abilities, skills, hp,
-// inventory, spells, …). A hero MAY be based on a world and/or story (the
-// optional worldId/storyId props, picked in BasePickerModal): the ids ride with
-// the CREATE only — the backend pins them into the package (world_ref/story_ref)
-// and feeds the architect the base's public canon. Without a base the hero is
-// standalone/orthogonal, as before.
-//
-// The right column is a FULL manual editor: every scalar, map and list is edited
-// in place. Two persistence paths coexist:
-//   • the architect chat — the edited sheet rides as the `draft` param of the NEXT
-//     architect message (the server snapshot-replaces the package with it);
-//   • a DIRECT save («Сохранить лист») — POST /characters/{id}/draft for an
-//     existing package, or POST /characters for a fresh one, with no chat turn.
-//
-// NOTE on the CONTENT contract: unlike the story panel (server shallow-MERGES the
-// posted draft into `seed`), the character server SNAPSHOT-REPLACES the whole
-// `player_character` when a draft is sent. So the panel keeps and posts the FULL
-// sheet (preserving unknown keys such as `card_revision`), never a pruned subset
-// — dropping a key would erase it from the package.
-
-// The panel's greeting (UI-only — never part of the model history). The closing
-// line reflects the base: a standalone hero is pitched as portable, a based one
-// as grounded in its world/story — the old «запустить в любой истории» would
-// read as a lie right under an «Основа: …» header. Keyed on the base IDS (not
-// titles): a dangling base still IS a base — its material is just unavailable,
-// and the greeting says so instead of pretending the hero is standalone.
 function defaultArchitectMessages(t, {
-  rulesetId,
   worldId = "",
   storyId = "",
   worldTitle = "",
@@ -93,26 +46,17 @@ function defaultArchitectMessages(t, {
         ? t("character.architect.closing.world", { world: worldTitle, lng: language })
         : worldId || storyId
           ? t("character.architect.closing.missing", { lng: language })
-          : t(rulesetId === NARRATIVE ? "narrative:standalone" : "character.architect.closing.standalone", { lng: language });
+          : t("narrative:standalone", { lng: language });
   return [
     {
       role: "assistant",
-      content: t(rulesetId === NARRATIVE ? "narrative:characterIntro" : "character.architect.intro", { closing, lng: language }),
+      content: t("narrative:characterIntro", { closing, lng: language }),
       uiFallback: true,
     },
   ];
 }
 
-// The stat maps that DEEP-merge key-by-key on a live draft_player_character call
-// (mirrors the backend's per-object merge); everything else overwrites.
-const DEEP_MERGE_KEYS = new Set([
-  "abilities",
-  "skills",
-  "saving_throws",
-  "hp",
-  "spell_slots",
-  "spell_slots_max",
-]);
+const DEEP_MERGE_KEYS = new Set(["abilities", "skills"]);
 
 function asArray(value) {
   return Array.isArray(value) ? value : [];
@@ -134,10 +78,10 @@ function stableStringify(value) {
 // Build the panel sheet from a saved character catalog row. The full sheet lives
 // in `payload.player_character`; keep EVERY key verbatim (incl. card_revision and
 // any field the panel does not render) so the snapshot-replace round-trips it.
-function characterSheetFromSaved(character, rulesetId) {
+function characterSheetFromSaved(character) {
   const payload = asObject(character?.payload) || {};
   const pc = asObject(payload.player_character) || {};
-  return rulesetId === NARRATIVE ? narrativePlayerSheet(pc) : { ...pc };
+  return narrativePlayerSheet(pc);
 }
 
 // Restore the visible conversation from the server's architect block
@@ -149,38 +93,6 @@ function characterMessagesFromChat(architect, fallback) {
   return messages.length > 0 ? messages : fallback;
 }
 
-// The sheet POSTed as `draft` (and, verbatim, as the direct-save body). The
-// backend REPLACES the whole player_character, so send the FULL sheet — only
-// truly-empty values (blank strings, empty lists / objects) are dropped as noise;
-// numbers, booleans and unknown keys pass through. Строки инвентаря/снаряжения
-// нормализуются по §И1 «имя — описание» (см. sheetEditors normalizeEntryString).
-function cleanCharacterDraft(sheet, rulesetId) {
-  if (rulesetId === NARRATIVE) return narrativePlayerSheet(sheet);
-  const out = {};
-  for (const [key, value] of Object.entries(asObject(sheet) || {})) {
-    if (value == null) continue;
-    if (typeof value === "string") {
-      const trimmed = value.trim();
-      if (trimmed) out[key] = trimmed;
-    } else if (Array.isArray(value)) {
-      // Инвентарь/снаряжение/особенности — строки «имя — описание»; заклинания
-      // (объекты) проходят как есть.
-      const list = value
-        .map((item) => (typeof item === "string" ? normalizeEntryString(item) : item))
-        .filter((item) => item != null && item !== "");
-      if (list.length > 0) out[key] = list;
-    } else if (typeof value === "object") {
-      if (Object.keys(value).length > 0) out[key] = value;
-    } else {
-      out[key] = value; // numbers / booleans (level, ac, passive_perception, card_revision)
-    }
-  }
-  return out;
-}
-
-// Merge a draft_player_character tool call's args (or a final draft) into the
-// panel sheet. The six stat maps merge key-by-key; scalars and lists (incl. the
-// spells array) overwrite — mirrors the backend so the live view matches the store.
 function mergeCharacterSheet(current, args) {
   const patch = asObject(args);
   if (!patch) return current;
@@ -196,18 +108,7 @@ function mergeCharacterSheet(current, args) {
   return next;
 }
 
-// A sheet is launchable/saveable once it has a name (the runtime minimum).
-function characterReady(sheet) {
-  return !!textValue(sheet.name);
-}
-
-import { Coin } from "./CoinBalance.jsx";
-import { coinTiers } from "../sceneInventory.js";
-import { NarrativeEditor } from "./NarrativeSheet.jsx";
-import { NARRATIVE } from "./RulesetPicker.jsx";
-
 export default function CharacterArchitectPanel({
-  rulesetId,
   character,
   // The OPTIONAL base the hero is built on. For a fresh draft these come from
   // the BasePickerModal or the wizard's «Создать персонажа» ctx (App state) and
@@ -250,16 +151,15 @@ export default function CharacterArchitectPanel({
   // side (the dialogs SQLite) — the panel holds only the visible chat.
   const greeting = useMemo(
     () => defaultArchitectMessages(t, {
-      rulesetId,
       worldId,
       storyId,
       worldTitle,
       storyTitle,
       language: architectLanguage,
     }),
-    [architectLanguage, rulesetId, storyId, storyTitle, t, worldId, worldTitle]
+    [architectLanguage, storyId, storyTitle, t, worldId, worldTitle]
   );
-  const [sheet, setSheet] = useState(() => characterSheetFromSaved(character, rulesetId));
+  const [sheet, setSheet] = useState(() => characterSheetFromSaved(character));
   const [messages, setMessages] = useState(() => characterMessagesFromChat(null, greeting));
   useLocalizedFallbackMessage(setMessages, greeting[0].content);
   const [input, setInput] = useState("");
@@ -300,52 +200,10 @@ export default function CharacterArchitectPanel({
   const bindingContextPending =
     (textValue(character?.id) || null) !== loadedCharacterIdRef.current;
 
-  // --- editable-row buffers for the list/map/spell/slot editors (sheetEditors
-  // hooks). Scalars, abilities and hp edit the sheet directly (fixed keys, no
-  // rename/add/remove), so they need no buffer. Each commit rebuilds its sheet
-  // field from the NEXT row buffer; an empty result drops the key entirely. ---
-  const commitMapField = (field) => (rows) => {
-    setSheet((current) => {
-      const obj = mapFromRows(rows);
-      const next = { ...current };
-      if (Object.keys(obj).length > 0) next[field] = obj;
-      else delete next[field];
-      return next;
-    });
-  };
-  // RAW strings ride the sheet while typing — «имя — описание» normalization
-  // lives in cleanCharacterDraft at the payload boundary.
   const commitListField = (field) => (rows) => {
-    setSheet((current) => {
-      const list = rows.map((r) => r.text).filter((t) => t.trim() !== "");
-      const next = { ...current };
-      if (list.length > 0 || rulesetId === NARRATIVE) next[field] = list;
-      else delete next[field];
-      return next;
-    });
+    const list = rows.map((row) => row.text).filter((text) => text.trim() !== "");
+    setSheet((current) => ({ ...current, [field]: list }));
   };
-  const commitSpellRows = (rows) => {
-    setSheet((current) => {
-      const list = spellsFromRows(rows);
-      const next = { ...current };
-      if (list.length > 0) next.spells = list;
-      else delete next.spells;
-      return next;
-    });
-  };
-  const commitSlotRows = (rows) => {
-    setSheet((current) => {
-      const { slots, max } = slotsFromRows(rows);
-      const next = { ...current };
-      if (Object.keys(slots).length > 0) next.spell_slots = slots;
-      else delete next.spell_slots;
-      if (Object.keys(max).length > 0) next.spell_slots_max = max;
-      else delete next.spell_slots_max;
-      return next;
-    });
-  };
-  const skillRows = useMapRows(sheet.skills, commitMapField("skills"));
-  const saveRows = useMapRows(sheet.saving_throws, commitMapField("saving_throws"));
   const invRows = useStringRows(sheet.inventory, commitListField("inventory"));
   const equipRows = useStringRows(sheet.equipment, commitListField("equipment"));
   function editEquipment(i, text) {
@@ -360,10 +218,6 @@ export default function CharacterArchitectPanel({
     if (text == null) equipRows.remove(i);
     else equipRows.edit(i, text);
   }
-  const featRows = useStringRows(sheet.features, commitListField("features"));
-  const spellRows = useSpellRows(sheet.spells, commitSpellRows);
-  const slotRows = useSlotRows(sheet.spell_slots, sheet.spell_slots_max, commitSlotRows);
-
   // A monotonic token bumped only when the sheet is REPLACED wholesale (load,
   // architect_done adopt, direct-save adopt) — the reseed effect below rebuilds
   // the row buffers from it. Ordinary in-place edits never bump it, so typing in
@@ -374,9 +228,9 @@ export default function CharacterArchitectPanel({
 
   // The stable-stringified draft last known to be PERSISTED (server-side). Dirty
   // tracking compares the live draft against it; it is refreshed on every adopt.
-  const draftPayload = useMemo(() => cleanCharacterDraft(sheet, rulesetId), [sheet, rulesetId]);
+  const draftPayload = useMemo(() => narrativePlayerSheet(sheet), [sheet]);
   const [persistedKey, setPersistedKey] = useState(() =>
-    stableStringify(cleanCharacterDraft(characterSheetFromSaved(character, rulesetId), rulesetId))
+    stableStringify(characterSheetFromSaved(character))
   );
   const dirty = useMemo(
     () => stableStringify(draftPayload) !== persistedKey,
@@ -386,7 +240,7 @@ export default function CharacterArchitectPanel({
   const [saveBusy, setSaveBusy] = useState(false);
   const [saveError, setSaveError] = useState("");
 
-  const ready = rulesetId === NARRATIVE ? Boolean(sheet.name?.trim()) : characterReady(sheet);
+  const ready = Boolean(sheet.name?.trim());
   const architectLocked =
     locked || architectBusy || bindingContextPending || bindingLoading || bindingLoadFailed
     || !bindingReady(modelBinding, connectors, models);
@@ -398,9 +252,9 @@ export default function CharacterArchitectPanel({
   // sheet, mark it persisted (clears dirty), and reseed the row buffers.
   const adoptSheet = (pc) => {
     const raw = asObject(pc) || {};
-    const next = rulesetId === NARRATIVE ? narrativePlayerSheet(raw) : { ...raw };
+    const next = narrativePlayerSheet(raw);
     setSheet(next);
-    setPersistedKey(stableStringify(cleanCharacterDraft(next, rulesetId)));
+    setPersistedKey(stableStringify(next));
     setExternalRev((v) => v + 1);
   };
 
@@ -428,13 +282,8 @@ export default function CharacterArchitectPanel({
   // Reseed the row buffers whenever the sheet was replaced wholesale.
   useEffect(() => {
     const s = sheetRef.current;
-    skillRows.reseed(s.skills);
-    saveRows.reseed(s.saving_throws);
     invRows.reseed(s.inventory);
     equipRows.reseed(s.equipment);
-    featRows.reseed(s.features);
-    spellRows.reseed(s.spells);
-    slotRows.reseed(s.spell_slots, s.spell_slots_max);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalRev]);
 
@@ -449,9 +298,9 @@ export default function CharacterArchitectPanel({
     const id = textValue(character?.id) || null;
     if (id === loadedCharacterIdRef.current) return undefined;
     loadedCharacterIdRef.current = id;
-    const nextSheet = characterSheetFromSaved(character, rulesetId);
+    const nextSheet = characterSheetFromSaved(character);
     setSheet(nextSheet);
-    setPersistedKey(stableStringify(cleanCharacterDraft(nextSheet, rulesetId)));
+    setPersistedKey(stableStringify(nextSheet));
     setExternalRev((v) => v + 1);
     setMessages(characterMessagesFromChat(null, greeting));
     setCurrentCharacterId(id || "");
@@ -508,45 +357,9 @@ export default function CharacterArchitectPanel({
     return () => window.clearInterval(id);
   }, [architectBusy]);
 
-  // --- direct field mutators (edit the sheet in place; numeric fields omit the
-  // key on empty / NaN exactly like the original level input). ---
   const updateField = (field, value) => {
     setSheet((current) => ({ ...current, [field]: value }));
   };
-  const updateNumberField = (field, text) => {
-    const n = parseInt(text, 10);
-    setSheet((current) => {
-      const next = { ...current };
-      if (Number.isFinite(n)) next[field] = n;
-      else delete next[field];
-      return next;
-    });
-  };
-  const updateAbility = (key, text) => {
-    const n = parseInt(text, 10);
-    setSheet((current) => {
-      const abilities = { ...(asObject(current.abilities) || {}) };
-      if (Number.isFinite(n)) abilities[key] = n;
-      else delete abilities[key];
-      const next = { ...current };
-      if (Object.keys(abilities).length > 0) next.abilities = abilities;
-      else delete next.abilities;
-      return next;
-    });
-  };
-  const updateHp = (key, text) => {
-    const n = parseInt(text, 10);
-    setSheet((current) => {
-      const hp = { ...(asObject(current.hp) || {}) };
-      if (Number.isFinite(n)) hp[key] = n;
-      else delete hp[key];
-      const next = { ...current };
-      if (Object.keys(hp).length > 0) next.hp = hp;
-      else delete next.hp;
-      return next;
-    });
-  };
-
   // One architect turn. `appendUser=false` is the RETRY path: the visible chat
   // already carries the user message (and the failure note) from the failed
   // attempt, so only the request is repeated.
@@ -610,15 +423,9 @@ export default function CharacterArchitectPanel({
             const name = textValue(call.name);
             if (!name) return;
             const rawArgs = asObject(call.arguments) || {};
-            const args = rulesetId === NARRATIVE && name === "edit_narrative_draft" ? narrativePlayerSheet(rawArgs) : rawArgs;
+            const args = name === "edit_narrative_draft" ? narrativePlayerSheet(rawArgs) : rawArgs;
             const sid = textValue(call.sid) || "arch";
             pushLiveTool(sid, name, args);
-            // draft_player_character args merge live; the targeted
-            // edit_player_character patch is folded from the authoritative sheet
-            // in the done payload (its ops are non-trivial to replay client-side).
-            if (name === "draft_player_character") {
-              setSheet((current) => mergeCharacterSheet(current, args));
-            }
           } else if (ev.kind === "architect_cancelled") {
             if (ev.model_binding) resetModelBinding(ev.model_binding);
             setInput(ev.message || text);
@@ -649,9 +456,6 @@ export default function CharacterArchitectPanel({
             const usage = asObject(data.usage);
             if (usage) setArchitectUsage((current) => accumulateUsage(current, usage));
             setArchitectDebug(data.messages ? null : debugFromDone(data, usage));
-            // Adopt the persisted sheet as the source of truth: the server folded
-            // the model's draft (draft_player_character merge OR edit ops) into the
-            // package, so restore from it rather than replay ops.
             const savedChar = asObject(data.character);
             const savedPayload = savedChar ? asObject(savedChar.payload) : null;
             const savedPc = savedPayload ? asObject(savedPayload.player_character) : null;
@@ -767,7 +571,7 @@ export default function CharacterArchitectPanel({
       } else {
         const title = textValue(payload.name) || t("character.defaultTitle");
         const data = await api.createCharacter({
-          ruleset_id: rulesetId,
+          ruleset_id: NARRATIVE,
           title,
           payload: { player_character: payload },
           // The picked base rides with the create so the package pins its
@@ -802,7 +606,6 @@ export default function CharacterArchitectPanel({
 
   const heroName = textValue(sheet.name);
   const portraitUrl = textValue(sheet.portrait_url);
-  const hpObj = asObject(sheet.hp) || {};
   const baseLabels = [];
   if (worldId) {
     baseLabels.push(
@@ -861,7 +664,7 @@ export default function CharacterArchitectPanel({
           usageTitle={t("character.architect.usageTitle")}
           helpTitle={t("character.architect.helpTitle")}
           helpSubtitle={t("architect.helpSubtitle")}
-          helpNote={t(rulesetId === NARRATIVE ? "narrative:characterHelp" : "character.architect.helpNote")}
+          helpNote={t("narrative:characterHelp")}
           thinkLabel={t("architect.thinking")}
           placeholder={t("character.architect.placeholder")}
           messages={messages}
@@ -919,272 +722,7 @@ export default function CharacterArchitectPanel({
                 regenerateLabel={t("character.regeneratePortrait")}
               />
             )}
-            {rulesetId === NARRATIVE ? <NarrativeEditor sheet={sheet} update={updateField} disabled={editDisabled} /> : <>
-            <div className="world-field-grid">
-              <label className="world-field">
-                <span>{t("character.fields.name.label")}</span>
-                <input
-                  value={scalarText(sheet.name)}
-                  onChange={(event) => updateField("name", event.target.value)}
-                  placeholder={t("character.fields.name.placeholder")}
-                  disabled={editDisabled}
-                />
-              </label>
-              <label className="world-field">
-                <span>{t("character.fields.classRole.label")}</span>
-                <input
-                  value={scalarText(sheet.class_role)}
-                  onChange={(event) => updateField("class_role", event.target.value)}
-                  placeholder={t("character.fields.classRole.placeholder")}
-                  disabled={editDisabled}
-                />
-              </label>
-            </div>
-
-            <div className="world-field-grid">
-              <label className="world-field">
-                <span>{t("character.fields.pronouns.label")}</span>
-                <PronounsSelect
-                  value={sheet.pronouns}
-                  onChange={(value) => updateField("pronouns", value)}
-                  disabled={editDisabled}
-                />
-              </label>
-              <label className="world-field">
-                <span>{t("character.fields.level.label")}</span>
-                <input
-                  type="number"
-                  value={numText(sheet.level)}
-                  onChange={(event) => updateNumberField("level", event.target.value)}
-                  placeholder="1"
-                  disabled={editDisabled}
-                />
-              </label>
-            </div>
-
-            <label className="world-field">
-              <span>{t("character.fields.age.label")}</span>
-              <input
-                value={scalarText(sheet.age)}
-                onChange={(event) => updateField("age", event.target.value)}
-                placeholder={t("character.fields.age.placeholder")}
-                disabled={editDisabled}
-              />
-            </label>
-
-            <label className="world-field">
-              <span>{t("character.fields.appearance.label")}</span>
-              <AutoTextarea
-                value={scalarText(sheet.physical_type)}
-                onChange={(event) => updateField("physical_type", event.target.value)}
-                placeholder={t("character.fields.appearance.placeholder")}
-                disabled={editDisabled}
-              />
-            </label>
-
-            <label className="world-field">
-              <span>{t("character.fields.currentAppearance.label")}</span>
-              <AutoTextarea
-                value={scalarText(sheet.current_appearance)}
-                onChange={(event) => updateField("current_appearance", event.target.value)}
-                placeholder={t("character.fields.currentAppearance.placeholder")}
-                disabled={editDisabled}
-              />
-            </label>
-
-            <label className="world-field">
-              <span>{t("character.fields.features.label")}</span>
-              <AutoTextarea
-                value={scalarText(sheet.distinctive_features)}
-                onChange={(event) => updateField("distinctive_features", event.target.value)}
-                placeholder={t("character.fields.features.placeholder")}
-                disabled={editDisabled}
-              />
-            </label>
-
-            <label className="world-field">
-              <span>{t("character.fields.background.label")}</span>
-              <AutoTextarea
-                value={scalarText(sheet.background)}
-                onChange={(event) => updateField("background", event.target.value)}
-                placeholder={t("character.fields.background.placeholder")}
-                disabled={editDisabled}
-              />
-            </label>
-
-            <label className="world-field">
-              <span>{t("character.fields.personality.label")}</span>
-              <AutoTextarea
-                value={scalarText(sheet.personality)}
-                onChange={(event) => updateField("personality", event.target.value)}
-                placeholder={t("character.fields.personality.placeholder")}
-                disabled={editDisabled}
-              />
-            </label>
-
-            <label className="world-field">
-              <span>{t("character.fields.values.label")}</span>
-              <AutoTextarea
-                value={scalarText(sheet.values)}
-                onChange={(event) => updateField("values", event.target.value)}
-                placeholder={t("character.fields.values.placeholder")}
-                disabled={editDisabled}
-              />
-            </label>
-
-            {/* Характеристики — the six core abilities as number inputs. */}
-            <AbilitiesEditor
-              abilities={sheet.abilities}
-              onChange={updateAbility}
-              disabled={editDisabled}
-            />
-
-            {/* Боевые параметры — КД, ХП, пассивное восприятие, скорость, чувства, языки. */}
-            <div className="world-bible">
-              <div className="world-bible-fields">
-                <p className="world-bible-hint">{t("character.combat.title")}</p>
-                <div className="world-field-grid">
-                  <label className="world-field">
-                    <span>{t("character.combat.armorClass")}</span>
-                    <input
-                      type="number"
-                      value={numText(sheet.ac)}
-                      onChange={(e) => updateNumberField("ac", e.target.value)}
-                      placeholder="—"
-                      disabled={editDisabled}
-                    />
-                  </label>
-                  <label className="world-field">
-                    <span>{t("character.combat.passivePerception")}</span>
-                    <input
-                      type="number"
-                      value={numText(sheet.passive_perception)}
-                      onChange={(e) => updateNumberField("passive_perception", e.target.value)}
-                      placeholder="—"
-                      disabled={editDisabled}
-                    />
-                  </label>
-                </div>
-                <div className="world-field-grid">
-                  <label className="world-field">
-                    <span>{t("character.combat.hpCurrent")}</span>
-                    <input
-                      type="number"
-                      value={numText(hpObj.current)}
-                      onChange={(e) => updateHp("current", e.target.value)}
-                      placeholder="—"
-                      disabled={editDisabled}
-                    />
-                  </label>
-                  <label className="world-field">
-                    <span>{t("character.combat.hpMax")}</span>
-                    <input
-                      type="number"
-                      value={numText(hpObj.max)}
-                      onChange={(e) => updateHp("max", e.target.value)}
-                      placeholder="—"
-                      disabled={editDisabled}
-                    />
-                  </label>
-                </div>
-                <div className="world-field-grid">
-                  <label className="world-field">
-                    <span>{t("character.combat.speed.label")}</span>
-                    <input
-                      value={scalarText(sheet.speed)}
-                      onChange={(e) => updateField("speed", e.target.value)}
-                      placeholder={t("character.combat.speed.placeholder")}
-                      disabled={editDisabled}
-                    />
-                  </label>
-                  <label className="world-field">
-                    <span>{t("character.combat.senses.label")}</span>
-                    {/* Чувства часто длиннее строки («острое зрение, острый слух,
-                        идеальный нюх…») — растущая textarea вместо input. */}
-                    <AutoTextarea
-                      value={scalarText(sheet.senses)}
-                      onChange={(e) => updateField("senses", e.target.value)}
-                      placeholder={t("character.combat.senses.placeholder")}
-                      disabled={editDisabled}
-                    />
-                  </label>
-                </div>
-                <label className="world-field">
-                  <span>{t("character.combat.languages.label")}</span>
-                  <input
-                    value={scalarText(sheet.languages)}
-                    onChange={(e) => updateField("languages", e.target.value)}
-                    placeholder={t("character.combat.languages.placeholder")}
-                    disabled={editDisabled}
-                  />
-                </label>
-              </div>
-            </div>
-
-            <MapRowsEditor
-              label={t("character.editors.skills.label")}
-              rows={skillRows.rows}
-              onEdit={skillRows.edit}
-              onAdd={skillRows.add}
-              onRemove={skillRows.remove}
-              keyPlaceholder={t("character.editors.skills.placeholder")}
-              disabled={editDisabled}
-            />
-            <MapRowsEditor
-              label={t("character.editors.savingThrows.label")}
-              rows={saveRows.rows}
-              onEdit={saveRows.edit}
-              onAdd={saveRows.add}
-              onRemove={saveRows.remove}
-              keyPlaceholder={t("character.editors.savingThrows.placeholder")}
-              disabled={editDisabled}
-            />
-            <NamedListEditor
-              label={t("character.editors.features")}
-              rows={featRows.rows}
-              onEdit={featRows.edit}
-              onAdd={featRows.add}
-              onRemove={featRows.remove}
-              descPlaceholder={t("character.editors.featureDescription")}
-              disabled={editDisabled}
-            />
-
-            {/* Заклинания — 5-field cards, collapsed to «{name} · {level} круг». */}
-            <SpellsEditor
-              rows={spellRows.rows}
-              openSet={spellRows.open}
-              onToggle={spellRows.toggle}
-              onEdit={spellRows.edit}
-              onAdd={spellRows.add}
-              onRemove={spellRows.remove}
-              disabled={editDisabled}
-            />
-
-            {/* Слоты заклинаний — flat level→текущие/макс maps. */}
-            <SlotsEditor
-              rows={slotRows.rows}
-              missing={slotRows.missing}
-              onEdit={slotRows.edit}
-              onAddLevel={slotRows.addLevel}
-              onRemove={slotRows.remove}
-              disabled={editDisabled}
-            />
-
-            {/* gm_notes — GM-only scratch, not shown to the player in combat. */}
-            <div className="world-bible">
-              <div className="world-bible-fields">
-                <label className="world-field">
-                  <span>{t("character.gmNotes.label")}</span>
-                  <AutoTextarea
-                    value={scalarText(sheet.gm_notes)}
-                    onChange={(e) => updateField("gm_notes", e.target.value)}
-                    placeholder={t("character.gmNotes.placeholder")}
-                    disabled={editDisabled}
-                  />
-                </label>
-              </div>
-            </div>
-            </>}
+            <NarrativeEditor sheet={sheet} update={updateField} disabled={editDisabled} />
             <NamedListEditor
               label={t("game:gear.title")}
               rows={equipRows.rows}
@@ -1260,7 +798,7 @@ export default function CharacterArchitectPanel({
                   type="button"
                   className="btn primary"
                   onClick={() => onPlayCharacter?.(currentCharacterId)}
-                  disabled={editDisabled || !ready || (rulesetId === NARRATIVE && dirty)}
+                  disabled={editDisabled || !ready || dirty}
                 >
                   {t("character.actions.play")}
                 </button>
@@ -1281,7 +819,7 @@ export default function CharacterArchitectPanel({
         <WorldDetailModal
           kind="character"
           playerCharacter={sheet}
-          narrativeSheet={rulesetId === NARRATIVE ? sheet : null}
+          narrativeSheet={sheet}
           onClose={() => setSheetOpen(false)}
         />
       )}

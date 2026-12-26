@@ -15,8 +15,9 @@ fn tool_reply<'a>(messages: &'a Value, call_id: &str) -> &'a str {
 }
 
 #[tokio::test]
-async fn story_and_character_architects_share_saved_sites_in_both_rulesets() {
-    for mode in ["narrative_v1", "dnd_legacy"] {
+async fn story_and_character_architects_share_saved_sites() {
+    let mode = "narrative_v1";
+    {
         let tmp = tempfile::tempdir().unwrap();
         let mut state = mock_state(&tmp);
         state
@@ -38,11 +39,7 @@ async fn story_and_character_architects_share_saved_sites_in_both_rulesets() {
                 .scripted_calls
                 .push_back(ParsedCall::new(tool, args.as_object().unwrap().clone(), id));
         };
-        let edit_story = if mode == "narrative_v1" {
-            "edit_narrative_draft"
-        } else {
-            "draft_story_plot"
-        };
+        let edit_story = "edit_narrative_draft";
         call(
             "world_map",
             "search",
@@ -143,11 +140,7 @@ async fn story_and_character_architects_share_saved_sites_in_both_rulesets() {
             json!({"action":"update_site","change":{"place_id":vault,
             "description":"The keeper's public toll hall also houses a school.","reason":"The hero studied in the established toll hall."}}),
         );
-        let edit_hero = if mode == "narrative_v1" {
-            "edit_narrative_draft"
-        } else {
-            "draft_player_character"
-        };
+        let edit_hero = "edit_narrative_draft";
         call(
             edit_hero,
             "hero",
@@ -487,8 +480,9 @@ async fn architect_configure_relabels_biomes_and_rescales_the_map_in_place() {
 }
 
 #[tokio::test]
-async fn world_architect_operates_the_new_package_map_across_rulesets() {
-    for mode in ["dnd_legacy", "narrative_v1"] {
+async fn world_architect_operates_the_new_package_map() {
+    let mode = "narrative_v1";
+    {
         let tmp = tempfile::tempdir().unwrap();
         let mut state = mock_state(&tmp);
         let spy = install_identity_spy(&mut state);

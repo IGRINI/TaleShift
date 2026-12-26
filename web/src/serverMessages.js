@@ -11,6 +11,7 @@ const CODE_ALIASES = Object.freeze({
 
 const KNOWN_CODES = new Set([
   "generic",
+  "ruleset_disabled",
   "insufficient_funds",
   "invalid_payment",
   "missing_item",

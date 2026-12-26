@@ -145,7 +145,7 @@ fn client() -> Arc<dyn Backend> {
 
 fn default_story_seed() -> Value {
     let dir = tempfile::tempdir().expect("tempdir");
-    let store = StoryStore::new(dir.path()).expect("open story store");
+    let store = StoryStore::with_legacy_catalog(dir.path()).expect("open story store");
     store.seed("turnvale-murder").expect("Turnvale D&D fixture")
 }
 

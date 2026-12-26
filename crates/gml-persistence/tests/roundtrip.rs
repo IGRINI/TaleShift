@@ -204,7 +204,7 @@ fn regen_chat_payload_fixture() {
     // comes from a HERMETIC tempdir store (no global store), so regenerating the
     // fixture never writes the builtins into the real user library.
     let dir = tempfile::tempdir().expect("tempdir");
-    let store = StoryStore::new(dir.path()).expect("open store");
+    let store = StoryStore::with_legacy_catalog(dir.path()).expect("open store");
     let world = World::from_seed_with_dice_seed(&store.seed("turnvale-murder").unwrap(), 20260622);
     let session = Session::with_world(client(), world, factory());
 
@@ -827,7 +827,8 @@ fn crud_create_save_load_list_delete() {
 
     // create a second chat
     let mut static_world = World::from_seed_with_dice_seed(&json!({}), 123);
-    static_world.story_id = "frozen-harbor".to_string();
+    static_world.activate_narrative(&json!({"player_character":{"name":"Ari"}})).unwrap();
+    static_world.story_id = "harbor".to_string();
     static_world.story_title = "Ледяная гавань".to_string();
     let static_session = Session::with_world(client(), static_world, factory());
     let chat2 = store
@@ -857,7 +858,7 @@ fn crud_create_save_load_list_delete() {
         .iter()
         .find(|chat| chat["id"] == json!(chat2))
         .expect("static chat row");
-    assert_eq!(static_row["story_id"], json!("frozen-harbor"));
+    assert_eq!(static_row["story_id"], json!("harbor"));
     assert_eq!(static_row["story_title"], json!("Ледяная гавань"));
     assert_eq!(static_row["kind"], json!("chat"));
     // creating with activate=true makes chat2 the active chat

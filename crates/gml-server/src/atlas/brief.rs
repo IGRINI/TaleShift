@@ -116,39 +116,21 @@ pub(crate) async fn build(
     )
     .map_err(|why| why.to_string())?;
     let draft = json!({});
-    let output = match mode {
-        Ruleset::Narrative => {
-            narrative_architect::turn(
-                NativeStudio::Story,
-                client,
-                &[],
-                lore.as_slice(),
-                &draft,
-                &prompt,
-                false,
-                &mut map,
-            )
-            .await
-        }
-        Ruleset::DndLegacy => {
-            gml_agents::story_architect_turn(
-                client,
-                &[],
-                lore.as_deref().unwrap_or_default(),
-                &draft,
-                &prompt,
-                &mut map,
-            )
-            .await
-        }
-    }
+    let output = narrative_architect::turn(
+        NativeStudio::Story,
+        client,
+        &[],
+        lore.as_slice(),
+        &draft,
+        &prompt,
+        false,
+        &mut map,
+    )
+    .await
     .map_err(|why| why.to_string())?;
     let mut seed = output
         .draft
         .ok_or("The story architect did not save a playable opening.")?;
-    if mode == Ruleset::DndLegacy {
-        seed = gml_agents::seed::apply_brief_display_names(seed, brief);
-    }
     let scene = seed
         .get_mut("scene")
         .and_then(Value::as_object_mut)

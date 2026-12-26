@@ -22,10 +22,9 @@ import {
   accumulateUsage,
   debugFromDone,
 } from "./architectShared.jsx";
-import { PronounsSelect } from "./sheetEditors.jsx";
 import { NarrativeEditor, NarrativeFacts } from "./NarrativeSheet.jsx";
 import StoryCreatures from "./StoryCreatures.jsx";
-import { NARRATIVE } from "./RulesetPicker.jsx";
+import { NARRATIVE } from "../ruleset.js";
 
 // The story architect panel (docs/CHARACTERS_AND_STORY_TZ.md §С1.3). It is the
 // story-level sibling of WorldArchitectPanel and shares its chat/SSE machinery
@@ -257,7 +256,6 @@ function sceneEntryFromLine(field, line, priorByName) {
 }
 
 export default function StoryArchitectPanel({
-  rulesetId,
   story,
   worldId,
   worldTitle,
@@ -282,9 +280,8 @@ export default function StoryArchitectPanel({
 }) {
   const { t } = useTranslation("studio");
   const boundWorldId = worldId || story?.world_ref?.id;
-  const native = rulesetId === NARRATIVE;
   const architectLanguage = String(responseLanguage || "").trim() || DEFAULT_LANGUAGE;
-  const architectIntro = t(native ? "narrative:storyIntro" : "story.architect.intro", { lng: architectLanguage });
+  const architectIntro = t("narrative:storyIntro", { lng: architectLanguage });
   // Seed the form from the catalog row's scalars only (title/description); the
   // GM-only seed comes from the draft fetch below (the `story` prop is the
   // minimal catalog row, §С1.3). The model history and prompt-cache ids are
@@ -329,8 +326,13 @@ export default function StoryArchitectPanel({
   } = useConnectorModelBinding(initialModelBinding, connectors, models);
   const bindingContextPending = (textValue(story?.id) || null) !== loadedStoryIdRef.current;
 
-  const serialize = (draft) => native ? { ...cleanStoryDraft(draft), player_character: draft.player_character || null, public_facts: draft.public_facts, ...(draft.narrative && {narrative: draft.narrative}) } : cleanStoryDraft(draft);
-  const draftPayload = useMemo(() => serialize(storyDraft), [native, storyDraft]);
+  const serialize = (draft) => ({
+    ...cleanStoryDraft(draft),
+    player_character: draft.player_character || null,
+    public_facts: draft.public_facts,
+    ...(draft.narrative && { narrative: draft.narrative }),
+  });
+  const draftPayload = useMemo(() => serialize(storyDraft), [storyDraft]);
   const [savedKey, setSavedKey] = useState(() => JSON.stringify(draftPayload));
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -340,7 +342,7 @@ export default function StoryArchitectPanel({
     setStoryDraft(draft);
     setSavedKey(JSON.stringify(serialize(draft)));
   };
-  const ready = plotReady(storyDraft) && (!native || !draftPayload.player_character || textValue(draftPayload.player_character.name));
+  const ready = plotReady(storyDraft) && (!draftPayload.player_character || textValue(draftPayload.player_character.name));
   const editingLocked = locked || saving || architectBusy || bindingLoading || bindingLoadFailed || bindingContextPending;
   const architectLocked =
     editingLocked
@@ -351,15 +353,8 @@ export default function StoryArchitectPanel({
     setSaving(true);
     setSaveError("");
     try {
-      const meta = { title: draftPayload.title, description: storyDraft.description.trim(), ruleset_id: rulesetId };
-      const seed = native ? draftPayload : {
-        ...draftPayload,
-        description: meta.description,
-        story_brief: storyDraft.story_brief.trim(),
-        public_intro: storyDraft.public_intro.trim(),
-        hidden_truth: storyDraft.hidden_truth.trim(),
-        proper_nouns: storyDraft.proper_nouns,
-      };
+      const meta = { title: draftPayload.title, description: storyDraft.description.trim(), ruleset_id: NARRATIVE };
+      const seed = draftPayload;
       const response = currentStoryId
         ? await api.updateStory(currentStoryId, { ...meta, seed })
         : await api.createStory({ ...meta, world_id: boundWorldId, plot: seed });
@@ -545,13 +540,6 @@ export default function StoryArchitectPanel({
             const args = asObject(call.arguments) || {};
             const sid = textValue(call.sid) || "arch";
             pushLiveTool(sid, name, args);
-            // draft_story_plot args merge live like the world panel's bible; the
-            // targeted edit_story_plot patch is folded from the authoritative
-            // `draft` in the done payload (its set/add/remove ops are non-trivial
-            // to replay client-side, so we adopt the server's result instead).
-            if (name === "draft_story_plot") {
-              setStoryDraft((current) => mergeStoryDraft(current, args));
-            }
           } else if (ev.kind === "architect_cancelled") {
             if (ev.model_binding) resetModelBinding(ev.model_binding);
             setInput(ev.message || text);
@@ -813,46 +801,8 @@ export default function StoryArchitectPanel({
 
             <div className="world-bible">
               <div className="world-bible-fields">
-                <p className="world-bible-hint">{t(native ? "narrative:protagonistHint" : "story.protagonist.hint")}</p>
-                {native ? <NarrativeEditor sheet={pc || {}} update={updatePc} disabled={locked} /> : <><div className="world-field-grid">
-                  <label className="world-field">
-                    <span>{t("story.protagonist.name.label")}</span>
-                    <input
-                      value={rawText(pc.name)}
-                      onChange={(event) => updatePc("name", event.target.value)}
-                      placeholder={t("story.protagonist.name.placeholder")}
-                      disabled={locked}
-                    />
-                  </label>
-                  <label className="world-field">
-                    <span>{t("story.protagonist.classRole.label")}</span>
-                    <input
-                      value={rawText(pc.class_role)}
-                      onChange={(event) => updatePc("class_role", event.target.value)}
-                      placeholder={t("story.protagonist.classRole.placeholder")}
-                      disabled={locked}
-                    />
-                  </label>
-                </div>
-                <div className="world-field-grid">
-                  <label className="world-field">
-                    <span>{t("story.protagonist.pronouns.label")}</span>
-                    <PronounsSelect
-                      value={pc.pronouns}
-                      onChange={(value) => updatePc("pronouns", value)}
-                      disabled={locked}
-                    />
-                  </label>
-                  <label className="world-field">
-                    <span>{t("story.protagonist.background.label")}</span>
-                    <input
-                      value={rawText(pc.background)}
-                      onChange={(event) => updatePc("background", event.target.value)}
-                      placeholder={t("story.protagonist.background.placeholder")}
-                      disabled={locked}
-                    />
-                  </label>
-                </div></>}
+                <p className="world-bible-hint">{t("narrative:protagonistHint")}</p>
+                <NarrativeEditor sheet={pc || {}} update={updatePc} disabled={locked} />
               </div>
             </div>
 
@@ -922,7 +872,7 @@ export default function StoryArchitectPanel({
             </label>
 
             <StoryCreatures worldId={boundWorldId} scene={storyDraft.scene} roster={storyDraft.npcs} disabled={editingLocked} onChange={rows => updateScene("creatures",rows)} />
-            {native && <NarrativeFacts scene rows={storyDraft.narrative?.facts} disabled={editingLocked} update={facts => updateDraft("narrative",{...storyDraft.narrative,facts})} />}
+            <NarrativeFacts scene rows={storyDraft.narrative?.facts} disabled={editingLocked} update={facts => updateDraft("narrative",{...storyDraft.narrative,facts})} />
             {OBJECT_LIST_SECTIONS.map(([field, labelKey, summarize]) => {
               const entries = asArray(storyDraft[field]);
               if (entries.length === 0) return null;
@@ -957,7 +907,7 @@ export default function StoryArchitectPanel({
                     type="button"
                     className="btn"
                     onClick={() => onSaveProtagonist(currentStoryId)}
-                    disabled={editingLocked || !ready || dirty || (native && !textValue(pc?.name))}
+                    disabled={editingLocked || !ready || dirty || !textValue(pc?.name)}
                     title={t("story.actions.saveProtagonistTitle")}
                   >
                     {t("story.actions.saveProtagonist")}

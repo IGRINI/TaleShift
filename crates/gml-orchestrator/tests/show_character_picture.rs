@@ -12,7 +12,7 @@ use gml_orchestrator::{run_tool_collect, PictureRequest, Session};
 fn session() -> Session {
     std::env::set_var("GM_RAG_ENABLED", "0");
     let dir = tempfile::tempdir().expect("tempdir");
-    let store = gml_stories::StoryStore::new(dir.path()).expect("open store");
+    let store = gml_stories::StoryStore::with_legacy_catalog(dir.path()).expect("open store");
     let client: Arc<dyn Backend> = Arc::new(MockClient::new());
     let world = gml_world::World::from_seed(&store.seed("turnvale-murder").expect("Turnvale D&D fixture"));
     Session::with_world(

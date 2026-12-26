@@ -584,7 +584,7 @@ async fn english_atlas_export_downloads_without_calling_a_model_and_reports_tran
         .settings
         .update(json!({"image_enabled":false,"image_style":"Fine ink"}).as_object());
     let world = state.world_store.create_world(json!({
-        "title":"Black Pines","world_lore":{"world_map_prompt_en":"Pine woods with glass towers."},
+        "ruleset_id":"narrative_v1","title":"Black Pines","world_lore":{"world_map_prompt_en":"Pine woods with glass towers."},
         "atlas_generation":{"seed":95,"illustrate":false,"factions":[]}
     })).unwrap();
     let id = world["id"].as_str().unwrap();

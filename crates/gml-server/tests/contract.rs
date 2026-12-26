@@ -3,7 +3,7 @@
 //!
 //! Validates the wire contract the React frontend (`web/src`) depends on:
 //!   - GET /settings == tests/reference/server/settings.json (shape + values)
-//!   - GET /stories  == tests/reference/server/stories.json (exact)
+//!   - GET /stories lists playable Narrative packages
 //!   - GET /state    has the same top-level keys as state.json
 //!   - GET /debug    has the documented `{ok, meta, ...}` shape
 //!   - GET /chats    -> {ok, active_chat_id, chats[]}
@@ -1139,20 +1139,6 @@ async fn get_settings_matches_reference() {
 }
 
 #[tokio::test]
-async fn dnd_stories_match_the_legacy_reference() {
-    let tmp = tempfile::tempdir().unwrap();
-    let state = mock_state(&tmp);
-    let (status, body) = get(&state, "/stories?ruleset_id=dnd_legacy").await;
-    assert_eq!(status, StatusCode::OK);
-    let got: Value = serde_json::from_slice(&body).unwrap();
-    let mut want = reference("stories.json");
-    for row in want["stories"].as_array_mut().unwrap() {
-        row["ruleset_id"] = json!("dnd_legacy");
-    }
-    assert_eq!(got, want);
-}
-
-#[tokio::test]
 async fn get_state_has_reference_keys() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);
@@ -1458,7 +1444,7 @@ async fn search_returns_unified_library_items() {
     state
         .world_store
         .create_world(json!({
-            "title": "Cobalt Atlas",
+            "title": "Cobalt Atlas", "ruleset_id": "narrative_v1",
             "public_premise": "Skyships cross a chain of quiet islands.",
         }))
         .expect("create searchable world");
@@ -3086,7 +3072,7 @@ async fn create_chat_with_story_id_returns_state() {
     let (status, body) = post(
         &state,
         "/chats",
-        serde_json::json!({"story_id": "frozen-harbor"}),
+        serde_json::json!({"story_id": "narrative-ferry"}),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -3094,7 +3080,7 @@ async fn create_chat_with_story_id_returns_state() {
     assert_eq!(got["ok"], true);
     assert!(got["chat"].is_object());
     assert!(got["state"].is_object());
-    assert_eq!(got["state"]["story_id"], "frozen-harbor");
+    assert_eq!(got["state"]["story_id"], "narrative-ferry");
 }
 
 #[tokio::test]
@@ -3730,7 +3716,7 @@ async fn world_architect_chat_tools_follow_image_generation_flag() {
 
 #[tokio::test]
 async fn creative_mode_setting_reaches_every_architect_as_the_last_system_block() {
-    for (mode, creative_mode) in [("dnd_legacy",false), ("dnd_legacy",true), ("narrative_v1",false), ("narrative_v1",true)] {
+    for (mode, creative_mode) in [("narrative_v1", false), ("narrative_v1", true)] {
         let tmp = tempfile::tempdir().unwrap();
         let mut state = mock_state(&tmp);
         let world_id = create_world_for_ruleset(&state, "Порог Второго Неба", mode).await;
@@ -3808,7 +3794,7 @@ async fn creative_mode_setting_reaches_every_architect_as_the_last_system_block(
 async fn story_architect_chat_creates_bound_story_and_persists_meta() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);
-    let world_id = create_world_for_ruleset(&state, "Порог Второго Неба", "dnd_legacy").await;
+    let world_id = create_world_for_ruleset(&state, "Порог Второго Неба", "narrative_v1").await;
 
     // First turn with NO story_id: the handler creates a world-bound authored
     // story BEFORE the model call, then folds the drafted plot in. The chat
@@ -3831,13 +3817,13 @@ async fn story_architect_chat_creates_bound_story_and_persists_meta() {
     assert!(got["reply"]
         .as_str()
         .unwrap_or("")
-        .contains("Деревня у живой дороги"));
-    assert_eq!(got["draft"]["title"], "Деревня у живой дороги");
+        .contains("The draft is ready."));
+    assert_eq!(got["draft"]["title"], "The river crossing");
     assert_eq!(got["story"]["kind"], "authored");
     assert_eq!(got["story"]["world_ref"]["id"], json!(world_id));
     assert_eq!(
-        got["story"]["seed"]["hidden_truth"],
-        "Староста скормил дороге собственного сына ради урожая."
+        got["story"]["seed"]["public_intro"],
+        "The boat is moored, but the river is rising."
     );
     // The story/chat split: the content row carries NO chat state at all.
     assert!(got["story"]["seed"].get("architect_messages").is_none());
@@ -3859,7 +3845,7 @@ async fn story_architect_chat_creates_bound_story_and_persists_meta() {
     assert!(messages.last().unwrap()["content"]
         .as_str()
         .unwrap_or("")
-        .contains("Деревня у живой дороги"));
+        .contains("The draft is ready."));
     assert!(drafted["story"].get("architect_messages").is_none());
     // The done payload mirrors the world one + {story_id, story, stories}.
     assert!(got["stories"].is_array());
@@ -3875,7 +3861,7 @@ async fn story_architect_chat_creates_bound_story_and_persists_meta() {
             "catalog row must not leak architect chat state: {row}"
         );
     }
-    assert_eq!(got["calls"][0]["name"], "draft_story_plot");
+    assert_eq!(got["calls"][0]["name"], "edit_narrative_draft");
 
     // Second turn WITH the story_id: version bumps further, plot is refined.
     let v1 = got["story"]["version"].as_u64().unwrap();
@@ -3949,7 +3935,7 @@ async fn character_architect_chat_creates_package_and_persists_chat() {
     let (status, body) = post(
         &state,
         "/character-architect/chat",
-        json!({"ruleset_id":"dnd_legacy","message": "Сделай следопытку с луком."}),
+        json!({"ruleset_id":"narrative_v1","message": "Сделай следопытку с луком."}),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -3962,19 +3948,19 @@ async fn character_architect_chat_creates_package_and_persists_chat() {
     assert_eq!(got["character"]["id"], json!(character_id));
     // The mock character architect drafts a flat sheet: name + stats land in the
     // package's payload.player_character.
-    assert!(got["reply"].as_str().unwrap_or("").contains("Кара Вент"));
-    assert_eq!(got["draft"]["name"], "Кара Вент");
+    assert!(got["reply"].as_str().unwrap_or("").contains("The draft is ready."));
+    assert_eq!(got["draft"]["name"], "Robin");
     assert_eq!(
         got["character"]["payload"]["player_character"]["name"],
-        "Кара Вент"
+        "Robin"
     );
     assert_eq!(
-        got["character"]["payload"]["player_character"]["abilities"]["DEX"],
-        16
+        got["character"]["payload"]["player_character"]["abilities"]["dex"],
+        12
     );
     assert_eq!(
-        got["character"]["payload"]["player_character"]["spells"][0]["name"],
-        "Отметка охотника"
+        got["character"]["payload"]["player_character"]["skills"]["rivercraft"],
+        5
     );
     // The package/chat split: the content payload carries NO chat state.
     assert!(got["character"]["payload"]
@@ -3983,7 +3969,7 @@ async fn character_architect_chat_creates_package_and_persists_chat() {
     assert!(got["character"].get("architect_messages").is_none());
     assert!(got["character"].get("architect_cache_session_id").is_none());
     assert!(got["characters"].is_array());
-    assert_eq!(got["calls"][0]["name"], "draft_player_character");
+    assert_eq!(got["calls"][0]["name"], "edit_narrative_draft");
 
     // The conversation is restored via GET /characters/{id}/architect — user,
     // hop-1 reasoning, draft tool, reasoning, reply.
@@ -3995,15 +3981,15 @@ async fn character_architect_chat_creates_package_and_persists_chat() {
     assert_eq!(visible[0]["content"], "Сделай следопытку с луком.");
     assert!(visible
         .iter()
-        .any(|m| m["name"] == "draft_player_character"));
+        .any(|m| m["name"] == "edit_narrative_draft"));
     assert_eq!(visible.last().unwrap()["role"], "assistant");
     assert!(visible.last().unwrap()["content"]
         .as_str()
         .unwrap_or("")
-        .contains("Кара Вент"));
+        .contains("The draft is ready."));
 
     // The /characters list stays chat-free.
-    let (status, body) = get(&state, "/characters?ruleset_id=dnd_legacy").await;
+    let (status, body) = get(&state, "/characters?ruleset_id=narrative_v1").await;
     assert_eq!(status, StatusCode::OK);
     let listed: Value = serde_json::from_slice(&body).unwrap();
     let row = &listed["characters"][0];
@@ -4059,9 +4045,9 @@ async fn get_character_architect_unknown_is_404() {
 async fn save_protagonist_creates_character_from_story_draft() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);
-    let world_id = create_world_for_ruleset(&state, "Мир для протагониста", "dnd_legacy").await;
+    let world_id = create_world_for_ruleset(&state, "Мир для протагониста", "narrative_v1").await;
 
-    // Author a story via the architect (the mock drafts a player_character "Мира").
+    // Author a story via the architect (the mock drafts a player_character "Robin").
     let (status, body) = post(
         &state,
         "/story-architect/chat",
@@ -4071,7 +4057,7 @@ async fn save_protagonist_creates_character_from_story_draft() {
     assert_eq!(status, StatusCode::OK);
     let got = architect_result(&body);
     let story_id = got["story_id"].as_str().expect("story_id").to_string();
-    assert_eq!(got["story"]["seed"]["player_character"]["name"], "Мира");
+    assert_eq!(got["story"]["seed"]["player_character"]["name"], "Robin");
 
     // Save the suggested protagonist into a .gmchar package.
     let (status, body) = post(
@@ -4091,15 +4077,15 @@ async fn save_protagonist_creates_character_from_story_draft() {
     // The loose authored PC is coerced through the canonical seam → full sheet.
     assert_eq!(
         saved["character"]["payload"]["player_character"]["name"],
-        "Мира"
+        "Robin"
     );
-    assert_eq!(saved["character"]["title"], "Мира");
+    assert_eq!(saved["character"]["title"], "Robin");
     // The coercion fills the canonical stat fields even when the draft omitted them.
     assert!(saved["character"]["payload"]["player_character"]
         .get("abilities")
         .is_some());
     // The new package appears in the library.
-    let (status, body) = get(&state, "/characters?ruleset_id=dnd_legacy").await;
+    let (status, body) = get(&state, "/characters?ruleset_id=narrative_v1").await;
     assert_eq!(status, StatusCode::OK);
     let listed: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(listed["characters"].as_array().unwrap().len(), 1);
@@ -4133,7 +4119,7 @@ async fn save_protagonist_rejects_procedural_builtin_and_unknown() {
     // Self-contained builtin -> 400.
     let (status, _body) = post(
         &state,
-        "/stories/turnvale-murder/save-protagonist",
+        "/stories/narrative-ferry/save-protagonist",
         json!({}),
     )
     .await;
@@ -4223,7 +4209,7 @@ async fn update_story_route_rejects_builtin_and_unknown() {
     let state = mock_state(&tmp);
 
     // A self-contained builtin cannot be architect-edited.
-    let (status, body) = post(&state, "/stories/turnvale-murder", json!({"title": "x"})).await;
+    let (status, body) = post(&state, "/stories/narrative-ferry", json!({"title": "x"})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let got: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(got["ok"], false);
@@ -4724,7 +4710,7 @@ async fn character_portrait_is_served_and_copied_into_new_chat_history() {
         let created = store
             .create_character(
                 "Кассандра",
-                json!({"player_character": {
+                json!({"ruleset_id":"narrative_v1","player_character": {
                     "name": "Кассандра",
                     "portrait_url": "assets/portrait_fixture.png"
                 }}),
@@ -4739,7 +4725,7 @@ async fn character_portrait_is_served_and_copied_into_new_chat_history() {
         id
     };
 
-    let (status, body) = get(&state, "/characters?ruleset_id=dnd_legacy").await;
+    let (status, body) = get(&state, "/characters?ruleset_id=narrative_v1").await;
     assert_eq!(status, StatusCode::OK);
     let characters: Value = serde_json::from_slice(&body).unwrap();
     let portrait_url = format!("/character-assets/{character_id}/portrait_fixture.png");
@@ -5526,16 +5512,13 @@ async fn procedural_launch_with_empty_world_lore_is_rejected_and_creates_no_chat
     );
 }
 
-/// F1 (saved-world branch): a SAVED world whose stored `world_lore` is empty
-/// must also be rejected on launch (the guard runs pre-normalization there too).
 #[tokio::test]
-async fn launch_saved_world_with_empty_lore_is_rejected() {
+async fn an_explicit_legacy_world_is_rejected_before_launch() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);
-    // Write a world package directly with an EMPTY world_lore object.
     let created = state
         .world_store
-        .create_world(json!({"title": "Пустой мир", "world_lore": {}}))
+        .create_world(json!({"ruleset_id":"dnd_legacy","title":"Old world","world_lore":{"public_premise":"Old town"}}))
         .unwrap();
     let world_id = created["id"].as_str().unwrap().to_string();
 
@@ -5548,15 +5531,12 @@ async fn launch_saved_world_with_empty_lore_is_rejected() {
     assert_eq!(
         status,
         StatusCode::BAD_REQUEST,
-        "saved empty lore must 400: {}",
+        "legacy world must 400: {}",
         String::from_utf8_lossy(&body)
     );
     let got: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(got["ok"], false);
-    assert!(got["error"]
-        .as_str()
-        .unwrap_or_default()
-        .contains("lore is empty"));
+    assert_eq!(got["code"], "ruleset_disabled");
+    assert!(state.store.list_chats("shared").unwrap().is_empty());
 }
 
 /// F2: a crafted `world_lore.world_image_url` (path traversal or an absolute
@@ -5683,12 +5663,12 @@ fn craft_baked_story_with_mismatched_ref() -> Vec<u8> {
         let opts = zip::write::SimpleFileOptions::default();
         zip.start_file("story.json", opts).unwrap();
         zip.write_all(
-            br#"{"format":"gmlab.story/1","id":"crafted-story","world_embedded":true,"world_ref":{"id":"OLD-MISSING-WORLD","version":1}}"#,
+            br#"{"format":"gmlab.story/1","id":"crafted-story","ruleset_id":"narrative_v1","world_embedded":true,"world_ref":{"id":"OLD-MISSING-WORLD","version":1}}"#,
         )
         .unwrap();
         zip.start_file("world/world.json", opts).unwrap();
         zip.write_all(
-            r#"{"format":"gmlab.world/1","id":"BAKED-WORLD","title":"Запечённый мир"}"#.as_bytes(),
+            r#"{"format":"gmlab.world/1","id":"BAKED-WORLD","ruleset_id":"narrative_v1","title":"Запечённый мир"}"#.as_bytes(),
         )
         .unwrap();
         zip.finish().unwrap();
@@ -5730,7 +5710,7 @@ async fn import_baked_story_rewrites_world_ref_to_imported_world() {
     );
 
     // The referenced world exists in the library.
-    let (_s, wbody) = get(&state, "/worlds?ruleset_id=dnd_legacy").await;
+    let (_s, wbody) = get(&state, "/worlds?ruleset_id=narrative_v1").await;
     let worlds: Value = serde_json::from_slice(&wbody).unwrap();
     assert!(
         worlds["worlds"]
@@ -6143,7 +6123,7 @@ async fn character_draft_save_snapshots_sheet_and_follows_title() {
     let state = mock_state(&tmp);
 
     // Create a character: version 1, title == hero name "Старое имя".
-    let id = create_character_in_ruleset(&state, "Old name", json!({"player_character":{"name":"Old name"}}), "dnd_legacy").await;
+    let id = create_character_in_ruleset(&state, "Old name", json!({"player_character":{"name":"Old name"}}), "narrative_v1").await;
 
     // Seed an architect conversation for this character in the dialogs DB — a
     // draft save must leave it byte-for-byte intact (it never touches the chat).
@@ -6162,8 +6142,8 @@ async fn character_draft_save_snapshots_sheet_and_follows_title() {
         &format!("/characters/{id}/draft"),
         json!({"player_character": {
             "name": "Новое имя",
-            "abilities": {"STR": 15},
-            "spells": [{"name": "Огненный шар"}],
+            "abilities": {"str": 15},
+            "inventory": ["Огненный шар"],
         }}),
     )
     .await;
@@ -6181,11 +6161,11 @@ async fn character_draft_save_snapshots_sheet_and_follows_title() {
         json!("Новое имя")
     );
     assert_eq!(
-        saved["character"]["payload"]["player_character"]["abilities"]["STR"],
+        saved["character"]["payload"]["player_character"]["abilities"]["str"],
         json!(15)
     );
     assert_eq!(
-        saved["character"]["payload"]["player_character"]["spells"][0]["name"],
+        saved["character"]["payload"]["player_character"]["inventory"][0],
         json!("Огненный шар")
     );
     // Version 1 -> 3: snapshot bump (1->2) + retitle bump (2->3, name changed).
@@ -6207,7 +6187,7 @@ async fn character_draft_save_snapshots_sheet_and_follows_title() {
     let (status, body) = post(
         &state,
         &format!("/characters/{id}/draft"),
-        json!({"player_character": {"name": "Новое имя", "spells": []}}),
+        json!({"player_character": {"name": "Новое имя", "inventory": []}}),
     )
     .await;
     assert_eq!(
@@ -6228,7 +6208,7 @@ async fn character_draft_save_snapshots_sheet_and_follows_title() {
         "title unchanged when name is"
     );
     assert_eq!(
-        saved2["character"]["payload"]["player_character"]["spells"],
+        saved2["character"]["payload"]["player_character"]["inventory"],
         json!([]),
         "list cleared to empty (full replace)"
     );

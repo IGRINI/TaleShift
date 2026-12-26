@@ -42,7 +42,7 @@ import CharacterArchitectPanel from "./components/CharacterArchitectPanel.jsx";
 import LibraryScreen from "./components/LibraryScreen.jsx";
 import NewGameWizard from "./components/NewGameWizard.jsx";
 import NarrativeJournal from "./components/NarrativeJournal.jsx";
-import RulesetPicker, { LEGACY, NARRATIVE } from "./components/RulesetPicker.jsx";
+import { NARRATIVE } from "./ruleset.js";
 import BasePickerModal from "./components/BasePickerModal.jsx";
 import GameContextBar from "./components/GameContextBar.jsx";
 import ScenePanel, { MovementPicker } from "./components/ScenePanel.jsx";
@@ -397,8 +397,6 @@ export default function App() {
   const [chatsError, setChatsError] = useState("");
   const [worlds, setWorlds] = useState([]);
   const [libraryLocation, setLibraryLocation] = useState(null);
-  const [catalogRuleset, setCatalogRuleset] = useState(NARRATIVE);
-  const catalogRulesetRef = useRef(NARRATIVE);
   const studioVisitRef = useRef(0);
   const [worldsLoading, setWorldsLoading] = useState(true);
   const [worldsError, setWorldsError] = useState("");
@@ -621,20 +619,18 @@ export default function App() {
   }, [setChatsFromServer]);
 
   const refreshWorlds = useCallback(async () => {
-    const ruleset = catalogRulesetRef.current;
     setWorldsLoading(true);
     setWorldsError("");
     try {
-      const data = await api.worlds(ruleset);
-      if (catalogRulesetRef.current !== ruleset) return [];
+      const data = await api.worlds(NARRATIVE);
       if (!data.ok) throw new Error(data.error || appText("errors.worldsLoad"));
       setWorlds(Array.isArray(data.worlds) ? data.worlds : []);
       return data;
     } catch (e) {
-      if (catalogRulesetRef.current === ruleset) setWorldsError(userErrorText(e, appText("errors.worldsLoad")));
+      setWorldsError(userErrorText(e, appText("errors.worldsLoad")));
       return null;
     } finally {
-      if (catalogRulesetRef.current === ruleset) setWorldsLoading(false);
+      setWorldsLoading(false);
     }
   }, []);
 
@@ -677,62 +673,40 @@ export default function App() {
   }, []);
 
   const loadStories = useCallback(async () => {
-    const ruleset = catalogRulesetRef.current;
     setStoriesLoading(true);
     setStoriesError("");
     try {
-      const data = await api.stories(ruleset);
-      if (catalogRulesetRef.current !== ruleset) return [];
+      const data = await api.stories(NARRATIVE);
       if (!data.ok) throw new Error(data.error || appText("errors.storiesLoad"));
       const nextStories = normalizeStories(data);
       setStories(nextStories);
       return nextStories;
     } catch (e) {
-      if (catalogRulesetRef.current !== ruleset) return [];
       setStories([]);
       setStoriesError(userErrorText(e, appText("errors.storiesLoad")));
       return [];
     } finally {
-      if (catalogRulesetRef.current === ruleset) setStoriesLoading(false);
+      setStoriesLoading(false);
     }
   }, []);
 
   const loadCharacters = useCallback(async () => {
-    const ruleset = catalogRulesetRef.current;
     setCharactersLoading(true);
     setCharactersError("");
     try {
-      const data = await api.characters(ruleset);
-      if (catalogRulesetRef.current !== ruleset) return [];
+      const data = await api.characters(NARRATIVE);
       if (!data.ok) throw new Error(data.error || appText("errors.charactersLoad"));
       const next = Array.isArray(data.characters) ? data.characters : [];
       setCharacters(next);
       return next;
     } catch (e) {
-      if (catalogRulesetRef.current !== ruleset) return [];
       setCharacters([]);
       setCharactersError(userErrorText(e, appText("errors.charactersLoad")));
       return [];
     } finally {
-      if (catalogRulesetRef.current === ruleset) setCharactersLoading(false);
+      setCharactersLoading(false);
     }
   }, []);
-
-  const selectRuleset = useCallback((ruleset) => {
-    if (catalogRulesetRef.current === ruleset) return;
-    studioVisitRef.current++;
-    catalogRulesetRef.current = ruleset;
-    setCatalogRuleset(ruleset);
-    setLibraryLocation(null);
-    setWizardPreselect(null);
-    setWorlds([]);
-    setStories([]);
-    setCharacters([]);
-    setSelectedWorldId("");
-    setSelectedStoryArchitectId("");
-    setSelectedCharacterArchitectId("");
-    return Promise.all([refreshWorlds(), loadStories(), loadCharacters()]);
-  }, [refreshWorlds, loadStories, loadCharacters]);
 
   const restoreChatSession = useCallback(
     (payload, { animateLocationChange = false } = {}) => {
@@ -1738,7 +1712,7 @@ export default function App() {
           connector_id: connectorId,
           model_id: modelId,
           story_id: storyId,
-          ruleset_id: catalogRulesetRef.current,
+          ruleset_id: NARRATIVE,
         };
         if (worldId) body.world_id = worldId;
         if (characterId) body.character_id = characterId;
@@ -1792,9 +1766,9 @@ export default function App() {
       if (busy || chatActionBusy) return;
       const payload = {
         title: textValue(draft?.title) || textValue(draft?.worldLore?.name) || appText("defaults.newWorld"),
-        ruleset_id: catalogRulesetRef.current,
-        genre: textValue(draft?.genre) || (catalogRulesetRef.current !== LEGACY ? "" : "fantasy"),
-        tone: textValue(draft?.tone) || (catalogRulesetRef.current !== LEGACY ? "" : "tense"),
+        ruleset_id: NARRATIVE,
+        genre: textValue(draft?.genre) || "",
+        tone: textValue(draft?.tone) || "",
         world_size: textValue(draft?.worldSize),
         population: textValue(draft?.population),
         public_premise: textValue(draft?.publicPremise),
@@ -1860,7 +1834,7 @@ export default function App() {
   const onWorldArchitectStream = useCallback(
     async (body, onEvent) => {
       await streamArchitect(
-        { ...body, ruleset_id: catalogRulesetRef.current, ...(selectedWorldId ? { world_id: selectedWorldId } : {}) },
+        { ...body, ruleset_id: NARRATIVE, ...(selectedWorldId ? { world_id: selectedWorldId } : {}) },
         studioEvents("world", onEvent)
       );
     },
@@ -1872,7 +1846,7 @@ export default function App() {
   // MINIMAL catalog rows (kind/world_ref, no seed/architect_*).
   const onStoryArchitectStream = useCallback(
     async (body, onEvent) => {
-      await streamStoryArchitect({ ...body, ruleset_id: catalogRulesetRef.current }, studioEvents("story", onEvent));
+      await streamStoryArchitect({ ...body, ruleset_id: NARRATIVE }, studioEvents("story", onEvent));
     },
     [studioEvents]
   );
@@ -1881,7 +1855,7 @@ export default function App() {
   // list into state and pin the id so a follow-up turn edits the same package.
   const onCharacterArchitectStream = useCallback(
     async (body, onEvent, receipt) => {
-      await streamCharacterArchitect({ ...body, ruleset_id: catalogRulesetRef.current }, studioEvents("character", onEvent), receipt);
+      await streamCharacterArchitect({ ...body, ruleset_id: NARRATIVE }, studioEvents("character", onEvent), receipt);
     },
     [studioEvents]
   );
@@ -2190,7 +2164,7 @@ export default function App() {
   // Backend errors (collision 409, malformed) propagate so LibraryScreen shows them.
   const onImportPackage = useCallback(
     async (file, overwrite) => {
-      const data = await api.importPackage(file, overwrite, catalogRulesetRef.current);
+      const data = await api.importPackage(file, overwrite, NARRATIVE);
       await Promise.all([refreshWorlds(), loadStories(), loadCharacters()]);
       return data;
     },
@@ -2866,12 +2840,10 @@ export default function App() {
         ) : mainView === "library" ? (
           <main className="world-creation-pane">
             <LibraryScreen
-              key={catalogRuleset}
               location={libraryLocation}
               onNavigate={setLibraryLocation}
               onBestiary={showBestiary}
-              rulesetId={catalogRuleset}
-              rulesetPicker={<RulesetPicker value={catalogRuleset} onChange={selectRuleset} disabled={interactionBusy} />}
+              rulesetId={NARRATIVE}
               worlds={worlds}
               stories={stories}
               characters={characters}
@@ -2900,7 +2872,6 @@ export default function App() {
                 {t("nav.backToLibrary")}
               </button>
               <WorldArchitectPanel
-                rulesetId={catalogRuleset}
                 world={selectedWorld}
                 responseLanguage={settings.response_language}
                 locked={interactionBusy}
@@ -2932,7 +2903,6 @@ export default function App() {
                 {t("nav.backToLibrary")}
               </button>
               <StoryArchitectPanel
-                rulesetId={catalogRuleset}
                 key={storyArchitectWorldId || "new-story"}
                 story={storyArchitectStory}
                 responseLanguage={settings.response_language}
@@ -2967,7 +2937,6 @@ export default function App() {
                 {t("nav.backToLibrary")}
               </button>
               <CharacterArchitectPanel
-                rulesetId={catalogRuleset}
                 key={`char-studio-${characterStudioEpoch}`}
                 character={characterArchitectCharacter}
                 responseLanguage={settings.response_language}
@@ -3081,8 +3050,6 @@ export default function App() {
       </div>
       {wizardOpen && (
         <NewGameWizard
-          key={catalogRuleset}
-          rulesetPicker={<RulesetPicker value={catalogRuleset} onChange={selectRuleset} disabled={interactionBusy} />}
           worlds={worlds}
           stories={stories}
           characters={characters}

@@ -1,12 +1,8 @@
 //! Filesystem-backed story package store (Phase 3 of
 //! `docs/MODS_PACKAGES_TZ.md`).
 //!
-//! Stories are portable packages on disk (the "mod" model). The filesystem is
-//! the source of truth: at construction the store materializes the
-//! built-in stories as DEFAULT packages if they are missing, then scans the
-//! `stories/` directory. After that, story data is read ONLY from the scanned
-//! packages — the embedded `catalog.json` (see [`crate::CATALOG_JSON`]) is used
-//! solely as the SOURCE for materializing the defaults on first run.
+//! The default store installs Narrative starter packages. Existing packages
+//! remain on disk when the current game no longer supports their rules.
 //!
 //! Disk layout (per story):
 //! ```text
@@ -140,8 +136,16 @@ impl StoryStore {
     /// A malformed/unreadable `story.json` aborts construction with
     /// [`StoryStoreError::Io`] rather than being silently dropped or replaced.
     pub fn new(root: impl Into<PathBuf>) -> Result<Self, StoryStoreError> {
-        let root = abspath(root.into());
-        let builtin_catalogs = BuiltinCatalogs::load()?;
+        Self::open(root.into(), false)
+    }
+
+    pub fn with_legacy_catalog(root: impl Into<PathBuf>) -> Result<Self, StoryStoreError> {
+        Self::open(root.into(), true)
+    }
+
+    fn open(root: PathBuf, include_legacy: bool) -> Result<Self, StoryStoreError> {
+        let root = abspath(root);
+        let builtin_catalogs = BuiltinCatalogs::load(include_legacy)?;
         let mut store = StoryStore {
             root,
             stories: Vec::new(),
@@ -1212,11 +1216,13 @@ struct BuiltinCatalogs {
 }
 
 impl BuiltinCatalogs {
-    fn load() -> Result<Self, StoryStoreError> {
+    fn load(include_legacy: bool) -> Result<Self, StoryStoreError> {
         let mut russian = parse_embedded_catalog(include_str!("narrative-ru.json"), "narrative-ru.json")?;
         let mut english = parse_embedded_catalog(include_str!("narrative-en.json"), "narrative-en.json")?;
-        russian.extend(parse_embedded_catalog(CATALOG_JSON, "catalog.json")?);
-        english.extend(parse_embedded_catalog(CATALOG_EN_JSON, "catalog.en.json")?);
+        if include_legacy {
+            russian.extend(parse_embedded_catalog(CATALOG_JSON, "catalog.json")?);
+            english.extend(parse_embedded_catalog(CATALOG_EN_JSON, "catalog.en.json")?);
+        }
         let russian_ids: Vec<&str> = russian.iter().map(|env| env.id.as_str()).collect();
         let english_ids: Vec<&str> = english.iter().map(|env| env.id.as_str()).collect();
         if russian_ids != english_ids {
@@ -1685,7 +1691,7 @@ mod tests {
         );
         assert!(reopened.story_exists(builtin));
         // The full builtin set is back.
-        assert_eq!(reopened.story_ids().len(), 4);
+        assert_eq!(reopened.story_ids().len(), 1);
     }
 
     /// The materialized bytes of every built-in `story.json` must be UNCHANGED
@@ -2169,7 +2175,7 @@ mod tests {
         assert!(store.delete_story(&id).expect("delete"));
         assert!(!store.story_ids().contains(&id));
         // Built-ins survive.
-        assert_eq!(store.story_ids().len(), 4);
+        assert_eq!(store.story_ids().len(), 1);
         // Deleting a non-existent story is a no-op false.
         assert!(!store.delete_story("nope").expect("delete missing"));
     }

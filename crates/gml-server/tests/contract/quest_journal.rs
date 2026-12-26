@@ -97,11 +97,9 @@ async fn journal_abandonment_is_saved_and_replayed_as_a_player_decision() {
 }
 
 #[tokio::test]
-async fn offered_jobs_can_be_accepted_and_paid_once_in_each_ruleset() {
-    for (ruleset, story, giver) in [
-        ("dnd_legacy", "turnvale-murder", "Adventurers’ Guild"),
-        ("narrative_v1", "narrative-ferry", "Ferrymaster"),
-    ] {
+async fn offered_jobs_can_be_accepted_and_paid_once() {
+    let (ruleset, story, giver) = ("narrative_v1", "narrative-ferry", "Ferrymaster");
+    {
         let tmp = tempfile::tempdir().unwrap();
         let mut state = mock_state(&tmp);
         let spy = install_identity_spy(&mut state);

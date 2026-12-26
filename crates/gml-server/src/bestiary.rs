@@ -224,9 +224,9 @@ fn check_scope(app: &AppState, id: Option<&str>) -> Result<(), Error> {
         if !validate_world_id_segment(id) {
             return Err(invalid("invalid world_id"));
         }
-        if !app.world_store.world_exists(id) {
-            return Err(Error(StatusCode::NOT_FOUND, "world not found".into()));
-        }
+        let world = crate::package_rules::world(app, id)
+            .ok_or_else(|| Error(StatusCode::NOT_FOUND, "world not found".into()))?;
+        crate::package_rules::row(&world).map_err(invalid)?;
     }
     Ok(())
 }

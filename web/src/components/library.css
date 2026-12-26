@@ -43,21 +43,6 @@
 }
 .lib-fill { flex: 1; }
 .lib-toolbar { padding: 15px 26px; gap: 14px; border-bottom: 1px solid var(--border-1); }
-.lib-toolbar .ruleset-picker { display: flex; padding: 0; }
-.lib-toolbar .ruleset-picker :is(span, small) {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-.lib-toolbar .ruleset-picker select {
-  width: auto;
-  min-height: 36px;
-  padding: 7px 10px;
-  font: 500 12.5px/1.4 var(--font-ui);
-  background-color: var(--surface-1);
-}
 .lib-find { position: relative; width: min(27cqw, 316px); min-width: 0; }
 .lib-find .search-field { min-height: 36px; border-radius: var(--r-sm); background: var(--surface-1); }
 .lib-find .search-field input { font-size: 12.5px; text-overflow: ellipsis; }
@@ -337,7 +322,6 @@
   .lib-toolbar h1 { font-size: 17px; }
   .library-screen .lib-toolbar .lib-sub { padding: 7px 9px; font-size: 12px; }
   .lib-find { flex: 1 1 calc(100% - 128px); }
-  .lib-toolbar .ruleset-picker { order: 3; }
   .lib-find:has(kbd) .search-field { padding-right: 8px; }
   .lib-find kbd { display: none; }
   .lib-nums { gap: 5px; }

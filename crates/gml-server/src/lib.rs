@@ -895,7 +895,6 @@ pub fn build_router(state: AppState) -> Router {
             "/connectors/{id}/auth/logout",
             post(post_connector_auth_logout),
         )
-        .route("/debug/roll", post(post_debug_roll))
         .route("/debug/fact", post(post_debug_fact))
         .route("/debug/fact_delete", post(post_debug_fact_delete))
         .route("/debug/player", post(post_debug_player))
@@ -911,6 +910,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/debug/openai_key/delete", post(post_openai_key_delete))
         .route("/debug/tokenize", post(post_debug_tokenize))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            package_rules::require_playable,
+        ))
         // /index* -> index.html; everything else -> 404 {error:"not found"}.
         .fallback(fallback_handler)
         .layer(axum::middleware::from_fn(localize_http_error_response))
@@ -1129,7 +1132,9 @@ fn localized_http_error(
     let contains = |english: &str, russian: &str| {
         raw_lower.contains(english) || (!russian.is_empty() && raw_lower.contains(russian))
     };
-    let pair = if contains("xai is not available in your region", "") {
+    let pair = if code == "ruleset_disabled" || raw.contains(Ruleset::LEGACY_DISABLED) {
+        ("Архивный режим D&D отключён.", Ruleset::LEGACY_DISABLED)
+    } else if contains("xai is not available in your region", "") {
         (
             "xAI отклонил запрос из-за региона подключения.",
             "xAI rejected the request because of the connection region.",
@@ -1528,9 +1533,8 @@ fn resolve_saved_world_lore(
         .world_store
         .launch_content(world_id)
         .map_err(|error| error.to_string())?;
-    if package_rules::row(&world)? != Ruleset::DndLegacy {
-        gml_world::canon::authoring::normalize_world_draft(&mut world)?;
-    }
+    package_rules::row(&world)?;
+    gml_world::canon::authoring::normalize_world_draft(&mut world)?;
     let raw = world
         .get("world_lore")
         .cloned()
@@ -1548,20 +1552,14 @@ fn resolve_saved_world_lore(
     Ok((lore, version, atlas))
 }
 
-fn reusable_world_payload_from_body(
-    map: &Map<String, Value>,
-    mode: Ruleset,
-) -> Result<Value, String> {
+fn reusable_world_payload_from_body(map: &Map<String, Value>) -> Result<Value, String> {
     let draft = bool_from_body(map.get("draft"), false)
         || body_str(map, "status").eq_ignore_ascii_case("draft");
-    if mode != Ruleset::DndLegacy {
-        let mut candidate = Value::Object(map.clone());
-        gml_world::canon::authoring::normalize_world_draft(&mut candidate)?;
-        let mut payload = world_payload_from_body(candidate.as_object().unwrap(), true)?;
-        payload["status"] = json!(if draft { "draft" } else { "ready" });
-        return Ok(payload);
-    }
-    world_payload_from_body(map, draft)
+    let mut candidate = Value::Object(map.clone());
+    gml_world::canon::authoring::normalize_world_draft(&mut candidate)?;
+    let mut payload = world_payload_from_body(candidate.as_object().unwrap(), true)?;
+    payload["status"] = json!(if draft { "draft" } else { "ready" });
+    Ok(payload)
 }
 
 fn world_payload_from_body(map: &Map<String, Value>, draft_mode: bool) -> Result<Value, String> {
@@ -2066,7 +2064,7 @@ async fn get_stories(
     stories.push(procedural);
     ok_json(&json!({
         "ok": true,
-        "default_story_id": match mode {Ruleset::Narrative => gml_stories::DEFAULT_STORY_ID, Ruleset::DndLegacy => PROCEDURAL_STORY_ID},
+        "default_story_id": gml_stories::DEFAULT_STORY_ID,
         "stories": stories,
     }))
 }
@@ -2584,12 +2582,7 @@ async fn post_save_character(
         move || -> Result<Option<LiveCharacterSnapshot>, gml_persistence::StoreError> {
             store.with_runtime(&scope2, &chat_id2, |rt| {
                 let mode = rt.session.world.ruleset();
-                let mut pc = match mode {
-                    Ruleset::Narrative => rt.session.world.narrative_character_package(),
-                    Ruleset::DndLegacy => gml_orchestrator::session_payload::player_character_payload(
-                        &rt.session.world.player_character,
-                    ),
-                };
+                let mut pc = rt.session.world.narrative_character_package();
                 pc["inventory"] = json!(rt.session.world.inventory_for_character_package());
                 // The session's launch provenance becomes the saved character's base
                 // refs: the world/story this hero was actually played in.
@@ -2732,14 +2725,10 @@ async fn post_save_character(
             )
         } else {
             // Snapshot an existing character (FULL REPLACE + version bump).
-            if mode == Ruleset::Narrative {
-                let result = cstore.get_character(&target_id).and_then(|current|
-                    gml_agents::narrative_architect::merge_character(&current["payload"]["player_character"], None, &pc)
-                        .map_err(gml_persistence::StoreError::Payload));
-                result.and_then(|sheet| visuals::library::update_snapshot(&mut cstore, &target_id, sheet, reference))
-            } else {
-                visuals::library::update_snapshot(&mut cstore, &target_id, pc, reference)
-            }
+            let result = cstore.get_character(&target_id).and_then(|current|
+                gml_agents::narrative_architect::merge_character(&current["payload"]["player_character"], None, &pc)
+                    .map_err(gml_persistence::StoreError::Payload));
+            result.and_then(|sheet| visuals::library::update_snapshot(&mut cstore, &target_id, sheet, reference))
         }
     };
     match result {
@@ -3566,35 +3555,16 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
         sink.world_map = Some(atlas::architect::WorldMapTools::new(
             &app, &resolved.world_id, &binding.model, gml_agents::architect_map::MapScope::Story, false,
         ));
-        let architect_options = gml_agents::StoryArchitectOptions {
-            creative_mode: app.settings.creative_mode_enabled(None),
-        };
-        let generation = async {
-            if mode == Ruleset::Narrative {
-                gml_agents::narrative_architect::turn(
-                    gml_agents::narrative_architect::NativeStudio::Story,
-                    client.as_ref(),
-                    &history,
-                    std::slice::from_ref(&resolved.lore_block),
-                    &draft,
-                    &message,
-                    architect_options.creative_mode,
-                    &mut sink,
-                )
-                .await
-            } else {
-                gml_agents::story_architect_turn_with_options(
-                    client.as_ref(),
-                    &history,
-                    &resolved.lore_block,
-                    &draft,
-                    &message,
-                    architect_options,
-                    &mut sink,
-                )
-                .await
-            }
-        };
+        let generation = gml_agents::narrative_architect::turn(
+            gml_agents::narrative_architect::NativeStudio::Story,
+            client.as_ref(),
+            &history,
+            std::slice::from_ref(&resolved.lore_block),
+            &draft,
+            &message,
+            app.settings.creative_mode_enabled(None),
+            &mut sink,
+        );
         let Some(result) = turn.generate(generation).await else {
             let event = turn
                 .cancelled(
@@ -3875,7 +3845,7 @@ async fn persist_story_payload(
         package_rules::validate_content(plot, mode).map_err(package_rules::bad)?;
         bestiary::check_scene(state,&resolved.world_id,plot).map_err(package_rules::bad)?;
         package_rules::stamp(plot, mode);
-        if map_turn.is_some() && mode == Ruleset::Narrative {
+        if map_turn.is_some() {
             gml_world::narrative_setup::validate_story(plot).map_err(package_rules::bad)?;
         }
     }
@@ -4481,38 +4451,19 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
             &app, world_id, &binding.model, gml_agents::architect_map::MapScope::Character, false,
         ));
         let mut sink = ArchitectStreamSink { tx: tx.clone(), bestiary: None, world_map };
-        let architect_options = gml_agents::CharacterArchitectOptions {
-            creative_mode: app.settings.creative_mode_enabled(None),
-        };
-        let public_sheet = match mode {
-            Ruleset::Narrative => Some(gml_agents::narrative_architect::public_character(&draft)),
-            Ruleset::DndLegacy => None,
-        };
+        let public_sheet = gml_agents::narrative_architect::public_character(&draft);
         let generation = async {
-            let output = if mode == Ruleset::Narrative {
-                gml_agents::narrative_architect::turn(
-                    gml_agents::narrative_architect::NativeStudio::Character,
-                    client.as_ref(),
-                    &history,
-                    &base.context_blocks,
-                    &draft,
-                    &message,
-                    architect_options.creative_mode,
-                    &mut sink,
-                )
-                .await
-            } else {
-                gml_agents::character_architect_turn_with_options(
-                    client.as_ref(),
-                    &history,
-                    &base.context_blocks,
-                    &draft,
-                    &message,
-                    architect_options,
-                    &mut sink,
-                )
-                .await
-            }?;
+            let output = gml_agents::narrative_architect::turn(
+                gml_agents::narrative_architect::NativeStudio::Character,
+                client.as_ref(),
+                &history,
+                &base.context_blocks,
+                &draft,
+                &message,
+                app.settings.creative_mode_enabled(None),
+                &mut sink,
+            )
+            .await?;
             let portrait = prepare_character_portrait(
                 &app,
                 &persisted_id,
@@ -4549,7 +4500,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
                         mode,
                         &message,
                         output.draft.as_ref(),
-                        public_sheet.as_ref(),
+                        Some(&public_sheet),
                         None,
                         None,
                         sink.world_map.as_mut().map(|map| (map, &draft)),
@@ -4621,10 +4572,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
                     }));
                     return;
                 }
-                let draft = match mode {
-                    Ruleset::Narrative => output.draft.as_ref().map(gml_agents::narrative_architect::public_character),
-                    Ruleset::DndLegacy => output.draft,
-                };
+                let draft = output.draft.as_ref().map(gml_agents::narrative_architect::public_character);
                 let _ = tx.send(json!({
                     "kind": "architect_done",
                     "data": {
@@ -4754,16 +4702,12 @@ fn snapshot_and_retitle(
     store: &mut CharacterStore,
     id: &str,
     pc: Value,
-    mode: Ruleset,
     model_base: Option<&Value>,
 ) -> Result<Value, gml_persistence::StoreError> {
-    let pc = if mode == Ruleset::Narrative {
-        let current = store.get_character(id)?;
-        gml_agents::narrative_architect::merge_character(&current["payload"]["player_character"], model_base, &pc)
-            .map_err(gml_persistence::StoreError::Payload)?
-    } else {
-        pc
-    };
+    let current = store.get_character(id)?;
+    let pc = gml_agents::narrative_architect::merge_character(
+        &current["payload"]["player_character"], model_base, &pc,
+    ).map_err(gml_persistence::StoreError::Payload)?;
     let hero_name = pc
         .get("name")
         .and_then(Value::as_str)
@@ -4913,9 +4857,8 @@ fn resolve_character_architect_base(
     if let Some(world_ref) = &world_ref {
         if let Ok(mut world) = state.world_store.get_world(&world_ref.id) {
             map_world_id = Some(world_ref.id.clone());
-            if package_rules::row(&world).map_err(package_rules::bad)? != Ruleset::DndLegacy {
-                gml_world::canon::authoring::normalize_world_draft(&mut world).map_err(package_rules::bad)?;
-            }
+            package_rules::row(&world).map_err(package_rules::bad)?;
+            gml_world::canon::authoring::normalize_world_draft(&mut world).map_err(package_rules::bad)?;
             let lore = world.get("world_lore").cloned().unwrap_or(Value::Null);
             for key in ["genre", "public_premise"] {
                 if let Some(text) = lore
@@ -5052,7 +4995,7 @@ async fn post_character_draft(
     let result =
         tokio::task::spawn_blocking(move || -> Result<Value, gml_persistence::StoreError> {
             let mut store = store.lock().expect("character store lock poisoned");
-            snapshot_and_retitle(&mut store, &id, pc, mode, None)
+            snapshot_and_retitle(&mut store, &id, pc, None)
         })
         .await;
 
@@ -5136,7 +5079,7 @@ async fn persist_character_payload(
                     // as a transient title until the model names the hero.
                     let character = match &pc_draft {
                         Some(pc) => snapshot_and_retitle(
-                            &mut store, &id, pc.clone(), mode, model_base.as_ref(),
+                            &mut store, &id, pc.clone(), model_base.as_ref(),
                         )?,
                         None => store.get_character(&id)?,
                     };
@@ -5309,17 +5252,7 @@ async fn post_save_protagonist(
         return package_rules::bad(error);
     }
 
-    // Coerce the loose authored PC through the canonical seam, then re-serialize
-    // to the full package sheet (missing fields default; card_revision preserved).
-    let pc = gml_orchestrator::session_payload::player_character_from_value_for_locale(
-        Some(&seed_pc),
-        content_locale,
-    );
-    let pc_payload = if mode != Ruleset::DndLegacy {
-        seed_pc
-    } else {
-        gml_orchestrator::session_payload::player_character_payload(&pc)
-    };
+    let pc_payload = seed_pc;
     let mut package = json!({"player_character":pc_payload});
     package_rules::stamp(&mut package, mode);
     let name = pc_payload
@@ -6319,7 +6252,7 @@ async fn post_create_world(State(state): State<AppState>, body: Bytes) -> Respon
         Ok(mode) => mode,
         Err(response) => return response,
     };
-    let mut payload = match reusable_world_payload_from_body(&data, mode) {
+    let mut payload = match reusable_world_payload_from_body(&data) {
         Ok(payload) => payload,
         Err(error) => {
             return json_response(
@@ -6329,7 +6262,7 @@ async fn post_create_world(State(state): State<AppState>, body: Bytes) -> Respon
         }
     };
     package_rules::stamp(&mut payload, mode);
-    if mode != Ruleset::DndLegacy && payload["status"] == "ready" {
+    if payload["status"] == "ready" {
         if let Err(error) = gml_world::canon::authoring::validate_world_handoff(&payload) {
             return package_rules::bad(error);
         }
@@ -6350,11 +6283,10 @@ async fn post_update_world(
         .unwrap_or(id);
     let _architect_guard = state.architect_lock("world", &world_id).lock_owned().await;
     let data = parse_body(&body);
-    let mode = match package_rules::immutable(package_rules::world(&state, &world_id), &data) {
-        Ok(mode) => mode,
-        Err(resp) => return resp,
-    };
-    let payload = match reusable_world_payload_from_body(&data, mode) {
+    if let Err(resp) = package_rules::immutable(package_rules::world(&state, &world_id), &data) {
+        return resp;
+    }
+    let payload = match reusable_world_payload_from_body(&data) {
         Ok(payload) => payload,
         Err(error) => {
             return json_response(
@@ -6663,9 +6595,8 @@ fn resolve_story_launch(
     let plot = store
         .plot_for_locale(story_id, locale)
         .map_err(|e| e.to_string())?;
-    if plot["ruleset_id"] == Ruleset::Narrative.id() {
-        gml_world::narrative_setup::validate_story(&plot)?;
-    }
+    package_rules::row(&plot)?;
+    gml_world::narrative_setup::validate_story(&plot)?;
     Ok(StoryLaunch {
         story_id: story_id.to_string(),
         story_version,
@@ -8701,6 +8632,10 @@ async fn execute_turn(
             return TurnDone::failed(request_id, true);
         }
     };
+    if rt.session.world.ruleset() != Ruleset::Narrative {
+        send_turn_error(&control, Ruleset::LEGACY_DISABLED.to_string());
+        return TurnDone::failed(request_id, false);
+    }
     match saved_turn_request(&rt.transcript, &request_id, &text) {
         SavedTurnRequest::SameText(turn) => {
             let rewindable = rt.rewindable_turns.contains(&turn);
@@ -8984,6 +8919,9 @@ async fn execute_turn(
 
 async fn post_turn(State(state): State<AppState>, body: Bytes) -> Response {
     let data = parse_body(&body);
+    if let Err(error) = package_rules::read(data.get("ruleset_id")) {
+        return package_rules::bad(error);
+    }
     let text = body_str(&data, "text");
     let request_id = match resolve_turn_request_id(&data) {
         Ok(request_id) => request_id,
@@ -11537,24 +11475,6 @@ where
     }
 }
 
-async fn post_debug_roll(State(state): State<AppState>, body: Bytes) -> Response {
-    let data = parse_body(&body);
-    debug_mutate(&state, move |rt, cfg, settings| {
-        let w = &mut rt.session.world;
-        if w.ruleset() != Ruleset::DndLegacy {
-            return json!({"ok":false,"error":"Dice overrides require D&D rules."});
-        }
-        if data.contains_key("next") {
-            w.forced_die_next = die_or_none(data.get("next"));
-        }
-        if data.contains_key("all") {
-            w.forced_die_all = die_or_none(data.get("all"));
-        }
-        payload::debug_data(rt, cfg, settings)
-    })
-    .await
-}
-
 async fn post_debug_fact(State(state): State<AppState>, body: Bytes) -> Response {
     let data = parse_body(&body);
     debug_mutate(&state, move |rt, cfg, settings| {
@@ -11735,19 +11655,6 @@ async fn fallback_handler(
 // =========================================================================
 // small helpers
 // =========================================================================
-
-fn die_or_none(value: Option<&Value>) -> Option<i64> {
-    match value {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) if s.is_empty() => None,
-        Some(v) => {
-            let n = v
-                .as_i64()
-                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()));
-            n.map(|x| x.max(1))
-        }
-    }
-}
 
 /// Build a seeded session (`_seeded_session`).
 fn build_session(
@@ -12347,7 +12254,7 @@ mod chat_concurrency_tests {
                         id: "test-world".to_string(),
                         version: 1,
                     },
-                    Value::Object(Map::new()),
+                    json!({"ruleset_id":"narrative_v1"}),
                 )
                 .unwrap();
             (
@@ -12356,13 +12263,13 @@ mod chat_concurrency_tests {
                     .list_stories_for_locale(ContentLocale::English)
                     .into_iter()
                     .map(Value::Object)
-                    .filter(|row| package_rules::row(row) == Ok(Ruleset::DndLegacy))
+                    .filter(|row| package_rules::row(row) == Ok(Ruleset::Narrative))
                     .collect::<Vec<_>>(),
                 store
                     .list_stories_for_locale(ContentLocale::Russian)
                     .into_iter()
                     .map(Value::Object)
-                    .filter(|row| package_rules::row(row) == Ok(Ruleset::DndLegacy))
+                    .filter(|row| package_rules::row(row) == Ok(Ruleset::Narrative))
                     .collect::<Vec<_>>(),
             )
         };
@@ -12375,7 +12282,7 @@ mod chat_concurrency_tests {
         let (_, _, stories) = persist_story_payload(
             &state,
             Some(story_id),
-            Ruleset::DndLegacy,
+            Ruleset::Narrative,
             &resolved,
             "",
             None,

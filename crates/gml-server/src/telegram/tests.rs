@@ -208,6 +208,10 @@ async fn only_the_owner_can_open_the_local_campaign_and_stream_a_turn() {
     let chats = send(&app, "/chats", None, cookie, true).await;
     assert_eq!(chats.status(), StatusCode::OK);
     let list: serde_json::Value = serde_json::from_str(&body(chats).await).unwrap();
+    let legacy = json!({"ruleset_id":"dnd_legacy","story_id":"turnvale-murder"}).to_string();
+    let denied = send(&app, "/chats", Some(legacy), cookie, true).await;
+    assert_eq!(denied.status(), StatusCode::BAD_REQUEST);
+    assert!(body(denied).await.contains("ruleset_disabled"));
     let payload = json!({"chat_id":list["active_chat_id"],"text":"Inspect the gate","request_id":"telegram-1"}).to_string();
     let csrf = send(&app, "/turn", Some(payload.clone()), cookie, false).await;
     assert_eq!(csrf.status(), StatusCode::FORBIDDEN);
