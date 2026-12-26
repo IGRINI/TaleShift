@@ -8,8 +8,11 @@ export function prepareTelegram(app) {
   if (app.isVersionAtLeast("6.1")) app.setBackgroundColor("#192532");
   if (app.isVersionAtLeast("7.10")) app.setBottomBarColor("#192532");
   if (app.isVersionAtLeast("7.7")) app.disableVerticalSwipes();
-  app.expand();
+  if (!app.isFullscreen) app.expand();
   app.ready();
+  if (app.initData && !app.isFullscreen && app.isVersionAtLeast("8.0")) {
+    try { app.requestFullscreen?.(); } catch {}
+  }
 }
 
 export async function openTelegramSession(app, signal) {

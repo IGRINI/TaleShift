@@ -52,10 +52,32 @@ test("only the gateway can expire the session and streamed requests stay on the 
 test("expand and ready work on older clients without calling unsupported APIs", () => {
   const events = [];
   prepareTelegram({
+    initData: "launch",
     isVersionAtLeast: () => false,
     ready: () => events.push("ready"),
     expand: () => events.push("expand"),
+    requestFullscreen: () => events.push("fullscreen"),
   });
+  assert.deepEqual(events, ["expand", "ready"]);
+});
+
+test("Telegram requests fullscreen on launch and keeps the expanded view if refused", () => {
+  const events = [];
+  const app = {
+    initData: "launch",
+    isVersionAtLeast: () => true,
+    setHeaderColor() {}, setBackgroundColor() {}, setBottomBarColor() {}, disableVerticalSwipes() {},
+    expand: () => events.push("expand"),
+    ready: () => events.push("ready"),
+    requestFullscreen: () => events.push("fullscreen"),
+  };
+  prepareTelegram(app);
+  assert.deepEqual(events.splice(0), ["expand", "ready", "fullscreen"]);
+  prepareTelegram({ ...app, isFullscreen: true });
+  assert.deepEqual(events.splice(0), ["ready"]);
+  prepareTelegram({ ...app, initData: "" });
+  assert.deepEqual(events.splice(0), ["expand", "ready"]);
+  prepareTelegram({ ...app, requestFullscreen() { throw new Error("UNSUPPORTED"); } });
   assert.deepEqual(events, ["expand", "ready"]);
 });
 
