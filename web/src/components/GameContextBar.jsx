@@ -132,7 +132,6 @@ export default function GameContextBar({
   scene = null,
   npcs = [],
   statusLabels = {},
-  time,
   mapAvailable = false,
   onOpenMap,
   onExportJson,
@@ -191,8 +190,6 @@ export default function GameContextBar({
     [t("context.genre"), world?.genre],
     [t("context.tone"), world?.tone],
   ];
-  const day = txt(time?.current_date_label) || (time?.day_number ? t("scenePanel.day", { count: time.day_number }) : "");
-  const clock = txt(time?.time_of_day);
   const worldInfoAvailable = !!worldName && (!!worldBody || worldRows.some(([, v]) => txt(v)));
   const pcInfoAvailable = !!playerCharacter && !!firstText(playerCharacter?.name);
 
@@ -247,10 +244,6 @@ export default function GameContextBar({
       </div>
 
       <div className="game-context-actions">
-        {(clock || day) && <div className="tablet-clock">
-          <Icon name="clock" size={21} />
-          <span>{clock && <strong>{clock}</strong>}{day}</span>
-        </div>}
         <button
           type="button"
           className="btn btn-icon game-context-map"

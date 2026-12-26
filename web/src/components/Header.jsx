@@ -8,7 +8,6 @@ import Tooltip, { TipContent } from "./Tooltip.jsx";
 import { ConnectorAuthPrompt } from "./ConnectorModelPicker.jsx";
 import ConnectorEndpointFields from "./ConnectorEndpointFields.jsx";
 import { headerStatus } from "../headerStatus.js";
-import HeaderModelPicker from "./HeaderModelPicker.jsx";
 import {
   authMethods,
   connectorAuthenticated,
@@ -256,11 +255,15 @@ function ConnectorSettingsCard({
 }
 
 export default function Header({
+  pulse = false,
+  wide = false,
+  sceneOpen,
+  onToggleScene,
   settingsOpen,
   setSettingsOpen,
   onMiniSheet,
-  modelChangeBusy,
-  onRefreshHeaderModels,
+  modelPicker,
+  speechToggle,
   onSaveEndpoint,
   onToggleChats,
   chatsOpen = false,
@@ -279,7 +282,6 @@ export default function Header({
   modelBinding,
   settings,
   settingsOptions,
-  onModelChange,
   onSettingsChange,
   connectorAuthBusyIds = [],
   connectorAuthCancellingIds = [],
@@ -303,14 +305,19 @@ export default function Header({
   const isBestiary = mainView === "bestiary";
   const isAtlas = mainView === "atlas";
   const isLibrary = !isGame && !isBestiary && !isAtlas;
-  const isStudio = mainView.endsWith("-studio");
+  const sceneAction = t(sceneOpen ? "game:scenePanel.collapseAria" : "game:scenePanel.expandAria");
 
   return (
     <header onMouseDown={isMini ? event => {
       if (event.button === 0 && event.target === event.currentTarget) windowAction("drag");
     } : undefined}>
       <div className="header-left">
-      {onMiniSheet ? (
+      {wide && isGame ? (
+        <button type="button" className="icon-btn mini-scene-toggle" onClick={onToggleScene}
+          aria-expanded={sceneOpen} aria-controls="scene-panel" aria-label={sceneAction} title={sceneAction}>
+          <Icon name={sceneOpen ? "panel-close" : "panel-open"} size={21} />
+        </button>
+      ) : onMiniSheet ? (
         <button type="button" className="icon-btn" onClick={onMiniSheet}
           aria-label={t("game:scenePanel.characterSheet")} title={t("game:scenePanel.characterSheet")}>
           <Icon name="panel-left" size={20} />
@@ -344,7 +351,7 @@ export default function Header({
           </button>
         </Tooltip>
       )}
-      {!isMini && <h1>
+      {!pulse && <h1>
         <span className="logo-tile" aria-hidden="true">
           <Icon name="d20" size={24} className="logo-mark" />
         </span>
@@ -359,7 +366,7 @@ export default function Header({
           onClick={onNavGame}
           aria-current={isGame ? "page" : undefined}
         >
-          <Icon name={isMini ? "message" : "d20"} size={14} />
+          <Icon name={pulse ? "message" : "d20"} size={14} />
           <span>{t("common:nav.game")}</span>
         </button>
         <button type="button" className={"header-nav-btn" + (isAtlas ? " active" : "")}
@@ -383,15 +390,12 @@ export default function Header({
           <Icon name="paw" size={14} /><span>{t("bestiary:title")}</span>
         </button>
       </nav>
-      {isMini && <MiniWindowButtons />}
-      <div className="header-right" id={isMini ? "mini-tools" : undefined} popover={isMini ? "auto" : undefined}>
+      <div className="header-right">
       <HeaderStatus connector={conn} status={sidecarStatus} />
-      {!isStudio && (
-        <HeaderModelPicker binding={binding} connectors={connectors} models={models} speed={srv.gameSpeed}
-          loadingIds={connectorModelsLoadingIds} busy={modelChangeBusy}
-          onChange={onModelChange} onRefresh={onRefreshHeaderModels} />
-      )}
-      <div className="header-actions">
+      {modelPicker}
+      {speechToggle}
+      {isMini && <MiniWindowButtons wide={wide} />}
+      {!pulse && <div className="header-actions">
         <Tooltip
           className="tooltip-wrap"
           tipClassName="ui-tip-wrap"
@@ -405,16 +409,13 @@ export default function Header({
         >
           <button
             className="icon-btn"
-            onClick={event => {
-              if (isMini) event.currentTarget.closest("[popover]")?.hidePopover();
-              setSettingsOpen(true);
-            }}
+            onClick={() => setSettingsOpen(true)}
             aria-label={t("settings:title")}
           >
             <Icon name="sliders" size={16} />
           </button>
         </Tooltip>
-      </div>
+      </div>}
       </div>
       {settingsOpen && (
         <SettingsModal

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sceneVisualKey } from "../sceneVisualKey.js";
 import { sceneInventory } from "../sceneInventory.js";
@@ -63,12 +63,12 @@ function Wallet({ wallet, money }) {
   );
 }
 
-export function Inventory({ inventory, wallet, goods, inventoryRef }) {
+export function Inventory({ inventory, wallet, goods }) {
   const { t } = useTranslation("game");
   const { items, money } = sceneInventory(inventory, wallet);
   const known = new Map((goods || []).map(good => [good.name, good]));
   return (
-    <details ref={inventoryRef} className="scene-inventory" open>
+    <details className="scene-inventory" open>
       <summary>
         <Icon name="bag" size={15} />
         {t("studio:worldDetail.character.inventory")}
@@ -102,7 +102,7 @@ export function Inventory({ inventory, wallet, goods, inventoryRef }) {
   );
 }
 
-function MovementPicker({ movement, disabled }) {
+export function MovementPicker({ movement, disabled }) {
   const { t } = useTranslation("atlas");
   return <label className="scene-movement">
     <Icon name="walk" size={16} />
@@ -196,8 +196,6 @@ function Nearby({ present, creatures, onRegenerate }) {
 export default function ScenePanel({
   miniContext,
   time,
-  mapAvailable,
-  onOpenMap,
   scene,
   narrativeSheet,
   narrativeFacts = [],
@@ -216,18 +214,6 @@ export default function ScenePanel({
   const { t } = useTranslation("game");
   const [detail, setDetail] = useState(null);
   const [expanded, setExpanded] = useState(false);
-  const inventoryRef = useRef(null);
-
-  function showInventory() {
-    setExpanded(true);
-    requestAnimationFrame(() => {
-      const inventory = inventoryRef.current;
-      if (!inventory) return;
-      inventory.open = true;
-      inventory.querySelector("summary").focus({ preventScroll: true });
-      inventory.scrollIntoView({ block: "start" });
-    });
-  }
 
   const dateLabel = txt(time?.current_date_label) || (time?.day_number ? t("scenePanel.day", { count: time.day_number }) : "");
   const timeOfDay = txt(time?.time_of_day);
@@ -246,7 +232,7 @@ export default function ScenePanel({
 
   return (
     <>
-      <aside className={"scene-panel" + (expanded ? " is-open" : "")} aria-label={t("scenePanel.stateAria")}>
+      <aside id="scene-panel" className={"scene-panel" + (expanded ? " is-open" : "")} aria-label={t("scenePanel.stateAria")}>
         <button type="button" className="scene-panel-summary" onClick={() => setExpanded(v => !v)}
           aria-expanded={expanded} aria-label={expanded ? t("scenePanel.collapseAria") : t("scenePanel.expandAria")}>
           <Icon name={expanded ? "arrow-left" : "pin"} size={13} />
@@ -288,16 +274,7 @@ export default function ScenePanel({
           {(children || playerCharacter) && (
             <div className="scene-log">
               {children}
-              <button type="button" className="tablet-action" disabled={!mapAvailable} onClick={onOpenMap}>
-                <Icon name="map" size={21} />{t("locationMap.title")}
-              </button>
-              <button type="button" className="tablet-action" disabled={!playerCharacter} onClick={() => setDetail("character")}>
-                <Icon name="user" size={21} />{t("scenePanel.characterSheet")}
-              </button>
-              <button type="button" className="tablet-action" disabled={!playerCharacter} onClick={showInventory}>
-                <Icon name="bag" size={21} />{t("studio:worldDetail.character.inventory")}
-              </button>
-              {playerCharacter && <Inventory inventoryRef={inventoryRef} inventory={playerCharacter.inventory ?? narrativeSheet?.inventory} goods={playerCharacter.goods} wallet={playerCharacter.wallet ?? narrativeSheet?.wallet} />}
+              {playerCharacter && <Inventory inventory={playerCharacter.inventory ?? narrativeSheet?.inventory} goods={playerCharacter.goods} wallet={playerCharacter.wallet ?? narrativeSheet?.wallet} />}
             </div>
           )}
         </div>

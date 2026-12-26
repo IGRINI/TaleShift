@@ -7,8 +7,19 @@ import Icon from "./Icon.jsx";
 import "./header-model-picker.css";
 
 const speedNames = { standard: "Standard", fast: "Fast", ultrafast: "Ultrafast" };
+const shortSpeeds = { standard: "Std", fast: "Fast", ultrafast: "Ultra" };
 
-function PickerMenu({ label, title, buttonClass, triggerContent, disabled, onOpen, children }) {
+function RailLabel({ name, speed }) {
+  const label = name.split(" · ")[0].split("/").at(-1).replace(/^gpt[- ](?=\d+\.\d+[- ])/i, "");
+  const [first, ...rest] = label.split(/[- ]+/);
+  return <>
+    <b>{first}</b>
+    {rest.length > 0 && <span>{rest.join(" ")}</span>}
+    <small className={speed}><Icon name="bolt" size={11} />{shortSpeeds[speed]}</small>
+  </>;
+}
+
+function PickerMenu({ label, title, buttonClass, triggerContent, disabled, onOpen, rail, children }) {
   const trigger = useRef(null);
   const menu = useRef(null);
   const menuId = useId();
@@ -21,17 +32,17 @@ function PickerMenu({ label, title, buttonClass, triggerContent, disabled, onOpe
       panel.hidePopover();
       return;
     }
-    const anchor = trigger.current.parentElement;
+    const anchor = rail ? trigger.current : trigger.current.parentElement;
     let active = true;
     const update = () => computePosition(anchor, panel, {
       strategy: "fixed",
-      placement: "bottom-end",
+      placement: rail ? "right" : "bottom-end",
       middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 })],
     }).then(({ x, y }) => {
       if (!active) return;
       Object.assign(panel.style, { left: x + "px", top: y + "px", visibility: "visible" });
       if (!panel.contains(document.activeElement) || document.activeElement === panel) {
-        const item = panel.querySelector('[aria-checked="true"]') || panel.querySelector("button");
+        const item = panel.querySelector('[aria-checked="true"]:enabled') || panel.querySelector("button:enabled");
         (item || panel).focus({ preventScroll: true });
         item?.scrollIntoView({ block: "nearest" });
       }
@@ -42,10 +53,10 @@ function PickerMenu({ label, title, buttonClass, triggerContent, disabled, onOpe
       stop();
       panel.style.visibility = "hidden";
     };
-  }, [open, disabled]);
+  }, [open, disabled, rail]);
 
   function navigate(event) {
-    const items = Array.from(menu.current.querySelectorAll("button"));
+    const items = Array.from(menu.current.querySelectorAll("button:enabled"));
     if (!items.length) return;
     const index = items.indexOf(event.target);
     const next = {
@@ -93,7 +104,7 @@ function PickerMenu({ label, title, buttonClass, triggerContent, disabled, onOpe
   </>;
 }
 
-export default function HeaderModelPicker({ binding, connectors, models, loadingIds = [], busy, speed, onChange, onRefresh }) {
+export default function HeaderModelPicker({ binding, connectors, models, loadingIds = [], busy, speed, onChange, onRefresh, rail = false }) {
   const { t } = useTranslation("common");
   const [refreshing, setRefreshing] = useState(false);
   const groups = headerModelGroups(connectors, models);
@@ -111,22 +122,30 @@ export default function HeaderModelPicker({ binding, connectors, models, loading
     }
   }
 
-  return <div className="header-model-picker">
-    {speeds.options.length > 1 && (
-      <PickerMenu buttonClass={"model-speed " + speeds.value} disabled={busy || loadingIds.includes(binding.connector_id)}
-        label={t("model.speed") + " · " + speedNames[speeds.value]} triggerContent={<Icon name="bolt" size={17} />}>
-        {speeds.options.map(value => (
-          <button key={value} type="button" role="menuitemradio" aria-checked={speeds.value === value}
-            tabIndex={-1} onClick={() => { if (value !== speeds.value) onChange({ ...binding, game_speed: value }); }}>
-            <span>{speedNames[value]}<small>{t("model.speedDescription." + value)}</small></span>
-            {value === speeds.value && <Icon name="check" size={17} />}
-          </button>
-        ))}
-        <p>{t("model.speedHint")}</p>
-      </PickerMenu>
-    )}
-    <PickerMenu buttonClass="model-select" disabled={busy} onOpen={refresh} label={t("model.label") + " · " + name}
-      title={t("model.tooltip")} triggerContent={<><span>{name}</span><Icon name="chevron-down" size={14} /></>}>
+  const speedBusy = busy || loadingIds.includes(binding.connector_id);
+  const speedLabel = t("model.speed") + " · " + speedNames[speeds.value];
+  const modelLabel = t("model.label") + " · " + name;
+  const speedButtons = speeds.options.map(value => (
+    <button key={value} type="button" role="menuitemradio" aria-checked={speeds.value === value}
+      disabled={speedBusy} title={t("model.speedDescription." + value)}
+      tabIndex={-1} onClick={() => { if (value !== speeds.value) onChange({ ...binding, game_speed: value }); }}>
+      <span>{speedNames[value]}{!rail && <small>{t("model.speedDescription." + value)}</small>}</span>
+      {!rail && value === speeds.value && <Icon name="check" size={17} />}
+    </button>
+  ));
+  const modelMenu = (
+    <PickerMenu rail={rail} buttonClass={rail ? "rail-model" : "model-select"} disabled={busy} onOpen={refresh}
+      label={rail ? modelLabel + " · " + speedNames[speeds.value] : modelLabel}
+      title={rail ? name + " · " + speedNames[speeds.value] : t("model.tooltip")}
+      triggerContent={rail ? <RailLabel name={name} speed={speeds.value} />
+        : <><span>{name}</span><Icon name="chevron-down" size={14} /></>}>
+      {rail && <div className="rail-model-current">
+        <b>{name}</b>
+        {speeds.options.length > 1 ? <>
+          <div className="rail-speeds" role="group" aria-label={t("model.speed")}>{speedButtons}</div>
+          <small>{t("model.speedHint")}</small>
+        </> : <small>{speedLabel}</small>}
+      </div>}
       {loading && <small role="status">{t("connectors:picker.loadingModels")}</small>}
       {!loading && !groups.length && <small role="status">{t("connectors:picker.noModel")}</small>}
       {groups.map(group => <div key={group.id} role="group" aria-label={connectorName(group.connector)}>
@@ -141,5 +160,16 @@ export default function HeaderModelPicker({ binding, connectors, models, loading
       </div>)}
       {groups.some(group => group.id !== binding.connector_id) && <p>{t("model.changeNote")}</p>}
     </PickerMenu>
+  );
+  if (rail) return modelMenu;
+  return <div className="header-model-picker">
+    {speeds.options.length > 1 && (
+      <PickerMenu buttonClass={"model-speed " + speeds.value} disabled={speedBusy}
+        label={speedLabel} triggerContent={<Icon name="bolt" size={17} />}>
+        {speedButtons}
+        <p>{t("model.speedHint")}</p>
+      </PickerMenu>
+    )}
+    {modelMenu}
   </div>;
 }

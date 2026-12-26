@@ -1,5 +1,4 @@
 import Icon from "./Icon.jsx";
-import { isMini } from "../mini.js";
 import { useRef, useState, useEffect, useCallback, forwardRef, useMemo } from "react";
 import { Virtuoso } from "react-virtuoso";
 import Message from "./Message.jsx";
@@ -30,6 +29,7 @@ const Footer = () => <div className="list-pad-bottom" />;
 const VComponents = { List, Header, Footer };
 
 export default function Chat({
+  pulse = false,
   messages,
   storyBrief,
   lastChapter,
@@ -69,7 +69,7 @@ export default function Chat({
   }, []);
 
   useEffect(() => {
-    if (!isMini) return;
+    if (!pulse) return;
     let frame;
     function resize() {
       if (!atBottomRef.current || pausedRef.current) return;
@@ -79,11 +79,14 @@ export default function Chat({
       });
     }
     window.addEventListener("resize", resize);
+    const observer = new ResizeObserver(resize);
+    if (scrollerRef.current) observer.observe(scrollerRef.current);
     return () => {
+      observer.disconnect();
       window.removeEventListener("resize", resize);
       cancelAnimationFrame(frame);
     };
-  }, [scrollToBottom]);
+  }, [pulse, scrollToBottom]);
 
   // Wire user-intent listeners onto Virtuoso's scroller. An upward wheel/drag suspends
   // auto-stick immediately, so streaming text stops yanking the view back down; reaching the
@@ -190,7 +193,8 @@ export default function Chat({
             </div>
           )}
           alignToBottom
-          followOutput={isMini && (atBottom => atBottom && !pausedRef.current ? "auto" : false)}
+          initialTopMostItemIndex={pulse && messages.length ? { index: "LAST", align: "end" } : 0}
+          followOutput={pulse && (atBottom => atBottom && !pausedRef.current ? "auto" : false)}
           skipAnimationFrameInResizeObserver
           atBottomThreshold={120}
           atBottomStateChange={onAtBottom}

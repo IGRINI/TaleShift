@@ -28,7 +28,9 @@ In **Narrative**, try *The Blackwood Crossing*. Play the ferrymaster facing an o
 
 In any ruleset, ask an adventurers’ guild about work or speak to an NPC who needs help. Open the **Quest journal** on the right to compare the offers, check the destination, difficulty and payment, and accept a job. The journal tracks your arrival and completed objectives as you play.
 
-Use the button to the left of the story title to collapse or expand the game list. TaleShift remembers this choice on desktop. On mobile, use the button in the top bar to open the menu with games and sections.
+On desktop, use the button to the left of the story title to collapse or expand the game list. TaleShift remembers this choice.
+
+On phones in portrait and on iPad in either orientation, the normal server address opens the Mini layout. Use the top bar to switch sections and the clock on the left to switch games. At 620 pixels wide, the character and scene panel appears beside the chat. The top-left button hides or restores that panel. TaleShift remembers the choice on this device. In a narrower window, tap the location above the chat to see the scene.
 
 In long campaigns the GM looks for a natural chapter break. On your next action it prepares a recap, and a new chat opens once that turn succeeds. The world, character, quests, NPC memories and turn count carry over. The previous chat stays in the game list as an **Autosave** with its full transcript. Use **⋯ → End chapter** after any completed turn to switch manually. **⋯ → Campaign chronicle** lists chapter recaps, consequences, unfinished business and links to available saves. Deleting an autosave keeps its recap but removes its dialogue from the GM's search.
 
@@ -251,7 +253,7 @@ Enter the server origin, including its port, for example `http://127.0.0.1:8000`
 
 Click the icon to show or hide Mini. Drag the header or empty space in the left rail to move the window. Drag the edges to resize it. Mini starts at 372 × 690 and remembers its size and position across restarts. At 620 pixels wide, the scene appears beside the chat. The diagonal arrows also switch between the compact and expanded layouts.
 
-The left rail has the character portrait, the **Why it happened** journal (question mark), the context ring and the clock for switching games. Use **+** by the input for the model picker.
+The left rail has the character portrait, the **Why it happened** journal (question mark), the context ring and the clock for switching games. Tap the model name with the lightning bolt to choose a model and its supported speeds. The speaker at the top right toggles narration. Choose the travel method next to the chat input. These controls are shared with the mobile layout.
 
 ## Important limitations
 

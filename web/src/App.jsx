@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
+import { useMemo, useState, useEffect, useLayoutEffect, useRef, useCallback, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "./i18n/index.js";
 import {
@@ -27,6 +27,8 @@ import {
   clearSpeechCache,
 } from "./ttsStore.js";
 import Header from "./components/Header.jsx";
+import HeaderModelPicker from "./components/HeaderModelPicker.jsx";
+import Icon from "./components/Icon.jsx";
 import { isMini } from "./mini.js";
 import MiniRail from "./components/MiniRail.jsx";
 import Chat from "./components/Chat.jsx";
@@ -42,7 +44,7 @@ import NarrativeJournal from "./components/NarrativeJournal.jsx";
 import RulesetPicker, { LEGACY, NARRATIVE } from "./components/RulesetPicker.jsx";
 import BasePickerModal from "./components/BasePickerModal.jsx";
 import GameContextBar from "./components/GameContextBar.jsx";
-import ScenePanel from "./components/ScenePanel.jsx";
+import ScenePanel, { MovementPicker } from "./components/ScenePanel.jsx";
 import useSaveCharacterControl from "./components/SaveCharacterControl.jsx";
 import QuestJournal from "./components/QuestJournal.jsx";
 import CharacterNotes from "./components/CharacterNotes.jsx";
@@ -301,10 +303,21 @@ export default function App() {
   const messages = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const dev = useDevSettings();
   const visibility = useMemo(() => computeVisibility(dev), [dev]);
-  const { mobile, tablet, open: chatsOpen, toggle: toggleChats, closeDrawer: closeChatsOnMobile } = useGameSidebar();
+  const {
+    mobile, tablet, pulse, wide, sceneOpen, toggleScene,
+    open: chatsOpen, toggle: toggleChats, closeDrawer: closeChatsOnMobile,
+  } = useGameSidebar();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [miniPanel, setMiniPanel] = useState(null);
-  const miniDrafts = useMemo(() => isMini ? new Map() : null, []);
+  const drafts = useMemo(() => new Map(), []);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle("mini", pulse);
+    root.classList.toggle("mini-mobile", pulse && !isMini);
+    root.classList.toggle("mini-tablet", tablet);
+    root.classList.toggle("mini-native", isMini && !!window.__TAURI__);
+    if (!pulse) setMiniPanel(null);
+  }, [pulse, tablet]);
   const visibleMessages = useMemo(
     () => {
       const visible = messages.filter((m) => isMessageVisible(m, visibility));
@@ -2676,7 +2689,7 @@ export default function App() {
   const interactionBusy = busy || chatActionBusy || initialStateLoading || !!pendingTurn;
   const modelWindow = currentModel?.context_window || currentModel?.max_context_window || 0;
   const checkJournal = srv.narrative && (
-    <NarrativeJournal key={`check-journal-${activeChatId}`} compact={isMini}
+    <NarrativeJournal key={`check-journal-${activeChatId}`} compact={pulse}
       state={srv.narrative} playerName={srv.playerCharacter?.name} npcs={srv.npcs} />
   );
   const mapChat = chats.find(chat => sameChatId(chat.id, activeChatId));
@@ -2693,10 +2706,21 @@ export default function App() {
     activeChatId, srv.playerCharacter, srv.charRef, characters, onSaveCharacter
   );
   const sceneBackgroundUrl = isGame ? textValue(srv.scene?.image_url) : "";
+  const modelPicker = !mainView.endsWith("-studio") && (
+    <HeaderModelPicker rail={pulse} binding={srv.modelBinding} connectors={connectors} models={models}
+      speed={srv.gameSpeed} loadingIds={connectorModelsLoadingIds} busy={interactionBusy || !activeChatId}
+      onChange={onModelChange} onRefresh={refreshHeaderModels} />
+  );
+  const speechLabel = t(speechMuted ? "game:tts.enable" : "game:tts.disable");
+  const speechToggle = settings.tts_enabled && (
+    <button type="button" className="mic-btn speech-toggle" aria-pressed={!speechMuted}
+      title={speechLabel} aria-label={speechLabel} onClick={toggleSpeech}>
+      <Icon name={speechMuted ? "muted" : "volume"} size={20} />
+    </button>
+  );
   const gameContext = (
     <GameContextBar
       key={`game-context-${activeChatId}`}
-      time={srv.time}
       onToggleChats={mobile ? undefined : toggleChats}
       chatsOpen={chatsOpen}
       story={contextStory}
@@ -2725,7 +2749,7 @@ export default function App() {
   );
   const journals = (
     <>
-      {activeChatId && <QuestJournal compact={isMini}
+      {activeChatId && <QuestJournal compact={pulse}
         key={activeChatId}
         quests={srv.quests}
         onShowHex={hex => openAtlas({ chatId: activeChatId, hex })}
@@ -2734,7 +2758,7 @@ export default function App() {
         onTurn={sendTurn}
         onTravel={requestMappedLocationTravel}
       />}
-      {activeChatId && <CharacterNotes compact={isMini} key={"notes-" + activeChatId}
+      {activeChatId && <CharacterNotes compact={pulse} key={"notes-" + activeChatId}
         chatId={activeChatId} name={srv.playerCharacter?.name} />}
     </>
   );
@@ -2744,11 +2768,15 @@ export default function App() {
     <div className="app">
       {!isMini && sceneBackgroundUrl && <SceneBackground url={sceneBackgroundUrl} />}
       <Header
+        pulse={pulse}
+        wide={wide}
+        sceneOpen={sceneOpen}
+        onToggleScene={toggleScene}
         settingsOpen={settingsOpen}
         setSettingsOpen={setSettingsOpen}
-        onMiniSheet={isMini && (srv.playerCharacter || srv.narrative?.player_character) ? () => setMiniPanel("character") : undefined}
-        onRefreshHeaderModels={refreshHeaderModels}
-        modelChangeBusy={interactionBusy || !activeChatId}
+        onMiniSheet={pulse && (srv.playerCharacter || srv.narrative?.player_character) ? () => setMiniPanel("character") : undefined}
+        modelPicker={!pulse && modelPicker}
+        speechToggle={pulse && speechToggle}
         onSaveEndpoint={saveConnectorEndpoint}
         onToggleChats={toggleChats}
         showChatToggle={mobile}
@@ -2767,7 +2795,6 @@ export default function App() {
         modelBinding={srv.modelBinding}
         settings={settings}
         settingsOptions={settingsOptions}
-        onModelChange={onModelChange}
         onSettingsChange={onSettingsChange}
         connectorAuthBusyIds={connectorAuthBusyIds}
         connectorAuthCancellingIds={connectorAuthCancellingIds}
@@ -2794,12 +2821,14 @@ export default function App() {
           onNavBestiary={showBestiary}
           onNavAtlas={showAtlas}
         />
-        {/* дровер смонтирован во всех вьюхах: на мобилке он носит навигацию
-            разделов; на десктопе вне игры прячется CSS'ом (.sidebar-off-game) */}
-        {isMini && (
+        {pulse && (
           <MiniRail panel={miniPanel} setPanel={setMiniPanel} onChats={toggleChats}
             onSettings={() => setSettingsOpen(true)}
-            indicators={<>{checkJournal}<ContextRing context={contextUsage} modelWindow={modelWindow} placement="right" /></>}
+            indicators={<>
+              {modelPicker}
+              {checkJournal}
+              <ContextRing context={contextUsage} modelWindow={modelWindow} placement="right" />
+            </>}
             playerCharacter={srv.playerCharacter} narrativeSheet={srv.narrative?.player_character}
             scene={srv.scene} sceneFacts={srv.narrative?.facts?.filter(f => f.subject !== "player")}
             npcs={srv.npcs} statusLabels={srv.statusLabels}
@@ -2959,14 +2988,12 @@ export default function App() {
           </main>
         ) : (
           <main className="chat-pane">
-            <div className="chat-pane-body">
-              {!isMini && gameContext}
+            <div className={"chat-pane-body" + (wide && !sceneOpen ? " scene-collapsed" : "")}>
+              {!pulse && gameContext}
               <ScenePanel
-                miniContext={isMini ? gameContext : null}
-                movement={movement} movementDisabled={interactionBusy || !activeChatId}
+                miniContext={pulse ? gameContext : null}
+                movement={!pulse && movement} movementDisabled={interactionBusy || !activeChatId}
                 onEquipmentTurn={!interactionBusy && activeChatId ? sendTurn : undefined}
-                mapAvailable={locationMapAvailable}
-                onOpenMap={openLocationMap}
                 key={`scene-panel-${activeChatId}`}
                 time={srv.time}
                 scene={srv.scene}
@@ -2982,7 +3009,7 @@ export default function App() {
                 momentDisabled={interactionBusy}
                 basePortraitActions={basePortraitActions}
               >
-                {!isMini && journals}
+                {!pulse && journals}
               </ScenePanel>
               {initialGameError ? (
                 <div className="chat game-load-error" role="alert">
@@ -2994,6 +3021,7 @@ export default function App() {
               ) : <SpeechContext.Provider value={speechContext}>
                 <Chat
                   key={`chat-timeline-${activeChatId}`}
+                  pulse={pulse}
                   messages={visibleMessages}
                   storyBrief={srv.storyBrief}
                   lastChapter={srv.chapters.at(-1)}
@@ -3010,10 +3038,11 @@ export default function App() {
                   onRegenerateVisual={onRegenerateVisual}
                 />
               </SpeechContext.Provider>}
-              {!isMini && checkJournal}
+              {!pulse && checkJournal}
               <Composer
-                key={isMini ? `composer-${activeChatId}` : "composer"}
-                drafts={miniDrafts}
+                key={`composer-${activeChatId}`}
+                pulse={pulse}
+                drafts={drafts}
                 onSend={send}
                 onInterruptReading={readingTurn ? interruptReading : undefined}
                 chatId={activeChatId}
@@ -3030,8 +3059,9 @@ export default function App() {
                 modelWindow={modelWindow}
                 speechToTextEnabled={speechToTextEnabled}
                 localStt={localStt}
-                speechMuted={speechMuted}
-                onToggleSpeech={settings.tts_enabled ? toggleSpeech : undefined}
+                leadingControl={pulse
+                  ? <MovementPicker movement={movement} disabled={interactionBusy || !activeChatId} />
+                  : speechToggle}
               />
             </div>
           </main>

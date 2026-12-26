@@ -9,6 +9,8 @@ const P = {
   moon: <path d="M20.5 14.2a8.6 8.6 0 0 1-10.7-10.7 8.7 8.7 0 1 0 10.7 10.7Z" />,
   // навигация / шелл
   "panel-left": <><rect x="3" y="4.5" width="18" height="15" rx="2" /><path d="M9.5 4.5v15" /></>,
+  "panel-close": <><rect x="2" y="4" width="20" height="16" rx="2" /><path d="M9 4v16m8-11-3 3 3 3" /></>,
+  "panel-open": <><rect x="2" y="4" width="20" height="16" rx="2" /><path d="M9 4v16m5-11 3 3-3 3" /></>,
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   sliders: <><path d="M4 8h4.6M12.4 8H20M4 16h8.6M16.4 16H20" /><circle cx="10.5" cy="8" r="1.9" /><circle cx="14.5" cy="16" r="1.9" /></>,
   x: <path d="M6.2 6.2l11.6 11.6M17.8 6.2L6.2 17.8" />,

@@ -1,5 +1,4 @@
 import Icon from "./Icon.jsx";
-import { isMini } from "../mini.js";
 import PlayerTextInput from "./PlayerTextInput.jsx";
 import { trackComposerViewport } from "../composerViewport.js";
 import RewindDialog from "./RewindDialog.jsx";
@@ -321,6 +320,7 @@ function QuickReplies({ playerOptions, busy, onPick }) {
 }
 
 export default function Composer({
+  pulse = false,
   drafts,
   onSend,
   onInterruptReading,
@@ -338,8 +338,7 @@ export default function Composer({
   modelWindow,
   speechToTextEnabled = false,
   localStt = null,
-  speechMuted = false,
-  onToggleSpeech,
+  leadingControl,
 }) {
   const { t } = useTranslation("game");
   const [value, setValue] = useState(() => drafts?.get(chatId) || "");
@@ -674,26 +673,14 @@ export default function Composer({
             </div>
           ) : null}
           <div className="composer">
-            {onToggleSpeech && (
-              <button type="button" className="mic-btn speech-toggle" aria-pressed={!speechMuted}
-                title={t(speechMuted ? "tts.enable" : "tts.disable")}
-                aria-label={t(speechMuted ? "tts.enable" : "tts.disable")} onClick={onToggleSpeech}>
-                <Icon name={speechMuted ? "muted" : "volume"} size={20} />
-              </button>
-            )}
+            {leadingControl}
             <div className="inp-wrap">
-              {isMini && (
-                <button type="button" className="icon-btn mini-plus" popoverTarget="mini-tools"
-                  title={t("common:mini.tools")} aria-label={t("common:mini.tools")}>
-                  <Icon name="plus" size={20} />
-                </button>
-              )}
               <PlayerTextInput
                 id="inp"
                 inputRef={ref}
                 rows={1}
                 value={value}
-                placeholder={t(isMini ? "common:mini.placeholder" : "composer.placeholder")}
+                placeholder={t(pulse ? "common:mini.placeholder" : "composer.placeholder")}
                 autoComplete="off"
                 onValueChange={setValue}
                 onKeyDown={onKeyDown}
@@ -767,7 +754,7 @@ export default function Composer({
           <div id="status">
             <div>{compaction ? <CompactProgress value={compaction} /> :
               status ? <><span className="pulse" />{status}</> : null}</div>
-            {!isMini && <ContextRing context={contextUsage} modelWindow={modelWindow} />}
+            {!pulse && <ContextRing context={contextUsage} modelWindow={modelWindow} />}
           </div>
         </div>
         {vis.tokenCards ? <RunUsage run={runUsage} /> : null}

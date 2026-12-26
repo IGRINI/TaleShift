@@ -46,6 +46,23 @@ test("the model menu can be opened to refresh an empty catalog", () => {
   assert.doesNotMatch(html, /class="model-select"[^>]*disabled/);
 });
 
+test("the Mini rail opens a single picker with the current model and available speed choices", () => {
+  const html = render(["fast", "ultrafast"], { rail: true });
+  assert.equal(html.match(/aria-haspopup="menu"/g).length, 1);
+  assert.match(html, /class="rail-model" aria-label="Модель · GPT-6.2 Sol · Ultrafast"/);
+  assert.match(html, /<b>6.2<\/b><span>Sol<\/span>/);
+  assert.match(html, /class="rail-speeds".*Standard.*Fast.*aria-checked="true"[^>]*><span>Ultrafast/);
+  assert.match(html, /aria-checked="true"[^>]*><span>GPT-6.2 Sol/);
+  assert.match(render(["fast"], { rail: true, busy: true }), /class="rail-model"[^>]*disabled/);
+});
+
+test("a model without speed tiers still has a visible model button in Mini", () => {
+  const html = render([], { rail: true });
+  assert.match(html, /class="rail-model" aria-label="Модель · GPT-6.2 Sol · Standard"/);
+  assert.doesNotMatch(html, /rail-speeds|Ultrafast/);
+  assert.equal(html.match(/role="menuitemradio"/g).length, 1);
+});
+
 test("models only offer supported speeds and fall back to Standard after a refresh", () => {
   assert.doesNotMatch(render([]), /model-speed/);
   const html = render(["fast"]);

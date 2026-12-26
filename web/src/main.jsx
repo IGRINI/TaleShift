@@ -11,12 +11,6 @@ import "./styles-studio.css";
 import "./styles-visuals.css";
 import "./styles-search.css";
 import "./styles-connectors.css";
-import { isMini } from "./mini.js";
 import "./mini.css";
-
-if (isMini) {
-  document.documentElement.classList.add("mini");
-  if (window.__TAURI__) document.documentElement.classList.add("mini-native");
-}
 
 createRoot(document.getElementById("root")).render(<App />);

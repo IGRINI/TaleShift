@@ -15,15 +15,8 @@ function Control({ label, icon, onClick, disabled, children }) {
   );
 }
 
-export function MiniWindowButtons() {
+export function MiniWindowButtons({ wide }) {
   const { t } = useTranslation("common");
-  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 620px)").matches);
-  useEffect(() => {
-    const query = window.matchMedia("(min-width: 620px)");
-    const resize = () => setWide(query.matches);
-    query.addEventListener("change", resize);
-    return () => query.removeEventListener("change", resize);
-  }, []);
   if (!window.__TAURI__) return null;
   return <div className="mini-window">
     <Control label={t("mini.hide")} icon="minus" onClick={() => windowAction("hide")} />

@@ -1,51 +1,66 @@
 import { useCallback, useEffect, useState } from "react";
-import { isMini } from "./mini.js";
+import { isIPad, isMini } from "./mini.js";
 
 const storageKey = "gmlab.chatsOpen";
-const portraitTablet = "(min-width: 701px) and (max-width: 1220px) and (orientation: portrait)";
-export const drawerQuery = isMini ? "all" : "(max-width: 700px), " + portraitTablet;
+const sceneKey = "gmlab.miniSceneOpen";
+const narrowQuery = "(max-width: 700px)";
+const portraitQuery = "(max-width: 1220px) and (orientation: portrait)";
+const wideQuery = "(min-width: 620px)";
+export const drawerQuery = isMini || isIPad(globalThis.navigator) ? "all" : narrowQuery + ", " + portraitQuery;
 
-function readDesktopPreference() {
-  try {
-    return window.localStorage.getItem(storageKey) !== "0";
-  } catch {
-    return true;
-  }
+export function gameLayout(view = window) {
+  const narrow = view.matchMedia(narrowQuery).matches;
+  const portrait = view.matchMedia(portraitQuery).matches;
+  const pulse = isMini || isIPad(view.navigator) || portrait;
+  return {
+    mobile: pulse || narrow,
+    tablet: !isMini && pulse && !narrow,
+    pulse,
+    wide: pulse && view.matchMedia(wideQuery).matches,
+  };
+}
+
+function usePanelPreference(key) {
+  const [open, setOpen] = useState(() => {
+    try {
+      return window.localStorage.getItem(key) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(key, open ? "1" : "0");
+    } catch {}
+  }, [key, open]);
+  return [open, setOpen];
 }
 
 export default function useGameSidebar() {
-  const [tablet, setTablet] = useState(() => window.matchMedia(portraitTablet).matches);
-  const [mobile, setMobile] = useState(() => window.matchMedia(drawerQuery).matches);
-  const [desktopOpen, setDesktopOpen] = useState(readDesktopPreference);
+  const [layout, setLayout] = useState(gameLayout);
+  const { mobile } = layout;
+  const [desktopOpen, setDesktopOpen] = usePanelPreference(storageKey);
+  const [sceneOpen, setSceneOpen] = usePanelPreference(sceneKey);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   useEffect(() => {
-    const query = window.matchMedia(drawerQuery);
-    const portrait = window.matchMedia(portraitTablet);
+    const queries = [narrowQuery, portraitQuery, wideQuery].map(query => window.matchMedia(query));
     const onChange = () => {
-      setTablet(portrait.matches);
+      setLayout(gameLayout());
       setDrawerOpen(false);
-      setMobile(query.matches);
     };
-    query.addEventListener("change", onChange);
-    portrait.addEventListener("change", onChange);
+    for (const query of queries) query.addEventListener("change", onChange);
     return () => {
-      query.removeEventListener("change", onChange);
-      portrait.removeEventListener("change", onChange);
+      for (const query of queries) query.removeEventListener("change", onChange);
     };
   }, []);
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(storageKey, desktopOpen ? "1" : "0");
-    } catch {}
-  }, [desktopOpen]);
-
+  const toggleScene = useCallback(() => setSceneOpen(open => !open), [setSceneOpen]);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const toggle = useCallback(() => {
     const setOpen = mobile ? setDrawerOpen : setDesktopOpen;
     setOpen(open => !open);
-  }, [mobile]);
+  }, [mobile, setDesktopOpen]);
 
-  return { mobile, tablet: !isMini && tablet, open: mobile ? drawerOpen : desktopOpen, toggle, closeDrawer };
+  return { ...layout, sceneOpen, toggleScene, open: mobile ? drawerOpen : desktopOpen, toggle, closeDrawer };
 }
