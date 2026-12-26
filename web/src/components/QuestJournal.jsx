@@ -125,7 +125,7 @@ export default function QuestJournal({ quests, busy, currentLocation, onTurn, on
       {compact ? (
         <button type="button" className="icon-btn" title={t("title")} aria-label={t("title")}
           aria-haspopup="dialog" onClick={() => dialog.current.showModal()}>
-          <Icon name="flag" size={18} />
+          <Icon name="book-quill" size={18} />
         </button>
       ) : <div className="quest-heading">
         {current && <h3 className="scene-group-kicker">{t("current")}</h3>}
