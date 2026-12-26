@@ -119,7 +119,7 @@ impl CodexClient {
         // timeout (streaming must run indefinitely). reqwest has no read timeout
         // by default; we only set the connect timeout.
         let http = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(10))
+            .connect_timeout(std::time::Duration::from_secs(20))
             .pool_idle_timeout(None)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
