@@ -25,4 +25,5 @@ async-trait = "0.1"
 futures-util = "0.3"
 tiny_http = "0.12"
 tempfile = { workspace = true }
+tracing = { workspace = true }
 tokio = { workspace = true }

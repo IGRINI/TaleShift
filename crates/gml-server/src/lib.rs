@@ -8823,6 +8823,13 @@ async fn execute_turn(
             .map_err(|error| error.to_string())
     }));
     let progress_tx = ev_tx.clone();
+    use tracing::Instrument;
+    let span = tracing::info_span!(
+        "game_turn",
+        turn = turn_no,
+        connector = %fallback_binding.connector_id(),
+        model = %fallback_binding.model_id()
+    );
     let turn_handle = tokio::spawn(gml_orchestrator::compact::with_progress(move |data| {
         let _ = progress_tx.send(gml_types::Event::new("compact_progress", None, data, None));
     }, async move {
@@ -8840,7 +8847,7 @@ async fn execute_turn(
             None => run_turn_into(&mut session, &settings, &turn_text, ev_tx).await,
         };
         (session, outcome)
-    }));
+    }).instrument(span));
     control.attach_model_task(turn_handle.abort_handle());
     // If `execute_turn` is cancelled because its SSE response was dropped,
     // abort the nested orchestrator task instead of detaching it.
@@ -8905,6 +8912,13 @@ async fn execute_turn(
     }
 
     if !outcome.is_completed() {
+        tracing::warn!(
+            turn = turn_no,
+            connector = %fallback_binding.connector_id(),
+            model = %fallback_binding.model_id(),
+            retryable = outcome.retryable(),
+            "Game turn failed"
+        );
         // Drop the staged session and transcript. The last saved database row
         // remains the exact pre-turn state, so sending the same request is safe.
         return TurnDone::failed(request_id, outcome.retryable());

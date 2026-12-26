@@ -30,6 +30,7 @@ use crate::responses::{
 };
 use crate::stream::{channel as sse_channel, StreamAccumulator, StreamResult};
 
+mod diagnostics;
 mod images;
 #[cfg(test)]
 mod reasoning_tests;
@@ -445,7 +446,11 @@ impl CodexClient {
         let t0 = Instant::now();
         let use_responses_lite =
             payload.pointer("/input/0/type").and_then(Value::as_str) == Some("additional_tools");
-        let headers = self.auth_headers(true, use_responses_lite).await?;
+        let log = diagnostics::RequestLog::new("responses");
+        let headers = self
+            .auth_headers(true, use_responses_lite)
+            .await
+            .inspect_err(|_| log.failure("auth"))?;
         let resp = self
             .http
             .post(&self.responses_url)
@@ -453,11 +458,12 @@ impl CodexClient {
             .json(payload)
             .send()
             .await
-            .map_err(BackendError::new)?;
+            .map_err(|error| log.transport("send", error))?;
 
         if !resp.status().is_success() {
             let status = resp.status().as_u16();
             let body = resp.text().await.unwrap_or_default();
+            log.http(status, &body);
             return Err(BackendError::new(redacted_provider_error(status, &body)));
         }
 
@@ -479,7 +485,7 @@ impl CodexClient {
         // Faithful port of `_iter_events`: iterate over stripped lines; an empty
         // line flushes the accumulated `data:` lines as one event payload.
         'outer: while let Some(item) = byte_stream.next().await {
-            let bytes = item.map_err(BackendError::new)?;
+            let bytes = item.map_err(|error| log.transport("stream", error))?;
             buf.extend_from_slice(&bytes);
             loop {
                 let Some(pos) = buf.iter().position(|&b| b == b'\n') else {
@@ -502,8 +508,10 @@ impl CodexClient {
                             done = true;
                             break 'outer;
                         }
-                        let event = json_event(&payload_text)?;
-                        forward_event(&mut acc, &event, sink, content_channel)?;
+                        let event = json_event(&payload_text)
+                            .inspect_err(|_| log.failure("stream_json"))?;
+                        forward_event(&mut acc, &event, sink, content_channel)
+                            .inspect_err(|_| log.event(&event))?;
                         if acc.done {
                             done = true;
                             break 'outer;
@@ -521,8 +529,10 @@ impl CodexClient {
         if !done && !data_lines.is_empty() {
             let payload_text = data_lines.join("\n");
             if payload_text != "[DONE]" {
-                let event = json_event(&payload_text)?;
-                forward_event(&mut acc, &event, sink, content_channel)?;
+                let event =
+                    json_event(&payload_text).inspect_err(|_| log.failure("stream_json"))?;
+                forward_event(&mut acc, &event, sink, content_channel)
+                    .inspect_err(|_| log.event(&event))?;
             }
         }
 
@@ -762,7 +772,11 @@ fn sort_models_for_picker(models: &mut [Value]) {
 impl CodexClient {
     /// `list_models()` — the live model listing (fallible, like Python).
     pub(crate) async fn list_models_inner(&self) -> Result<Vec<Value>, BackendError> {
-        let headers = self.auth_headers(false, false).await?;
+        let log = diagnostics::RequestLog::new("models");
+        let headers = self
+            .auth_headers(false, false)
+            .await
+            .inspect_err(|_| log.failure("auth"))?;
         let resp = self
             .http
             .get(&self.models_url)
@@ -771,14 +785,18 @@ impl CodexClient {
             .timeout(std::time::Duration::from_secs(20))
             .send()
             .await
-            .map_err(BackendError::new)?;
+            .map_err(|error| log.transport("send", error))?;
         if !resp.status().is_success() {
+            log.http(resp.status().as_u16(), "");
             return Err(BackendError::new(format!(
                 "Codex models endpoint failed with status {}",
                 resp.status().as_u16()
             )));
         }
-        let data: Value = resp.json().await.map_err(BackendError::new)?;
+        let data: Value = resp
+            .json()
+            .await
+            .map_err(|error| log.transport("decode", error))?;
         // raw_models = data.get("models") or data.get("data") or []
         let raw_models = data
             .get("models")
