@@ -94,6 +94,98 @@ async fn defeated_enemy_leaves_world_granted_loot_in_the_playable_scene_once() {
 }
 
 #[tokio::test]
+async fn targeted_skinning_survives_an_empty_plan_and_never_rerolls_the_defeat() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = mock_state(&tmp);
+    let spy = install_identity_spy(&mut state);
+    let chat = hunting_campaign(&state).await;
+    let (status, _) = post(&state, "/settings", json!({"loot_enabled":true})).await;
+    assert_eq!(status, StatusCode::OK);
+    let name = starter_pack().creatures.remove(0).name;
+    spy.lock().unwrap().loot_reply = Some(
+        json!({"options":[{
+            "material":"horn","name":"Antlers","details":"One pair","quantity":2,"evidence":name
+        }]})
+        .as_object()
+        .unwrap()
+        .clone(),
+    );
+    call(
+        &spy,
+        json!({"op":"spawn","instances":[{"id":"stag","template_id":"deer"}]}),
+    );
+    let (_, spawn) = post_turn_request(&state, "Approach the stag", Some("approach")).await;
+    assert_successful_done(&spawn);
+    take_out(&state, &chat, &["stag"]);
+    call(
+        &spy,
+        json!({"op":"defeat","id":"stag","lost_materials":["horn"]}),
+    );
+    let (_, defeat) = post_turn_request(&state, "The antlers broke", Some("defeat")).await;
+    assert_successful_done(&defeat);
+    let world = state
+        .store
+        .load_chat("shared", &chat)
+        .unwrap()
+        .session
+        .world;
+    let remains = world.inspect_remains("stag").unwrap();
+    assert_eq!(remains["loot"]["items"], json!([]));
+    assert_eq!(remains["remains"]["lost_materials"], json!(["horn"]));
+    assert!(world
+        .local_creatures(true)
+        .iter()
+        .all(|c| c["id"] != "stag"));
+    let harvest = json!({"op":"harvest","id":"stag","parts":[
+        {"name":"Deer hide","material":"hide","details":"One intact hide."}
+    ]});
+    call(&spy, json!({"op":"encounter","id":"stag"}));
+    call(&spy, harvest.clone());
+    spy.lock()
+        .unwrap()
+        .scripted_calls
+        .push_back(ParsedCall::new(
+            "take_item",
+            json!({"item_id":"harvest_stag_hide"})
+                .as_object()
+                .unwrap()
+                .clone(),
+            "pack",
+        ));
+    let (_, skin) =
+        post_turn_request(&state, "Skin the stag and pack the hide", Some("skin")).await;
+    assert_successful_done(&skin);
+    call(&spy, harvest);
+    let (_, repeat) = post_turn_request(&state, "Check the body again", Some("repeat")).await;
+    assert_successful_done(&repeat);
+    let world = state
+        .store
+        .load_chat("shared", &chat)
+        .unwrap()
+        .session
+        .world;
+    assert_eq!(world.economy.items.len(), 1);
+    assert_eq!(world.goods_view()[0]["source"]["creature_id"], "stag");
+    assert_eq!(world.goods_view()[0]["spec"]["material"], "hide");
+    assert_eq!(
+        world.inspect_remains("stag").unwrap()["loot"],
+        remains["loot"]
+    );
+    let data = spy.lock().unwrap();
+    assert_eq!(data.loot_requests.len(), 1);
+    assert!(data
+        .tools
+        .iter()
+        .any(|tools| tools.to_string().contains("harvest")));
+    assert!(data
+        .messages
+        .last()
+        .unwrap()
+        .to_string()
+        .contains("harvest_stag_hide"));
+}
+
+#[tokio::test]
 async fn encounter_art_is_immutable_replayable_and_available_only_after_observation() {
     use sha2::{Digest, Sha256};
 

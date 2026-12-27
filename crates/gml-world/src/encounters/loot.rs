@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
+mod harvest;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct DefeatLoot {
     species_chance: u8,
@@ -16,10 +18,53 @@ pub(super) struct DefeatLoot {
     materials: Vec<Value>,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Remains {
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    lost_materials: BTreeSet<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unavailable_reason: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    claimed: Vec<RecoveredPart>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct RecoveredPart {
+    item_id: String,
+    material: String,
+    quantity: u16,
+}
+
+impl Remains {
+    pub(super) fn is_empty(&self) -> bool {
+        self.lost_materials.is_empty()
+            && self.unavailable_reason.is_none()
+            && self.claimed.is_empty()
+    }
+
+    pub(super) fn restore_legacy_claims(&mut self, loot: &DefeatLoot) {
+        if self.claimed.is_empty() {
+            self.claimed = loot
+                .materials
+                .iter()
+                .filter_map(|item| {
+                    Some(RecoveredPart {
+                        material: item["spec"]["material"].as_str()?.into(),
+                        item_id: item["id"].as_str()?.into(),
+                        quantity: item["spec"]["quantity"].as_u64()?.try_into().ok()?,
+                    })
+                })
+                .collect();
+        }
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct LootProposal {
-    items: Vec<DropItem>,
+    items: Option<Vec<DropItem>>,
+    lost_materials: BTreeSet<String>,
     unavailable_reason: Option<String>,
     world_drop: Option<WorldDrop>,
 }
@@ -48,6 +93,16 @@ struct DropItem {
     material: Option<String>,
     #[serde(default)]
     wear: crate::economy::Wear,
+}
+
+impl DropItem {
+    fn part(&self) -> Option<&str> {
+        if self.hide == Some(true) {
+            Some("hide")
+        } else {
+            self.material.as_deref()
+        }
+    }
 }
 
 fn validate_items(items: &[DropItem], natural_trophies: bool) -> Result<(), String> {
@@ -169,8 +224,18 @@ fn size_label(size: CreatureSize, locale: ContentLocale) -> &'static str {
 
 impl LootProposal {
     fn chances(&self, card: &CreatureTemplate, quality: LootQuality) -> Result<(u8, u8), String> {
-        validate_items(&self.items, card.loot_type == Some(LootType::NaturalTrophy))?;
-        for item in &self.items {
+        let items = self.items.as_deref().unwrap_or_default();
+        validate_items(items, card.loot_type == Some(LootType::NaturalTrophy))?;
+        for code in &self.lost_materials {
+            crate::economy::material(code)?;
+        }
+        for item in items {
+            if item
+                .part()
+                .is_some_and(|code| self.lost_materials.contains(code))
+            {
+                return Err("Omit destroyed parts from the species trophies".into());
+            }
             if let Some(code) = &item.material {
                 let m = crate::economy::material(code)?;
                 if item.quantity.unwrap_or(1) > super::trophy::limit(code, &m.unit, card.size) {
@@ -202,12 +267,15 @@ impl LootProposal {
             world_chance = drop_percent(drop.chance_percent);
         }
         if let Some(reason) = &self.unavailable_reason {
-            if reason.trim().is_empty() || reason.chars().count() > 600 || !self.items.is_empty() {
+            if reason.trim().is_empty() || reason.chars().count() > 600 || !items.is_empty() {
                 return Err("When the fiction leaves nothing recoverable, give the reason and omit species items".into());
             }
             species_chance = 0;
         }
-        if species_chance != 0 && self.items.is_empty() && card.loot_type.is_some() {
+        if self.items.as_ref().is_some_and(Vec::is_empty) {
+            species_chance = 0;
+        }
+        if species_chance != 0 && items.is_empty() && card.loot_type.is_some() {
             return Err(
                 "Supply plausible items for this species so its loot chance can be resolved".into(),
             );
@@ -257,6 +325,41 @@ impl World {
         let mut rng = self.loot_rng("bestiary_loot", id, &card.id);
         let species_hit = rng.range(1, 100) <= usize::from(species_chance);
         let world_hit = rng.range(1, 100) <= usize::from(world_chance);
+        let world_items = proposal
+            .world_drop
+            .iter()
+            .filter(|_| world_hit)
+            .flat_map(|d| &d.items);
+        let world_hides = world_items.clone().any(|item| item.hide == Some(true));
+        let drops = proposal
+            .items
+            .iter()
+            .flatten()
+            .filter(|item| species_hit && !(world_hides && item.hide == Some(true)))
+            .map(|item| (item, quality))
+            .chain(world_items.map(|item| (item, item.quality.unwrap_or(quality))))
+            .enumerate()
+            .map(|(index, (item, grade))| (item, grade, format!("loot_{id}_{}", index + 1)));
+        let (items, materials) = self.place_drops(id, drops)?;
+        let remains = &mut self.creatures.get_mut(id).unwrap().remains;
+        remains.lost_materials = proposal.lost_materials;
+        remains.unavailable_reason = proposal.unavailable_reason;
+        let result = DefeatLoot {
+            materials,
+            species_chance,
+            world_chance,
+            items,
+        };
+        Ok(self.settle_creature_defeat(id, result))
+    }
+
+    fn place_drops<'a>(
+        &mut self,
+        id: &str,
+        drops: impl Iterator<Item = (&'a DropItem, LootQuality, String)>,
+    ) -> Result<(Vec<SceneItem>, Vec<Value>), String> {
+        let creature = &self.creatures[id];
+        let card = &creature.template;
         let mut names: BTreeSet<_> = self
             .creatures
             .values()
@@ -280,28 +383,18 @@ impl World {
             .collect();
         let mut ids: BTreeSet<_> = self.scene.items.iter().map(|i| i.item_id.clone()).collect();
         ids.extend(self.economy.items.keys().cloned());
+        ids.extend(
+            creature
+                .remains
+                .claimed
+                .iter()
+                .map(|part| part.item_id.clone()),
+        );
         let mut goods = vec![];
         let mut items = Vec::new();
+        let mut claimed = Vec::new();
         let locale = self.world_canon.content_locale;
-        let world_hides = world_hit
-            && proposal
-                .world_drop
-                .as_ref()
-                .is_some_and(|drop| drop.items.iter().any(|item| item.hide == Some(true)));
-        let drops = proposal
-            .items
-            .iter()
-            .filter(|item| species_hit && !(world_hides && item.hide == Some(true)))
-            .map(|item| (item, quality))
-            .chain(
-                proposal
-                    .world_drop
-                    .iter()
-                    .filter(|_| world_hit)
-                    .flat_map(|d| &d.items)
-                    .map(|item| (item, item.quality.unwrap_or(quality))),
-            );
-        for (index, (item, item_quality)) in drops.enumerate() {
+        for (item, item_quality, base_id) in drops {
             let base = item.name.trim();
             let mut name = base.to_owned();
             for n in 2.. {
@@ -310,7 +403,6 @@ impl World {
                 }
                 name = format!("{base} ({n})");
             }
-            let base_id = format!("loot_{id}_{}", index + 1);
             let mut item_id = base_id.clone();
             for n in 2.. {
                 if ids.insert(item_id.clone()) {
@@ -344,6 +436,13 @@ impl World {
                 )?;
                 goods.push((item_id.clone(), good));
             }
+            if let Some(code) = item.part() {
+                claimed.push(RecoveredPart {
+                    item_id: item_id.clone(),
+                    material: code.into(),
+                    quantity: amount,
+                });
+            }
             items.push(SceneItem {
                 item_id,
                 name,
@@ -359,18 +458,18 @@ impl World {
             .map(|(id, g)| g.view(id))
             .collect::<Result<Vec<_>, _>>()?;
         self.economy.items.extend(goods);
-        let result = DefeatLoot {
-            materials,
-            species_chance,
-            world_chance,
-            items,
-        };
-        Ok(self.settle_creature_defeat(id, result))
+        self.scene.items.extend(items.iter().cloned());
+        self.creatures
+            .get_mut(id)
+            .unwrap()
+            .remains
+            .claimed
+            .extend(claimed);
+        Ok((items, materials))
     }
 
     fn settle_creature_defeat(&mut self, id: &str, result: DefeatLoot) -> Value {
         let response = json!({"defeated": id, "loot": result});
-        self.scene.items.extend(result.items.iter().cloned());
         let defeated = self
             .creatures
             .get_mut(id)

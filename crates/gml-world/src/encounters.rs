@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 mod loot;
 mod trophy;
-use loot::DefeatLoot;
+use loot::{DefeatLoot, Remains};
 
 fn image_digest(template: &CreatureTemplate) -> Result<Arc<str>, String> {
     if template.image.is_empty() {
@@ -29,6 +29,7 @@ pub struct CreatureInstance {
     pub active: bool,
     pub player_mount: bool,
     loot: Option<DefeatLoot>,
+    remains: Remains,
     image_digest: Arc<str>,
     observed: bool,
     awaiting_portrait: bool,
@@ -141,6 +142,8 @@ struct SavedCreature {
     player_mount: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loot: Option<DefeatLoot>,
+    #[serde(default, skip_serializing_if = "Remains::is_empty")]
+    remains: Remains,
     #[serde(default)]
     observed: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -202,6 +205,7 @@ impl CreatureInstance {
             active: true,
             player_mount: false,
             loot: None,
+            remains: Remains::default(),
             condition: String::new(),
             image_digest,
         }
@@ -356,8 +360,13 @@ impl World {
     }
 
     pub fn encounter_context(&self) -> String {
-        format!("CURRENT ENCOUNTER at {} (GM only). Inspect individuals with bestiary encounter. When an enemy is defeated, use bestiary defeat to resolve its loot under the world rules before narrating rewards. Creatures: {}",
-            self.encounter_place_id(), json!(self.local_creatures(false)))
+        let mut context = format!("CURRENT ENCOUNTER at {} (GM only). Inspect individuals with bestiary encounter. Resolve random trophies once with bestiary defeat. Creatures: {}",
+            self.encounter_place_id(), json!(self.local_creatures(false)));
+        let remains = self.local_remains();
+        if !remains.is_empty() {
+            context.push_str(&format!("\nDefeated here (GM only). An empty or different drop never implies damage. For requested intact parts use bestiary harvest, even after an earlier defeat. Check actual injuries and claimed parts: {}", json!(remains)));
+        }
+        context
     }
 
     pub(crate) fn creature_observations(&self, witness: &str) -> Vec<Value> {
@@ -548,6 +557,7 @@ impl World {
                 active: creature.active,
                 player_mount: creature.player_mount,
                 loot: creature.loot.clone(),
+                remains: creature.remains.clone(),
                 observed: Some(creature.observed),
                 awaiting_portrait: creature.awaiting_portrait,
             });
@@ -615,6 +625,10 @@ impl World {
             creature.condition = row.condition;
             creature.active = row.active;
             creature.player_mount = row.player_mount;
+            creature.remains = row.remains;
+            if let Some(loot) = &row.loot {
+                creature.remains.restore_legacy_claims(loot);
+            }
             creature.loot = row.loot;
             instances.insert(row.id, creature);
         }

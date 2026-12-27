@@ -86,8 +86,8 @@ impl World {
         let t = &c.template;
         let options: Vec<Candidate> =
             serde_json::from_value(plan["options"].clone()).map_err(|why| why.to_string())?;
-        if !(1..=8).contains(&options.len()) {
-            return Err("Expected 1 to 8 alternative trophies".into());
+        if options.len() > 8 {
+            return Err("Expected at most 8 alternative trophies".into());
         }
         let mut codes = BTreeSet::new();
         let mut usable = vec![];
@@ -129,7 +129,7 @@ impl World {
             }
         }
         if usable.is_empty() {
-            return Ok(json!({"unavailable_reason":"All suitable parts were lost"}));
+            return Ok(json!({"items":[]}));
         }
         let mut rng = self.loot_rng("trophy_part", id, &t.id);
         let index = rng.range(1, usable.len()) - 1;

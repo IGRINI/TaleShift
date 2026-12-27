@@ -1,5 +1,5 @@
 use gml_types::ContentLocale;
-use gml_world::bestiary::{starter_pack, LootQuality, LootType};
+use gml_world::bestiary::{starter_pack, CreatureSize, LootQuality, LootType};
 use gml_world::encounters::CreatureInstance;
 use gml_world::{MersenneTwister, World};
 use serde_json::{json, Value};
@@ -24,6 +24,215 @@ fn spawn(world: &mut World, id: &str, strength: u8, quality: LootQuality, kind: 
 
 fn hide() -> Value {
     json!({"name":"Deer hide","details":"One intact pelt from a full-grown doe.","hide":true})
+}
+
+fn part(code: &str, quantity: u16) -> Value {
+    json!({"material":code,"quantity":quantity,"name":format!("Intact {code}"),"details":"Recovered from the uninjured side."})
+}
+
+#[test]
+fn legacy_empty_roll_allows_skinning_once_without_changing_the_defeat_or_dice() {
+    let mut w = world();
+    spawn(
+        &mut w,
+        "boar",
+        10,
+        LootQuality::Epic,
+        LootType::NaturalTrophy,
+    );
+    let mut saved = w.saved_creatures();
+    saved["templates"]["deer"]["size"] = json!("large");
+    let boar = &mut saved["instances"][0];
+    boar["active"] = json!(false);
+    boar["loot"] = json!({"species_chance":83,"world_chance":0,"items":[]});
+    let receipt = json!({"defeated":"boar","loot":boar["loot"]});
+    w.restore_creatures(&saved).unwrap();
+    assert!(w.local_creatures(true).is_empty());
+    assert!(w.encounter_context().contains("boar"));
+    let before = w.rng_state();
+    let parts = json!([part("hide", 1)]);
+    let got = w.harvest_creature("boar", &parts).unwrap();
+    let good = &got["materials"][0];
+    assert_eq!(good["quality"], "epic");
+    assert_eq!(good["source"]["creature_id"], "boar");
+    assert_eq!(good["source"]["size"], "large");
+    assert_eq!(good["spec"]["quantity"], 1);
+    assert_eq!(w.rng_state(), before);
+    let id = good["id"].as_str().unwrap();
+    w.take_item(id, "", "pack").unwrap();
+    w.economy_action(&json!({"op":"sell","id":id,"request_id":"sale"}))
+        .unwrap();
+    w.restore_creatures(&w.saved_creatures()).unwrap();
+    let retry = w.harvest_creature("boar", &parts).unwrap();
+    assert_eq!(retry["items"], json!([]));
+    assert_eq!(retry["already_recovered"][0]["item_id"], id);
+    assert!(w.scene.items.is_empty());
+    assert!(w.economy.items.is_empty());
+    assert_eq!(w.defeat_creature("boar", &json!({})).unwrap(), receipt);
+}
+
+#[test]
+fn damaged_dragon_can_yield_separate_plates_after_a_claw_drop() {
+    let mut w = world();
+    spawn(
+        &mut w,
+        "dragon",
+        10,
+        LootQuality::Legendary,
+        LootType::NaturalTrophy,
+    );
+    let c = w.creatures.get_mut("dragon").unwrap();
+    let card = Arc::make_mut(&mut c.template);
+    card.size = CreatureSize::Gargantuan;
+    let receipt = w.defeat_creature("dragon", &json!({
+        "lost_materials":["hide"],"items":[{"name":"Claws","details":"Intact.","material":"claw","hide":false,"quantity":4}],
+        "world_drop":{"rule":"Always drops","species_chance_percent":100}
+    })).unwrap();
+    w.take_item("loot_dragon_1", "", "pack").unwrap();
+    w.restore_creatures(&w.saved_creatures()).unwrap();
+    let plates = part("scute", 36);
+    let invalid = json!([plates, part("hide", 1)]);
+    assert!(w.harvest_creature("dragon", &invalid).is_err());
+    assert!(w.scene.items.is_empty());
+    let got = w
+        .harvest_creature(
+            "dragon",
+            &json!([part("claw", 4), plates, part("tooth", 2)]),
+        )
+        .unwrap();
+    assert_eq!(got["already_recovered"][0]["item_id"], "loot_dragon_1");
+    assert_eq!(got["materials"][0]["spec"]["quantity"], 36);
+    assert_eq!(got["materials"][0]["quality"], "legendary");
+    assert_eq!(got["materials"][1]["spec"]["material"], "tooth");
+    assert_eq!(w.scene.items.len(), 2);
+    assert_eq!(w.defeat_creature("dragon", &json!({})).unwrap(), receipt);
+    assert_eq!(
+        w.harvest_creature("dragon", &json!([part("scale", 80)]))
+            .unwrap()["items"],
+        json!([])
+    );
+    assert_eq!(w.economy.items.len(), 3);
+}
+
+#[test]
+fn plates_in_the_trophy_roll_count_toward_the_total_harvest_across_reloads() {
+    let mut w = world();
+    spawn(
+        &mut w,
+        "dragon",
+        10,
+        LootQuality::Legendary,
+        LootType::NaturalTrophy,
+    );
+    Arc::make_mut(&mut w.creatures.get_mut("dragon").unwrap().template).size =
+        CreatureSize::Gargantuan;
+    let mut rolled = part("scute", 4);
+    rolled["hide"] = json!(false);
+    w.defeat_creature(
+        "dragon",
+        &json!({
+            "items":[rolled],"world_drop":{"rule":"Guaranteed","species_chance_percent":100}
+        }),
+    )
+    .unwrap();
+    let target = json!([part("scute", 36)]);
+    let got = w.harvest_creature("dragon", &target).unwrap();
+    assert_eq!(got["already_recovered"][0]["quantity"], 4);
+    assert_eq!(got["materials"][0]["spec"]["quantity"], 32);
+    w.restore_creatures(&w.saved_creatures()).unwrap();
+    assert_eq!(
+        w.harvest_creature("dragon", &target).unwrap()["items"],
+        json!([])
+    );
+    assert_eq!(
+        w.economy
+            .items
+            .values()
+            .map(|good| good.spec.quantity)
+            .sum::<u64>(),
+        36
+    );
+}
+
+#[test]
+fn harvest_requires_local_remains_and_valid_raw_parts_and_is_atomic() {
+    let mut w = world();
+    let parts = json!([part("hide", 1)]);
+    for id in ["doe", "gone", "ash"] {
+        spawn(&mut w, id, 2, LootQuality::Common, LootType::NaturalTrophy);
+    }
+    assert!(w.harvest_creature("doe", &parts).is_err());
+    w.change_creatures(&json!([{"id":"gone","active":false}]))
+        .unwrap();
+    assert!(w.harvest_creature("gone", &parts).is_err());
+    w.defeat_creature("ash", &json!({"unavailable_reason":"Disintegrated"}))
+        .unwrap();
+    assert!(w.harvest_creature("ash", &parts).is_err());
+    assert!(w
+        .defeat_creature("doe", &json!({"lost_materials":["hide"],"items":[hide()]}))
+        .is_err());
+    w.defeat_creature("doe", &json!({"items":[]})).unwrap();
+    w.scene.location_id = "city".into();
+    assert!(w.local_remains().is_empty());
+    assert!(w.harvest_creature("doe", &parts).is_err());
+    w.scene.location_id = "forest".into();
+    for invalid in [
+        json!([]),
+        json!([hide()]),
+        json!([part("hide", 2)]),
+        json!([part("hide", 1), part("hide", 1)]),
+        json!([part("hide", 1), part("magic_core", 1)]),
+        json!([part("gold", 1)]),
+        json!([part("leather", 1)]),
+        json!([part("scute", 36)]),
+        json!([part("eye", 3)]),
+        json!([{"material":"hide","quality":"divine","name":"Hide","details":"Skin"}]),
+    ] {
+        assert!(w.harvest_creature("doe", &invalid).is_err(), "{invalid}");
+    }
+    assert!(w.scene.items.is_empty());
+    assert!(w.economy.items.is_empty());
+    assert_eq!(
+        w.harvest_creature("doe", &parts).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn both_legacy_material_drops_and_explicit_world_hides_block_a_second_pelt() {
+    let mut w = world();
+    for id in ["legacy", "silver"] {
+        spawn(&mut w, id, 4, LootQuality::Rare, LootType::NaturalTrophy);
+    }
+    w.defeat_creature(
+        "legacy",
+        &json!({
+            "items":[{"material":"hide","hide":true,"name":"Pelt","details":"Intact"}],
+            "world_drop":{"rule":"Guaranteed","species_chance_percent":100}
+        }),
+    )
+    .unwrap();
+    w.defeat_creature("silver", &json!({"world_drop":{
+        "rule":"The hide turns silver","replaces_species":true,"chance_percent":100,"items":[hide()]
+    }})).unwrap();
+    let mut saved = w.saved_creatures();
+    saved["instances"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("remains");
+    w.restore_creatures(&saved).unwrap();
+    for id in ["legacy", "silver"] {
+        let result = w.harvest_creature(id, &json!([part("hide", 1)])).unwrap();
+        assert_eq!(result["items"], json!([]));
+        assert_eq!(
+            result["already_recovered"][0]["item_id"],
+            format!("loot_{id}_1")
+        );
+    }
+    assert_eq!(w.scene.items.len(), 2);
 }
 
 #[test]

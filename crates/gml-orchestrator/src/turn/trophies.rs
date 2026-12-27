@@ -6,6 +6,9 @@ pub(super) async fn defeat(session: &mut Session, id: &str, args: &Value) -> Res
     if !loot.is_object() {
         return Err("Expected loot object".into());
     }
+    if let Some(lost) = args.get("lost_materials") {
+        loot["lost_materials"] = lost.clone();
+    }
     let world = &mut session.world;
     if loot.get("items").is_some()
         || loot.get("unavailable_reason").is_some()
@@ -26,7 +29,7 @@ pub(super) async fn defeat(session: &mut Session, id: &str, args: &Value) -> Res
     for code in &excluded {
         gml_world::economy::material(code)?;
     }
-    let error="No reusable trophy plan. Retry defeat with explicit loot.items, material, quantity, hide, name and details grounded in this card, or unavailable_reason if nothing survives.";
+    let error="No reusable trophy plan. Retry defeat with explicit loot.items grounded in this card (material, quantity, hide, name and details), or [] for no random trophy. Use harvest separately for requested intact parts.";
     let plan = if let Some(cached) = world.economy.plans.get(&key) {
         cached.clone()
     } else {

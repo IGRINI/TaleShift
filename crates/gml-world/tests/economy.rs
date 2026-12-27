@@ -116,9 +116,14 @@ fn species_trophy_is_one_persistent_lot_and_consumed_once() {
     assert!(info.get("image").is_none());
     let plan = json!({"options":[{"material":"hide","name":"Deer hide","details":"Whole","evidence":info["name"],"quantity":1}]});
     w.economy.plans.insert(key, plan.clone());
-    assert!(
-        w.trophy_proposal("stag", &plan, &["hide".into()]).unwrap()["unavailable_reason"]
-            .is_string()
+    assert_eq!(
+        w.trophy_proposal("stag", &json!({"options":[]}), &[])
+            .unwrap(),
+        json!({"items":[]})
+    );
+    assert_eq!(
+        w.trophy_proposal("stag", &plan, &["hide".into()]).unwrap()["items"],
+        json!([])
     );
     let mut bad = plan.clone();
     bad["options"][0]["quantity"] = json!(2);

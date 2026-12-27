@@ -23,8 +23,20 @@ async fn perform(session: &mut Session, args: &Value) -> Result<Value, String> {
             let id = args["id"].as_str().ok_or("Missing defeated creature id")?;
             defeat(session, id, args).await
         }
+        Some("harvest") => {
+            let id = args["id"].as_str().ok_or("Missing defeated creature id")?;
+            if args.get("loot").is_some() || args.get("lost_materials").is_some() {
+                return Err(
+                    "Harvest uses parts only. Loot and lost_materials belong to defeat".into(),
+                );
+            }
+            session.world.harvest_creature(id, &args["parts"])
+        }
         Some("encounter") => {
             if let Some(id) = args.get("id").and_then(Value::as_str) {
+                if let Some(remains) = session.world.inspect_remains(id) {
+                    return Ok(remains);
+                }
                 let creature = session
                     .world
                     .present_creature(id)
@@ -37,7 +49,7 @@ async fn perform(session: &mut Session, args: &Value) -> Result<Value, String> {
                 );
             }
             Ok(
-                json!({"place_id":session.world.encounter_place_id(),"creatures":session.world.local_creatures(false)}),
+                json!({"place_id":session.world.encounter_place_id(),"creatures":session.world.local_creatures(false),"defeated":session.world.local_remains()}),
             )
         }
         Some("spawn") => {

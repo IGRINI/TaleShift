@@ -41,10 +41,27 @@ pub fn schema(campaign: Option<gml_types::Ruleset>) -> Value {
         fields["entire_library"] = json!({"type":"boolean","description":"Search all world libraries for templates to attach to this world."});
         "Build this world's reusable bestiary. Search before inventing. Read creature_types before authoring: reuse the closest existing type, or create a distinct type when none fits. For a requested creature or group, author the templates and publish them. Choose physical size for a typical adult; Medium is roughly an adult human. When placing creatures, allow room for their bodies and movement. Attach copies by id from the shared library. Publishing templates does not start an encounter."
     } else {
-        ops.extend(["spawn", "encounter", "update", "defeat", "mount", "release_mount"]);
+        ops.extend([
+            "spawn",
+            "encounter",
+            "update",
+            "defeat",
+            "harvest",
+            "mount",
+            "release_mount",
+        ]);
         fields["id"] = json!({"type":"string","description":"For mount or release_mount give the visible local individual id. Use mount only after acquisition, consent or successful taming, respecting anatomy and resolving opposition first. A Large or bigger riding animal can carry the hero. Wild or flying species require riding or animal_handling skill. A template alone never grants ownership. Release when sold or freed."});
         fields["loot"] = defeat_loot_schema();
-        fields["lost_materials"]=json!({"type":"array","items":{"type":"string"},"description":"On defeat, exclude destroyed parts by material code, e.g. hide. For natural_trophy and material normally omit loot.items to use the automatic per-species trophy planner. Keep world_drop if applicable."});
+        fields["lost_materials"] = json!({"type":"array","items":{"type":"string"},"description":"On defeat only. Permanently exclude only parts actually destroyed. Losing the whole hide does not destroy surviving individual plates. Keep world_drop if applicable."});
+        fields["parts"] = json!({"type":"array","minItems":1,"maxItems":24,
+            "description":"For harvest only. One lot per physical part the player actually recovers from this defeated individual. Respect anatomy, size, injuries, world laws and previous claims. No random or magical rewards. Quality comes from the source.",
+            "items":{"type":"object","additionalProperties":false,"required":["material","name","details"],"properties":{
+                "material":{"type":"string","description":"Raw body material code, e.g. hide (one whole skin), scute (separate armor plates), scale, claw, tooth, tusk, bone, flesh, blood. Use economy catalog for units."},
+                "name":text,"details":{"type":"string","description":"What survived and was recovered, in the campaign language."},
+                "quantity":{"type":"integer","minimum":1,"maximum":65535,"description":"Total recoverable units of this material from this body, including drops already counted. Only the difference is issued."},
+                "wear":{"type":"string","enum":["new","worn","damaged"]}
+            }}
+        });
         fields["instances"] = instances_schema();
         let (properties, required, instructions) = if campaign == Some(gml_types::Ruleset::Narrative) {
             (json!({"id":text,"transition":{"type":"string","enum":["hide","reveal","withdraw","return","taken_out"]}}),
@@ -56,7 +73,7 @@ pub fn schema(campaign: Option<gml_types::Ruleset>) -> Value {
         };
         fields["changes"] = json!({"type":"array","description":instructions,
             "items":{"type":"object","additionalProperties":false,"required":required,"properties":properties}});
-        "Use this library for ordinary creatures, enemies and packs. Search by environment, type, faction, group, strength or aggression, then spawn local instances. If a fitting species is missing, consult creature_types and publish its reusable template first. Encounter shows local instances and can inspect one by id. Size describes physical bulk, with Medium roughly an adult human. Use size and anatomy when judging passage, reach and available cover. Narrate reactions directly when the player is present: aggression expresses hostility; initiative expresses readiness to act first. Respect behavior, intelligence and can_speak. Keep hidden creatures out of narration until observed. These creatures have no NPC client or offscreen turns. On a defeated enemy with recoverable remains or possessions, use defeat with its id and loot before narrating rewards; also use defeat for a kill with no loot. Resolve combat first (Narrative requires taken_out). Use update for a withdrawal or surrender without recoverable spoils. Only narrate items returned by defeat. Use take_item when the player picks one up."
+        "Use this library for ordinary creatures, enemies and packs. Search by environment, type, faction, group, strength or aggression, then spawn local instances. If a fitting species is missing, consult creature_types and publish its reusable template first. Encounter shows active and defeated individuals here and can inspect one by id. Size describes physical bulk, with Medium roughly an adult human. Use size and anatomy when judging passage, reach and available cover. Narrate reactions directly when the player is present: aggression expresses hostility; initiative expresses readiness to act first. Respect behavior, intelligence and can_speak. Keep hidden creatures out of narration until observed. These creatures have no NPC client or offscreen turns. Resolve combat first (Narrative requires taken_out). Use update for withdrawal or surrender without spoils. Use defeat once per kill to resolve random trophies and world drops. For deliberate skinning or butchery use harvest with the same id and parts, even if defeat returned nothing or a different item. Use take_item for collection."
     };
     fields["op"] = json!({"type":"string","enum":ops});
     json!({"type":"function","function":{"name":"bestiary","description":description,"strict":false,
@@ -84,10 +101,10 @@ fn defeat_loot_schema() -> Value {
             "items":items
         }});
     json!({"type":"object","additionalProperties":false,
-        "description":"For defeat only. Choose plausible items from the frozen template's loot_type and loot_notes. Natural trophies inherit loot_quality and source strength. Type none means no species items; a missing legacy type is yours to infer. The engine resolves a single chance per defeated individual, starting at 10% and increasing with strength and rarity. Consider applicable campaign laws before submitting.",
+        "description":"For defeat only. Roll random trophies once per individual according to loot_type, loot_notes, strength and rarity. Type none means no species drop. For natural_trophy and material omit items to use the automatic planner. This roll never determines body condition or prevents later harvest.",
         "properties":{
             "items":items, "world_drop":world_drop,
-            "unavailable_reason":{"type":"string","description":"When the fiction leaves no recoverable body or possessions, explain why and omit species items. Applicable world laws still apply."}
+            "unavailable_reason":{"type":"string","description":"Only if no recoverable remains exist, e.g. complete disintegration. Permanently blocks harvest. Omit species items. For no random trophy with the body intact use items: [] instead. World laws still apply."}
     }})
 }
 
