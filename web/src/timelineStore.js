@@ -192,7 +192,21 @@ export function createTimeline() {
         rewindable: ev.rewindable === true,
       });
     } else if (k === "delta") {
-      if (d.channel === "gm_thinking") {
+      if (d.reset && sid) {
+        const npc = idxOf(sid, "npc");
+        if (npc != null && arr[npc].typing) {
+          update(npc, { revealed: false, response: "", speech: "" });
+        }
+        for (const type of ["gm_think", "narration"]) {
+          const index = idxOf(sid, type);
+          if (index == null) continue;
+          arr.splice(index, 1);
+          liveIdx.delete(sid + "|" + type);
+          for (const [key, i] of liveIdx) {
+            if (i > index) liveIdx.set(key, i - 1);
+          }
+        }
+      } else if (d.channel === "gm_thinking") {
         const i = ensureIdx(sid, "gm_think", () => ({ type: "gm_think", sid, text: "" }));
         update(i, { text: arr[i].text + d.text });
       } else if (d.channel === "gm_narration") {

@@ -19,6 +19,7 @@ pub use speed::GameSpeed;
 pub mod json_helpers;
 pub mod parsing;
 pub mod response_language;
+pub mod retry;
 pub mod vision;
 
 pub use backend::{

@@ -2,12 +2,52 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createTimeline } from "../src/timelineStore.js";
+import { applyArchitectDelta } from "../src/architectSegments.js";
 import { computeVisibility, isMessageVisible } from "../src/devSettings.js";
 
 globalThis.requestAnimationFrame = (callback) => {
   callback();
   return 1;
 };
+
+test("a model retry retracts only the interrupted narration and thinking", () => {
+  const store = createTimeline();
+  store.beginTurn();
+  store.dispatch({ kind: "player", data: "Look" });
+  store.dispatch({ kind: "gm_narration", sid: "1", data: "At the gate" });
+  store.dispatch({ kind: "gm_tool_call", data: { name: "roll_dice" } });
+  const prefix = store.getSnapshot();
+  store.dispatch({ kind: "delta", sid: "2", data: { channel: "gm_thinking", text: "draft" } });
+  store.dispatch({ kind: "delta", sid: "2", data: { channel: "gm_narration", text: "lost" } });
+  store.dispatch({ kind: "npc_start", sid: "3", agent: "Ada", data: { npc_id: "ada" } });
+  store.dispatch({ kind: "delta", sid: "2", data: { reset: true } });
+  store.dispatch({ kind: "delta", sid: "3", data: { channel: "npc_speech", text: "discard" } });
+  assert.equal(store.getSnapshot().at(-1).speech, "discard");
+  store.dispatch({ kind: "delta", sid: "3", data: { reset: true } });
+  assert.equal(store.getSnapshot().at(-1).revealed, false);
+  store.dispatch({ kind: "delta", sid: "3", data: { channel: "npc_speech", text: "Welcome" } });
+  store.dispatch({ kind: "delta", sid: "2", data: { channel: "gm_narration", text: "New" } });
+  const items = store.getSnapshot();
+  assert.deepEqual(items.slice(0, -2), prefix);
+  assert.equal(items.at(-2).response, "Welcome");
+  assert.equal(items.at(-2).npc_id, "ada");
+  assert.equal(items.at(-1).text, "New");
+  store.rollbackTurn();
+  assert.deepEqual(store.getSnapshot(), []);
+});
+
+test("architect retries keep prior turns and tool cards when replacing a draft", () => {
+  const previous = [{ sid: "arch-1", role: "assistant", content: "Kept" }, { sid: "arch-1", role: "tool" }];
+  const sid = "arch-2";
+  const segments = [
+    { sid, channel: "thinking", text: "draft" },
+    { sid, channel: "content", text: "lost" },
+    { sid, reset: true },
+    { sid, channel: "content", text: "re" },
+    { sid, channel: "content", text: "covered" },
+  ].reduce(applyArchitectDelta, previous);
+  assert.deepEqual(segments, [...previous, { sid, role: "assistant", content: "recovered" }]);
+});
 
 test("skill gains are visible in normal play, roll back with retries and survive transcript restore", () => {
   const event = { kind: "skill_gain", data: { skill: "air magic", turn: 12, previous_rank: 1, rank: 2 } };

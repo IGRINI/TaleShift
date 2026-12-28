@@ -17,7 +17,8 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 
 use crate::catalog::model_rows;
-use crate::endpoint::Transport;
+use crate::endpoint::{Endpoint, Transport};
+use gml_llm::retry::{connection_cause, AttemptError, ResponseAttempt};
 
 use gml_config::{Config, RuntimeSettings, SamplingPreset};
 
@@ -39,8 +40,6 @@ pub struct OpenAICompatClient {
     identity: SessionIdentity,
     /// `self.call_log` — appended on every call via `_remember`.
     call_log: Mutex<Vec<Map<String, Value>>>,
-    /// `self._last_stream_elapsed_ms` — set after each stream completes.
-    last_stream_elapsed_ms: Mutex<Option<f64>>,
     cfg: Arc<Config>,
     settings: Arc<RuntimeSettings>,
 }
@@ -74,7 +73,6 @@ impl OpenAICompatClient {
             model: Mutex::new(model),
             identity: SessionIdentity::new(),
             call_log: Mutex::new(Vec::new()),
-            last_stream_elapsed_ms: Mutex::new(None),
             cfg,
             settings,
         }
@@ -221,116 +219,226 @@ impl OpenAICompatClient {
         st
     }
 
-    /// `_post(payload)` — POST and parse JSON, attaching `_client_elapsed_ms`.
-    async fn post(&self, payload: &Value) -> Result<Value, BackendError> {
-        let t0 = Instant::now();
-        let resp = self
+    async fn completion_request(
+        &self,
+        endpoint: &Arc<Endpoint>,
+        payload: &Value,
+    ) -> Result<reqwest::Response, AttemptError> {
+        let response = self
             .transport
-            .request(reqwest::Method::POST, "chat/completions")
+            .completion_request(endpoint)?
             .json(payload)
             .send()
             .await
-            .map_err(BackendError::new)?;
-        let resp = resp.error_for_status().map_err(BackendError::new)?;
-        let mut data: Value = resp.json().await.map_err(BackendError::new)?;
-        let elapsed = t0.elapsed().as_secs_f64() * 1000.0;
-        if let Value::Object(ref mut m) = data {
-            m.insert("_client_elapsed_ms".to_string(), Value::from(elapsed));
+            .map_err(|error| {
+                if (error.is_connect() || error.is_timeout() || error.is_request())
+                    && connection_cause(&error).is_some()
+                {
+                    AttemptError::interrupted(error)
+                } else {
+                    BackendError::new(error).into()
+                }
+            })?;
+        if let Err(error) = response.error_for_status_ref() {
+            let after = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .map(|value| value.to_str().unwrap_or_default());
+            return Err(AttemptError::http(
+                response.status().as_u16(),
+                after,
+                BackendError::new(error),
+            ));
         }
-        Ok(data)
+        Ok(response)
     }
 
-    /// `_stream(payload)` — POST with streaming, parse SSE `data:` lines, invoke
-    /// `on_chunk` for each parsed JSON chunk. Sets `last_stream_elapsed_ms` at
-    /// the end.
-    ///
-    /// Python:
-    /// ```python
-    /// with self._http.stream("POST", url, json=payload) as r:
-    ///     r.raise_for_status()
-    ///     for line in r.iter_lines():
-    ///         if not line or not line.startswith("data:"):
-    ///             continue
-    ///         chunk = line[5:].strip()
-    ///         if chunk == "[DONE]":
-    ///             break
-    ///         try:
-    ///             yield json.loads(chunk)
-    ///         except Exception:
-    ///             continue
-    /// self._last_stream_elapsed_ms = (time.perf_counter() - t0) * 1000
-    /// ```
-    async fn stream<F: FnMut(Value)>(
-        &self,
-        payload: &Value,
-        mut on_chunk: F,
-    ) -> Result<(), BackendError> {
-        use futures_util::StreamExt;
-
-        let t0 = Instant::now();
-        let resp = self
-            .transport
-            .request(reqwest::Method::POST, "chat/completions")
-            .json(payload)
-            .send()
-            .await
-            .map_err(BackendError::new)?;
-        let resp = resp.error_for_status().map_err(BackendError::new)?;
-
-        let mut stream = resp.bytes_stream();
-        let mut buf: Vec<u8> = Vec::new();
-
-        while let Some(item) = stream.next().await {
-            let bytes = item.map_err(BackendError::new)?;
-            buf.extend_from_slice(&bytes);
-            // iter_lines() splits on line boundaries. Process complete lines.
-            loop {
-                let Some(pos) = buf.iter().position(|&b| b == b'\n') else {
-                    break;
-                };
-                let mut line: Vec<u8> = buf.drain(..=pos).collect();
-                // drop trailing \n and optional \r
-                if line.last() == Some(&b'\n') {
-                    line.pop();
+    async fn post(&self, payload: &Value) -> Result<Value, BackendError> {
+        let started = Instant::now();
+        let endpoint = self.transport.snapshot();
+        let mut sink = gml_llm::NullSink;
+        let mut attempt = ResponseAttempt::new("openai-compatible", &mut sink);
+        loop {
+            let result = async {
+                let response = self.completion_request(&endpoint, payload).await?;
+                let bytes = response.bytes().await.map_err(AttemptError::interrupted)?;
+                parse_json(&bytes)
+            }
+            .await;
+            match result {
+                Ok(mut data) => {
+                    if let Some(fields) = data.as_object_mut() {
+                        fields.insert(
+                            "_client_elapsed_ms".into(),
+                            Value::from(started.elapsed().as_secs_f64() * 1000.0),
+                        );
+                    }
+                    return Ok(data);
                 }
-                if line.last() == Some(&b'\r') {
-                    line.pop();
-                }
-                process_sse_line(&line, &mut on_chunk);
+                Err(error) => attempt.retry(error).await?,
             }
         }
-        // Process any trailing partial line without a newline (httpx iter_lines
-        // would also yield a final line at EOF).
-        if !buf.is_empty() {
-            process_sse_line(&buf, &mut on_chunk);
-        }
+    }
 
-        *self.last_stream_elapsed_ms.lock().expect("elapsed lock") =
-            Some(t0.elapsed().as_secs_f64() * 1000.0);
-        Ok(())
+    async fn stream(
+        &self,
+        payload: &Value,
+        sink: &mut (dyn DeltaSink + Send),
+        content_only: bool,
+    ) -> Result<(Completion, f64), BackendError> {
+        let started = Instant::now();
+        let endpoint = self.transport.snapshot();
+        let mut attempt = ResponseAttempt::new("openai-compatible", sink);
+        loop {
+            let result = match self.completion_request(&endpoint, payload).await {
+                Ok(response) => read_stream(response, &mut attempt, content_only).await,
+                Err(error) => Err(error),
+            };
+            match result {
+                Ok(completion) => {
+                    return Ok((completion, started.elapsed().as_secs_f64() * 1000.0))
+                }
+                Err(error) => attempt.retry(error).await?,
+            }
+        }
     }
 }
 
-/// Decide whether an SSE line is a `data:` chunk and forward the parsed JSON.
-/// Returns `true` if `[DONE]` was seen (caller may stop, though we keep reading
-/// to drain — matching the practical effect of Python's `break`).
-fn process_sse_line<F: FnMut(Value)>(line: &[u8], on_chunk: &mut F) {
-    let Ok(text) = std::str::from_utf8(line) else {
-        return;
-    };
-    // `if not line or not line.startswith("data:"): continue`
-    if text.is_empty() || !text.starts_with("data:") {
-        return;
+fn parse_json(bytes: &[u8]) -> Result<Value, AttemptError> {
+    serde_json::from_slice(bytes).map_err(|error| {
+        if error.is_eof() {
+            AttemptError::interrupted(error)
+        } else {
+            BackendError::new(error).into()
+        }
+    })
+}
+
+#[derive(Default)]
+struct Completion {
+    thinking: String,
+    content: String,
+    calls: std::collections::BTreeMap<i64, ToolAcc>,
+    usage: Option<Value>,
+    timings: Option<Value>,
+    finished: bool,
+}
+
+impl Completion {
+    fn push(&mut self, obj: Value, sink: &mut (dyn DeltaSink + Send), content_only: bool) {
+        if let Some(usage) = obj.get("usage").filter(|v| is_truthy(v)) {
+            self.usage = Some(usage.clone());
+        }
+        if let Some(timings) = obj.get("timings").filter(|v| is_truthy(v)) {
+            self.timings = Some(timings.clone());
+        }
+        if self.finished {
+            return;
+        }
+        let choice = &obj["choices"][0];
+        self.finished = choice["finish_reason"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty());
+        let delta = &choice["delta"];
+        if !content_only {
+            if let Some(text) = delta["reasoning_content"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+            {
+                self.thinking.push_str(text);
+                sink.emit(channel::THINKING, text);
+            }
+        }
+        if let Some(text) = delta["content"].as_str().filter(|s| !s.is_empty()) {
+            self.content.push_str(text);
+            sink.emit(channel::CONTENT, text);
+        }
+        if let Some(calls) = delta["tool_calls"].as_array() {
+            for call in calls {
+                let acc = self
+                    .calls
+                    .entry(call["index"].as_i64().unwrap_or(0))
+                    .or_default();
+                if let Some(id) = call["id"].as_str().filter(|s| !s.is_empty()) {
+                    acc.id = id.to_owned();
+                }
+                if let Some(name) = call["function"]["name"].as_str().filter(|s| !s.is_empty()) {
+                    acc.name = name.to_owned();
+                }
+                if let Some(args) = call["function"]["arguments"].as_str() {
+                    acc.args.push_str(args);
+                }
+            }
+        }
     }
-    // chunk = line[5:].strip()
-    let chunk = text[5..].trim_matches(|c: char| c.is_whitespace());
-    if chunk == "[DONE]" {
-        return;
+}
+
+async fn read_stream(
+    response: reqwest::Response,
+    sink: &mut (dyn DeltaSink + Send),
+    content_only: bool,
+) -> Result<Completion, AttemptError> {
+    use futures_util::StreamExt;
+    let mut stream = response.bytes_stream();
+    let mut buf = Vec::new();
+    let mut result = Completion::default();
+    loop {
+        let chunk = if result.finished {
+            tokio::time::timeout(Duration::from_secs(5), stream.next())
+                .await
+                .unwrap_or_default()
+        } else {
+            stream.next().await
+        };
+        match &chunk {
+            Some(Ok(bytes)) => buf.extend_from_slice(bytes),
+            Some(Err(_)) if result.finished => break,
+            Some(Err(error)) => return Err(AttemptError::interrupted(error)),
+            None => buf.push(b'\n'),
+        }
+        while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = buf.drain(..=pos).collect();
+            let Some(data) = line.strip_prefix(b"data:") else {
+                continue;
+            };
+            let data = data.trim_ascii();
+            if data == b"[DONE]" {
+                if result.finished || !result.content.is_empty() || !result.calls.is_empty() {
+                    return Ok(result);
+                }
+                return Err(AttemptError::interrupted("Empty chat completion stream"));
+            }
+            if data.is_empty() {
+                continue;
+            }
+            let obj = match parse_json(data) {
+                Ok(obj) => obj,
+                Err(_) if result.finished => return Ok(result),
+                Err(error) => return Err(error),
+            };
+            if !obj["error"].is_null() {
+                if result.finished {
+                    return Ok(result);
+                }
+                let error = BackendError::new(
+                    obj["error"]["message"]
+                        .as_str()
+                        .unwrap_or("Chat completion failed"),
+                );
+                return Err(AttemptError::event(&obj, error));
+            }
+            result.push(obj, sink, content_only);
+        }
+        if chunk.is_none() {
+            break;
+        }
     }
-    if let Ok(v) = serde_json::from_str::<Value>(chunk) {
-        on_chunk(v);
+    if !result.finished {
+        return Err(AttemptError::interrupted(
+            "Chat completion stream ended before completion",
+        ));
     }
-    // else: continue (skip malformed chunk)
+    Ok(result)
 }
 
 /// `_payload(...)` — free function so it can be unit-tested without a live
@@ -734,69 +842,9 @@ impl Backend for OpenAICompatClient {
     ) -> Result<ChatStreamOutput, BackendError> {
         let payload = self.payload(messages, tools, think_flag, false, true, reasoning_role);
 
-        let mut t_parts: Vec<String> = Vec::new();
-        let mut c_parts: Vec<String> = Vec::new();
-        // tool_acc: index -> {id, name, args}
-        let mut tool_acc: std::collections::BTreeMap<i64, ToolAcc> =
-            std::collections::BTreeMap::new();
-        let mut usage: Option<Value> = None;
-        let mut timings: Option<Value> = None;
-
-        self.stream(&payload, |obj| {
-            if let Some(u) = obj.get("usage").filter(|v| is_truthy(v)) {
-                usage = Some(u.clone());
-            }
-            if let Some(t) = obj.get("timings").filter(|v| is_truthy(v)) {
-                timings = Some(t.clone());
-            }
-            let ch = obj.get("choices").and_then(|c| c.get(0));
-            let Some(ch) = ch else {
-                return;
-            };
-            let delta = ch.get("delta");
-            let Some(delta) = delta else {
-                return;
-            };
-            if let Some(t) = delta.get("reasoning_content").and_then(|v| v.as_str()) {
-                if !t.is_empty() {
-                    t_parts.push(t.to_string());
-                    sink.emit(channel::THINKING, t);
-                }
-            }
-            if let Some(c) = delta.get("content").and_then(|v| v.as_str()) {
-                if !c.is_empty() {
-                    c_parts.push(c.to_string());
-                    sink.emit(channel::CONTENT, c);
-                }
-            }
-            if let Some(Value::Array(tcs)) = delta.get("tool_calls") {
-                for tc in tcs {
-                    let idx = tc.get("index").and_then(|v| v.as_i64()).unwrap_or(0);
-                    let acc = tool_acc.entry(idx).or_default();
-                    if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
-                        if !id.is_empty() {
-                            acc.id = id.to_string();
-                        }
-                    }
-                    if let Some(func) = tc.get("function") {
-                        if let Some(name) = func.get("name").and_then(|v| v.as_str()) {
-                            if !name.is_empty() {
-                                acc.name = name.to_string();
-                            }
-                        }
-                        if let Some(args) = func.get("arguments").and_then(|v| v.as_str()) {
-                            if !args.is_empty() {
-                                acc.args.push_str(args);
-                            }
-                        }
-                    }
-                }
-            }
-        })
-        .await?;
-
-        // raw = [{id, type:"function", function:{name, arguments}} for ... if name]
-        let raw: Vec<Value> = tool_acc
+        let (result, elapsed_ms) = self.stream(&payload, sink, false).await?;
+        let raw: Vec<Value> = result
+            .calls
             .values()
             .filter(|a| !a.name.is_empty())
             .map(|a| {
@@ -811,18 +859,16 @@ impl Backend for OpenAICompatClient {
 
         let stats = self.remember(
             "chat_stream",
-            usage.as_ref(),
-            timings.as_ref(),
-            *self.last_stream_elapsed_ms.lock().expect("elapsed lock"),
+            result.usage.as_ref(),
+            result.timings.as_ref(),
+            Some(elapsed_ms),
         );
 
-        let content_joined: String = c_parts.concat();
-        let thinking_joined: String = t_parts.concat();
         Ok(ChatStreamOutput {
-            thinking: think(Some(&thinking_joined)),
-            content: clean(&content_joined),
+            thinking: think(Some(&result.thinking)),
+            content: clean(&result.content),
             calls: parse_tool_calls(Some(&raw_val)),
-            assistant_msg: assistant_msg(&content_joined, Some(&raw_val)),
+            assistant_msg: assistant_msg(&result.content, Some(&raw_val)),
             stats,
         })
     }
@@ -836,40 +882,13 @@ impl Backend for OpenAICompatClient {
     ) -> Result<JsonStreamOutput, BackendError> {
         let payload = self.payload(messages, None, think_flag, true, true, reasoning_role);
 
-        let mut parts: Vec<String> = Vec::new();
-        let mut usage: Option<Value> = None;
-        let mut timings: Option<Value> = None;
-
-        self.stream(&payload, |obj| {
-            if let Some(u) = obj.get("usage").filter(|v| is_truthy(v)) {
-                usage = Some(u.clone());
-            }
-            if let Some(t) = obj.get("timings").filter(|v| is_truthy(v)) {
-                timings = Some(t.clone());
-            }
-            let ch = obj.get("choices").and_then(|c| c.get(0));
-            if let Some(ch) = ch {
-                if let Some(c) = ch
-                    .get("delta")
-                    .and_then(|d| d.get("content"))
-                    .and_then(|v| v.as_str())
-                {
-                    if !c.is_empty() {
-                        parts.push(c.to_string());
-                        sink.emit(channel::CONTENT, c);
-                    }
-                }
-            }
-        })
-        .await?;
-
-        let joined: String = parts.concat();
-        let mut data = loads_map(&joined);
+        let (result, elapsed_ms) = self.stream(&payload, sink, true).await?;
+        let mut data = loads_map(&result.content);
         let stats = self.remember(
             "chat_json_stream",
-            usage.as_ref(),
-            timings.as_ref(),
-            *self.last_stream_elapsed_ms.lock().expect("elapsed lock"),
+            result.usage.as_ref(),
+            result.timings.as_ref(),
+            Some(elapsed_ms),
         );
         // If streaming produced no object, retry once through the non-streaming
         // JSON-object path.

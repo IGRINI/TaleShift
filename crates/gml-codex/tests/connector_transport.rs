@@ -41,7 +41,21 @@ async fn overlapping_catalog_reads_share_one_request_and_only_connections_cross_
         let failed = request(&server);
         assert!(failed.url().starts_with("/codex/models?"));
         let socket = *failed.remote_addr().unwrap();
-        failed.respond(Response::empty(503)).unwrap();
+        let retry = Header::from_bytes("Retry-After", "0").unwrap();
+        failed
+            .respond(Response::empty(503).with_header(retry.clone()))
+            .unwrap();
+        for _ in 0..3 {
+            let req = request(&server);
+            assert!(req.url().starts_with("/codex/models?"));
+            req.respond(Response::empty(503).with_header(retry.clone()))
+                .unwrap();
+        }
+        let interrupted = request(&server);
+        assert!(interrupted.url().starts_with("/codex/models?"));
+        interrupted
+            .respond(Response::from_string(r#"{"models":["#))
+            .unwrap();
         for id in ["first", "updated"] {
             let req = request(&server);
             assert_eq!(req.remote_addr(), Some(&socket));

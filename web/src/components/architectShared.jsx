@@ -20,6 +20,7 @@ import Spoiler from "./Spoiler.jsx";
 import MarkdownText from "./MarkdownText.jsx";
 import { fmtK } from "../util.js";
 import { VisibilityContext } from "../devSettings.js";
+import { applyArchitectDelta } from "../architectSegments.js";
 
 export const EMPTY_ARCHITECT_USAGE = { in: 0, out: 0, cached: 0, tokens: 0, calls: 0 };
 
@@ -101,15 +102,8 @@ export function useLiveSegments() {
   const [liveSegments, setLiveSegments] = useState([]);
   const liveSegmentsRef = useRef([]);
 
-  const appendLiveDelta = useCallback((sid, role, text) => {
-    if (!text) return;
-    const next = liveSegmentsRef.current.slice();
-    const index = next.findIndex(segment => segment.sid === sid && segment.role === role);
-    if (index >= 0) {
-      next[index] = { ...next[index], content: next[index].content + text };
-    } else {
-      next.push({ role, sid, content: text });
-    }
+  const appendLiveDelta = useCallback((delta) => {
+    const next = applyArchitectDelta(liveSegmentsRef.current, delta);
     liveSegmentsRef.current = next;
     setLiveSegments(next);
   }, []);

@@ -92,6 +92,27 @@ provider conversation state. Reset constructs fresh clients with the same
 binding. Connector-specific hidden response state is kept opaque inside stored
 assistant messages and is never interpreted by the core.
 
+## Interrupted model responses
+
+Codex, SuperGrok and OpenAI-compatible clients retry the current model call up
+to three times. Connection loss, an unfinished stream and temporary server
+errors share that limit. The default delays are 0.5, 1 and 2 seconds plus up
+to 250 ms of jitter. A numeric `Retry-After` of at most 10 seconds overrides
+the delay. HTTP 429 requires that header. Cancelling the call also cancels
+the wait.
+
+Codex keeps its fast connection retries and fresh DNS lookups before sending.
+A failed connection sequence that already took at least six seconds ends
+the attempt without another sequence. All attempts for a shared Codex model
+catalog lookup fit inside its 20-second deadline.
+
+Each attempt starts with a fresh response parser. After emitting any text,
+the connector may retry only if `DeltaSink::reset_attempt` retracts the draft.
+Game and architect streams use a delta with `reset: true` scoped to the current
+`sid`. Only the completed response supplies tool calls, history and usage.
+The same game turn keeps its earlier tool results. The upstream provider may
+still charge for work performed before a connection broke.
+
 ## HTTP contract
 
 - `GET /images/openai/key` for the key source only

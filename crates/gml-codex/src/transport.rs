@@ -1,5 +1,3 @@
-use std::error::Error;
-use std::io::ErrorKind;
 use std::time::Duration;
 
 use gml_config::Config;
@@ -45,28 +43,14 @@ pub(crate) fn retryable_connection(error: &reqwest::Error) -> Option<&'static st
     if error.is_timeout() {
         return Some("connect_timeout");
     }
-    let mut source = error.source();
-    while let Some(cause) = source {
-        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
-            match io.kind() {
-                ErrorKind::InvalidData | ErrorKind::InvalidInput | ErrorKind::PermissionDenied => {
-                    return None;
-                }
-                ErrorKind::ConnectionReset => return Some("connection_reset"),
-                ErrorKind::ConnectionAborted => return Some("connection_aborted"),
-                ErrorKind::ConnectionRefused => return Some("connection_refused"),
-                ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable => {
-                    return Some("unreachable");
-                }
-                ErrorKind::UnexpectedEof | ErrorKind::BrokenPipe => {
-                    return Some("connection_closed")
-                }
-                _ => {}
-            }
-        }
-        source = cause.source();
+    gml_llm::retry::connection_cause(error)
+}
+
+pub(crate) fn retryable_send(error: &reqwest::Error, elapsed: Duration) -> bool {
+    if error.is_connect() {
+        return elapsed < CONNECT_TIMEOUT && retryable_connection(error).is_some();
     }
-    Some("connection")
+    error.is_timeout() || (error.is_request() && gml_llm::retry::connection_cause(error).is_some())
 }
 
 fn provider(host: &'static str) -> ClientBuilder {

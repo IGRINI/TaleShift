@@ -122,6 +122,15 @@ impl Sink {
         }
         let _ = self.tx.send(e);
     }
+
+    fn reset_deltas(&self, agent: &str, sid: &str) {
+        self.emit(ev(
+            event_kind::DELTA,
+            Some(agent),
+            json!({"reset": true}),
+            Some(sid),
+        ));
+    }
 }
 
 // =========================================================================
@@ -706,6 +715,12 @@ struct GmDeltaCollector<'a> {
 }
 
 impl DeltaSink for GmDeltaCollector<'_> {
+    fn reset_attempt(&mut self) -> bool {
+        self.content_deltas.clear();
+        self.sink.reset_deltas("GM", self.sid);
+        true
+    }
+
     fn emit(&mut self, ch: &str, text: &str) {
         if ch == channel::THINKING {
             self.sink.emit(ev(
@@ -837,6 +852,11 @@ struct PreludeDeltaCollector<'a> {
 }
 
 impl DeltaSink for PreludeDeltaCollector<'_> {
+    fn reset_attempt(&mut self) -> bool {
+        self.sink.reset_deltas("GM", self.sid);
+        true
+    }
+
     fn emit(&mut self, ch: &str, text: &str) {
         if ch == channel::THINKING {
             self.sink.emit(ev(
@@ -6424,6 +6444,13 @@ struct NpcSpeechCollector<'a> {
 }
 
 impl DeltaSink for NpcSpeechCollector<'_> {
+    fn reset_attempt(&mut self) -> bool {
+        self.buf.clear();
+        *self.emitted = 0;
+        self.sink.reset_deltas(self.npc_label, self.sid);
+        true
+    }
+
     fn emit(&mut self, ch: &str, text: &str) {
         if ch != channel::CONTENT {
             return;

@@ -40,6 +40,9 @@ pub trait ArchitectStream {
     /// A content/thinking delta for the current hop. `channel` is
     /// [`gml_llm::channel::THINKING`] or [`gml_llm::channel::CONTENT`].
     fn delta(&mut self, channel: &str, text: &str, sid: &str);
+    fn reset_attempt(&mut self, _sid: &str) -> bool {
+        false
+    }
     /// A tool call the model just made, surfaced inline as it happens.
     fn tool(&mut self, call: &Value, sid: &str);
 }
@@ -47,6 +50,10 @@ pub trait ArchitectStream {
 /// A no-op [`ArchitectStream`] for callers that don't need streaming.
 pub struct NullArchitectStream;
 impl ArchitectStream for NullArchitectStream {
+    fn reset_attempt(&mut self, _sid: &str) -> bool {
+        true
+    }
+
     fn delta(&mut self, _channel: &str, _text: &str, _sid: &str) {}
     fn tool(&mut self, _call: &Value, _sid: &str) {}
 }
@@ -59,6 +66,10 @@ struct HopSink<'a> {
 }
 
 impl DeltaSink for HopSink<'_> {
+    fn reset_attempt(&mut self) -> bool {
+        self.inner.reset_attempt(&self.sid)
+    }
+
     fn emit(&mut self, ch: &str, text: &str) {
         if text.is_empty() {
             return;

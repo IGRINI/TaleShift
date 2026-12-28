@@ -1,3 +1,4 @@
+use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -117,6 +118,8 @@ async fn closed_tls_handshakes_retry_without_posting_a_turn() {
     );
     let error = result.unwrap_err();
     assert!(error.is_connect() && !error.is_timeout());
+    assert!(retryable_send(&error, Duration::from_millis(1500)));
+    assert!(!retryable_send(&error, CONNECT_TIMEOUT));
     assert_eq!(lookup.calls.load(Ordering::SeqCst), 3);
     closed.unwrap();
 }
@@ -131,6 +134,7 @@ async fn connection_validation_failures_are_final() {
             .await
             .unwrap_err();
         assert!(err.is_connect());
+        assert!(!retryable_send(&err, Duration::ZERO));
         assert_eq!(lookup.calls.load(Ordering::SeqCst), 1);
     }
 }

@@ -1,4 +1,4 @@
-use gml_llm::{channel, Backend, BackendError};
+use gml_llm::{channel, Backend, BackendError, DeltaSink};
 use gml_prompts::{render_prompt, PromptId};
 use gml_world::bestiary::{
     creature_schema, BestiaryPack, CreatureTemplate, STANDARD_CREATURE_TYPES,
@@ -176,24 +176,46 @@ impl Assignment<'_> {
     }
 }
 
+struct DraftProgress<F> {
+    received: usize,
+    reported: Option<Instant>,
+    report: F,
+}
+
+impl<F: Fn(usize)> DeltaSink for DraftProgress<F> {
+    fn emit(&mut self, channel: &str, delta: &str) {
+        if channel == channel::CONTENT && !delta.is_empty() {
+            self.received += delta.chars().count();
+            let now = Instant::now();
+            if self
+                .reported
+                .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(750))
+            {
+                (self.report)(self.received);
+                self.reported = Some(now);
+            }
+        }
+    }
+
+    fn reset_attempt(&mut self) -> bool {
+        self.received = 0;
+        self.reported = None;
+        (self.report)(0);
+        true
+    }
+}
+
 async fn draft_stream(
     client: &dyn Backend,
     messages: &Value,
     language: &str,
     report: impl Fn(usize) + Send + Sync,
 ) -> Result<Map<String, Value>, BackendError> {
-    let mut received = 0;
-    let mut reported = None;
     report(0);
-    let mut count = |channel: &str, delta: &str| {
-        if channel == channel::CONTENT && !delta.is_empty() {
-            received += delta.chars().count();
-            let now = Instant::now();
-            if reported.is_none_or(|last| now.duration_since(last) >= Duration::from_millis(750)) {
-                report(received);
-                reported = Some(now);
-            }
-        }
+    let mut count = DraftProgress {
+        received: 0,
+        reported: None,
+        report,
     };
     let reply = client
         .chat_json_stream_in_language(messages, Some(true), "gm", language, &mut count)

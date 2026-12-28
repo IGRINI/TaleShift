@@ -414,10 +414,7 @@ export default function CharacterArchitectPanel({
           if (ev.kind === "architect_character") {
             setCurrentCharacterId(ev.character_id);
           } else if (ev.kind === "architect_delta") {
-            const d = ev.data || {};
-            const sid = textValue(d.sid) || "arch";
-            const role = d.channel === "thinking" ? "think" : "assistant";
-            appendLiveDelta(sid, role, String(d.text || ""));
+            appendLiveDelta(ev.data);
           } else if (ev.kind === "architect_tool") {
             const call = ev.data || {};
             const name = textValue(call.name);

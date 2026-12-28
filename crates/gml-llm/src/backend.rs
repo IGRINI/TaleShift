@@ -45,6 +45,12 @@ pub trait DeltaSink {
     /// Emit one `(channel, delta)` pair. `channel` is one of [`channel::THINKING`]
     /// / [`channel::CONTENT`].
     fn emit(&mut self, channel: &str, delta: &str);
+
+    /// Discard this call's provisional output before another attempt. Sinks
+    /// that cannot retract what they emitted must leave the default in place.
+    fn reset_attempt(&mut self) -> bool {
+        false
+    }
 }
 
 /// Blanket impl so any `FnMut(&str, &str)` can be used as a [`DeltaSink`].
@@ -59,6 +65,10 @@ pub struct NullSink;
 
 impl DeltaSink for NullSink {
     fn emit(&mut self, _channel: &str, _delta: &str) {}
+
+    fn reset_attempt(&mut self) -> bool {
+        true
+    }
 }
 
 /// Return value of [`Backend::chat`] — Python `(thinking, content, calls,

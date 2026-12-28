@@ -2788,6 +2788,14 @@ impl ArchitectStreamSink {
 }
 
 impl gml_agents::ArchitectStream for ArchitectStreamSink {
+    fn reset_attempt(&mut self, sid: &str) -> bool {
+        let _ = self.tx.send(json!({
+            "kind": "architect_delta",
+            "data": { "reset": true, "sid": sid },
+        }));
+        true
+    }
+
     fn world_map(&mut self) -> Option<&mut (dyn gml_agents::architect_map::ArchitectMap + '_)> {
         self.world_map.as_mut().map(|map| map as &mut dyn gml_agents::architect_map::ArchitectMap)
     }
@@ -8805,6 +8813,17 @@ async fn execute_turn(
             continue;
         }
         decorate_scene_event_with_visual(&mut event, &rt.visual_assets);
+        if event.kind == gml_types::event_kind::DELTA && event.data["reset"] == true {
+            if let Some(sid) = event.sid.as_deref() {
+                rt.transcript.retain(|row| {
+                    row["turn"] != turn_no
+                        || row["event"]["kind"] != gml_types::event_kind::DELTA
+                        || row["event"]["sid"] != sid
+                });
+            }
+            control.publish(event);
+            continue;
+        }
         if is_transient_turn_event(&event) {
             // This is a live rendering aid for staged state. The authoritative
             // world is persisted atomically only after the turn succeeds, so a

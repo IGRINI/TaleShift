@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
@@ -23,6 +23,7 @@ use gml_llm::backend::{
     channel as llm_channel, Backend, BackendError, ChatOutput, ChatStreamOutput, DeltaSink,
     JsonStreamOutput,
 };
+use gml_llm::retry::{AttemptError, ResponseAttempt};
 use gml_llm::SessionIdentity;
 
 use crate::oauth;
@@ -478,133 +479,172 @@ impl CodexClient {
         stats
     }
 
-    /// `_iter_events(payload)` driver — POST the streaming request, parse the SSE
-    /// frames, and feed each event to the accumulator via `handle`, forwarding
-    /// `(channel, delta)` pairs to `sink`. Returns the final [`StreamResult`] and
-    /// elapsed milliseconds.
     async fn collect_stream(
         &self,
         payload: &Value,
         sink: &mut (dyn DeltaSink + Send),
-        content_channel: &str,
+        content_only: bool,
     ) -> Result<(StreamResult, f64), BackendError> {
-        use futures_util::StreamExt;
-
-        let t0 = Instant::now();
-        let use_responses_lite =
+        let started = Instant::now();
+        let lite =
             payload.pointer("/input/0/type").and_then(Value::as_str) == Some("additional_tools");
         let log = diagnostics::RequestLog::new("responses");
         let headers = self
-            .auth_headers(true, use_responses_lite)
+            .auth_headers(true, lite)
             .await
             .inspect_err(|_| log.failure("auth"))?;
-        let resp = self
+        let mut attempt = ResponseAttempt::new("codex", sink);
+        loop {
+            match self
+                .response_once(payload, headers.clone(), &mut attempt, content_only)
+                .await
+            {
+                Ok(result) => return Ok((result, started.elapsed().as_secs_f64() * 1000.0)),
+                Err(error) => attempt.retry(error).await?,
+            }
+            self.check_retry_auth(&headers).await?;
+        }
+    }
+
+    async fn check_retry_auth(&self, headers: &HeaderMap) -> Result<(), BackendError> {
+        let current = self.auth_headers(false, false).await?;
+        if current.get(AUTHORIZATION) != headers.get(AUTHORIZATION)
+            || current.get("chatgpt-account-id") != headers.get("chatgpt-account-id")
+        {
+            return Err(BackendError::new(
+                "Codex authentication changed during the request",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn response_once(
+        &self,
+        payload: &Value,
+        headers: HeaderMap,
+        sink: &mut (dyn DeltaSink + Send),
+        content_only: bool,
+    ) -> Result<StreamResult, AttemptError> {
+        const IDLE: Duration = Duration::from_secs(120);
+        let log = diagnostics::RequestLog::new("responses");
+        let request = self
             .http
             .api
             .post(&self.responses_url)
             .headers(headers)
-            .json(payload)
-            .send()
-            .await
-            .map_err(|error| log.transport("send", error))?;
-
+            .json(payload);
+        let mut resp = send_request(request, &log, IDLE).await?;
         if !resp.status().is_success() {
             let status = resp.status().as_u16();
-            let body = resp.text().await.unwrap_or_default();
+            let after = resp.headers().get(reqwest::header::RETRY_AFTER).cloned();
+            let body = tokio::time::timeout(Duration::from_secs(5), resp.text())
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
             log.http(status, &body);
-            return Err(BackendError::new(redacted_provider_error(status, &body)));
-        }
-
-        // turn_state = r.headers.get("x-codex-turn-state")
-        if let Some(ts) = resp.headers().get("x-codex-turn-state") {
-            if let Ok(s) = ts.to_str() {
-                if !s.is_empty() {
-                    *self.turn_state.lock().expect("turn_state lock") = s.to_string();
-                }
-            }
+            return Err(AttemptError::http(
+                status,
+                after
+                    .as_ref()
+                    .map(|value| value.to_str().unwrap_or_default()),
+                BackendError::new(redacted_provider_error(status, &body)),
+            ));
         }
 
         let mut acc = StreamAccumulator::new();
-        let mut byte_stream = resp.bytes_stream();
-        let mut buf: Vec<u8> = Vec::new();
-        let mut data_lines: Vec<String> = Vec::new();
-        let mut done = false;
-
-        // Faithful port of `_iter_events`: iterate over stripped lines; an empty
-        // line flushes the accumulated `data:` lines as one event payload.
-        'outer: while let Some(item) = byte_stream.next().await {
-            let bytes = item.map_err(|error| log.transport("stream", error))?;
-            buf.extend_from_slice(&bytes);
-            loop {
-                let Some(pos) = buf.iter().position(|&b| b == b'\n') else {
-                    break;
-                };
-                let mut raw: Vec<u8> = buf.drain(..=pos).collect();
-                if raw.last() == Some(&b'\n') {
-                    raw.pop();
-                }
-                if raw.last() == Some(&b'\r') {
-                    raw.pop();
-                }
+        let mut buf = Vec::new();
+        let mut data_lines = Vec::new();
+        'stream: loop {
+            let chunk = tokio::time::timeout(IDLE, resp.chunk())
+                .await
+                .map_err(|_| AttemptError::interrupted("Codex response stream was idle"))?
+                .map_err(|error| AttemptError::interrupted(log.transport("stream", error)))?;
+            if let Some(bytes) = &chunk {
+                buf.extend_from_slice(bytes);
+            } else {
+                buf.extend_from_slice(b"\n\n");
+            }
+            while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+                let raw: Vec<u8> = buf.drain(..=pos).collect();
                 let line = String::from_utf8_lossy(&raw);
-                let line = line.trim_matches(|c: char| c.is_whitespace());
-                if line.is_empty() {
-                    if !data_lines.is_empty() {
-                        let payload_text = data_lines.join("\n");
-                        data_lines.clear();
-                        if payload_text == "[DONE]" {
-                            done = true;
-                            break 'outer;
-                        }
-                        let event = json_event(&payload_text)
-                            .inspect_err(|_| log.failure("stream_json"))?;
-                        forward_event(&mut acc, &event, sink, content_channel)
-                            .inspect_err(|_| log.event(&event))?;
-                        if acc.done {
-                            done = true;
-                            break 'outer;
+                let line = line.trim();
+                if let Some(rest) = line.strip_prefix("data:") {
+                    data_lines.push(rest.trim().to_owned());
+                } else if line.is_empty() && !data_lines.is_empty() {
+                    let text = data_lines.join("\n");
+                    data_lines.clear();
+                    if text == "[DONE]" {
+                        break 'stream;
+                    }
+                    let event = json_event(&text).inspect_err(|_| log.failure("stream_json"))?;
+                    let deltas = acc.handle(&event).map_err(|error| {
+                        log.event(&event);
+                        AttemptError::event(&event, BackendError::new(error))
+                    })?;
+                    for (channel, delta) in deltas {
+                        match channel {
+                            sse_channel::THINKING if !content_only => {
+                                sink.emit(llm_channel::THINKING, &delta)
+                            }
+                            sse_channel::CONTENT => sink.emit(llm_channel::CONTENT, &delta),
+                            _ => {}
                         }
                     }
-                    continue;
+                    if acc.done {
+                        break 'stream;
+                    }
                 }
-                if let Some(rest) = line.strip_prefix("data:") {
-                    data_lines.push(rest.trim_matches(|c: char| c.is_whitespace()).to_string());
-                }
+            }
+            if chunk.is_none() {
+                log.failure("stream_eof");
+                return Err(AttemptError::interrupted(
+                    "Codex response stream ended before completion",
+                ));
             }
         }
 
-        // Trailing flush (no terminating blank line at EOF).
-        if !done && !data_lines.is_empty() {
-            let payload_text = data_lines.join("\n");
-            if payload_text != "[DONE]" {
-                let event =
-                    json_event(&payload_text).inspect_err(|_| log.failure("stream_json"))?;
-                forward_event(&mut acc, &event, sink, content_channel)
-                    .inspect_err(|_| log.event(&event))?;
-            }
+        let completed = acc.done;
+        let result = acc.finish();
+        if !completed && result.content.is_empty() && result.calls.is_empty() {
+            log.failure("stream_empty");
+            return Err(AttemptError::interrupted(
+                "Codex returned an empty response stream",
+            ));
         }
-
-        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        Ok((acc.finish(), elapsed_ms))
+        if let Some(state) = resp
+            .headers()
+            .get("x-codex-turn-state")
+            .and_then(|value| value.to_str().ok())
+            .filter(|s| !s.is_empty())
+        {
+            *self.turn_state.lock().expect("turn_state lock") = state.to_owned();
+        }
+        Ok(result)
     }
 }
 
-/// Feed one event to the accumulator and forward its `(channel, delta)` yields.
-fn forward_event(
-    acc: &mut StreamAccumulator,
-    event: &Value,
-    sink: &mut (dyn DeltaSink + Send),
-    content_channel: &str,
-) -> Result<(), BackendError> {
-    let yields = acc.handle(event).map_err(BackendError::new)?;
-    for (channel, text) in yields {
-        match channel {
-            sse_channel::THINKING => sink.emit(llm_channel::THINKING, &text),
-            sse_channel::CONTENT => sink.emit(content_channel, &text),
-            _ => {}
-        }
-    }
-    Ok(())
+async fn send_request(
+    request: reqwest::RequestBuilder,
+    log: &diagnostics::RequestLog,
+    timeout: Duration,
+) -> Result<reqwest::Response, AttemptError> {
+    let started = Instant::now();
+    tokio::time::timeout(timeout, request.send())
+        .await
+        .map_err(|_| {
+            log.failure("headers_timeout");
+            AttemptError::interrupted("Codex response headers timed out")
+        })?
+        .map_err(|error| {
+            let retry = crate::transport::retryable_send(&error, started.elapsed());
+            let error = log.transport("send", error);
+            if retry {
+                AttemptError::interrupted(error)
+            } else {
+                error.into()
+            }
+        })
 }
 
 #[async_trait]
@@ -692,9 +732,7 @@ impl Backend for CodexClient {
             .request_payload(messages, tools, think_flag, false, reasoning_role)
             .await;
         let mut sink = gml_llm::NullSink;
-        let (result, elapsed_ms) = self
-            .collect_stream(&payload, &mut sink, sse_channel::CONTENT)
-            .await?;
+        let (result, elapsed_ms) = self.collect_stream(&payload, &mut sink, false).await?;
         self.remember("chat", result.usage.as_ref(), elapsed_ms);
         let raw = raw_tool_calls(&result.calls);
         Ok(ChatOutput {
@@ -715,9 +753,7 @@ impl Backend for CodexClient {
             .request_payload(messages, None, think_flag, true, reasoning_role)
             .await;
         let mut sink = gml_llm::NullSink;
-        let (result, elapsed_ms) = self
-            .collect_stream(&payload, &mut sink, sse_channel::CONTENT)
-            .await?;
+        let (result, elapsed_ms) = self.collect_stream(&payload, &mut sink, false).await?;
         self.remember("chat_json", result.usage.as_ref(), elapsed_ms);
         Ok(loads(&result.content))
     }
@@ -754,9 +790,7 @@ impl Backend for CodexClient {
         let payload = self
             .request_payload(messages, tools, think_flag, false, reasoning_role)
             .await;
-        let (result, elapsed_ms) = self
-            .collect_stream(&payload, sink, sse_channel::CONTENT)
-            .await?;
+        let (result, elapsed_ms) = self.collect_stream(&payload, sink, false).await?;
         let stats = self.remember("chat_stream", result.usage.as_ref(), elapsed_ms);
         let raw = raw_tool_calls(&result.calls);
         Ok(ChatStreamOutput {
@@ -775,15 +809,10 @@ impl Backend for CodexClient {
         reasoning_role: &str,
         sink: &mut (dyn DeltaSink + Send),
     ) -> Result<JsonStreamOutput, BackendError> {
-        // chat_json_stream forwards only "content" deltas (content_channel="content").
         let payload = self
             .request_payload(messages, None, think_flag, true, reasoning_role)
             .await;
-        // Wrap the sink to drop thinking deltas (Python only yields "content").
-        let mut filtered = ContentOnlySink { inner: sink };
-        let (result, elapsed_ms) = self
-            .collect_stream(&payload, &mut filtered, sse_channel::CONTENT)
-            .await?;
+        let (result, elapsed_ms) = self.collect_stream(&payload, sink, true).await?;
         let stats = self.remember("chat_json_stream", result.usage.as_ref(), elapsed_ms);
         Ok(JsonStreamOutput {
             data: loads(&result.content),
@@ -830,26 +859,58 @@ impl CodexClient {
         headers: HeaderMap,
         log: &diagnostics::RequestLog,
     ) -> Result<Value, BackendError> {
-        let resp = self
+        let mut sink = gml_llm::NullSink;
+        let mut attempt = ResponseAttempt::new("codex-models", &mut sink);
+        tokio::time::timeout(crate::transport::MODELS_TIMEOUT, async {
+            loop {
+                match self.models_once(headers.clone()).await {
+                    Ok(data) => return Ok(data),
+                    Err(error) => attempt.retry(error).await?,
+                }
+                self.check_retry_auth(&headers).await?;
+            }
+        })
+        .await
+        .map_err(|_| {
+            log.failure("timeout");
+            BackendError::new("Codex model discovery timed out")
+        })?
+    }
+
+    async fn models_once(&self, headers: HeaderMap) -> Result<Value, AttemptError> {
+        let log = diagnostics::RequestLog::new("models");
+        let request = self
             .http
             .api
             .get(&self.models_url)
             .headers(headers)
-            .query(&[("client_version", &self.cfg.codex_client_version)])
-            .timeout(crate::transport::MODELS_TIMEOUT)
-            .send()
-            .await
-            .map_err(|error| log.transport("send", error))?;
+            .query(&[("client_version", &self.cfg.codex_client_version)]);
+        let resp = send_request(request, &log, crate::transport::MODELS_TIMEOUT).await?;
         if !resp.status().is_success() {
-            log.http(resp.status().as_u16(), "");
-            return Err(BackendError::new(format!(
-                "Codex models endpoint failed with status {}",
-                resp.status().as_u16()
-            )));
+            let status = resp.status().as_u16();
+            let after = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .map(|value| value.to_str().unwrap_or_default());
+            log.http(status, "");
+            return Err(AttemptError::http(
+                status,
+                after,
+                BackendError::new(format!("Codex models endpoint failed with status {status}")),
+            ));
         }
-        resp.json()
+        let bytes = resp
+            .bytes()
             .await
-            .map_err(|error| log.transport("decode", error))
+            .map_err(|error| AttemptError::interrupted(log.transport("stream", error)))?;
+        serde_json::from_slice(&bytes).map_err(|error| {
+            log.failure("decode");
+            if error.is_eof() {
+                AttemptError::interrupted(error)
+            } else {
+                BackendError::new(error).into()
+            }
+        })
     }
 
     pub(crate) async fn list_models_inner(&self) -> Result<Vec<Value>, BackendError> {
@@ -971,20 +1032,6 @@ impl CodexClient {
     }
 }
 
-/// A [`DeltaSink`] wrapper that forwards only `content` deltas, dropping
-/// `thinking` ones — matching `chat_json_stream`'s `if channel == "content"`.
-struct ContentOnlySink<'a> {
-    inner: &'a mut (dyn DeltaSink + Send),
-}
-
-impl DeltaSink for ContentOnlySink<'_> {
-    fn emit(&mut self, channel: &str, delta: &str) {
-        if channel == llm_channel::CONTENT {
-            self.inner.emit(channel, delta);
-        }
-    }
-}
-
 /// `_usage_stats(usage, elapsed_ms)` — normalize Responses usage to the `_meta`
 /// shape (durations in nanoseconds).
 pub fn usage_stats(usage: Option<&Value>, elapsed_ms: Option<f64>) -> Map<String, Value> {
@@ -1018,17 +1065,15 @@ pub fn usage_stats(usage: Option<&Value>, elapsed_ms: Option<f64>) -> Map<String
 }
 
 /// `_json_event(text)` — parse one SSE JSON payload.
-fn json_event(text: &str) -> Result<Value, BackendError> {
-    match serde_json::from_str::<Value>(text) {
-        Ok(v) => Ok(if v.is_object() {
-            v
+fn json_event(text: &str) -> Result<Value, AttemptError> {
+    serde_json::from_str::<Value>(text).map_err(|e| {
+        let error = BackendError::new(format!("Codex returned invalid SSE JSON: {e}"));
+        if e.is_eof() {
+            AttemptError::interrupted(error)
         } else {
-            Value::Object(Map::new())
-        }),
-        Err(e) => Err(BackendError::new(format!(
-            "Codex returned invalid SSE JSON: {e}"
-        ))),
-    }
+            error.into()
+        }
+    })
 }
 
 /// `_redacted_provider_error(status_code, body)`.

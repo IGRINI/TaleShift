@@ -161,6 +161,7 @@ impl Transport {
         Self {
             http: Client::builder()
                 .connect_timeout(Duration::from_secs(10))
+                .read_timeout(Duration::from_secs(600))
                 .pool_idle_timeout(None)
                 .build()
                 .unwrap_or_else(|_| Client::new()),
@@ -176,8 +177,16 @@ impl Transport {
         endpoint.request(&self.http, Method::GET, "models")
     }
 
-    pub fn request(&self, method: Method, path: &str) -> RequestBuilder {
-        self.snapshot().request(&self.http, method, path)
+    pub fn completion_request(
+        &self,
+        endpoint: &Arc<Endpoint>,
+    ) -> Result<RequestBuilder, gml_llm::BackendError> {
+        if !Arc::ptr_eq(&self.snapshot(), endpoint) {
+            return Err(gml_llm::BackendError::new(
+                "Connection changed during model generation",
+            ));
+        }
+        Ok(endpoint.request(&self.http, Method::POST, "chat/completions"))
     }
 
     pub async fn from_discovery(cfg: &Config) -> Self {

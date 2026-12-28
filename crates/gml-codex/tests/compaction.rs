@@ -4,7 +4,7 @@ use gml_codex::CodexConnector;
 use gml_config::{Config, RuntimeSettings};
 use gml_llm::ModelConnector;
 use serde_json::{json, Value};
-use tiny_http::{Response, Server};
+use tiny_http::{Header, Response, Server};
 
 #[tokio::test]
 async fn restored_chapter_checks_effort_before_sending_recap_and_memory() {
@@ -40,7 +40,9 @@ async fn check_chapter(catalog_available: bool) {
             if req.url().starts_with("/codex/models?") {
                 catalogs += 1;
                 if !catalog_available {
-                    req.respond(Response::empty(503)).unwrap();
+                    let later = Header::from_bytes("Retry-After", "60").unwrap();
+                    req.respond(Response::empty(503).with_header(later))
+                        .unwrap();
                     continue;
                 }
                 let data = json!({"models":[{

@@ -5,8 +5,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use gml_config::{Config, RuntimeSettings};
-use gml_llm::{ConnectorRegistry, ModelConnector, NullSink};
-use gml_openai_compatible::OpenAICompatConnector;
+use gml_llm::{Backend, ConnectorRegistry, ModelConnector, NullSink};
+use gml_openai_compatible::{OpenAICompatClient, OpenAICompatConnector};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
@@ -155,4 +155,69 @@ async fn empty_key_overrides_the_environment_on_the_same_url() {
     let restored = OpenAICompatConnector::discover(cfg, settings).await;
     assert!(!restored.endpoint().unwrap().has_api_key);
     assert_eq!(restored.default_model_id(), "anonymous");
+}
+
+#[tokio::test]
+async fn retries_partial_json_and_streams_without_merging_abandoned_tool_calls() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let requests = seen.clone();
+    let app = Router::new().route("/v1/chat/completions", post(move |Json(body): Json<Value>| {
+        let requests = requests.clone();
+        async move {
+            let mut requests = requests.lock().unwrap();
+            requests.push(body);
+            match requests.len() {
+                1 => r#"{"choices":["#.into_response(),
+                2 => Json(json!({"choices":[{"message":{"content":"plain"}}]})).into_response(),
+                3 => {
+                    let delta = json!({"choices":[{"delta":{
+                        "content":"partial",
+                        "tool_calls":[{"id":"stale","function":{"name":"roll_dice","arguments":"{"}}]
+                    }}]});
+                    format!("data: {delta}\n\n").into_response()
+                }
+                4 => (StatusCode::BAD_GATEWAY, [(header::RETRY_AFTER, "0")]).into_response(),
+                5 => {
+                    let delta = json!({"choices":[{"delta":{"content":"Safe arrival"},"finish_reason":"stop"}]});
+                    format!("data: {delta}\n\ndata: {{\"usage\":").into_response()
+                }
+                6 => {
+                    let delta = json!({"choices":[{"delta":{"content":"New message"},"finish_reason":"stop"}]});
+                    let usage = json!({"choices":[],"usage":{"completion_tokens":12}});
+                    format!("data: {delta}\n\ndata: {usage}\n\ndata: [DONE]").into_response()
+                }
+                _ => StatusCode::UNAUTHORIZED.into_response(),
+            }
+        }
+    }));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = Config::from_env();
+    cfg.api_base = format!("http://{}/v1", listener.local_addr().unwrap());
+    cfg.api_key.clear();
+    let settings = RuntimeSettings::new(&cfg, dir.path().join("settings.json"));
+    let client = OpenAICompatClient::with_model(Arc::new(cfg), Arc::new(settings), "fixture");
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let messages = json!([{"role":"user","content":"Hello"}]);
+    let result = client.chat(&messages, None, None, "gm").await.unwrap();
+    assert_eq!(result.content, "plain");
+    let result = client
+        .chat_stream(&messages, None, None, "gm", &mut NullSink)
+        .await
+        .unwrap();
+    assert_eq!(result.content, "Safe arrival");
+    assert!(result.calls.is_empty());
+    let result = client
+        .chat_stream(&messages, None, None, "gm", &mut NullSink)
+        .await
+        .unwrap();
+    assert_eq!(result.content, "New message");
+    assert_eq!(result.stats["eval_count"], 12);
+    assert!(client.chat(&messages, None, None, "gm").await.is_err());
+    assert_eq!(client.call_log().len(), 3);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 7);
+    assert_eq!(seen[0], seen[1]);
+    assert_eq!(seen[2], seen[3]);
+    assert_eq!(seen[3], seen[4]);
 }

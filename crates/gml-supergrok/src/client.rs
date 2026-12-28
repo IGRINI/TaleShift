@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures_util::{Stream, StreamExt};
@@ -7,6 +7,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT, AUTHORIZATION,
 use reqwest::{Client, Response, StatusCode};
 use serde_json::{json, Map, Value};
 
+use gml_llm::retry::{connection_cause, AttemptError, ResponseAttempt};
 use gml_llm::{
     Backend, BackendError, ChatOutput, ChatStreamOutput, DeltaSink, JsonStreamOutput,
     SessionIdentity,
@@ -18,12 +19,7 @@ use crate::protocol::{attach_reasoning_items, build_request, raw_tool_calls};
 use crate::stream::{StreamAccumulator, StreamDelta, StreamResult};
 use crate::{SuperGrokConfig, DEFAULT_MODEL_ID};
 
-const MAX_TRANSIENT_RETRIES: usize = 3;
-const MODEL_CATALOG_MAX_TRANSIENT_RETRIES: usize = 1;
 const MODEL_CATALOG_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-const BASE_RETRY_DELAY_MS: u64 = 500;
-const MAX_RETRY_JITTER_MS: u64 = 250;
-const MAX_RETRY_AFTER_SECONDS: u64 = 10;
 const MIN_RESPONSES_EVENT_TIMEOUT: Duration = Duration::from_secs(900);
 
 pub struct SuperGrokClient {
@@ -237,7 +233,7 @@ impl SuperGrokClient {
 
     async fn send_models_request(&self) -> Result<Response, BackendError> {
         let mut rejected_access_token = None;
-        for attempt in 0..2 {
+        for auth_attempt in 0..2 {
             let auth_epoch = self.oauth.begin_request().map_err(BackendError::new)?;
             let credential = match rejected_access_token.as_deref() {
                 Some(rejected) => self.oauth.refresh_after_unauthorized(rejected).await,
@@ -246,20 +242,17 @@ impl SuperGrokClient {
             .map_err(BackendError::new)?;
             let url = self.config.models_url();
             let headers = self.headers(&credential, false)?;
+            let mut sink = gml_llm::NullSink;
+            let mut attempt = ResponseAttempt::new("xai-models", &mut sink).with_limit(1);
             let response = self
-                .send_with_transient_retry(
-                    "model catalog",
-                    MODEL_CATALOG_MAX_TRANSIENT_RETRIES,
-                    auth_epoch,
-                    || {
-                        self.http
-                            .get(&url)
-                            .headers(headers.clone())
-                            .timeout(MODEL_CATALOG_REQUEST_TIMEOUT)
-                    },
-                )
+                .send_with_transient_retry(&mut attempt, auth_epoch, || {
+                    self.http
+                        .get(&url)
+                        .headers(headers.clone())
+                        .timeout(MODEL_CATALOG_REQUEST_TIMEOUT)
+                })
                 .await?;
-            if response.status() == StatusCode::UNAUTHORIZED && attempt == 0 {
+            if response.status() == StatusCode::UNAUTHORIZED && auth_attempt == 0 {
                 rejected_access_token = Some(credential.access_token);
                 continue;
             }
@@ -271,25 +264,30 @@ impl SuperGrokClient {
         Err(BackendError::new("SuperGrok authentication failed"))
     }
 
-    async fn send_responses_request(
+    async fn collect_stream(
         &self,
         payload: &Value,
-    ) -> Result<(Response, bool), BackendError> {
-        let mut rejected_access_token = None;
+        sink: &mut (dyn DeltaSink + Send),
+        content_only: bool,
+    ) -> Result<(StreamResult, f64), BackendError> {
+        let started = Instant::now();
+        let auth_epoch = self.oauth.begin_request().map_err(BackendError::new)?;
+        let mut attempt = ResponseAttempt::new("xai", sink);
+        let mut rejected_access_token: Option<String> = None;
         let mut authentication_retry_attempted = false;
         let mut reasoning_retry_attempted = false;
         let mut request_payload = payload.clone();
         loop {
-            let auth_epoch = self.oauth.begin_request().map_err(BackendError::new)?;
-            let credential = match rejected_access_token.as_deref() {
-                Some(rejected) => self.oauth.refresh_after_unauthorized(rejected).await,
+            self.ensure_request_epoch(auth_epoch)?;
+            let credential = match rejected_access_token.take() {
+                Some(ref rejected) => self.oauth.refresh_after_unauthorized(rejected).await,
                 None => self.oauth.ensure_fresh(false).await,
             }
             .map_err(BackendError::new)?;
             let url = self.config.responses_url();
             let headers = self.headers(&credential, true)?;
             let response = self
-                .send_with_transient_retry("response", MAX_TRANSIENT_RETRIES, auth_epoch, || {
+                .send_with_transient_retry(&mut attempt, auth_epoch, || {
                     self.http
                         .post(&url)
                         .headers(headers.clone())
@@ -302,7 +300,20 @@ impl SuperGrokClient {
                 continue;
             }
             if response.status().is_success() {
-                return Ok((response, reasoning_retry_attempted));
+                let result = self
+                    .read_response(response, &mut attempt, content_only)
+                    .await;
+                self.ensure_request_epoch(auth_epoch)?;
+                match result {
+                    Ok(mut result) => {
+                        result.reset_reasoning_before = reasoning_retry_attempted;
+                        return Ok((result, started.elapsed().as_secs_f64() * 1_000.0));
+                    }
+                    Err(error) => {
+                        attempt.retry(error).await?;
+                        continue;
+                    }
+                }
             }
             if response.status() == StatusCode::BAD_REQUEST
                 && !reasoning_retry_attempted
@@ -310,7 +321,7 @@ impl SuperGrokClient {
             {
                 let status = response.status();
                 let retry_after = retry_after_header(&response);
-                let body = response.text().await.unwrap_or_default();
+                let body = error_body(response).await;
                 if invalid_encrypted_content(status, &body) {
                     request_payload = without_reasoning_replay(&request_payload);
                     reasoning_retry_attempted = true;
@@ -322,58 +333,48 @@ impl SuperGrokClient {
         }
     }
 
-    /// Retry failures that occur before an inference stream starts. Once this
-    /// returns a successful response, the caller owns the SSE body and never
-    /// replays it after observing an event.
     async fn send_with_transient_retry<F>(
         &self,
-        operation: &'static str,
-        max_retries: usize,
+        attempt: &mut ResponseAttempt<'_>,
         auth_epoch: u64,
         mut request: F,
     ) -> Result<Response, BackendError>
     where
         F: FnMut() -> reqwest::RequestBuilder,
     {
-        let mut retries = 0usize;
         loop {
             self.ensure_request_epoch(auth_epoch)?;
-            let result = request().send().await;
+            let result = tokio::time::timeout(
+                self.config.effective_responses_idle_timeout(),
+                request().send(),
+            )
+            .await;
             self.ensure_request_epoch(auth_epoch)?;
-            match result {
-                Ok(response) => {
-                    let Some(delay) = response_retry_delay(&response, retries) else {
-                        return Ok(response);
-                    };
-                    if retries >= max_retries {
+            let failure = match result {
+                Err(_) => AttemptError::interrupted("SuperGrok response headers timed out"),
+                Ok(Ok(response)) => {
+                    let status = response.status();
+                    if status.is_success()
+                        || matches!(status, StatusCode::UNAUTHORIZED | StatusCode::BAD_REQUEST)
+                    {
                         return Ok(response);
                     }
-                    tracing::warn!(
-                        operation,
-                        status = response.status().as_u16(),
-                        retry = retries + 1,
-                        delay_ms = delay.as_millis(),
-                        "retrying transient SuperGrok response"
-                    );
-                    retries += 1;
-                    tokio::time::sleep(delay).await;
+                    let after = retry_after_header(&response);
+                    AttemptError::http(
+                        status.as_u16(),
+                        after.as_deref(),
+                        provider_response_error(response).await,
+                    )
                 }
-                Err(error) => {
-                    if retries >= max_retries || !is_retryable_transport_error(&error) {
-                        return Err(BackendError::new(error));
-                    }
-                    let delay = retry_backoff(retries, retry_jitter_ms());
-                    tracing::warn!(
-                        operation,
-                        error = %error,
-                        retry = retries + 1,
-                        delay_ms = delay.as_millis(),
-                        "retrying transient SuperGrok transport failure"
-                    );
-                    retries += 1;
-                    tokio::time::sleep(delay).await;
+                Ok(Err(error))
+                    if (error.is_connect() || error.is_timeout() || error.is_request())
+                        && connection_cause(&error).is_some() =>
+                {
+                    AttemptError::interrupted(error)
                 }
-            }
+                Ok(Err(error)) => return Err(BackendError::new(error)),
+            };
+            attempt.retry(failure).await?;
         }
     }
 
@@ -414,41 +415,44 @@ impl SuperGrokClient {
         Ok(headers)
     }
 
-    async fn collect_stream(
+    async fn read_response(
         &self,
-        payload: &Value,
+        response: Response,
         sink: &mut (dyn DeltaSink + Send),
         content_only: bool,
-    ) -> Result<(StreamResult, f64), BackendError> {
-        let started = Instant::now();
-        let (response, reset_reasoning_before) = self.send_responses_request(payload).await?;
+    ) -> Result<StreamResult, AttemptError> {
         let is_sse = response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .is_some_and(|value| value.to_ascii_lowercase().contains("text/event-stream"));
+        let idle_timeout = self.config.effective_responses_idle_timeout();
         if !is_sse {
-            let response_value: Value = response.json().await.map_err(BackendError::new)?;
+            let bytes = tokio::time::timeout(idle_timeout, response.bytes())
+                .await
+                .map_err(|_| AttemptError::interrupted("SuperGrok response body timed out"))?
+                .map_err(AttemptError::interrupted)?;
+            let response_value: Value = serde_json::from_slice(&bytes).map_err(|error| {
+                if error.is_eof() {
+                    AttemptError::interrupted(error)
+                } else {
+                    BackendError::new(error).into()
+                }
+            })?;
             let mut accumulator = StreamAccumulator::default();
             accumulator
                 .handle(&json!({"type": "response.completed", "response": response_value}))
                 .map_err(BackendError::new)?;
-            let mut result = accumulator.finish();
-            result.reset_reasoning_before = reset_reasoning_before;
-            return Ok((result, started.elapsed().as_secs_f64() * 1_000.0));
+            return Ok(accumulator.finish());
         }
-
-        let idle_timeout = self.config.effective_responses_idle_timeout();
-        let mut result = collect_sse_body(
+        collect_sse_body(
             response.bytes_stream(),
             idle_timeout,
             MIN_RESPONSES_EVENT_TIMEOUT.max(idle_timeout),
             sink,
             content_only,
         )
-        .await?;
-        result.reset_reasoning_before = reset_reasoning_before;
-        Ok((result, started.elapsed().as_secs_f64() * 1_000.0))
+        .await
     }
 
     fn remember(&self, label: &str, usage: Option<&Value>, elapsed_ms: f64) -> Map<String, Value> {
@@ -651,7 +655,7 @@ async fn collect_sse_body<S, B, E>(
     event_timeout: Duration,
     sink: &mut (dyn DeltaSink + Send),
     content_only: bool,
-) -> Result<StreamResult, BackendError>
+) -> Result<StreamResult, AttemptError>
 where
     S: Stream<Item = Result<B, E>>,
     B: AsRef<[u8]>,
@@ -672,12 +676,12 @@ where
             .await
             .map_err(|_| {
                 if event_deadline <= idle_deadline {
-                    return BackendError::new(format!(
+                    return AttemptError::interrupted(format!(
                         "SuperGrok sent no Responses events for {:.1} seconds",
                         event_timeout.as_secs_f64()
                     ));
                 }
-                BackendError::new(format!(
+                AttemptError::interrupted(format!(
                     "SuperGrok Responses stream was idle for {:.1} seconds without a complete SSE event or keepalive",
                     idle_timeout.as_secs_f64()
                 ))
@@ -685,7 +689,7 @@ where
         let Some(chunk) = next else {
             break;
         };
-        let chunk = chunk.map_err(|error| BackendError::new(error.to_string()))?;
+        let chunk = chunk.map_err(AttemptError::interrupted)?;
         buffer.extend_from_slice(chunk.as_ref());
         while let Some(position) = buffer.iter().position(|byte| *byte == b'\n') {
             let raw = buffer.drain(..=position).collect::<Vec<_>>();
@@ -732,12 +736,12 @@ where
         )?;
     }
     if !saw_event {
-        return Err(BackendError::new(
+        return Err(AttemptError::interrupted(
             "SuperGrok returned an empty Responses stream",
         ));
     }
     if !ended {
-        return Err(BackendError::new(
+        return Err(AttemptError::interrupted(
             "SuperGrok Responses stream ended before completion",
         ));
     }
@@ -757,7 +761,7 @@ fn handle_sse_line(
     sink: &mut (dyn DeltaSink + Send),
     content_only: bool,
     saw_event: &mut bool,
-) -> Result<bool, BackendError> {
+) -> Result<bool, AttemptError> {
     if line.is_empty() {
         return flush_sse_event(data_lines, accumulator, sink, content_only, saw_event);
     }
@@ -773,7 +777,7 @@ fn flush_sse_event(
     sink: &mut (dyn DeltaSink + Send),
     content_only: bool,
     saw_event: &mut bool,
-) -> Result<bool, BackendError> {
+) -> Result<bool, AttemptError> {
     if data_lines.is_empty() {
         return Ok(false);
     }
@@ -783,20 +787,26 @@ fn flush_sse_event(
         if accumulator.done {
             return Ok(true);
         }
-        return Err(BackendError::new(
+        return Err(AttemptError::interrupted(
             "SuperGrok ended the Responses stream before response.completed",
         ));
     }
     let event: Value = serde_json::from_str(&payload).map_err(|error| {
-        BackendError::new(format!("SuperGrok returned invalid SSE JSON: {error}"))
+        let message = BackendError::new(format!("SuperGrok returned invalid SSE JSON: {error}"));
+        if error.is_eof() {
+            AttemptError::interrupted(message)
+        } else {
+            message.into()
+        }
     })?;
     if !event.is_object() {
-        return Err(BackendError::new(
-            "SuperGrok returned a non-object SSE event",
-        ));
+        return Err(BackendError::new("SuperGrok returned a non-object SSE event").into());
     }
     *saw_event = true;
-    for delta in accumulator.handle(&event).map_err(BackendError::new)? {
+    for delta in accumulator
+        .handle(&event)
+        .map_err(|error| AttemptError::event(&event, BackendError::new(error)))?
+    {
         match delta {
             StreamDelta::Thinking(text) if !content_only => {
                 sink.emit(gml_llm::channel::THINKING, &text)
@@ -847,67 +857,18 @@ fn retry_after_header(response: &Response) -> Option<String> {
         .map(str::to_string)
 }
 
-fn is_retryable_gateway_status(status: StatusCode) -> bool {
-    matches!(
-        status,
-        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT
-    ) || status.as_u16() == 529
-}
-
-fn is_retryable_transport_error(error: &reqwest::Error) -> bool {
-    error.is_connect() || error.is_timeout() || error.is_request()
-}
-
-fn response_retry_delay(response: &Response, retry: usize) -> Option<Duration> {
-    retry_delay(
-        response.status(),
-        retry_after_header(response).as_deref(),
-        retry,
-        retry_jitter_ms(),
-    )
-}
-
-fn retry_delay(
-    status: StatusCode,
-    retry_after: Option<&str>,
-    retry: usize,
-    jitter_ms: u64,
-) -> Option<Duration> {
-    if status == StatusCode::TOO_MANY_REQUESTS {
-        return bounded_retry_after(retry_after);
-    }
-    if !is_retryable_gateway_status(status) {
-        return None;
-    }
-    match retry_after {
-        Some(value) => bounded_retry_after(Some(value)),
-        None => Some(retry_backoff(retry, jitter_ms)),
-    }
-}
-
-fn bounded_retry_after(value: Option<&str>) -> Option<Duration> {
-    let seconds = value?.trim().parse::<u64>().ok()?;
-    (seconds <= MAX_RETRY_AFTER_SECONDS).then(|| Duration::from_secs(seconds))
-}
-
-fn retry_backoff(retry: usize, jitter_ms: u64) -> Duration {
-    let multiplier = 1u64 << retry.min(2);
-    let base_ms = BASE_RETRY_DELAY_MS.saturating_mul(multiplier);
-    Duration::from_millis(base_ms.saturating_add(jitter_ms.min(MAX_RETRY_JITTER_MS)))
-}
-
-fn retry_jitter_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+async fn error_body(response: Response) -> String {
+    tokio::time::timeout(Duration::from_secs(5), response.text())
+        .await
+        .ok()
+        .and_then(Result::ok)
         .unwrap_or_default()
-        .subsec_nanos() as u64
-        % (MAX_RETRY_JITTER_MS + 1)
 }
 
 async fn provider_response_error(response: Response) -> BackendError {
     let status = response.status();
     let retry_after = retry_after_header(&response);
-    let body = response.text().await.unwrap_or_default();
+    let body = error_body(response).await;
     provider_error_from_body(status, retry_after, &body)
 }
 
@@ -1396,45 +1357,51 @@ mod tests {
         assert_eq!(stats["total_duration"], 12_500_000);
     }
 
-    #[test]
-    fn transient_retry_policy_is_bounded() {
-        assert!(is_retryable_gateway_status(StatusCode::BAD_GATEWAY));
-        assert!(is_retryable_gateway_status(StatusCode::SERVICE_UNAVAILABLE));
-        assert!(is_retryable_gateway_status(StatusCode::GATEWAY_TIMEOUT));
-        assert!(is_retryable_gateway_status(
-            StatusCode::from_u16(529).unwrap()
-        ));
-        assert!(!is_retryable_gateway_status(StatusCode::BAD_REQUEST));
-
-        assert_eq!(bounded_retry_after(Some("3")), Some(Duration::from_secs(3)));
-        assert_eq!(bounded_retry_after(Some("11")), None);
-        assert_eq!(bounded_retry_after(Some("not-a-number")), None);
-        assert_eq!(
-            retry_delay(StatusCode::SERVICE_UNAVAILABLE, None, 0, 0),
-            Some(Duration::from_millis(500))
-        );
-        assert_eq!(
-            retry_delay(StatusCode::SERVICE_UNAVAILABLE, Some("3"), 0, 0),
-            Some(Duration::from_secs(3))
-        );
-        assert_eq!(
-            retry_delay(StatusCode::SERVICE_UNAVAILABLE, Some("11"), 0, 0),
-            None
-        );
-        assert_eq!(
-            retry_delay(
-                StatusCode::SERVICE_UNAVAILABLE,
-                Some("Wed, 21 Oct 2030 07:28:00 GMT"),
-                0,
-                0
-            ),
-            None
-        );
-        assert_eq!(retry_delay(StatusCode::TOO_MANY_REQUESTS, None, 0, 0), None);
-        assert_eq!(retry_backoff(0, 0), Duration::from_millis(500));
-        assert_eq!(retry_backoff(1, 0), Duration::from_millis(1_000));
-        assert_eq!(retry_backoff(2, 250), Duration::from_millis(2_250));
-        assert_eq!(retry_backoff(9, 999), Duration::from_millis(2_250));
+    #[tokio::test]
+    async fn truncated_responses_start_a_clean_attempt_after_a_gateway_error() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for (status, data) in [
+                (503, ""),
+                (
+                    200,
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"lost\"}\n\n",
+                ),
+                (
+                    200,
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"fresh\"}\n\n\
+                    data: {\"type\":\"response.completed\",\"response\":{}}\n\n",
+                ),
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = [0; 4096];
+                let n = socket.read(&mut request).await.unwrap();
+                assert!(request[..n].starts_with(b"POST /v1/responses "));
+                socket.write_all(format!(
+                    "HTTP/1.1 {status} Test\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nRetry-After: 0\r\nConnection: close\r\n\r\n{data}",
+                    data.len()
+                ).as_bytes()).await.unwrap();
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("auth.json");
+        std::fs::write(
+            &path,
+            r#"{"access_token":"fixture","refresh_token":"fixture"}"#,
+        )
+        .unwrap();
+        let mut client = SuperGrokClient::new(Arc::new(SuperGrokConfig::new(&path))).unwrap();
+        let mut config = SuperGrokConfig::new(&path);
+        config.inference_base_url = format!("http://{address}/v1");
+        client.config = Arc::new(config);
+        let result = client
+            .chat(&json!([{"role":"user","content":"Hi"}]), None, None, "gm")
+            .await
+            .unwrap();
+        assert_eq!(result.content, "fresh");
+        assert_eq!(client.call_log().len(), 1);
+        server.await.unwrap();
     }
 
     #[tokio::test]
@@ -1463,10 +1430,10 @@ mod tests {
         .unwrap();
         let url = format!("http://{address}/probe");
         let auth_epoch = client.oauth.begin_request().unwrap();
+        let mut sink = gml_llm::NullSink;
+        let mut attempt = ResponseAttempt::new("xai", &mut sink);
         let response = client
-            .send_with_transient_retry("test", MAX_TRANSIENT_RETRIES, auth_epoch, || {
-                client.http.get(&url)
-            })
+            .send_with_transient_retry(&mut attempt, auth_epoch, || client.http.get(&url))
             .await
             .unwrap();
 
@@ -1500,10 +1467,10 @@ mod tests {
         .unwrap();
         let url = format!("http://{address}/probe");
         let auth_epoch = client.oauth.begin_request().unwrap();
+        let mut sink = gml_llm::NullSink;
+        let mut attempt = ResponseAttempt::new("xai", &mut sink);
         let request =
-            client.send_with_transient_retry("test", MAX_TRANSIENT_RETRIES, auth_epoch, || {
-                client.http.get(&url)
-            });
+            client.send_with_transient_retry(&mut attempt, auth_epoch, || client.http.get(&url));
         let logout = async {
             tokio::time::sleep(Duration::from_millis(100)).await;
             client.oauth.logout().await.unwrap();

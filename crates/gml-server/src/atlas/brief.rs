@@ -27,6 +27,9 @@ impl ArchitectStream for BriefMap {
     }
 
     fn delta(&mut self, _: &str, _: &str, _: &str) {}
+    fn reset_attempt(&mut self, _: &str) -> bool {
+        true
+    }
     fn tool(&mut self, _: &Value, _: &str) {}
 }
 

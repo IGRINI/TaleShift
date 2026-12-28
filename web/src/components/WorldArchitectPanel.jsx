@@ -489,12 +489,7 @@ export default function WorldArchitectPanel({
         (ev) => {
           cancellation.observe(ev);
           if (ev.kind === "architect_delta") {
-            // Per-hop content/thinking delta. Reasoning streams into a collapsed
-            // spoiler; reply text streams into its own bubble — like the main chat.
-            const d = ev.data || {};
-            const sid = textValue(d.sid) || "arch";
-            const role = d.channel === "thinking" ? "think" : "assistant";
-            appendLiveDelta(sid, role, String(d.text || ""));
+            appendLiveDelta(ev.data);
           } else if (ev.kind === "architect_tool") {
             // Surface each tool call inline, in order, and fill the inspector live.
             const call = ev.data || {};
