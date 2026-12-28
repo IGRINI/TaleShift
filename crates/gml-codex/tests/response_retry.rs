@@ -10,14 +10,14 @@ use tokio::net::{TcpListener, TcpStream};
 
 static CREDENTIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-async fn fixture() -> (tempfile::TempDir, TcpListener, CodexClient) {
+async fn fixture(scheme: &str) -> (tempfile::TempDir, TcpListener, CodexClient) {
     let tmp = tempfile::tempdir().unwrap();
     let credential = tmp.path().join("credential.json");
     std::fs::write(&credential, r#"{"access_token":"fixture"}"#).unwrap();
     std::env::set_var("GM_CODEX_CREDENTIAL_PATH", &credential);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut cfg = Config::from_env();
-    cfg.codex_base_url = format!("http://{}/codex", listener.local_addr().unwrap());
+    cfg.codex_base_url = format!("{scheme}://{}/codex", listener.local_addr().unwrap());
     let settings = RuntimeSettings::new(&cfg, tmp.path().join("settings.json"));
     let client = CodexClient::new(Arc::new(cfg), Arc::new(settings));
     (tmp, listener, client)
@@ -74,9 +74,29 @@ impl DeltaSink for Draft {
 }
 
 #[tokio::test]
+async fn slow_handshake_failure_still_retries_the_model_call() {
+    let _guard = CREDENTIAL.lock().await;
+    let (_tmp, listener, client) = fixture("https").await;
+    let messages = json!([{"role":"user","content":"Hello"}]);
+    let reconnect = async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        assert_eq!(socket.read_u8().await.unwrap(), 22);
+        tokio::time::sleep(Duration::from_millis(6900)).await;
+        drop(socket);
+        let (mut retry, _) = listener.accept().await.unwrap();
+        assert_eq!(retry.read_u8().await.unwrap(), 22);
+    };
+    tokio::select! {
+        _ = client.chat(&messages, None, None, "gm") => panic!("model call ended before reconnecting"),
+        result = tokio::time::timeout(Duration::from_secs(12), reconnect) => result.unwrap(),
+    }
+    assert!(client.call_log().is_empty());
+}
+
+#[tokio::test]
 async fn replay_keeps_payload_and_turn_state_but_discards_partial_text_and_tools() {
     let _guard = CREDENTIAL.lock().await;
-    let (_tmp, listener, client) = fixture().await;
+    let (_tmp, listener, client) = fixture("http").await;
     let provider = tokio::spawn(async move {
         let (socket, _) = request(&listener, None).await;
         respond(
@@ -128,7 +148,7 @@ async fn replay_keeps_payload_and_turn_state_but_discards_partial_text_and_tools
 #[tokio::test]
 async fn request_and_stream_failures_share_a_limit_and_final_errors_are_not_replayed() {
     let _guard = CREDENTIAL.lock().await;
-    let (_tmp, listener, client) = fixture().await;
+    let (_tmp, listener, client) = fixture("http").await;
     let provider = tokio::spawn(async move {
         for (status, reply) in [
             (200, "data: {\"type\":\"response.created\"}\n\n"),

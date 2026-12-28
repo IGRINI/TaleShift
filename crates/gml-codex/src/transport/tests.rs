@@ -95,10 +95,10 @@ async fn timeouts_and_early_connection_losses_repeat_lookup_before_sending_the_t
 }
 
 #[tokio::test]
-async fn closed_tls_handshakes_retry_without_posting_a_turn() {
-    let (client, server, lookup) = fixture(0, None).await;
+async fn timeout_then_closed_tls_handshakes_still_allow_response_backoff() {
+    let (client, server, lookup) = fixture(1, None).await;
     let close_during_handshake = async {
-        for _ in 0..=CONNECT_RETRIES {
+        for _ in 0..CONNECT_RETRIES {
             let (mut socket, _) = server.accept().await.unwrap();
             let mut record = [0; 5];
             socket.read_exact(&mut record).await.unwrap();
@@ -118,8 +118,7 @@ async fn closed_tls_handshakes_retry_without_posting_a_turn() {
     );
     let error = result.unwrap_err();
     assert!(error.is_connect() && !error.is_timeout());
-    assert!(retryable_send(&error, Duration::from_millis(1500)));
-    assert!(!retryable_send(&error, CONNECT_TIMEOUT));
+    assert!(retryable_send(&error));
     assert_eq!(lookup.calls.load(Ordering::SeqCst), 3);
     closed.unwrap();
 }
@@ -134,7 +133,7 @@ async fn connection_validation_failures_are_final() {
             .await
             .unwrap_err();
         assert!(err.is_connect());
-        assert!(!retryable_send(&err, Duration::ZERO));
+        assert!(!retryable_send(&err));
         assert_eq!(lookup.calls.load(Ordering::SeqCst), 1);
     }
 }
@@ -149,6 +148,7 @@ async fn unavailable_models_endpoint_has_a_bounded_connection_budget() {
         .await
         .unwrap_err();
     assert!(error.is_timeout() && error.is_connect());
+    assert!(retryable_send(&error));
     assert_eq!(lookup.calls.load(Ordering::SeqCst), 3);
 }
 

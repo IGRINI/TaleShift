@@ -101,10 +101,11 @@ to 250 ms of jitter. A numeric `Retry-After` of at most 10 seconds overrides
 the delay. HTTP 429 requires that header. Cancelling the call also cancels
 the wait.
 
-Codex keeps its fast connection retries and fresh DNS lookups before sending.
-A failed connection sequence that already took at least six seconds ends
-the attempt without another sequence. All attempts for a shared Codex model
-catalog lookup fit inside its 20-second deadline.
+Codex allows six seconds per connection and up to two immediate retries
+with fresh DNS lookups before sending. If the sequence ends in a timeout or
+another temporary connection failure, the model call can still retry with
+backoff. All attempts for a shared Codex model catalog lookup fit inside its
+20-second deadline.
 
 Each attempt starts with a fresh response parser. After emitting any text,
 the connector may retry only if `DeltaSink::reset_attempt` retracts the draft.

@@ -629,7 +629,6 @@ async fn send_request(
     log: &diagnostics::RequestLog,
     timeout: Duration,
 ) -> Result<reqwest::Response, AttemptError> {
-    let started = Instant::now();
     tokio::time::timeout(timeout, request.send())
         .await
         .map_err(|_| {
@@ -637,7 +636,7 @@ async fn send_request(
             AttemptError::interrupted("Codex response headers timed out")
         })?
         .map_err(|error| {
-            let retry = crate::transport::retryable_send(&error, started.elapsed());
+            let retry = crate::transport::retryable_send(&error);
             let error = log.transport("send", error);
             if retry {
                 AttemptError::interrupted(error)

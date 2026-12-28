@@ -46,9 +46,9 @@ pub(crate) fn retryable_connection(error: &reqwest::Error) -> Option<&'static st
     gml_llm::retry::connection_cause(error)
 }
 
-pub(crate) fn retryable_send(error: &reqwest::Error, elapsed: Duration) -> bool {
+pub(crate) fn retryable_send(error: &reqwest::Error) -> bool {
     if error.is_connect() {
-        return elapsed < CONNECT_TIMEOUT && retryable_connection(error).is_some();
+        return retryable_connection(error).is_some();
     }
     error.is_timeout() || (error.is_request() && gml_llm::retry::connection_cause(error).is_some())
 }
