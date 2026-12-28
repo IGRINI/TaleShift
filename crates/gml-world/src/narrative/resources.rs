@@ -8,6 +8,7 @@ use crate::World;
 
 const BASE_CAPACITY: u64 = 100;
 const TICKS: u64 = 480;
+const MANA_BLOCK_HUNDREDTHS: u128 = 100 * 100;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -46,6 +47,13 @@ impl Resource {
         match self {
             Self::Mana => t.spell_power,
             Self::Stamina => t.exertion,
+        }
+    }
+
+    fn recovery_base(self, maximum: u64) -> u64 {
+        match self {
+            Self::Mana => maximum.min(200) + maximum.saturating_sub(200) / 3,
+            Self::Stamina => maximum,
         }
     }
 }
@@ -106,6 +114,51 @@ pub(super) struct Reserve {
     updated: u64,
     ticks: u64,
     growth_hundredths: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    growth_remainder: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+fn mana_growth_cost(hundredths: u64) -> u128 {
+    let hundredths = u128::from(hundredths);
+    let blocks = hundredths / MANA_BLOCK_HUNDREDTHS;
+    let partial = hundredths % MANA_BLOCK_HUNDREDTHS;
+    MANA_BLOCK_HUNDREDTHS * blocks * (blocks + 1) / 2 + partial * (blocks + 1)
+}
+
+impl Reserve {
+    pub(super) fn validate(&self, resource: Resource) -> Result<()> {
+        let allowed = match resource {
+            Resource::Mana => u128::from(self.growth_hundredths) / MANA_BLOCK_HUNDREDTHS,
+            Resource::Stamina => 0,
+        };
+        if u128::from(self.growth_remainder) > allowed {
+            return Err("invalid resource growth remainder".into());
+        }
+        Ok(())
+    }
+
+    fn grow(&mut self, resource: Resource, spent: u64, multiplier: u64) {
+        if resource == Resource::Stamina {
+            self.growth_hundredths = self
+                .growth_hundredths
+                .saturating_add(spent.saturating_mul(multiplier));
+            return;
+        }
+
+        let prior = mana_growth_cost(self.growth_hundredths) + u128::from(self.growth_remainder);
+        let points = prior
+            .saturating_add(u128::from(spent) * u128::from(multiplier))
+            .min(mana_growth_cost(u64::MAX));
+        let blocks = ((8 * (points / MANA_BLOCK_HUNDREDTHS) + 1).isqrt() - 1) / 2;
+        let start = (blocks * MANA_BLOCK_HUNDREDTHS) as u64;
+        let partial = points - mana_growth_cost(start);
+        self.growth_hundredths = start + (partial / (blocks + 1)) as u64;
+        self.growth_remainder = (partial % (blocks + 1)) as u64;
+    }
 }
 
 struct Rates {
@@ -120,21 +173,22 @@ impl Rates {
         self.base.saturating_add(reserve.growth_hundredths / 100)
     }
 
-    fn settle(&self, now: u64, saved: Option<&Reserve>) -> Reserve {
+    fn settle(&self, resource: Resource, now: u64, saved: Option<&Reserve>) -> Reserve {
         let mut reserve = saved.cloned().unwrap_or_else(|| Reserve {
             ticks: self.base.saturating_mul(TICKS),
             updated: now,
             growth_hundredths: 0,
+            growth_remainder: 0,
         });
-        self.recover(&mut reserve, now);
+        self.recover(resource, &mut reserve, now);
         reserve
     }
 
-    fn recover(&self, reserve: &mut Reserve, now: u64) {
+    fn recover(&self, resource: Resource, reserve: &mut Reserve, now: u64) {
         let maximum = self.maximum(reserve);
         let elapsed = now.saturating_sub(reserve.updated);
         let recovered = elapsed
-            .saturating_mul(maximum)
+            .saturating_mul(resource.recovery_base(maximum))
             .saturating_mul(self.recovery);
         reserve.ticks = reserve
             .ticks
@@ -156,22 +210,22 @@ impl Rates {
             .saturating_sub(minutes)
             .max(saved.map_or(0, |r| r.updated));
         let duration = end.saturating_sub(start);
-        let mut reserve = saved.cloned().unwrap_or_else(|| self.settle(end, None));
+        let mut reserve = saved
+            .cloned()
+            .unwrap_or_else(|| self.settle(resource, end, None));
         let batches = duration.min(count).clamp(1, 86_400);
         let mut previous = 0;
         for i in 1..=batches {
             let when =
                 start + (u128::from(duration) * u128::from(i)).div_ceil(u128::from(batches)) as u64;
-            self.recover(&mut reserve, when);
+            self.recover(resource, &mut reserve, when);
             let uses = (u128::from(count) * u128::from(i) / u128::from(batches)) as u64;
             let spent = cost * (uses - previous);
             if spent > reserve.ticks / TICKS {
                 return Err(format!("insufficient {}: {} available, {spent} required in this interval. No costs applied.", resource.name(), reserve.ticks / TICKS));
             }
             reserve.ticks -= spent * TICKS;
-            reserve.growth_hundredths = reserve
-                .growth_hundredths
-                .saturating_add(spent.saturating_mul(self.growth));
+            reserve.grow(resource, spent, self.growth);
             previous = uses;
         }
         Ok(reserve)
@@ -236,13 +290,14 @@ impl NarrativeState {
                 continue;
             };
             let reserve = rates.settle(
+                resource,
                 world.time.absolute_minutes.max(0) as u64,
                 self.reserves.get(&resource),
             );
             let maximum = rates.maximum(&reserve);
             let mut pool = json!({
                 "current":reserve.ticks / TICKS, "maximum":maximum,
-                "recovery_per_hour":maximum as f64 * rates.recovery as f64
+                "recovery_per_hour":resource.recovery_base(maximum) as f64 * rates.recovery as f64
                     * world.time.minutes_per_hour.max(1) as f64 / TICKS as f64
             });
             if !rates.hidden_gift {
@@ -267,6 +322,7 @@ impl NarrativeState {
                 self.reserves.insert(
                     resource,
                     rates.settle(
+                        resource,
                         world.time.absolute_minutes.max(0) as u64,
                         self.reserves.get(&resource),
                     ),
@@ -347,11 +403,9 @@ impl NarrativeState {
             if fixed.is_some() && supplied.is_some() && fixed != supplied {
                 return Err(format!("use the technique's recorded {power_key}"));
             }
-            let power = fixed
-                .or(supplied)
-                .ok_or_else(|| {
-                    format!("supply {power_key} per use and {count_key} for repetitions")
-                })?;
+            let power = fixed.or(supplied).ok_or_else(|| {
+                format!("supply {power_key} per use and {count_key} for repetitions")
+            })?;
             if resource == Resource::Mana {
                 hero.check_school(&key, None, Some(power))?;
             }

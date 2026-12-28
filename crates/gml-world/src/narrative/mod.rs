@@ -165,6 +165,9 @@ impl NarrativeState {
                 return Err("invalid narrative fact id".into());
             }
         }
+        for (&resource, reserve) in &state.reserves {
+            reserve.validate(resource)?;
+        }
         state.restore_legacy_defeats();
         state.restore_legacy_gains();
         state.prepare_schools();
