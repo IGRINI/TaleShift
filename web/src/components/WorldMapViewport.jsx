@@ -18,10 +18,15 @@ const marks = {
   landmark: "M0,-3.2v6.6m0,-6.4 3.4,1.1L0,-.2M-2,3.3h4",
 };
 
-function StateBorders({ territories, active }) {
-  const { states, borders } = territories;
+function StateBorders({ territories, active, showHoldings }) {
+  const { states, holdings, borders, internal } = territories;
+  const areas = showHoldings ? holdings : states;
   return <g pointerEvents="none" strokeLinecap="round">
-    {states.map(({ id, path, color }) => <path key={id} d={path} fill={color} fillOpacity={id === active ? ".36" : ".23"} />)}
+    {areas.map(({ id, path, color }) => <path key={id} d={path} fill={color} fillOpacity={id === active ? ".40" : ".23"} />)}
+    {showHoldings && internal && <g fill="none">
+      <path d={internal} stroke="#fff2cb" strokeWidth="1.8" opacity=".58" vectorEffect="non-scaling-stroke" />
+      <path d={internal} stroke="#392c34" strokeWidth="1.25" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+    </g>}
     {borders && <g fill="none">
       <path d={borders} stroke="#362434" strokeWidth="2.6" opacity=".91" vectorEffect="non-scaling-stroke" />
       <path d={borders} stroke="#ffe8be" strokeWidth="1" vectorEffect="non-scaling-stroke" />
@@ -29,7 +34,7 @@ function StateBorders({ territories, active }) {
   </g>;
 }
 
-const Terrain = memo(function Terrain({ atlas, geography, showGeography, territories, activeState, grid, markers, artUrl, id }) {
+const Terrain = memo(function Terrain({ atlas, geography, showGeography, territories, active, showHoldings, grid, markers, artUrl, id }) {
   const { t } = useTranslation("atlas");
   const layers = useMemo(() => atlasLayers(atlas.tiles), [atlas.tiles]);
   const colors = useMemo(() => new Map((atlas.biomes || []).map(row => [row.id, row.color])), [atlas.biomes]);
@@ -59,7 +64,7 @@ const Terrain = memo(function Terrain({ atlas, geography, showGeography, territo
     {artUrl && <image href={artUrl} width={w} height={h} preserveAspectRatio="none"
       clipPath={clipArt ? "url(#" + id + "-explored)" : undefined} />}
     {grid && layers.map(({ biome, cells }) => <path key={biome} d={cells} fill="none" stroke="#263c40" strokeWidth=".52" opacity=".43" />)}
-    {territories && <StateBorders territories={territories} active={activeState} />}
+    {territories && <StateBorders territories={territories} active={active} showHoldings={showHoldings} />}
     {showGeography && <g pointerEvents="none" strokeLinecap="round" strokeLinejoin="round" opacity={artUrl ? ".85" : "1"}>
       {geography.lakePath && <g>
         <path d={geography.lakePath} fill="white" opacity=".18" />
@@ -142,7 +147,7 @@ function QuestHighlight({ hex, quests, index }) {
   </g>;
 }
 
-export default function WorldMapViewport({ atlas, geography, showGeography, territories, grid, markers, showLabels, labels = atlas.labels, artUrl, selected, onSelect, onActivate, onPaintStroke, paintColor, focus, currentHex, selectionAction, questTargets = [] }) {
+export default function WorldMapViewport({ atlas, geography, showGeography, territories, showHoldings, grid, markers, showLabels, labels = atlas.labels, artUrl, selected, onSelect, onActivate, onPaintStroke, paintColor, focus, currentHex, selectionAction, questTargets = [] }) {
   const { t } = useTranslation("atlas");
   const id = useId();
   const svg = useRef(null);
@@ -305,8 +310,9 @@ export default function WorldMapViewport({ atlas, geography, showGeography, terr
       viewBox={`${x - viewW / 2} ${y - viewH / 2} ${viewW} ${viewH}`}
       onPointerDown={start} onPointerMove={move} onPointerUp={end}
       onPointerCancel={end} onLostPointerCapture={end} onKeyDown={navigate}>
-      <Terrain atlas={atlas} geography={geography} showGeography={showGeography} territories={territories}
-        activeState={territories?.at(selected)?.id} grid={grid} markers={symbols} artUrl={artUrl} id={id} />
+      <Terrain atlas={atlas} geography={geography} showGeography={showGeography} territories={territories} showHoldings={showHoldings}
+        active={(showHoldings ? territories?.estateAt(selected) : territories?.at(selected))?.id}
+        grid={grid} markers={symbols} artUrl={artUrl} id={id} />
       {showLabels && <MapLabels atlas={atlas} labels={labels} geography={geography} markers={symbols}
         bounds={bounds} scale={fitScale * zoom} camera={camera} viewport={viewport} />}
       {strokePath && <path d={strokePath} fill={paintColor} fillOpacity=".85" stroke="white" strokeWidth=".45" pointerEvents="none" />}

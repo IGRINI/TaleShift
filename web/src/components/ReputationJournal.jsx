@@ -1,7 +1,8 @@
-import { memo, useRef } from "react";
+import { memo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Icon from "./Icon.jsx";
 import JournalDialog from "./JournalDialog.jsx";
+import PoliticsJournal from "./PoliticsJournal.jsx";
 import "./reputation-journal.css";
 
 function signed(value) {
@@ -90,22 +91,41 @@ const ReputationList = memo(function ReputationList({ reputation }) {
   </div>;
 });
 
-export default function ReputationJournal({ reputation, compact, onShowMap }) {
+export default function ReputationJournal({ reputation, politics, compact, onShowMap }) {
   const { t } = useTranslation("game", { keyPrefix: "reputation" });
+  const { t: government } = useTranslation("game", { keyPrefix: "politics" });
   const dialog = useRef(null);
-  if (!reputation) return null;
+  const [selected, setSelected] = useState(false);
+  if (!reputation && !politics) return null;
+  const both = !!(reputation && politics);
+  const title = both ? government("journal") : politics ? government("title") : t("title");
+  const showPolitics = politics && (selected || !reputation);
+  function showMap(hex) {
+    dialog.current.close();
+    onShowMap(hex);
+  }
   return <section className="scene-group">
     <button type="button" className={compact ? "icon-btn" : "quest-launch reputation-launch"}
-      aria-haspopup="dialog" title={t("title")} aria-label={t("title")} onClick={() => dialog.current.showModal()}>
+      aria-haspopup="dialog" title={title} aria-label={title} onClick={() => {
+        setSelected(false);
+        dialog.current.showModal();
+      }}>
       <Icon name="shield" size={compact ? 18 : 16} />
-      {!compact && <>{t("title")}<Icon name="chevron-right" size={14} /></>}
+      {!compact && <>{title}<Icon name="chevron-right" size={14} /></>}
     </button>
-    <JournalDialog ref={dialog} icon="shield" title={t("title")} footer={reputation.states?.length > 0 && onShowMap &&
-      <button type="button" className="btn" onClick={() => { dialog.current.close(); onShowMap(); }}>
+    <JournalDialog ref={dialog} icon="shield" title={title} footer={onShowMap && (reputation?.states?.length > 0 || politics?.estates?.length > 0) &&
+      <button type="button" className="btn" onClick={() => showMap()}>
         <Icon name="map" size={15} />{t("map")}
       </button>
     }>
-      <ReputationList reputation={reputation} />
+      {both && <div className="politics-switch" role="group" aria-label={title}>
+        <button type="button" aria-pressed={!selected} onClick={() => setSelected(false)}>{t("title")}</button>
+        <button type="button" aria-pressed={selected} onClick={() => setSelected(true)}>{government("title")}</button>
+      </div>}
+      <div className="politics-body" key={showPolitics ? "government" : "reputation"}>
+        {showPolitics ? <PoliticsJournal politics={politics} onShowMap={onShowMap && showMap} />
+          : <ReputationList reputation={reputation} />}
+      </div>
     </JournalDialog>
   </section>;
 }

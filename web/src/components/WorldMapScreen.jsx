@@ -69,20 +69,72 @@ function TravelAction({ onReturn, busy, preview, retry, landing, onLanding, depa
   </div>;
 }
 
-function StateSummary({ state, inspect }) {
+function TerritorySummary({ area, inspect }) {
   const { t } = useTranslation("atlas");
-  const { name, color, reputation } = state;
+  const { name, color, reputation, state, house } = area;
   return <span className="atlas-state">
     <i aria-hidden="true" style={{ backgroundColor: color }} />
-    <span>{inspect ? t("politics.state", { name }) : name}</span>
+    <span>{inspect ? t(state ? "politics.estate" : "politics.state", { name }) : name}</span>
     {reputation && <small>{t("politics.reputation", {
       standing: reputation.standing > 0 ? "+" + reputation.standing : reputation.standing,
       fame: reputation.fame,
     })}</small>}
+    {state && !inspect && <small>{[house?.name, state.name].filter(Boolean).join(" · ")}</small>}
   </span>;
 }
 
-function Inspector({ atlas, geography, state, selected, onFocus, onPreview, travel, quests }) {
+function PoliticalDetails({ state, estate }) {
+  const { t } = useTranslation("atlas");
+  const { government, ruler } = state;
+  const person = row => row?.id === "player" ? t("politics.player") : [row?.title, row?.name].filter(Boolean).join(" ");
+  const fields = pairs => <dl className="atlas-government">
+    {pairs.filter(([, value]) => value).map(([field, value]) => <div key={field}>
+      <dt>{t("politics." + field)}</dt><dd>{value}</dd>
+    </div>)}
+  </dl>;
+  return <div className="atlas-politics">
+    <TerritorySummary area={state} inspect />
+    {government && fields([
+      ["form", government.form && t("politics.forms." + government.form, { defaultValue: government.form })],
+      ["ruler", person(ruler)], ["capital", government.capital],
+    ])}
+    {estate && <>
+      <TerritorySummary area={estate} inspect />
+      {fields([
+        ["title", estate.title], ["holder", person(estate.holder)], ["house", estate.house?.name],
+        ["head", estate.head?.id !== estate.holder?.id && person(estate.head)],
+        ["overlord", estate.overlord?.name], ["seat", estate.house?.seat],
+      ])}
+    </>}
+  </div>;
+}
+
+function PoliticalLegend({ territories, showHoldings, selected, onFocus }) {
+  const { t } = useTranslation("atlas");
+  const [query, setQuery] = useState("");
+  const areas = showHoldings ? territories.holdings : territories.states;
+  const active = showHoldings ? territories.estateAt(selected) : territories.at(selected);
+  const search = areas.length > 8 && query.trim().toLowerCase();
+  const searchLabel = t(showHoldings ? "politics.search" : "politics.searchStates");
+  const matches = search ? areas.filter(area =>
+    [area.name, area.house?.name, area.state?.name].some(value => value?.toLowerCase().includes(search))) : areas;
+  return <details className="atlas-section" open>
+    <summary>{t(showHoldings ? "politics.holdings" : "politics.legend")}</summary>
+    {showHoldings && <p className="atlas-note">{t("politics.holdingsHint")}</p>}
+    {areas.length > 8 && <input type="search" className="control atlas-state-filter" value={query}
+      placeholder={searchLabel} aria-label={searchLabel} onChange={event => setQuery(event.target.value)} />}
+    {!matches.length && <p className="atlas-note">{t("politics.noMatch")}</p>}
+    <div className="atlas-states">
+      {matches.map(area => <button key={area.id} type="button" aria-current={active === area}
+        title={t("politics.locate", { name: area.name })} onClick={() => onFocus(area.focus)}>
+        <TerritorySummary area={area} />
+        <Icon name="target" size={14} />
+      </button>)}
+    </div>
+  </details>;
+}
+
+function Inspector({ atlas, geography, state, estate, selected, onFocus, onPreview, travel, quests }) {
   const { t, i18n } = useTranslation("atlas");
   const sites = useMemo(() => [...atlas.sites].sort((a, b) => a.name.localeCompare(b.name, i18n.language)), [atlas.sites, i18n.language]);
   const factions = useMemo(() => new Map((atlas.factions || []).map(row => [row.id, row])), [atlas.factions]);
@@ -106,7 +158,7 @@ function Inspector({ atlas, geography, state, selected, onFocus, onPreview, trav
         <span><i style={{ backgroundColor: biome?.color }} />{tile ? biomeLabel(t, biome) : t("unseen")}</span>
         {tile && featuresAt(geography, tile).map(feature => <span key={feature}>{t("geography." + feature)}</span>)}
       </div>
-      {state && <StateSummary state={state} inspect />}
+      {state && <PoliticalDetails state={state} estate={estate} />}
       {quests?.map(quest => <div key={quest.id} className="atlas-quest">
         <svg aria-hidden="true" viewBox="-4 -4 8 8"><QuestBadge /></svg>
         <span>{quest.title} · {t("game:questJournal.status." + quest.status)}</span>
@@ -146,6 +198,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
   const [showLabels, setShowLabels] = useState(true);
   const [showGeography, setShowGeography] = useState(true);
   const [showStates, setShowStates] = useState(true);
+  const [holdingsMode, setHoldingsMode] = useState(false);
   const [showArt, setShowArt] = useState(true);
   const [selected, setSelected] = useState(initialHex), [focus, setFocus] = useState(initialHex);
   const [showQuests, setShowQuests] = useState(true);
@@ -170,8 +223,11 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
     if (campaign && trip) campaign.onTravel(atlasCommand(t, trip, landing));
   }
   const geography = useMemo(() => atlasGeography(atlas), [atlas]);
-  const territories = useMemo(() => atlasStates(atlas, geography.tiles, data?.reputation), [atlas, geography, data?.reputation]);
-  const selectedState = territories.at(selected);
+  const territories = useMemo(() => atlasStates(atlas, geography.tiles, data?.reputation, {
+    politics: data?.politics, estates: data?.estates,
+  }), [atlas, geography, data?.reputation, data?.politics, data?.estates]);
+  const hasHoldings = territories.holdings.length > 0;
+  const showHoldings = showStates && hasHoldings && holdingsMode;
   const targets = useMemo(() => questMarkers(quests, geography.tiles), [quests, geography]);
   const selectedTarget = selected && targets.find(({ hex }) => hex.x === selected.x && hex.y === selected.y);
   const full = !fog && !dungeonFog;
@@ -276,7 +332,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
     <div className="atlas-map-panel">
       {atlas ? <WorldMapViewport key={`${atlas.width}:${atlas.height}:${data.seed ?? ""}`} atlas={atlas}
         geography={geography} showGeography={showGeography} grid={grid} markers={markers} showLabels={showLabels} artUrl={artUrl}
-        territories={showStates ? territories : undefined}
+        territories={showStates ? territories : undefined} showHoldings={showHoldings}
         selected={selected} onSelect={setSelected} focus={focus} currentHex={data.current_hex}
         questTargets={showQuests ? targets : []}
         selectionAction={campaign && trip && <button className="btn primary" type="button" disabled={campaign.busy}
@@ -302,23 +358,20 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
         </Toggle>}
         <Toggle checked={showLabels} onChange={setShowLabels}>{t("labels")}</Toggle>
         {territories.states.length > 0 && <Toggle checked={showStates} onChange={setShowStates}>{t("politics.layer")}</Toggle>}
+        {showStates && hasHoldings && <div className="atlas-tool-switch" role="group" aria-label={t("politics.layer")}>
+          <button type="button" className="btn small" aria-pressed={!showHoldings} onClick={() => setHoldingsMode(false)}>{t("politics.legend")}</button>
+          <button type="button" className="btn small" aria-pressed={showHoldings} onClick={() => setHoldingsMode(true)}>{t("politics.holdings")}</button>
+        </div>}
         {geography.hasFeatures && <Toggle checked={showGeography} onChange={setShowGeography}>{t("geography.layer")}</Toggle>}
         {data?.art_url && <Toggle checked={showArt} onChange={setShowArt}>{t("illustration")}</Toggle>}
       </details>
-      {atlas && <Inspector atlas={atlas} geography={geography} state={selectedState} selected={selected} onFocus={focusHex}
+      {atlas && <Inspector atlas={atlas} geography={geography} state={territories.at(selected)} estate={territories.estateAt(selected)}
+        selected={selected} onFocus={focusHex}
         quests={selectedTarget?.quests}
         travel={campaign && { ...campaign, ...route, landing, onLanding: setPickedLanding, depart }}
         onPreview={isWorld && !pending ? previewDiscovery : null} />}
-      {showStates && territories.states.length > 0 && <details className="atlas-section" open>
-        <summary>{t("politics.legend")}</summary>
-        <div className="atlas-states">
-          {territories.states.map(state => <button key={state.id} type="button" aria-current={selectedState === state}
-            title={t("politics.locate", { name: state.name })} onClick={() => focusHex(state.focus)}>
-            <StateSummary state={state} />
-            <Icon name="target" size={14} />
-          </button>)}
-        </div>
-      </details>}
+      {showStates && territories.states.length > 0 && <PoliticalLegend key={String(showHoldings)} territories={territories}
+        showHoldings={showHoldings} selected={selected} onFocus={focusHex} />}
       <details className="atlas-section">
         <summary>{t("debug")}</summary>
         <Toggle checked={fog} disabled={!!pending} onChange={value => changeFog(setFog, value)}>{t("fog")}</Toggle>

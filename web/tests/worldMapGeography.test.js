@@ -55,6 +55,66 @@ test("legend targets a known settlement in each state and attaches only its own 
   assert.deepEqual(layer.at(cell(2, 0)).focus, cell(2, 0));
 });
 
+test("holdings keep a single external boundary and distinguish seats of one house within a state", () => {
+  const [a, b, c, d, e] = [0, 1, 2, 3, 4].map(x => cell(x, 0));
+  const atlas = {
+    tiles: [a, b, c, d, e].map(point => ({ ...point, biome: "plains" })),
+    sites: [{ ...a, name: "Old Harbor", faction_id: "league", kind: "city" },
+      { ...c, name: "Haven", faction_id: "league", kind: "village" }],
+    states: [{ id: "league", hexes: [a, b, c, d] }, { id: "march", hexes: [e] }],
+  };
+  const politics = {
+    governments: [{ id: "league", capital: "Haven", ruler_id: "rose", form: "monarchy" }],
+    houses: [{ id: "river", name: "River", head_id: "leo", overlord_id: "tower", seat: "Haven" },
+      { id: "tower", name: "Tower" }],
+    people: [{ id: "leo", name: "Leo" }, { id: "rose", name: "Rose" }],
+  };
+  const estates = [
+    { id: "port", state_id: "league", hexes: [a, b], hex: b, house_id: "river", title: "Baron", holder_id: "player" },
+    { id: "haven", state_id: "league", hexes: [c], hex: c, house_id: "river", holder_id: "leo" },
+    { id: "castle", state_id: "league", hexes: [d], hex: d, house_id: "tower" },
+    { id: "bridge", state_id: "march", hexes: [e], hex: e },
+  ];
+  const { tiles } = atlasGeography(atlas);
+  const layer = atlasStates(atlas, tiles, null, { politics, estates });
+  assert.equal(layer.borders, atlasStates(atlas, tiles).borders);
+  assert.equal(layer.borders.match(/M/g).length, 1);
+  assert.equal(layer.internal.match(/M/g).length, 2);
+  assert.equal(layer.at(a).focus.name, "Haven");
+  assert.equal(layer.at(a).ruler.name, "Rose");
+  const port = layer.estateAt(a);
+  assert.deepEqual(port.focus, b);
+  assert.equal(port.title, "Baron");
+  assert.equal(port.holder.id, "player");
+  assert.equal(port.head.name, "Leo");
+  assert.equal(port.overlord.name, "Tower");
+  assert.equal(port.house.seat, "Haven");
+  assert.equal(port.color, layer.estateAt(c).color);
+  assert.notEqual(port.color, layer.estateAt(d).color);
+  assert.equal(layer.estateAt(e).house, undefined);
+});
+
+test("unknown holdings never extend across fog, water or other states and do not invent boundaries", () => {
+  const land = cell(0, 0), unreported = cell(1, 0), foreign = cell(2, 0), sea = cell(0, 1), hidden = cell(1, 1);
+  const atlas = {
+    tiles: [tile(0, 0, "hills"), tile(1, 0, "forest"), tile(2, 0, "plains"), tile(0, 1, "coast")],
+    states: [{ id: "league", hexes: [land, unreported] }, { id: "court", hexes: [foreign] }],
+  };
+  const { tiles } = atlasGeography(atlas);
+  const estates = [
+    { id: "port", state_id: "league", hex: hidden, hexes: [land, hidden, foreign, sea], holder_id: "unknown" },
+    { id: "hidden", state_id: "league", hexes: [hidden] },
+    { id: "other", state_id: "unknown", hexes: [unreported] },
+  ];
+  const layer = atlasStates(atlas, tiles, null, { estates });
+  assert.deepEqual(layer.holdings.map(area => area.id), ["port"]);
+  assert.equal(layer.internal, "");
+  assert.deepEqual(layer.estateAt(land).focus, land);
+  assert.equal(layer.estateAt(land).holder, undefined);
+  for (const cell of [hidden, foreign, unreported, sea]) assert.equal(layer.estateAt(cell), undefined);
+  assert.deepEqual(atlasStates(atlas, tiles).holdings, []);
+});
+
 test("river segments join the same hex centers, end at visible water, and use the world's water palette", () => {
   const atlas = {
     width: 4, height: 3,

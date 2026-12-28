@@ -152,7 +152,15 @@
 .atlas-quest svg { flex: none; width: 16px; height: 16px; }
 .atlas-cell-caption span, .atlas-legend li { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .atlas-cell-caption i, .atlas-legend i { width: 10px; height: 10px; border-radius: 2px; background: #38484e; }
-.atlas-states { display: grid; gap: 3px; }
+.atlas-politics { display: grid; gap: 6px; margin-bottom: 10px; }
+.atlas-government { display: grid; gap: 2px; margin: 0 0 4px; font-size: 12px; }
+.atlas-government:empty { display: none; }
+.atlas-government > div { display: grid; grid-template-columns: 39% 1fr; gap: 8px; overflow-wrap: anywhere; }
+.atlas-government dt { color: var(--text-3); }
+.atlas-government dd { margin: 0; color: var(--text-2); }
+.atlas-state-filter { width: 100%; margin-top: 6px; }
+.atlas-states { display: grid; gap: 3px; max-height: 340px; overflow-y: auto; margin-top: 6px; }
+.atlas-states button:focus-visible { outline-offset: -2px; }
 .atlas-states button {
   display: flex;
   justify-content: space-between;

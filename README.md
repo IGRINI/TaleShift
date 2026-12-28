@@ -28,11 +28,17 @@ In **Narrative**, try *The Blackwood Crossing*. Play the ferrymaster facing an o
 
 In any ruleset, ask an adventurers’ guild about work or speak to an NPC who needs help. Open the **Quest journal** on the right to compare the offers, check the destination, difficulty and payment, and accept a job. The journal tracks your arrival and completed objectives as you play.
 
-Open **Reputation** beside the quest journal. Standing with a faction or state ranges from −100 to +100. Fame in each state grows from 0 to 100, even for an infamous hero. Guild members receive their organization's reports and locals may recognize the hero from stories. NPCs weigh these accounts against personal experience. Recent changes show which deeds earned each response.
+Open **Reputation & politics → Reputation** beside the quest journal. Standing with a faction or state ranges from −100 to +100. Fame in each state grows from 0 to 100, even for an infamous hero. Guild members receive their organization's reports and locals may recognize the hero from stories. NPCs weigh these accounts against personal experience. Recent changes show which deeds earned each response.
 
 Completing a contract earns 3, 6, 10 or 15 points with its faction depending on difficulty. Failure costs half as many points, rounded up. Public outcomes also affect the state where the hero did the work. Confidential jobs stay within the faction. Starting at +25 the faction adds 10% to base pay for new contracts, rising to 20% at +60. At −25 it cuts pay by 10% and at −60 it stops offering work. Hostile authorities may pursue the hero. Existing offers keep their original terms. Older campaigns get credit for recognizable guild contracts in their journals without paying rewards again.
 
 Turn on **Political borders** on the world map. Cities and villages govern nearby land within their region by overland distance. Seas separate territories. Land without a path to a governed settlement falls under the region's ruler if it has one. Independent settlements remain neutral. Fog of war limits the layer to revealed hexes of known states. Select a state in the legend to find it on the map.
+
+In **Government & houses**, choose a state. Select a ruler to explore the family tree or expand a house to see its interests, arms, vassals and relations. On the map, **Holdings** shows the territory around known settlements. The library map shows the founding arrangement. Conquests, appointments and player decisions stay in their own campaign.
+
+The first time a campaign loads, TaleShift builds its courts from the map and public lore. It uses the map seed to fill in missing names and kinship, with a council as the default when government is unclear. Monarchies follow the line of living heirs. Influence matters in elections. A courtier gets a full NPC card when encountered. Seek an audience, found a house, marry, earn a title or receive a fief through play. The head of a house can seek independence for its holdings. The GM plays out the terms and consequences.
+
+Army strength, treasury, wealth and influence use a scale of 0 to 100. Governments and houses gain or lose resources every 30 game days. Exhaustion in a prolonged war can force peace and a frontier concession. Treaties, marriages and coups may be planned in advance and take effect while the hero is away. Public consequences appear in political news.
 
 On desktop, use the button to the left of the story title to collapse or expand the game list. TaleShift remembers this choice.
 

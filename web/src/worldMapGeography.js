@@ -31,37 +31,72 @@ function stateColor(id) {
   return `hsl(${hue.toFixed(2)} 78% 57%)`;
 }
 
-export function atlasStates(atlas, tiles, reputation) {
-  const scores = new Map((reputation?.states || []).map(row => [row.id, row]));
-  const owners = new Map(), states = [], borders = [];
-  for (const { id, name, hexes } of atlas?.states || []) {
-    const state = { id, name, color: stateColor(id), reputation: scores.get(id) };
-    const cells = [];
-    for (const cell of hexes) {
-      const tile = tiles.get(key(cell));
-      if (!tile || isWater(tile.biome)) continue;
-      state.focus ??= cell;
-      owners.set(key(cell), state);
-      cells.push(hexPath(cell.x, cell.y));
-    }
-    if (!cells.length) continue;
-    state.path = cells.join("");
-    states.push(state);
+function territoryShape(tiles, owners, hexes, entry, states) {
+  const cells = [];
+  for (const cell of hexes) {
+    const id = key(cell);
+    const tile = tiles.get(id);
+    if (!tile || isWater(tile.biome)) continue;
+    if (states && states.get(id)?.id !== entry.state.id) continue;
+    entry.focus ??= cell;
+    owners.set(id, entry);
+    cells.push(hexPath(cell.x, cell.y));
   }
-  for (const site of atlas?.sites || []) {
-    const state = owners.get(key(site));
-    if (state && state.id === site.faction_id && state.focus.kind !== "city" && (!state.focus.kind || site.kind === "city")) {
-      state.focus = site;
-    }
-  }
-  for (const [id, state] of owners) {
+  entry.path = cells.join("");
+  return cells.length > 0;
+}
+
+function territoryBorders(tiles, owners, internal) {
+  const borders = [];
+  for (const [id, owner] of owners) {
     const path = hexEdges(tiles.get(id), other => {
       const next = owners.get(other);
-      return next ? state.id < next.id : tiles.has(other);
+      if (internal) return next && next.state === owner.state && owner.id < next.id;
+      return next ? owner.id < next.id : tiles.has(other);
     });
     if (path) borders.push(path);
   }
-  return { states, borders: borders.join(""), at: cell => cell && owners.get(key(cell)) };
+  return borders.join("");
+}
+
+export function atlasStates(atlas, tiles, reputation, { politics, estates } = {}) {
+  const scores = new Map((reputation?.states || []).map(row => [row.id, row]));
+  const governments = new Map((politics?.governments || []).map(row => [row.id, row]));
+  const people = new Map((politics?.people || []).map(row => [row.id, row]));
+  const houses = new Map((politics?.houses || []).map(row => [row.id, row]));
+  const person = id => id === "player" ? { id } : people.get(id);
+  const owners = new Map(), states = [];
+  for (const { id, name, hexes } of atlas?.states || []) {
+    const government = governments.get(id);
+    const state = { id, name, color: stateColor(id), reputation: scores.get(id), government, ruler: person(government?.ruler_id) };
+    if (territoryShape(tiles, owners, hexes, state)) states.push(state);
+  }
+  for (const site of atlas?.sites || []) {
+    const state = owners.get(key(site));
+    if (!state || state.id !== site.faction_id) continue;
+    const capital = state.government?.capital;
+    if (capital && state.focus.name === capital) continue;
+    if (site.name === capital || !state.focus.kind || (site.kind === "city" && state.focus.kind !== "city")) state.focus = site;
+  }
+  const byId = new Map(states.map(state => [state.id, state]));
+  const holdings = [], local = new Map();
+  for (const row of estates || []) {
+    const state = byId.get(row.state_id);
+    if (!state) continue;
+    const house = houses.get(row.house_id);
+    const estate = {
+      id: row.id, name: row.name, title: row.title, state, house, holder: person(row.holder_id),
+      head: person(house?.head_id), overlord: houses.get(house?.overlord_id),
+      color: stateColor(row.house_id || row.id),
+    };
+    if (!territoryShape(tiles, local, row.hexes, estate, owners)) continue;
+    if (row.hex && local.get(key(row.hex)) === estate) estate.focus = row.hex;
+    holdings.push(estate);
+  }
+  return {
+    states, borders: territoryBorders(tiles, owners, false), at: cell => cell && owners.get(key(cell)),
+    holdings, internal: territoryBorders(tiles, local, true), estateAt: cell => cell && local.get(key(cell)),
+  };
 }
 
 function roadNetwork(geography, tiles, outgoing, corners) {

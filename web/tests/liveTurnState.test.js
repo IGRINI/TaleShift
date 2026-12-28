@@ -102,6 +102,14 @@ test("reputation follows authoritative state updates and survives unrelated tool
   assert.equal(applyStateSyncEvent(waiting, sync(3, { reputation: null })).reputation, null);
 });
 
+test("political disclosures update independently of reputation and can be cleared", () => {
+  const politics = { current_state_id: "isles", governments: [{ name: "Islands" }] };
+  const known = applyStateSyncEvent({}, sync(1, { politics }));
+  const next = applyStateSyncEvent(known, sync(2, { reputation: { states: [] } }));
+  assert.equal(next.politics, politics);
+  assert.equal(applyStateSyncEvent(next, sync(3, { politics: null })).politics, null);
+});
+
 test("non-sync events and empty syncs are no-ops", () => {
   const current = { scene: { title: "Рынок" } };
   assert.equal(applyStateSyncEvent(current, { kind: "scene_update", data: {} }), current);

@@ -11,7 +11,7 @@ import { createServer } from "vite";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const en = {};
 const ru = {};
-for (const name of ["game", "studio", "narrative"]) {
+for (const name of ["game", "studio", "narrative", "atlas"]) {
   en[name] = JSON.parse(await readFile(new URL(`../src/locales/en/${name}.json`, import.meta.url), "utf8"));
   ru[name] = JSON.parse(await readFile(new URL(`../src/locales/ru/${name}.json`, import.meta.url), "utf8"));
 }
@@ -71,6 +71,66 @@ test("a deed still names a faction at maximum standing when only local fame chan
     recent: [{ reason: "Saved a bridge", faction_id: "guild", delta: 0, state_id: "valley", state_delta: 0, fame_delta: 4 }],
   } });
   assert.match(html, /Saved a bridge.*Guard.*No change.*Vale.*Fame \+4/);
+});
+
+test("one shield opens reputation first and still offers government when the land is uncharted", () => {
+  const html = render(Reputation, { compact: true, politics: {}, reputation: {} });
+  assert.equal((html.match(/aria-haspopup="dialog"/g) || []).length, 1);
+  assert.match(html, /aria-pressed="true">Reputation.*aria-pressed="false">Government &amp; houses/);
+  assert.match(render(Reputation, { politics: {} }), /Ask locals/);
+});
+
+test("government and house ledgers show the current realm, known family, diplomacy, fiefs and news", () => {
+  const politics = {
+    current_state_id: "realm_2", current_estate_id: "estate_0",
+    governments: [
+      { id: "realm_1", name: "The Isles", form: "council", council: "Harbor council" },
+      { id: "realm_2", name: "The Ridge", form: "monarchy", capital: "Stonewall", ruler_id: "crown_0",
+        succession: "By seniority", heirs: ["child_0", "hidden_1"], council: "The Nine", army: 0, treasury: 73,
+        offices: [{ title: "Marshal", person_id: "player" }], laws: ["Ban on private levies"] },
+    ],
+    houses: [
+      { id: "house_0", name: "Lions", state_id: "realm_2", head_id: "crown_0", arms: "Owl on scarlet beneath a crescent",
+        blazon: { emblem: "Owl", field: "scarlet", trim: 5 },
+        motto: "Look up", tradition: "Hospitality", goal: "Keep the passes", seat: "The Peak",
+        wealth: 35, army: 20, influence: 56, standing: -14 },
+      { id: "house_1", name: "Rooks", state_id: "realm_2", overlord_id: "house_0", head_id: "player" },
+    ],
+    people: [
+      { id: "player", name: "Nina", house_id: "house_1", title: "Countess" },
+      { id: "crown_0", name: "Ada", title: "Queen", house_id: "house_0", parents: ["elder_0", "hidden_2"] },
+      { id: "child_0", name: "Bert", parents: ["crown_0"], house_id: "house_0" },
+      { id: "elder_0", name: "Ed", alive: false }, { id: "mate_0", name: "Finn", spouse_id: "crown_0" },
+    ],
+    estates: [
+      { id: "estate_0", name: "East Gate", state_id: "realm_2", holder_id: "player", title: "County", hex: { x: 0, y: 7 } },
+      { id: "estate_1", name: "West Gate", state_id: "realm_2", house_id: "house_1" },
+    ],
+    relations: [{ a: "realm_1", b: "realm_2", status: "war" }, { a: "house_0", b: "house_1", status: "rivalry" }],
+    events: [{ day: 8, text: "Armistice talks begin" }, { day: 2, text: "A levy is called" }],
+  };
+  const html = render(Reputation, { politics, onShowMap: () => {} });
+  assert.match(html, /Your titles and holdings.*Countess.*Marshal.*East Gate.*Show East Gate on the map.*0, 7/);
+  assert.doesNotMatch(html.slice(0, html.indexOf("politics-card")), /West Gate/);
+  assert.match(html, /The Ridge.*You are here.*Monarchy.*Capital.*Stonewall.*Queen.*Ada.*By seniority.*Bert.*The Nine/);
+  assert.match(html, /Army.*>0<.*Treasury.*73.*Ban on private levies.*The Isles.*War/);
+  assert.match(html, /Lions.*Look up.*Wealth.*35.*Influence.*56.*-14.*Owl on scarlet.*The Peak.*Vassals.*Rooks.*Rivalry.*Overlord.*Lions/);
+  assert.match(html, /fill="#992938"/);
+  assert.match(html, /Parents.*Ed.*Deceased.*Ada.*Spouse.*Finn.*Children.*Bert/);
+  assert.match(html, /Day 8.*Armistice talks begin.*Day 2.*A levy is called/);
+  assert.doesNotMatch(html, /hidden_|realm_|house_|estate_|crown_|mate_|undefined|Harbor council|Show West Gate on the map/);
+});
+
+test("the Russian political view localizes government and relation names and handles unknown people", () => {
+  const politics = {
+    governments: [{ id: "g1", name: "Союз", form: "confederation", ruler_id: "hidden" },
+      { id: "g2", name: "Дол", form: "republic" }],
+    relations: [{ a: "g1", b: "g2", status: "peace" }],
+  };
+  const html = renderToStaticMarkup(createElement(I18nextProvider, { i18n: i18n.cloneInstance({ lng: "ru" }) },
+    createElement(Reputation, { politics, compact: true })));
+  assert.match(html, /Власть и роды.*Конфедерация.*Дипломатия.*Дол.*Мир/);
+  assert.doesNotMatch(html, />hidden<|политика\.|politics\.|undefined|Родословная/);
 });
 
 test("monetary quests disclose the signed modifier already included in the reward", () => {

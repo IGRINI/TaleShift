@@ -159,6 +159,7 @@ const EMPTY_SRV = {
   npcs: [],
   quests: [],
   reputation: null,
+  politics: null,
   entities: { byKey: {} },
   statusLabels: {},
   locationGraph: null,
@@ -557,6 +558,7 @@ export default function App() {
       npcs: s.npcs || [],
       quests: s.quests || [],
       reputation: s.reputation || null,
+      politics: s.politics || null,
       entities: normalizeEntities(s.entities, s.npcs),
       statusLabels: s.status_labels || {},
       locationGraph: s.location_graph || null,
@@ -2673,7 +2675,7 @@ export default function App() {
         onTravel={requestMappedLocationTravel}
       />}
       {activeChatId && <ReputationJournal compact={pulse} key={"reputation-" + activeChatId}
-        reputation={srv.reputation} onShowMap={() => openAtlas({ chatId: activeChatId })} />}
+        reputation={srv.reputation} politics={srv.politics} onShowMap={hex => openAtlas({ chatId: activeChatId, hex })} />}
       {activeChatId && <CharacterNotes compact={pulse} key={"notes-" + activeChatId}
         chatId={activeChatId} name={srv.playerCharacter?.name} />}
     </>

@@ -1,0 +1,89 @@
+.quest-list:has(> .politics-body) { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.politics-body { padding: 14px 18px; overflow-y: auto; overscroll-behavior: contain; }
+.politics-switch {
+  display: grid; grid-template-columns: 2fr 3fr; flex: none; margin: 12px 18px 0;
+  padding: 3px; border-radius: var(--r-md); background: var(--surface-0);
+}
+.politics-switch button {
+  border: none; background: transparent; padding: 7px 5px; cursor: pointer;
+  border-radius: var(--r-sm); color: var(--text-2); font: 500 12px/1.35 var(--font-ui);
+}
+.politics-switch button[aria-pressed=true] { background: var(--active-pill); color: var(--text-1); }
+.politics-switch button:hover { color: var(--brand-text); }
+.politics-list {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px;
+  font: 400 13px/1.5 var(--font-ui); overflow-wrap: anywhere;
+}
+.politics-list :is(h3, h4, p, dl, dd, ol, ul) { margin: 0; }
+.politics-list :is(h3, h4) { font: 600 14px/1.4 var(--font-ui); }
+.politics-list h4 { font-size: 13px; }
+.politics-list select { width: 100%; text-overflow: ellipsis; }
+.politics-list :is(p, dt) { color: var(--text-3); font-size: 12px; }
+.politics-list :is(ul, ol) { padding-left: 1.4em; }
+.politics-list dl { display: grid; gap: 6px; margin-top: 10px; }
+.politics-list dl > div { display: grid; grid-template-columns: 35% minmax(0, 1fr); gap: 10px; }
+.politics-list summary { cursor: pointer; color: var(--text-2); }
+.politics-list summary:hover { color: var(--brand-text); }
+.politics-here { display: inline-block; margin-left: 8px; color: var(--brand-text); font-size: 11px; font-weight: 500; }
+.politics-hero, .politics-card {
+  background: var(--surface-0); border: 1px solid var(--border-1);
+  border-radius: var(--r-md); padding: 12px 14px;
+}
+.politics-hero { border-color: var(--brand-line); background: var(--brand-tint); }
+.politics-hero .politics-estates { margin-top: 10px; }
+.politics-card h3 + p { color: var(--brand-text); margin-top: 3px; }
+.politics-stats { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 10px 0 0; }
+.politics-stats span { display: flex; align-items: baseline; gap: 5px; color: var(--text-3); font-size: 12px; }
+.politics-stats b { color: var(--text-1); font-variant-numeric: tabular-nums; }
+.politics-card > details, .politics-ties { margin-top: 10px; border-top: 1px solid var(--border-1); padding-top: 8px; }
+.politics-ties > div, .politics-estates > div {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 6px;
+}
+.politics-estates > div { align-items: center; }
+.politics-estates strong { font-weight: 500; }
+.politics-estates .quest-hex { flex: none; white-space: nowrap; }
+.politics-ties b { flex: none; font-weight: 500; font-size: 12px; color: var(--text-2); }
+.politics-ties [data-relation="war"] { color: var(--danger); }
+.politics-ties [data-relation="rivalry"] { color: var(--warn); }
+.politics-ties [data-relation="alliance"] { color: var(--ok); }
+.politics-house { padding: 0; margin-top: 7px; }
+.politics-house > summary {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  gap: 10px; padding: 10px 13px; list-style: none;
+}
+.politics-house > summary::-webkit-details-marker { display: none; }
+.politics-house > summary .ico:first-child { color: var(--brand-text); }
+.politics-house[open] > summary .ico:last-child { transform: rotate(180deg); }
+.politics-house > summary p { font-style: italic; margin-top: 2px; }
+.politics-house > div { padding: 0 13px 12px; }
+.politics-house .politics-stats { margin-top: 0; }
+.politics-names { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.politics-person {
+  background: transparent; border: 0; color: var(--entity-loc); padding: 0;
+  font: inherit; text-align: inherit; overflow-wrap: anywhere; cursor: pointer;
+}
+.politics-person:hover { text-decoration: underline; }
+.politics-person small { color: var(--text-3); }
+.politics-family select { margin-block: 8px; }
+.politics-tree { display: grid; gap: 18px; text-align: center; }
+.politics-tree > div {
+  position: relative; display: flex; align-items: baseline; flex-wrap: wrap;
+  justify-content: center; gap: 3px 12px;
+}
+.politics-tree > div + div::before {
+  position: absolute; content: ""; height: 12px; width: 1px;
+  left: 50%; top: -15px; background: var(--border-2);
+}
+.politics-tree span { font-size: 12px; color: var(--text-3); }
+.politics-tree .politics-focus {
+  display: grid; border: 1px solid var(--border-1); padding: 9px;
+  background: var(--surface-0); border-radius: var(--r-md);
+}
+.politics-family > p { margin-top: 6px; text-align: center; }
+.politics-news div { padding: 9px 0; }
+.politics-news div + div { border-top: 1px solid var(--border-1); }
+.politics-news span { color: var(--brand-text); font-size: 12px; margin-right: 8px; }
+@media (pointer: coarse) {
+  .politics-list :is(summary, .quest-hex), .politics-switch button { min-height: 36px; }
+  .politics-person { min-height: 27px; }
+}
