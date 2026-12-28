@@ -5,10 +5,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{
+    defenses::{self, Effect},
+    exchanges::{self, Action},
     sheet::{normalized, prose, token, Sheet, ABILITIES},
     Fact, NarrativeState, Result,
 };
-use crate::World;
+use crate::{
+    economy::{GearCheck, GearRole},
+    World,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,6 +71,9 @@ struct Check {
     opponent: Option<String>,
     opposition_ability: Option<String>,
     opposition_skill: Option<String>,
+    #[serde(default)]
+    exchange: Action,
+    effect: Option<Effect>,
     difficulty: Option<Difficulty>,
     obstacle: Option<String>,
     #[serde(default)]
@@ -120,6 +128,8 @@ pub(super) struct Decision {
     outcome: Outcome,
     pub(super) consequences: Vec<Fact>,
     visible: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    private_defense: bool,
 }
 
 impl Decision {
@@ -153,10 +163,11 @@ impl Decision {
             view
         };
         let disclosed = gm
-            || std::iter::once(&self.actor)
-                .chain(self.opponent.iter())
-                .flat_map(|s| &s.factors)
-                .all(|f| f.visible(reader));
+            || !self.private_defense
+                && std::iter::once(&self.actor)
+                    .chain(self.opponent.iter())
+                    .flat_map(|s| &s.factors)
+                    .all(|f| f.visible(reader));
         let mut assessment = json!({"actor":side(&self.actor),"opposition":self.opponent.as_ref().map(side),
             "obstacle":self.obstacle.as_ref().filter(|_|disclosed)});
         if gm || self.opponent.is_none() && disclosed {
@@ -276,7 +287,14 @@ impl NarrativeState {
         Sheet::read(&json!({"name":npc.name,"abilities":npc.abilities,"skills":npc.skills}))
     }
 
-    fn side(&self, world: &World, actor: &str, ability: &str, skill: Option<&str>) -> Result<Side> {
+    fn side(
+        &self,
+        world: &World,
+        actor: &str,
+        ability: &str,
+        skill: Option<&str>,
+        role: GearRole,
+    ) -> Result<Side> {
         if self.is_taken_out(actor) {
             return Err("this participant has been taken out of the exchange".into());
         }
@@ -321,7 +339,19 @@ impl NarrativeState {
             .cloned()
             .collect();
         if actor == "player" {
-            for (id, text, edge) in world.economy.bonuses(&ability, skill.as_deref()) {
+            let skill_type = kind.map(|k| k.target()).or_else(|| {
+                skill
+                    .as_deref()
+                    .and_then(super::magic::school_id)
+                    .map(|_| "type:magical")
+            });
+            let discipline = skill.as_deref().map(super::progression::discipline);
+            for (id, text, edge) in world.economy.check_bonuses(GearCheck {
+                ability: &ability,
+                skill: discipline.as_deref(),
+                skill_type,
+                role,
+            }) {
                 factors.push(Fact {
                     subject: "player".into(),
                     key: format!("gear.{id}"),
@@ -405,11 +435,28 @@ impl NarrativeState {
         {
             return Err("a practice focus requires a player skill and a specific exercise".into());
         }
-        let mut actor = self.side(world, &c.actor, &c.ability, c.skill.as_deref())?;
-        let (opponent,resistance) = match (c.opponent.as_deref(), c.difficulty) {
+        let defending = c.exchange == Action::Defend;
+        if c.exchange != Action::Other && (c.training_minutes.is_some() || c.opponent.is_none()) {
+            return Err(
+                "a combat exchange requires an opponent and cannot be a training session".into(),
+            );
+        }
+        let mut actor = self.side(
+            world,
+            &c.actor,
+            &c.ability,
+            c.skill.as_deref(),
+            GearRole::Action,
+        )?;
+        let (mut opponent,mut resistance) = match (c.opponent.as_deref(), c.difficulty) {
             (Some(id), None) if id != c.actor && c.obstacle.is_none() => {
                 let opposition_ability = c.opposition_ability.as_deref().ok_or("opposition_ability required")?;
-                let opposing = self.side(world, id, opposition_ability, c.opposition_skill.as_deref())?;
+                let role = match (defending, c.effect) {
+                    (true, Some(Effect::Physical)) => GearRole::Defense,
+                    (true, Some(_)) => GearRole::Action,
+                    _ => GearRole::Opposition,
+                };
+                let opposing = self.side(world, id, opposition_ability, c.opposition_skill.as_deref(), role)?;
                 let resistance = opposing.score;
                 (Some(opposing),resistance)
             }
@@ -446,6 +493,40 @@ impl NarrativeState {
                 }
             }
         }
+        let defense = self.creature_defense(
+            world,
+            defenses::Check {
+                actor: &c.actor,
+                opponent: c.opponent.as_deref(),
+                effect: if defending { None } else { c.effect },
+                magical: actor.actor == "player"
+                    && actor.skill.as_deref().is_some_and(|key| {
+                        let sheet = &self.actors["player"];
+                        matches!(
+                            sheet.skill_types.get(key),
+                            Some(
+                                super::sheet::SkillType::Magical | super::sheet::SkillType::Hybrid
+                            )
+                        ) || super::magic::school_id(key).is_some()
+                            || c.technique.as_deref().is_some_and(|name| {
+                                sheet
+                                    .techniques
+                                    .iter()
+                                    .any(|t| t.has_name(name) && t.spell_power.is_some())
+                            })
+                    }),
+                combat: c.exchange == Action::Attack,
+                stakes: &c.stakes,
+            },
+        )?;
+        if let Some(target) = &mut opponent {
+            target.score += defense.bonus;
+            resistance = target.score;
+        }
+        let opening_bonus =
+            self.exchanges
+                .attack_bonus(world, &c.actor, c.opponent.as_deref(), c.exchange);
+        actor.score += opening_bonus;
         let visible_actor = |subject: &str| {
             if let Some(creature) = world.present_creature(subject) {
                 return creature.visible;
@@ -454,8 +535,9 @@ impl NarrativeState {
         };
         let visible = visible_actor(&actor.actor)
             && opponent.as_ref().is_none_or(|s| visible_actor(&s.actor));
-        let challenge =
-            visible && actor.actor == "player" && (opponent.is_some() || resistance >= 1);
+        let challenge = visible
+            && (actor.actor == "player" || defending)
+            && (opponent.is_some() || resistance >= 1);
         let activity = super::progression::Activity {
             minutes: c.training_minutes,
             with_teacher: c.with_teacher,
@@ -482,6 +564,18 @@ impl NarrativeState {
             -2..=-1 => Outcome::Setback,
             _ => Outcome::Failure,
         };
+        let exchange = self.exchanges.resolve(
+            world,
+            exchanges::Check {
+                action: c.exchange,
+                actor: &c.actor,
+                opponent: c.opponent.as_deref(),
+                turn,
+                outcome,
+                stakes: &c.stakes,
+                opening: defense.opening,
+            },
+        )?;
         let consequences = c.stakes.get(&outcome).cloned().unwrap_or_default();
         for f in &consequences {
             let id = f.id();
@@ -493,7 +587,15 @@ impl NarrativeState {
             self.facts.insert(id, f.clone());
         }
         if session_skill.is_none() && (spent > 0 || challenge || visible && c.focus.is_some()) {
-            if let Some(skill) = &actor.skill {
+            let player_side = if defending {
+                opponent.as_ref()
+            } else {
+                Some(&actor)
+            };
+            if let Some(skill) = player_side
+                .filter(|s| s.actor == "player")
+                .and_then(|s| s.skill.as_deref())
+            {
                 self.credit(world, skill, turn, activity, &mut award);
             }
         }
@@ -511,8 +613,21 @@ impl NarrativeState {
             outcome,
             consequences,
             visible,
+            private_defense: defense.private,
         };
         let mut view = decision.project("gm").unwrap();
+        if let Some(status) = exchange {
+            view["exchange"] = status;
+        }
+        if let Some(effect) = c.effect {
+            view["assessment"]["effect"] = json!(effect);
+            if !defending {
+                view["assessment"]["defense"] = json!(defense);
+            }
+        }
+        if opening_bonus != 0 {
+            view["assessment"]["opening_bonus"] = json!(opening_bonus);
+        }
         view.as_object_mut()
             .unwrap()
             .append(award.as_object_mut().unwrap());

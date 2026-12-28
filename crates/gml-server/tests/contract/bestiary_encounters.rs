@@ -15,7 +15,12 @@ pub(super) async fn hunting_campaign(state: &AppState) -> String {
         json!({"story_id":"narrative-ferry","character_id":hero,"activate":true}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&response));
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
     serde_json::from_slice::<Value>(&response).unwrap()["chat"]["id"]
         .as_str()
         .unwrap()
@@ -30,8 +35,15 @@ pub(super) fn take_out(state: &AppState, chat: &str, ids: &[&str]) {
             "opponent":id,"opposition_ability":"str",
             "stakes":{"success":[{"subject":id,"key":"condition.taken_out","text":"Defeated"}]}
         });
-        let decision = rt.session.world
-            .narrative_action("resolve", &format!("net-{id}"), &check, rt.session.turn.try_into().unwrap())
+        let decision = rt
+            .session
+            .world
+            .narrative_action(
+                "resolve",
+                &format!("net-{id}"),
+                &check,
+                rt.session.turn.try_into().unwrap(),
+            )
             .unwrap();
         assert_eq!(decision["outcome"], "success");
     }
@@ -387,8 +399,23 @@ fn narrative_withdrawal_and_defeat_respect_the_actual_exchange() {
     world.narrative_action("close_fact","return",&json!({"subject":"wyrm","key":"condition.withdrawal","reason":"Comes back after the pier settles"}),2).unwrap();
     world.change_creatures(&update("wyrm", "return")).unwrap();
     exchange["stakes"]["success"][0] = json!({"subject":"wyrm","key":"taken_out","text":"Surrenders and leaves the duel","readers":["public"]});
-    world
+    exchange["exchange"] = json!("attack");
+    assert!(world
         .narrative_action("resolve", "duel", &exchange, 3)
+        .is_err());
+    let response = json!({
+        "exchange":"defend","effect":"physical","actor":"wyrm","opponent":"player",
+        "intent":"Knock the pilot overboard","approach":"Sweep the bank with a wing",
+        "ability":"str","opposition_ability":"str","opposition_skill":"push",
+        "stakes":{"success":[{"subject":"player","key":"condition.overboard","text":"In the water","readers":["player"]}]}
+    });
+    let defense = world
+        .narrative_action("resolve", "wing", &response, 3)
+        .unwrap();
+    assert_eq!(defense["outcome"], "failure");
+    assert_eq!(defense["exchange"]["can_finish"], true);
+    world
+        .narrative_action("resolve", "duel", &exchange, 4)
         .unwrap();
     world
         .change_creatures(&update("wyrm", "taken_out"))
@@ -499,8 +526,12 @@ async fn architect_and_gm_share_scoped_templates_and_creatures_survive_replay() 
     assert!(world.spawn_creatures(&json!([{"id":"third","template_id":"silver_deer"},{"id":"absent","template_id":"missing"}]),state.store.as_ref()).is_err());
     assert!(!world.creatures.contains_key("third"));
     let check = |opponent: &str| json!({"intent":"Listen for the animal","approach":"Watch its movement","ability":"wis","opponent":opponent,"opposition_ability":"dex"});
-    assert!(world.narrative_action("resolve", "listen", &check("absent"), 1).is_err());
-    assert!(world.narrative_action("resolve", "listen", &check("doe"), 1).is_ok());
+    assert!(world
+        .narrative_action("resolve", "listen", &check("absent"), 1)
+        .is_err());
+    assert!(world
+        .narrative_action("resolve", "listen", &check("doe"), 1)
+        .is_ok());
     world.world_canon.player_place_id = "other_location".into();
     assert!(world.local_creatures(false).is_empty());
     assert!(world
@@ -515,7 +546,11 @@ async fn architect_and_gm_share_scoped_templates_and_creatures_survive_replay() 
     let (_, body) = get(&state, "/state").await;
     let public = serde_json::from_slice::<Value>(&body).unwrap();
     assert_eq!(public["scene"]["creatures"].as_array().unwrap().len(), 2);
-    assert!(public["scene"]["creatures"].as_array().unwrap().iter().any(|row| row["id"] == "fawn"));
+    assert!(public["scene"]["creatures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == "fawn"));
     assert_eq!(public["scene"]["creatures"][0]["size"], "small");
     let messages = spy.lock().unwrap().messages.last().unwrap().to_string();
     assert!(messages.contains("CURRENT ENCOUNTER") && messages.contains("silver_deer"));

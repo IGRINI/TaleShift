@@ -1,4 +1,7 @@
+mod concentration;
+mod defenses;
 mod downtime;
+mod exchanges;
 mod facts;
 mod geography;
 mod magic;
@@ -43,6 +46,13 @@ pub struct NarrativeState {
     receipts: BTreeMap<String, Receipt>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     reserves: BTreeMap<resources::Resource, resources::Reserve>,
+    #[serde(
+        default,
+        skip_serializing_if = "concentration::Concentration::is_empty"
+    )]
+    concentration: concentration::Concentration,
+    #[serde(default, skip_serializing_if = "exchanges::Exchanges::is_empty")]
+    exchanges: exchanges::Exchanges,
 }
 
 fn place(world: &World) -> &str {
@@ -83,6 +93,8 @@ impl NarrativeState {
             practice: BTreeMap::new(),
             receipts: BTreeMap::new(),
             reserves: BTreeMap::new(),
+            concentration: Default::default(),
+            exchanges: Default::default(),
         };
         state.add_actor("player", hero)?;
         let npcs = seed.get("npcs").or_else(|| native.get("npcs"));
@@ -171,6 +183,8 @@ impl NarrativeState {
         state.restore_legacy_defeats();
         state.restore_legacy_gains();
         state.prepare_schools();
+        state.validate_concentration()?;
+        state.exchanges.validate()?;
         Ok(state)
     }
 
@@ -214,7 +228,9 @@ impl NarrativeState {
         player["equipment"] = json!(world.player_character.equipment);
         player["equipment_slots"] = json!(world.player_character.equipment_slots);
         self.show_resources(world, "player", &mut player);
+        self.show_concentration("player", &mut player);
         json!({"revision":self.revision,"player_character":player,"facts":self.scene_facts(world,"player"),
+            "exchanges":self.exchange_view(world, "player"),
             "history":history.into_iter().rev().collect::<Vec<_>>()})
     }
 
@@ -234,11 +250,24 @@ impl NarrativeState {
         let mut hero = self.sheet_view(&self.actors["player"], "player", "gm");
         self.show_possessions(world, &mut hero);
         self.show_resources(world, "gm", &mut hero);
+        self.show_concentration("gm", &mut hero);
         if let Some(site) = world.hero_origin_site() {
             hero["origin"] = json!({"place_id":site.place_id, "name":site.name});
         }
         json!({"place":place(world),"player_character":hero,
+            "exchanges":self.exchange_view(world, "gm"),
             "present_npcs":actors,"scene_facts":self.scene_facts(world,"gm"),"last_decision":self.history.last().and_then(|d|d.project("gm"))})
+    }
+
+    pub fn exchange_view(&self, world: &World, reader: &str) -> Vec<Value> {
+        self.exchanges.view(world, self, reader)
+    }
+
+    fn show_concentration(&self, reader: &str, hero: &mut Value) {
+        let view = self.concentration_view(reader);
+        if !view.is_null() {
+            hero["concentration"] = view;
+        }
     }
 
     fn show_possessions(&self, world: &World, hero: &mut Value) {
@@ -247,7 +276,8 @@ impl NarrativeState {
         hero["inventory"] = json!(pc.inventory);
         hero["equipment"] = json!(pc.equipment);
         hero["equipment_slots"] = json!(pc.equipment_slots);
-        hero["current_appearance"] = json!(world.visual_appearance("player", &pc.current_appearance));
+        hero["current_appearance"] =
+            json!(world.visual_appearance("player", &pc.current_appearance));
         let goods = world.economy_summary();
         if !goods.is_empty() {
             hero["goods"] = json!(goods);
@@ -351,12 +381,19 @@ impl NarrativeState {
             let mut view = self.sheet_view(&sheet, subject, "gm");
             if subject == "player" {
                 self.show_resources(world, "gm", &mut view);
+                self.show_concentration("gm", &mut view);
                 self.show_possessions(world, &mut view);
             } else if let Some(npc) = world.npcs.get(subject) {
                 view["equipment_slots"] = json!(npc.equipment_slots);
             }
             if let Some(creature) = world.present_creature(subject) {
                 view["size"] = json!(creature.template.size);
+                view["defenses"] = json!(self.creature_defenses(world, subject));
+                view["exchange"] = self
+                    .exchange_view(world, "gm")
+                    .into_iter()
+                    .find(|row| row["creature_id"] == subject)
+                    .unwrap_or(Value::Null);
             }
             return Ok(view);
         }
@@ -379,6 +416,29 @@ impl NarrativeState {
         Ok(view)
     }
 
+    fn action_costs(
+        &self,
+        now: u64,
+        op: &str,
+        action: &mut Value,
+        turn: u64,
+    ) -> Result<resources::Charges> {
+        if op != "resolve" || action["exchange"] != "defend" {
+            return self.prepare_costs(now, op, action, turn);
+        }
+        if action["opponent"] != "player" || action["actor"].as_str().is_none_or(|a| a == "player")
+        {
+            return Err("defend requires an attacker acting against the player".into());
+        }
+        let mut defense = json!({"skill":action["opposition_skill"]});
+        for field in ["spell_power", "casts", "exertion", "repetitions"] {
+            if let Some(value) = action.as_object_mut().unwrap().remove(field) {
+                defense[field] = value;
+            }
+        }
+        self.prepare_costs(now, op, &mut defense, turn)
+    }
+
     fn enact(
         &mut self,
         world: &World,
@@ -390,6 +450,7 @@ impl NarrativeState {
     ) -> Result<Value> {
         match op {
             "resolve" => self.resolve(world, id, args.clone(), turn, spent),
+            "release_concentration" => self.release_concentration(args),
             "practice" => self.train(world, args.clone(), turn, spent),
             "use_skill" => {
                 text(args, "reason")?;
@@ -520,7 +581,11 @@ impl World {
             .ok_or("missing player")?;
         self.set_native_identity(hero, &state.actors["player"].name);
         if let Some(open) = seed.pointer("/scene/open_sky").and_then(Value::as_bool) {
-            if let Some(place) = self.world_canon.places.get_mut(&self.world_canon.player_place_id) {
+            if let Some(place) = self
+                .world_canon
+                .places
+                .get_mut(&self.world_canon.player_place_id)
+            {
                 place.set_open_sky(open);
             }
         }
@@ -592,14 +657,29 @@ impl World {
             }
             return Err("request id reused with different arguments".into());
         }
+        if op != "resolve"
+            && ["exchange", "effect", "opponent", "stakes"]
+                .iter()
+                .any(|k| args.get(k).is_some())
+        {
+            return Err("use resolve for opposition, combat effects and stakes".into());
+        }
+        if state.is_taken_out("player") && matches!(op, "use_skill" | "practice") {
+            return Err("the player cannot act while taken out".into());
+        }
         let revision = state.revision.checked_add(1).ok_or("revision overflow")?;
         let mut action = args.clone();
         let ammunition = action.as_object_mut().unwrap().remove("ammo");
         let ammunition = if let Some(ammunition) = ammunition {
             if !matches!(op, "resolve" | "practice" | "use_skill")
                 || action.get("actor").is_some_and(|actor| actor != "player")
+                    && !(op == "resolve"
+                        && action["exchange"] == "defend"
+                        && action["opponent"] == "player")
             {
-                return Err("ammo is available for player resolve, practice and use_skill actions".into());
+                return Err(
+                    "ammo is available for player resolve, practice and use_skill actions".into(),
+                );
             }
             let request: crate::economy::AmmunitionUse =
                 serde_json::from_value(ammunition).map_err(|error| error.to_string())?;
@@ -622,15 +702,18 @@ impl World {
         };
         let previous_reserves = next.reserves.clone();
         let attempt = next
-            .prepare_costs(
+            .action_costs(
                 self.time.absolute_minutes.max(0) as u64,
                 op,
                 &mut action,
                 turn,
             )
             .and_then(|charge| {
+                let plan = next.plan_concentration(op, args, &charge)?;
+                action.as_object_mut().unwrap().remove("concentration");
                 next.sync_resources(self);
-                let result = next.enact(self, op, id, &action, turn, charge.spent())?;
+                let mut result = next.enact(self, op, id, &action, turn, charge.spent())?;
+                next.commit_concentration(plan, &mut result);
                 Ok((result, charge))
             });
         let (mut result, charge) = match attempt {

@@ -21,6 +21,14 @@ pub(super) fn note_conditions(session: &mut Session) {
     note_change(&mut session.gm_messages, gml_agents::CONDITIONS, current);
     note_change(
         &mut session.gm_messages,
+        "CURRENT NARRATIVE ACTIONS ",
+        json!({
+            "exchanges": state.exchange_view(&session.world, "gm"),
+            "concentration": state.concentration_view("gm"),
+        }),
+    );
+    note_change(
+        &mut session.gm_messages,
         "CURRENT PLAYER resources ",
         state.resource_view(&session.world, "gm"),
     );

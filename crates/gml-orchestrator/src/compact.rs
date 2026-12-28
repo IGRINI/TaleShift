@@ -72,6 +72,7 @@ pub fn msg_text_for_summary(m: &Value) -> String {
             || content.starts_with(gml_agents::OPTIONS_NOTICE_PREFIX)
             || [
                 gml_agents::CONDITIONS,
+                "CURRENT NARRATIVE ACTIONS ",
                 "CURRENT PLAYER resources ",
                 "CURRENT PLAYER wallet ",
                 "CURRENT PLAYER skill_progress ",

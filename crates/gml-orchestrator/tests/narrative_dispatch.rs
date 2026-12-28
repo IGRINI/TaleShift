@@ -102,7 +102,8 @@ async fn one_water_session_uses_the_earned_expert_rank_and_charges_only_once() {
     assert_eq!(report["outcome"], "success");
     assert_eq!(report["assessment"]["actor"]["training"], 30);
     assert_eq!(report["assessment"]["actor"]["stage"], "expert");
-    assert_eq!(report["assessment"]["margin"], 27);
+    assert_eq!(report["assessment"]["actor"]["training_bonus"], 15);
+    assert_eq!(report["assessment"]["margin"], 12);
     assert_eq!(report["mana_spent"], 231);
     assert_eq!(report["practice"]["xp_earned"], 354.2);
     assert_eq!(report, action(&mut s, "resolve", lesson, "water").await);

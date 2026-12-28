@@ -43,7 +43,9 @@ pub fn permits(ruleset: Ruleset, name: &str) -> bool {
     }
     match ruleset {
         Ruleset::DndLegacy => !matches!(name, "narrative_action" | "resolve_downtime"),
-        Ruleset::Narrative => matches!(name, "narrative_action" | "resolve_downtime") || SHARED_TOOLS.contains(&name),
+        Ruleset::Narrative => {
+            matches!(name, "narrative_action" | "resolve_downtime") || SHARED_TOOLS.contains(&name)
+        }
     }
 }
 
@@ -197,13 +199,22 @@ fn narrative_tool() -> Value {
             "mana":resource_schema(),"stamina":resource_schema(),"recovery":text,
             "portable":{"type":"boolean","description":"Allow an enduring personal fact to travel when saving the hero. Temporary conditions stay in the campaign."}}});
     let consequences = json!({"type":"array","maxItems":3,"items":fact});
+    let concentration = json!({
+        "type":"array","minItems":1,"maxItems":4,
+        "description":"New simultaneous player effects only, including active defense. The engine includes sustained effects. Supply a short player-visible name for effects that persist.",
+        "items":{"type":"object","additionalProperties":false,"required":["kind"],"properties":{
+            "kind":{"type":"string","enum":["shield","hold","combat_teleport","volley","mass_control"]},
+            "name":{"type":"string","minLength":1,"maxLength":180},
+            "sustain":{"type":"boolean"}
+        }}
+    });
     json!({"type":"function","function":{"name":"narrative_action","strict":false,
-        "description":"Use the full discipline rank even for a first application. Call use_skill for routine resource costs, practice for a training session, resolve once for the whole goal if contested or genuinely uncertain. Supply request_id per change for retries. For record_fact send args.fact and args.reason for lasting changes only. Omit drill logs and untested limits. Read actual ids with inspect.",
+        "description":"Use the current discipline even on first use. Call use_skill for routine costs, practice for training, resolve once per contested intent or combat exchange. Inspect for ids, defenses, exchanges and concentration. Supply request_id per change for retries. For record_fact send args.fact and args.reason for lasting changes only. Omit drill logs and untested limits. Read actual ids with inspect.",
         "parameters":{"type":"object","additionalProperties":false,"required":["op","args"],"properties":{
-            "op":{"type":"string","enum":["inspect","resolve","practice","use_skill","classify_skill","record_fact","close_fact","learn_technique"]},
+            "op":{"type":"string","enum":["inspect","resolve","practice","use_skill","release_concentration","classify_skill","record_fact","close_fact","learn_technique"]},
             "args":{"type":"object","additionalProperties":false,"properties":{
                 "request_id":text,"actor":text,"subject":text,
-                "intent":{"type":"string","description":"The player's whole intended result at the requested scale, range, control and duration. Success achieves this in full."},
+                "intent":{"type":"string","description":"The actor's whole attainable goal for this exchange at the requested scale, range, control and duration. Success achieves this in full."},
                 "approach":{"type":"string","description":"How the actor pursues the whole intent at their current rank. Preserve the requested scope even on a first attempt."},
                 "ability":ability,
                 "skill":{"type":"string","description":"Use the main discipline key from skill_progress. Reuse the same school for all its spells and exercises. For a new discipline use a broad name such as air magic or fencing."},
@@ -215,11 +226,15 @@ fn narrative_tool() -> Value {
                     "description":"Player resolve, practice or use_skill that spends ammunition. Use the existing economy lot ID. The engine deducts projectiles once, even on a miss.",
                     "properties":{"id":text,"quantity":{"type":"integer","minimum":1,"description":"Projectiles fired in this action. Defaults to one."}}},
                 "casts":{"type":"integer","minimum":1,"description":"Number of new casts covered by this action. Include each repetition during training."},
+                "concentration":concentration,
+                "effect_id":{"type":"string","minLength":1,"description":"Exact sustained effect id from inspect, for release_concentration."},
                 "focus":{"type":"string","description":"End goal of the full session. Pair with training_minutes. Repeats earn full credit. Unopposed training uses the final rank."},
                 "with_teacher":with_teacher_schema(),
                 "training_minutes":{"type":"integer","minimum":1,"description":"Total active minutes already spent training this skill this turn, including repetitions. Advance time first. Exclude breaks and other activities. Use on practice or a focused resolve."},
                 "opponent":text,"opposition_ability":ability,"opposition_skill":text,"obstacle":text,
-                "difficulty":{"type":"string","enum":["routine","tricky","demanding","formidable","legendary"]},
+                "exchange":{"type":"string","enum":["other","attack","defend","disengage"],"description":"For combat with a creature use attack or disengage as player. On defend the creature acts against player after a declared response. Player resource fields then pay for opposition_skill."},
+                "effect":{"type":"string","enum":["physical","magic","lift","displacement","suffocation","air","fire","cold","lightning","vibration"],"description":"Actual mechanism reaching the target. Use the most specific applicable effect, even when delivered by magic."},
+                "difficulty":{"type":"string","enum":["routine","tricky","demanding","formidable","legendary","master","archmage","divine"]},
                 "requires":{"type":"string","description":"Only an independent, established prerequisite. Omit for the capability being developed."},
                 "technique":{"anyOf":[text,{"type":"object","required":["name","school","effect","unique"],"properties":{
                         "name":text,"school":text,"effect":text,"aliases":strings,"spell_power":power_schema(),"exertion":power_schema(),
@@ -232,6 +247,9 @@ fn narrative_tool() -> Value {
         },"allOf":[{
             "if":{"properties":{"op":{"enum":["record_fact","close_fact","learn_technique","practice","use_skill"]}}},
             "then":{"properties":{"args":{"required":["reason"]}}}
+        },{
+            "if":{"properties":{"op":{"const":"release_concentration"}}},
+            "then":{"properties":{"args":{"required":["effect_id","reason"]}}}
         },{
             "if":{"properties":{"op":{"const":"classify_skill"}}},
             "then":{"properties":{"args":{"required":["skill","skill_type"]}}}

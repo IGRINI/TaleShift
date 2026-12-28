@@ -235,6 +235,7 @@ impl Rates {
 #[derive(Default)]
 pub(super) struct Charges {
     entries: Vec<(Resource, Reserve, u64)>,
+    pub(super) mana_cast: Option<(String, u64)>,
 }
 
 impl Charges {
@@ -434,6 +435,9 @@ impl NarrativeState {
                 count,
                 minutes.unwrap_or(0),
             )?;
+            if resource == Resource::Mana {
+                charges.mana_cast = Some((key.clone(), count));
+            }
             charges.entries.push((resource, reserve, spent));
         }
         if direct && charges.entries.is_empty() {

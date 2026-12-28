@@ -348,6 +348,7 @@ fn summary_text_asymmetry_gm_strips_player_action_npc_does_not() {
     for prefix in [
         gml_agents::CONDITIONS,
         "CURRENT PLAYER resources ",
+        "CURRENT NARRATIVE ACTIONS ",
         "CURRENT PLAYER wallet ",
         "CURRENT PLAYER skill_progress ",
         "CURRENT ENCOUNTER at ",

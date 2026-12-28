@@ -347,7 +347,9 @@ impl World {
             })
             .map(|c| {
                 let mut row = if public { c.public_view() } else { c.summary() };
-                if c.player_mount { row["player_mount"] = json!(true); }
+                if c.player_mount {
+                    row["player_mount"] = json!(true);
+                }
                 if let Some(state) = &self.narrative {
                     let conditions = state.conditions(&c.id, if public { "player" } else { "gm" });
                     if !conditions.is_empty() {
@@ -528,6 +530,15 @@ impl World {
                 .creatures
                 .get_mut(&change.id)
                 .expect("validated encounter creature");
+            if change.visible == Some(false) && creature.visible
+                || change
+                    .active
+                    .is_some_and(|active| active != creature.active)
+            {
+                if let Some(state) = &mut self.narrative {
+                    state.forget_exchange(&change.id);
+                }
+            }
             if let Some(condition) = &change.condition {
                 creature.condition.clone_from(condition);
             }

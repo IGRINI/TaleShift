@@ -216,6 +216,9 @@ impl World {
         if self.world_canon.active_journey.is_some() || state.is_taken_out("player") {
             return Err("cannot start a routine while traveling or taken out".into());
         }
+        if !state.exchange_view(self, "gm").is_empty() {
+            return Err("resolve the threat or disengage before starting downtime".into());
+        }
         let start = self.time.absolute_minutes.max(0);
         let day = self
             .time
@@ -274,6 +277,9 @@ impl World {
         }
 
         let time = self.advance_time(&json!(elapsed), &plan.reason)?;
+        if elapsed > 0 {
+            next.clear_concentration();
+        }
         self.player_character.wallet = balance;
         if balance != before || ammo.is_some() {
             self.player_character.card_revision += 1;

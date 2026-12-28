@@ -444,7 +444,7 @@ pub fn creature_schema() -> serde_json::Value {
             "abilities":{"type":"object","properties":scores,"additionalProperties":false,"required":ABILITIES},
             "skills":{"type":"object","additionalProperties":{"type":"integer","minimum":0,"maximum":10}},
             "facts":labels,
-            "capabilities":{"type":"array","uniqueItems":true,"items":{"type":"string","pattern":"^ability([.][a-z0-9_]+)+$"},"description":"Established capabilities referenced by Narrative checks, e.g. ability.flight.wings or ability.darkvision."}
+            "capabilities":{"type":"array","maxItems":40,"uniqueItems":true,"items":{"type":"string","maxLength":120,"pattern":"^ability([.][a-z0-9_]+)+$"},"description":"Stable permissions such as ability.flight.wings or ability.darkvision. Narrative defenses include ability.anchored, ability.magic_resistance, ability.layered_armor, ability.spatial_ward, ability.air_control and ability.breathless. For a specific effect use ability.resist.<effect>, ability.immune.<effect> or ability.vulnerable.<effect>. Replace <effect> with physical, magic, lift, displacement, suffocation, air, fire, cold, lightning or vibration."}
         }
     })
 }
