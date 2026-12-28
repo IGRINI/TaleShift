@@ -49,6 +49,34 @@
   gap: 12px;
 }
 .settings-side-head { padding: 0 12px; font-size: 15px; font-weight: 650; letter-spacing: -.015em; }
+.settings-mini-server {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 4px 8px;
+  padding: 10px;
+  text-align: left;
+  color: var(--text-1);
+  font: 600 13px/1.35 var(--font-ui);
+  background: var(--surface-1);
+  border: 1px solid var(--border-1);
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+.settings-mini-server:focus-visible { outline-offset: -2px; }
+.settings-mini-server:enabled:hover { background: var(--surface-2); }
+.settings-mini-server:disabled { opacity: .65; cursor: default; }
+.settings-mini-server .ico { flex: none; color: var(--text-3); }
+.settings-mini-server .ico:first-child { color: var(--brand-text); }
+.settings-mini-server span { flex: 1; min-width: 0; }
+.settings-mini-server bdi {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 12px/1.4 var(--font-ui);
+  color: var(--text-3);
+}
 .settings-tabs { display: flex; flex-direction: column; gap: 4px; padding: 4px; overflow-y: auto; }
 .settings-tab-btn {
   display: flex;
@@ -292,6 +320,7 @@
   }
   .settings-side { padding: env(safe-area-inset-top) 0 0; border: 0; }
   .settings-side-head { display: none; }
+  .settings-mini-server { margin: 10px 10px 0; }
   .settings-tabs {
     padding: 8px;
     flex-direction: row;

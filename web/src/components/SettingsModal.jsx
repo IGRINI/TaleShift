@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDevSettings, setDeveloperMode, setFlag, FLAG_META } from "../devSettings.js";
 import { DEFAULT_MINI_TRANSPARENCY, setMiniTransparency, useMiniTransparency } from "../interfaceSettings.js";
-import { isNativeMini } from "../mini.js";
+import { isNativeMini, windowAction } from "../mini.js";
 import { availableLanguages, DEFAULT_LANGUAGE, resolveUiLanguage, setUiLanguage } from "../i18n/index.js";
 import { connectorAuthenticated, connectorById, connectorIdOf, modelsForConnector } from "../connectorCatalog.js";
 import { changedSettings, effortPatch, roleChoices, roleModel } from "../settingsDraft.js";
@@ -586,6 +586,15 @@ export default function SettingsModal({
       <form className="settings-modal" onSubmit={submit} inert={counter} aria-busy={busy} noValidate>
         <div className="settings-side">
           <div className="settings-side-head">{t("title")}</div>
+          {isNativeMini && (
+            <button type="button" className="settings-mini-server" disabled={busy || testing || changed}
+              title={changed ? t("miniServer.unsaved") : t("miniServer.change")}
+              onClick={() => windowAction("server").catch(() => setError(t("miniServer.update")))}>
+              <Icon name="server" size={18} />
+              <span>{t("miniServer.title")}<bdi dir="ltr">{window.location.origin}</bdi></span>
+              <Icon name="chevron-right" size={16} />
+            </button>
+          )}
           <nav className="settings-tabs" role="tablist" aria-label={t("sectionsAria")} onKeyDown={navigate}>
             {tabs.map(({ id, icon, label }) => (
               <button key={id} type="button" role="tab" id={prefix + id} tabIndex={active.id === id ? 0 : -1}

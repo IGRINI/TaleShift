@@ -3,6 +3,7 @@
 // <Icon name="mic" size={16} /> наследует currentColor.
 
 const P = {
+  server: <><rect x="3" y="3" width="18" height="7" rx="2" /><rect x="3" y="14" width="18" height="7" rx="2" /><path d="M6 6.5h2M6 17.5h2M12 10v4" /></>,
   expand: <path d="M4 14v6h6M14 4h6v6M4 20l6-6m4-4 6-6" />,
   shrink: <path d="M4 14h6v6M14 4v6h6M4 20l6-6m4-4 6-6" />,
   "book-quill": <>

@@ -270,11 +270,13 @@ Mini is a separate desktop client. It loads the compact UI from an updated TaleS
 - On Windows, run `.\mini.cmd`. It builds the client on first use with the project's MSVC toolchain. Use `.\mini.cmd -BuildOnly` after client changes. You can also run `target\fast\gml-mini.exe` by itself with WebView2 installed.
 - On macOS, install the Xcode command line tools, Rust via rustup and Tauri CLI 2 (`cargo install tauri-cli --version '^2' --locked`). Run `./mini.sh` from the repository root to build and open Mini. Use `./mini.sh --build-only` to rebuild without launching. You can copy `target/fast/bundle/macos/TaleShift Mini.app` to `~/Applications`. The app uses an ad hoc signature for local use and the macOS private API feature for transparency.
 
-Enter the server origin, including its port, for example `http://127.0.0.1:8000`. Use the server computer's LAN address from another machine. HTTPS requires a trusted certificate. The client remembers the last successful address. Before the first connection you can set `TALESHIFT_SERVER`. Right-click the tray or menu bar icon and choose **Server…** to change it, or **Quit TaleShift Mini** to exit.
+Enter the server origin, including its port, for example `http://127.0.0.1:8000`. Use the server computer's LAN address from another machine. HTTPS requires a trusted certificate. Before the first connection you can set `TALESHIFT_SERVER`.
 
-On macOS, Mini starts as a die icon in the menu bar, with no Dock icon. Click the die to open the panel below it. Click again or switch to another app to hide it. The next click reopens the same page under the icon. If macOS asks for local network access, allow it to connect to your LAN server.
+To change the connection for the entire desktop client, open **Settings → Mini server** above the tabs. Mini remembers the last successful address on this device. Choose **Cancel** to return without switching servers.
 
-On Windows, click the Mini taskbar button to bring the window forward or minimize it when active. The button stays on the taskbar when you close the window or click **−**. You can also toggle Mini from the Windows system tray.
+On macOS, Mini is a menu bar utility with no Dock icon. Click the die to open the panel directly below it. Click again or switch to another app to hide it. The next click reopens the same page. While the panel has focus, press **⌘,** to change servers or **⌘Q** to quit. If macOS asks for local network access, allow it to connect to your LAN server.
+
+On Windows, click the Mini taskbar button to bring the window forward or minimize it when active. The button stays on the taskbar when you close the window or click **−**. You can also toggle Mini from the system tray. Right-click the tray icon for **Server…** and **Quit TaleShift Mini**.
 
 Drag the header or empty space in the left rail to move the window. Drag the edges to resize it. Mini starts at 372 × 690 and remembers its size across restarts. On Windows it also remembers its position. At 620 pixels wide, the scene appears beside the chat. The diagonal arrows also switch between the compact and expanded layouts.
 

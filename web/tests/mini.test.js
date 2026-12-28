@@ -77,7 +77,7 @@ test("only the mini client forwards window controls", async (t) => {
   window.location.search = "?mini=1";
   const mini = await import("../src/mini.js?widget");
   assert.equal(mini.isNativeMini, true);
-  for (const action of ["hide", "resize", "drag"]) {
+  for (const action of ["hide", "resize", "drag", "server"]) {
     mini.windowAction(action);
     assert.deepEqual(calls.pop(), ["mini_window", { action }]);
   }

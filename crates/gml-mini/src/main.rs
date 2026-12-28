@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "macos")]
+mod macos;
 mod placement;
 mod server;
 
@@ -7,7 +9,6 @@ mod server;
 use tauri::window::{Effect, EffectsBuilder};
 
 use tauri::{
-    menu::MenuBuilder,
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
@@ -17,6 +18,8 @@ const TRAY_ID: &str = "mini";
 
 fn hide(window: &WebviewWindow) -> tauri::Result<()> {
     placement::remember(window);
+    #[cfg(target_os = "macos")]
+    macos::highlight(window, false);
     if USE_TASKBAR {
         window.minimize()
     } else {
@@ -27,9 +30,7 @@ fn hide(window: &WebviewWindow) -> tauri::Result<()> {
 fn reveal(app: &AppHandle, settings: bool) -> tauri::Result<()> {
     let window = if let Some(window) = app.get_webview_window("pulse") {
         if settings {
-            let mut url = server::launcher();
-            url.set_query(Some("settings"));
-            window.navigate(url)?;
+            change_server(&window)?;
         }
         window
     } else {
@@ -41,10 +42,21 @@ fn reveal(app: &AppHandle, settings: bool) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     if !window.is_visible()? {
         placement::restore(&window)?;
+        macos::present(window);
+        return Ok(());
     }
     window.unminimize()?;
     window.show()?;
     window.set_focus()
+}
+
+fn change_server(window: &WebviewWindow) -> tauri::Result<()> {
+    let mut url = server::launcher();
+    url.set_query(Some("settings"));
+    if window.url()? == url {
+        return Ok(());
+    }
+    window.navigate(url)
 }
 
 fn toggle(app: &AppHandle) -> tauri::Result<()> {
@@ -68,6 +80,7 @@ enum Action {
     Hide,
     Resize,
     Drag,
+    Server,
 }
 
 #[tauri::command]
@@ -76,6 +89,7 @@ fn mini_window(window: WebviewWindow, action: Action) -> tauri::Result<()> {
         Action::Hide => hide(&window),
         Action::Drag => window.start_dragging(),
         Action::Resize => placement::toggle_size(&window),
+        Action::Server => change_server(&window),
     }
 }
 
@@ -90,6 +104,7 @@ fn create_panel(app: &AppHandle, settings: bool) -> tauri::Result<WebviewWindow>
         .title("TaleShift Mini")
         .inner_size(placement::WIDTH, placement::HEIGHT)
         .visible(false)
+        .focused(!cfg!(target_os = "macos"))
         .visible_on_all_workspaces(cfg!(target_os = "macos"))
         .decorations(false)
         .shadow(false)
@@ -122,7 +137,9 @@ fn create_panel(app: &AppHandle, settings: bool) -> tauri::Result<WebviewWindow>
             report(hide(&panel));
         }
         #[cfg(target_os = "macos")]
-        WindowEvent::Focused(false) if panel.is_visible().unwrap_or(false) => {
+        WindowEvent::Focused(false)
+            if panel.is_visible().unwrap_or(false) && !panel.is_focused().unwrap_or(false) =>
+        {
             report(hide(&panel));
         }
         WindowEvent::Moved(_) | WindowEvent::Resized(_) if USE_TASKBAR => {
@@ -134,44 +151,48 @@ fn create_panel(app: &AppHandle, settings: bool) -> tauri::Result<WebviewWindow>
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "macos")]
-    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-
-    let menu = MenuBuilder::new(app)
-        .text("toggle", "TaleShift Mini")
-        .text("server", "Server…")
-        .separator()
-        .text("quit", "Quit TaleShift Mini")
-        .build()?;
-    #[cfg(target_os = "macos")]
-    let icon = tauri::include_image!("menu-bar.png");
-    #[cfg(not(target_os = "macos"))]
-    let icon = app.default_window_icon().unwrap().clone();
-    TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon)
-        .icon_as_template(cfg!(target_os = "macos"))
+    let tray = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("TaleShift Mini")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_tray_icon_event(|tray, event| {
-            if matches!(
-                event,
-                TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                }
-            ) {
+        .show_menu_on_left_click(false);
+    #[cfg(target_os = "macos")]
+    let tray = {
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        macos::install_shortcuts(app)?;
+        tray.icon(tauri::include_image!("menu-bar.png"))
+            .icon_as_template(true)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let tray = {
+        let menu = tauri::menu::MenuBuilder::new(app)
+            .text("toggle", "TaleShift Mini")
+            .text("server", "Server…")
+            .separator()
+            .text("quit", "Quit TaleShift Mini")
+            .build()?;
+        tray.icon(app.default_window_icon().unwrap().clone())
+            .menu(&menu)
+    };
+    tray.on_tray_icon_event(|tray, event| {
+        if let TrayIconEvent::Click {
+            button,
+            button_state: MouseButtonState::Up,
+            ..
+        } = event
+        {
+            if button == MouseButton::Left
+                || (cfg!(target_os = "macos") && button == MouseButton::Right)
+            {
                 report(toggle(tray.app_handle()));
             }
-        })
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "toggle" => report(toggle(app)),
-            "server" => report(reveal(app, true)),
-            "quit" => app.exit(0),
-            _ => {}
-        })
-        .build(app)?;
+        }
+    })
+    .on_menu_event(|app, event| match event.id().as_ref() {
+        "toggle" => report(toggle(app)),
+        "server" => report(reveal(app, true)),
+        "quit" => app.exit(0),
+        _ => {}
+    })
+    .build(app)?;
     #[cfg(not(target_os = "macos"))]
     reveal(app.handle(), false)?;
     Ok(())

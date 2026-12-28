@@ -24,7 +24,7 @@
   "bundle": {
     "active": true,
     "targets": ["app", "dmg", "nsis"],
-    "category": "Game",
+    "category": "Utility",
     "macOS": {
       "entitlements": "Entitlements.plist"
     },

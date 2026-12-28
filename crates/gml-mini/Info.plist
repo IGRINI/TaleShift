@@ -4,6 +4,10 @@
 <dict>
   <key>LSUIElement</key>
   <true/>
+  <key>LSSupportsGameMode</key>
+  <false/>
+  <key>GCDisableInferringGameMetadata</key>
+  <true/>
   <key>NSMicrophoneUsageDescription</key>
   <string>Dictate your actions to TaleShift.</string>
   <key>NSLocalNetworkUsageDescription</key>

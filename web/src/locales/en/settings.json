@@ -7,6 +7,12 @@
     "inherit": "Use the GM model"
   },
   "title": "Settings",
+  "miniServer": {
+    "title": "Mini server",
+    "change": "Change server for this device",
+    "unsaved": "Save or cancel your changes before switching servers.",
+    "update": "Update TaleShift Mini to change the server here."
+  },
   "sectionsAria": "Settings sections",
   "tabs": {
     "model": "Model",

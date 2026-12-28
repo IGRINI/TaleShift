@@ -30,5 +30,7 @@ label { font-size: 13px; font-weight: 600; }
 input, #submit { display: block; width: 100%; padding: 11px 15px; }
 input { background: #0b112247; margin: 7px 0 12px; border: 1px solid #ffffff38; outline-color: #ffac87; }
 #submit { color: #2a1511; background: #ff9d73; font-weight: 600; }
-#submit:disabled { opacity: .7; }
+#cancel { background: transparent; margin-top: 6px; width: 100%; padding: 9px; }
+#cancel:enabled:hover { background: #fff1; }
+button:disabled { opacity: .7; }
 #status { min-height: 5em; margin: 16px 3px 0; color: #ffbe9d; }

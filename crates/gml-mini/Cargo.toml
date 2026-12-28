@@ -13,5 +13,17 @@ serde.workspace = true
 serde_json.workspace = true
 open.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2 = "0.3"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "NSAccessibility", "NSButton", "NSStatusBarButton", "NSStatusItem",
+    "NSView", "NSWindow", "NSWorkspace", "objc2-quartz-core",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSString", "NSValue"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "CAAnimation", "CALayer", "CAMediaTiming", "CAMediaTimingFunction",
+    "CATransform3D", "objc2-core-foundation",
+] }
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
