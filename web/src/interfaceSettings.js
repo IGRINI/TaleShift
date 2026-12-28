@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
+import { isMacMini } from "./mini.js";
 
 const STORAGE_KEY = "gmlab.interfaceSettings";
-export const DEFAULT_MINI_TRANSPARENCY = 0;
+export const DEFAULT_MINI_TRANSPARENCY = isMacMini ? 100 : 0;
 const DEFAULTS = Object.freeze({ sceneTransparency: 50, miniTransparency: DEFAULT_MINI_TRANSPARENCY, speechMuted: false });
 
 function transparency(value, fallback) {

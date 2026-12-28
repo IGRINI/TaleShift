@@ -68,21 +68,30 @@ test("only the mini client forwards window controls", async (t) => {
   });
   globalThis.window = {
     location: { search: "" },
+    navigator: { platform: "MacIntel" },
     __TAURI__: { core: { invoke: (...args) => calls.push(args) } },
   };
   const desktop = await import("../src/mini.js?desktop");
   assert.equal(desktop.isNativeMini, false);
+  assert.equal(desktop.isMacMini, false);
   desktop.windowAction("hide");
   assert.equal(calls.length, 0);
   window.location.search = "?mini=1";
   const mini = await import("../src/mini.js?widget");
   assert.equal(mini.isNativeMini, true);
+  assert.equal(mini.isMacMini, true);
   for (const action of ["hide", "resize", "drag", "server"]) {
     mini.windowAction(action);
     assert.deepEqual(calls.pop(), ["mini_window", { action }]);
   }
+  window.navigator = { platform: "Win32" };
+  assert.equal((await import("../src/mini.js?windows")).isMacMini, false);
+  window.navigator = { platform: "MacIntel", maxTouchPoints: 5 };
+  assert.equal((await import("../src/mini.js?tablet")).isMacMini, false);
+  window.navigator = { platform: "MacIntel" };
   delete window.__TAURI__;
   assert.equal(mini.windowAction("hide"), undefined);
   const browser = await import("../src/mini.js?browser");
   assert.equal(browser.isNativeMini, false);
+  assert.equal(browser.isMacMini, false);
 });

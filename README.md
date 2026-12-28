@@ -282,7 +282,7 @@ Drag the header or empty space in the left rail to move the window. Drag the edg
 
 The left rail has the character portrait, the **Why it happened** journal (question mark), the context ring and the clock for switching games. Tap the model name with the lightning bolt to choose a model and its supported speeds. The speaker at the top right toggles narration. Choose the travel method next to the chat input. These controls are shared with the mobile layout.
 
-In the desktop Mini client, go to **Settings → Interface & sound → Mini window transparency**. The background is opaque by default (0% transparency). Drag the slider to preview the window over your desktop. Text and controls stay visible. The setting is saved immediately on this device for the current server.
+In the desktop Mini client, go to **Settings → Interface & sound → Mini window transparency**. The default is 100% transparency on macOS and 0% on Windows. Drag the slider to preview the window over your desktop. Text and controls stay visible. The setting is saved immediately on this device for the current server.
 
 ## Important limitations
 

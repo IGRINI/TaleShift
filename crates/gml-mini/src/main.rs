@@ -9,7 +9,7 @@ mod server;
 use tauri::window::{Effect, EffectsBuilder};
 
 use tauri::{
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
@@ -138,7 +138,9 @@ fn create_panel(app: &AppHandle, settings: bool) -> tauri::Result<WebviewWindow>
         }
         #[cfg(target_os = "macos")]
         WindowEvent::Focused(false)
-            if panel.is_visible().unwrap_or(false) && !panel.is_focused().unwrap_or(false) =>
+            if panel.is_visible().unwrap_or(false)
+                && !panel.is_focused().unwrap_or(false)
+                && !macos::pressing_icon(&panel) =>
         {
             report(hide(&panel));
         }
@@ -172,16 +174,27 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         tray.icon(app.default_window_icon().unwrap().clone())
             .menu(&menu)
     };
-    tray.on_tray_icon_event(|tray, event| {
+    #[cfg(target_os = "macos")]
+    let click = macos::MenuClick::default();
+    tray.on_tray_icon_event(move |tray, event| {
         if let TrayIconEvent::Click {
             button,
-            button_state: MouseButtonState::Up,
+            button_state,
             ..
         } = event
         {
-            if button == MouseButton::Left
-                || (cfg!(target_os = "macos") && button == MouseButton::Right)
-            {
+            #[cfg(target_os = "macos")]
+            let toggle_panel = matches!(button, MouseButton::Left | MouseButton::Right)
+                && click.should_toggle(
+                    button_state,
+                    tray.app_handle()
+                        .get_webview_window("pulse")
+                        .is_some_and(|window| window.is_visible().unwrap_or(false)),
+                );
+            #[cfg(not(target_os = "macos"))]
+            let toggle_panel =
+                button == MouseButton::Left && button_state == tauri::tray::MouseButtonState::Up;
+            if toggle_panel {
                 report(toggle(tray.app_handle()));
             }
         }
