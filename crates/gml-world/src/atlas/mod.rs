@@ -15,6 +15,7 @@ mod regions;
 mod rivers;
 mod roads;
 mod sites;
+mod states;
 mod survey;
 mod visibility;
 
@@ -27,6 +28,7 @@ pub use geography::{AtlasGeography, RiverSegment};
 pub use labels::AtlasMapLabel;
 pub use paths::{AtlasBridge, RoadSegment};
 pub use regions::{AtlasRegion, AtlasRegionCenter};
+pub use states::AtlasState;
 pub use survey::SurveyedPaths;
 
 use std::collections::BTreeSet;
@@ -285,6 +287,8 @@ pub struct AtlasView {
     pub sites: Vec<AtlasSite>,
     #[serde(default)]
     pub factions: Vec<AtlasFaction>,
+    #[serde(default)]
+    pub states: Vec<AtlasState>,
     #[serde(default)]
     pub labels: Vec<AtlasMapLabel>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -555,6 +559,12 @@ impl WorldAtlas {
         if fog {
             path_bends.retain_known(known_tile);
         }
+        let factions: Vec<_> = self
+            .factions
+            .iter()
+            .filter(|f| !fog || sites.iter().any(|s| s.faction_id.as_ref() == Some(&f.id)))
+            .cloned()
+            .collect();
         AtlasView {
             regions: if fog {
                 Vec::new()
@@ -567,12 +577,8 @@ impl WorldAtlas {
             } else {
                 Vec::new()
             },
-            factions: self
-                .factions
-                .iter()
-                .filter(|f| !fog || sites.iter().any(|s| s.faction_id.as_ref() == Some(&f.id)))
-                .cloned()
-                .collect(),
+            states: self.visible_states(&tiles, &factions),
+            factions,
             labels: self.map_labels(&tiles, &sites),
             port_ids: sites
                 .iter()

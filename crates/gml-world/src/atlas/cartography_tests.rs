@@ -2,6 +2,132 @@ use super::*;
 use crate::WorldLore;
 use gml_types::ContentLocale;
 
+fn strip(x: u16) -> AtlasHex {
+    AtlasHex { x, y: 3 }
+}
+
+fn borderlands() -> WorldAtlas {
+    let mut map = WorldAtlas::generate(
+        42,
+        AtlasSettings {
+            width: 16,
+            height: 12,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    map.geography = AtlasGeography::default();
+    for tile in &mut map.tiles {
+        tile.biome = match (tile.x, tile.y) {
+            (1..=9 | 11, 3) => Biome::Plains,
+            (10, 3) => Biome::Coast,
+            _ => Biome::Ocean,
+        };
+        tile.biome_id = None;
+    }
+    let town = |name: &str, x, faction: Option<usize>| AtlasSite {
+        place_id: format!("atlas_{name}"),
+        name: name.into(),
+        kind: SiteKind::Village,
+        x,
+        y: 3,
+        buildings: vec!["inn".into()],
+        floors: None,
+        faction_id: faction.map(|i| map.factions[i].id.clone()),
+        description: String::new(),
+        notes: Vec::new(),
+    };
+    map.sites = vec![
+        town("west", 2, Some(0)),
+        town("east", 8, Some(1)),
+        town("free", 9, None),
+    ];
+    map.validate().unwrap();
+    map
+}
+
+#[test]
+fn borders_follow_land_ownership_without_crossing_water_or_claiming_free_towns() {
+    let mut map = borderlands();
+    let full = map.view(&AtlasDiscovery::default(), false, false);
+    assert_eq!(full.states.len(), 2);
+    assert_eq!(full.states[0].hexes, (1..=4).map(strip).collect::<Vec<_>>());
+    assert_eq!(full.states[1].hexes, (5..=8).map(strip).collect::<Vec<_>>());
+    assert!(map.state_at(AtlasHex { x: 16, y: 1 }).is_none());
+    assert!(serde_json::json!(map).get("states").is_none());
+    map.sites.reverse();
+    assert_eq!(
+        map.view(&AtlasDiscovery::default(), false, false).states,
+        full.states
+    );
+    for tile in &map.tiles {
+        let projected = full.states.iter().find(|s| s.hexes.contains(&tile.hex()));
+        assert_eq!(
+            map.state_at(tile.hex()).map(|f| (&f.id, &f.name)),
+            projected.map(|s| (&s.id, &s.name))
+        );
+    }
+    map.sites[1].faction_id = Some(map.factions[0].id.clone());
+    assert_eq!(map.state_at(strip(6)), Some(&map.factions[0]));
+}
+
+#[test]
+fn malformed_grids_and_out_of_range_sites_do_not_create_false_claims() {
+    let mut map = borderlands();
+    let mut tiles = map.tiles.clone();
+    let west = &map.factions[..1];
+    let mut outside = tiles[0].clone();
+    outside.x = map.settings.width + 3;
+    outside.y = 2;
+    outside.biome = Biome::Plains;
+    assert!(map.visible_states(&[outside], west).is_empty());
+    assert_eq!(map.visible_states(&tiles, west).len(), 1);
+    map.sites[0].y = u16::MAX;
+    assert_eq!(map.state_at(strip(3)), Some(&map.factions[1]));
+    assert!(map.visible_states(&tiles, west).is_empty());
+    map.tiles.truncate(3 * usize::from(map.settings.width) + 10);
+    assert_eq!(map.state_at(strip(3)), None);
+    tiles.push(AtlasTile {
+        x: u16::MAX,
+        y: u16::MAX,
+        ..tiles[0].clone()
+    });
+    assert!(map.visible_states(&tiles, &map.factions).is_empty());
+}
+
+#[test]
+fn gm_gets_the_current_state_outside_towns_and_no_claim_in_a_free_town() {
+    let map = borderlands();
+    let east = &map.factions[1];
+    let identity = format!("{} (state_id: {})", east.name, east.id);
+    let mut canon = crate::WorldCanon {
+        player_place_id: "field".into(),
+        atlas: Some(map),
+        ..Default::default()
+    };
+    canon.atlas_place_hexes.insert("field".into(), strip(5));
+    assert!(canon.current_atlas_context().unwrap().contains(&identity));
+    canon.player_place_id = "atlas_free".into();
+    assert!(!canon.current_atlas_context().unwrap().contains("state_id"));
+}
+
+#[test]
+fn fog_requires_both_known_territory_and_a_known_ruler() {
+    let map = borderlands();
+    let mut known = AtlasDiscovery::default();
+    known.learn_tile(&map, strip(4));
+    known.learn_tile(&map, strip(5));
+    assert!(map.view(&known, true, true).states.is_empty());
+    known.learn_site(&map, "atlas_west");
+    let view = map.view(&known, true, true);
+    assert_eq!(view.states.len(), 1);
+    assert_eq!(view.states[0].hexes, [strip(2), strip(4)]);
+    assert_eq!(view.states[0].id, map.factions[0].id);
+    known.learn_site(&map, "atlas_east");
+    let updated = map.view(&known, true, true);
+    assert_eq!(updated.states[1].hexes, [strip(5), strip(8)]);
+}
+
 #[test]
 fn a_shared_people_and_its_material_culture_apply_to_named_powers() {
     let lore = WorldLore {

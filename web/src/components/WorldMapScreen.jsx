@@ -6,7 +6,7 @@ import { atlasBiomes, artPending, biomeId, biomeLabel } from "../atlasGeneration
 import { VisibilityContext } from "../devSettings.js";
 import { questMarkers } from "../questMap.js";
 import { startMapDraft } from "../worldMapEdits.js";
-import { atlasGeography, featuresAt, mapSiteKind } from "../worldMapGeography.js";
+import { atlasGeography, atlasStates, featuresAt, mapSiteKind } from "../worldMapGeography.js";
 import { AtlasScale } from "./AtlasGenerationFields.jsx";
 import AtlasArtFiles from "./AtlasArtFiles.jsx";
 import AtlasArtStatus from "./AtlasArtStatus.jsx";
@@ -69,7 +69,20 @@ function TravelAction({ onReturn, busy, preview, retry, landing, onLanding, depa
   </div>;
 }
 
-function Inspector({ atlas, geography, selected, onFocus, onPreview, travel, quests }) {
+function StateSummary({ state, inspect }) {
+  const { t } = useTranslation("atlas");
+  const { name, color, reputation } = state;
+  return <span className="atlas-state">
+    <i aria-hidden="true" style={{ backgroundColor: color }} />
+    <span>{inspect ? t("politics.state", { name }) : name}</span>
+    {reputation && <small>{t("politics.reputation", {
+      standing: reputation.standing > 0 ? "+" + reputation.standing : reputation.standing,
+      fame: reputation.fame,
+    })}</small>}
+  </span>;
+}
+
+function Inspector({ atlas, geography, state, selected, onFocus, onPreview, travel, quests }) {
   const { t, i18n } = useTranslation("atlas");
   const sites = useMemo(() => [...atlas.sites].sort((a, b) => a.name.localeCompare(b.name, i18n.language)), [atlas.sites, i18n.language]);
   const factions = useMemo(() => new Map((atlas.factions || []).map(row => [row.id, row])), [atlas.factions]);
@@ -93,12 +106,13 @@ function Inspector({ atlas, geography, selected, onFocus, onPreview, travel, que
         <span><i style={{ backgroundColor: biome?.color }} />{tile ? biomeLabel(t, biome) : t("unseen")}</span>
         {tile && featuresAt(geography, tile).map(feature => <span key={feature}>{t("geography." + feature)}</span>)}
       </div>
+      {state && <StateSummary state={state} inspect />}
       {quests?.map(quest => <div key={quest.id} className="atlas-quest">
         <svg aria-hidden="true" viewBox="-4 -4 8 8"><QuestBadge /></svg>
         <span>{quest.title} · {t("game:questJournal.status." + quest.status)}</span>
       </div>)}
       {travel && <TravelAction key={selected.x + ":" + selected.y} selected={selected} {...travel} />}
-      {region && <p>{[region.name, factions.get(region.faction_id)?.name].filter(Boolean).join(" · ")}</p>}
+      {region && <p>{region.name}</p>}
       {biome?.description && <p className="atlas-note">{biome.description}</p>}
       {atCell.map(site => {
         const faction = factions.get(site.faction_id);
@@ -107,8 +121,8 @@ function Inspector({ atlas, geography, selected, onFocus, onPreview, travel, que
           {site.description && <p className="atlas-site-prose">{site.description}</p>}
           {site.notes?.length > 0 && <><h5>{t("siteNotes")}</h5>
             <ul>{site.notes.map((note, i) => <li className="atlas-site-prose" key={i}>{note}</li>)}</ul></>}
-          {faction && <dl className="atlas-site-faction">
-            <dt>{t("faction")}</dt><dd>{faction.name}</dd>
+          {faction && (faction.id !== state?.id || faction.culture || faction.architecture) && <dl className="atlas-site-faction">
+            {faction.id !== state?.id && <><dt>{t("faction")}</dt><dd>{faction.name}</dd></>}
             {faction.culture && <><dt>{t("culture")}</dt><dd>{faction.culture}</dd></>}
             {faction.architecture && <><dt>{t("architecture")}</dt><dd>{faction.architecture}</dd></>}
           </dl>}
@@ -131,6 +145,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
   const [grid, setGrid] = useState(true), [markers, setMarkers] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
   const [showGeography, setShowGeography] = useState(true);
+  const [showStates, setShowStates] = useState(true);
   const [showArt, setShowArt] = useState(true);
   const [selected, setSelected] = useState(initialHex), [focus, setFocus] = useState(initialHex);
   const [showQuests, setShowQuests] = useState(true);
@@ -155,6 +170,8 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
     if (campaign && trip) campaign.onTravel(atlasCommand(t, trip, landing));
   }
   const geography = useMemo(() => atlasGeography(atlas), [atlas]);
+  const territories = useMemo(() => atlasStates(atlas, geography.tiles, data?.reputation), [atlas, geography, data?.reputation]);
+  const selectedState = territories.at(selected);
   const targets = useMemo(() => questMarkers(quests, geography.tiles), [quests, geography]);
   const selectedTarget = selected && targets.find(({ hex }) => hex.x === selected.x && hex.y === selected.y);
   const full = !fog && !dungeonFog;
@@ -198,6 +215,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
   }, [isWorld, id, rendering, editing, requestKey]);
 
   function resetSelection() { setSelected(null); setFocus(null); }
+  function focusHex({ x, y }) { setSelected({ x, y }); setFocus({ x, y }); }
   function changeFog(setter, value) {
     setConflict(false); setActionError("");
     resetSelection();
@@ -258,6 +276,7 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
     <div className="atlas-map-panel">
       {atlas ? <WorldMapViewport key={`${atlas.width}:${atlas.height}:${data.seed ?? ""}`} atlas={atlas}
         geography={geography} showGeography={showGeography} grid={grid} markers={markers} showLabels={showLabels} artUrl={artUrl}
+        territories={showStates ? territories : undefined}
         selected={selected} onSelect={setSelected} focus={focus} currentHex={data.current_hex}
         questTargets={showQuests ? targets : []}
         selectionAction={campaign && trip && <button className="btn primary" type="button" disabled={campaign.busy}
@@ -282,13 +301,24 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
           <svg aria-hidden="true" width="16" height="16" viewBox="-4 -4 8 8"><QuestBadge /></svg>{t("questTargets")}
         </Toggle>}
         <Toggle checked={showLabels} onChange={setShowLabels}>{t("labels")}</Toggle>
+        {territories.states.length > 0 && <Toggle checked={showStates} onChange={setShowStates}>{t("politics.layer")}</Toggle>}
         {geography.hasFeatures && <Toggle checked={showGeography} onChange={setShowGeography}>{t("geography.layer")}</Toggle>}
         {data?.art_url && <Toggle checked={showArt} onChange={setShowArt}>{t("illustration")}</Toggle>}
       </details>
-      {atlas && <Inspector atlas={atlas} geography={geography} selected={selected} onFocus={cell => { setSelected(cell); setFocus(cell); }}
+      {atlas && <Inspector atlas={atlas} geography={geography} state={selectedState} selected={selected} onFocus={focusHex}
         quests={selectedTarget?.quests}
         travel={campaign && { ...campaign, ...route, landing, onLanding: setPickedLanding, depart }}
         onPreview={isWorld && !pending ? previewDiscovery : null} />}
+      {showStates && territories.states.length > 0 && <details className="atlas-section" open>
+        <summary>{t("politics.legend")}</summary>
+        <div className="atlas-states">
+          {territories.states.map(state => <button key={state.id} type="button" aria-current={selectedState === state}
+            title={t("politics.locate", { name: state.name })} onClick={() => focusHex(state.focus)}>
+            <StateSummary state={state} />
+            <Icon name="target" size={14} />
+          </button>)}
+        </div>
+      </details>}
       <details className="atlas-section">
         <summary>{t("debug")}</summary>
         <Toggle checked={fog} disabled={!!pending} onChange={value => changeFog(setFog, value)}>{t("fog")}</Toggle>
@@ -338,12 +368,12 @@ function AtlasPanel({ scope, id, turnRevision, imageEnabled, binding, onWorldUpd
   </div>;
 }
 
-export default function WorldMapScreen({ chatId, chatTitle, chatWorldId, chatWorldTitle, worlds, initialWorldId, quests, initialHex, loading, imageEnabled,
+export default function WorldMapScreen({ chatId, chatTitle, chatWorldId, chatWorldTitle, worlds, initialWorldId, quests, initialHex, initialCampaign, loading, imageEnabled,
   turnRevision, onOpenLibrary, binding, onWorldUpdated, drafts, setDrafts, onTravel, onReturn, busy, movementMode }) {
   const { t } = useTranslation("atlas");
   const { mapEditor } = useContext(VisibilityContext);
   const [choice, setChoice] = useState(() => {
-    if (initialHex) return "chat:" + chatId;
+    if (initialHex || initialCampaign) return "chat:" + chatId;
     const worldId = initialWorldId || (mapEditor && drafts.keys().next().value);
     return worldId ? "world:" + worldId : "";
   });

@@ -350,6 +350,7 @@ fn perform(world: &mut World, args: &Value) -> Result<Value, String> {
                 return Ok(
                     json!({"tile": tile, "site": site, "km_per_hex":atlas.settings.km_per_hex,
                     "faction":site.and_then(|s| atlas.faction_for(s)),
+                    "state":atlas.state_at(hex),
                     "geography":atlas.local_geography(hex), "seaport":site.is_some_and(|s|atlas.is_seaport(s)),
                     "biome_definition":atlas.biome_at(hex), "continent":atlas.region_at(hex),
                     "terrain_known": canon.atlas_discovery.known_tiles.contains(&hex),
@@ -364,6 +365,7 @@ fn perform(world: &mut World, args: &Value) -> Result<Value, String> {
                 let hex = canon.atlas_hex_for_place(id);
                 return Ok(json!({
                     "place_id":id, "name":place.name, "hex":hex, "site":null,
+                    "state":hex.and_then(|h| atlas.state_at(h)),
                     "geography":hex.and_then(|hex| atlas.local_geography(hex)),
                     "biome_definition":hex.and_then(|hex| atlas.biome_at(hex)), "continent":hex.and_then(|hex| atlas.region_at(hex)),
                     "terrain_known":hex.is_some_and(|hex| canon.atlas_discovery.known_tiles.contains(&hex)),
@@ -373,6 +375,7 @@ fn perform(world: &mut World, args: &Value) -> Result<Value, String> {
             Ok(
                 json!({"site":site, "biome":atlas.tile(site.hex()).map(|tile|tile.biome_id()), "km_per_hex":atlas.settings.km_per_hex,
                 "faction":atlas.faction_for(site),
+                "state":atlas.state_at(site.hex()),
                 "geography":atlas.local_geography(site.hex()), "seaport":atlas.is_seaport(site),
                 "biome_definition":atlas.biome_at(site.hex()), "continent":atlas.region_at(site.hex()),
                 "known_to_player":canon.atlas_discovery.known_sites.contains(&site.place_id)}),

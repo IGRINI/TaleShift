@@ -142,7 +142,13 @@ impl WorldCanon {
             atlas.tile(hex)?.biome_id()
         );
         if let Some(goal) = self.planned_destination {
-            line.push_str(&format!(" Pending planned_destination ({}, {}).", goal.x, goal.y));
+            line.push_str(&format!(
+                " Pending planned_destination ({}, {}).",
+                goal.x, goal.y
+            ));
+        }
+        if let Some(state) = atlas.state_at(hex) {
+            line.push_str(&format!(" State: {} (state_id: {}).", state.name, state.id));
         }
         if let Some(region) = atlas.region_at(hex) {
             line.push_str(&format!(" Continent {}.", region.name));
@@ -167,7 +173,6 @@ impl WorldCanon {
                 line.push_str(&site.description);
             }
             if let Some(faction) = atlas.faction_for(site) {
-                line.push_str(&format!(" Ruling faction: {}.", faction.name));
                 if !faction.culture.is_empty() {
                     line.push_str(&format!(" Culture: {}.", faction.culture));
                 }

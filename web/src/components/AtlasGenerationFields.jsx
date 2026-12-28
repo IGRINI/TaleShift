@@ -92,6 +92,7 @@ export default function AtlasGenerationFields({ value, onChange, disabled, image
     </details>
     <details className="atlas-biome-catalog">
       <summary>{customFactions(value) ? t("setup.factions", { count: factions.length }) : t("setup.factionsFromLore")}</summary>
+      <p className="atlas-note">{t("setup.territoryHint")}</p>
       {factions.map(row => <details className="atlas-biome-row" key={row.id}>
         <summary>{row.name || t("faction")}</summary>
         {[["name", "setup.factionName", 100], ["culture", "culture", 200], ["architecture", "architecture", 500]].map(([key, label, max]) =>

@@ -1,11 +1,59 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { atlasGeography, featuresAt, mapSiteKind, siteMarkers } from "../src/worldMapGeography.js";
+import { atlasGeography, atlasStates, featuresAt, mapSiteKind, siteMarkers } from "../src/worldMapGeography.js";
 import { hitHex } from "../src/worldMapGeometry.js";
 import { atlasGeneration, generationIssue, generationPayload } from "../src/atlasGeneration.js";
 
 const cell = (x, y) => ({ x, y });
 const tile = (x, y, biome) => ({ x, y, biome });
+
+test("political borders follow the shared hex edge once on even and odd rows", () => {
+  for (const [a, b, edge] of [
+    [cell(0, 0), cell(1, 0), "M17.32,5.00L17.32,15.00"],
+    [cell(0, 0), cell(0, 1), "M17.32,15.00L8.66,20.00"],
+    [cell(0, 1), cell(1, 2), "M25.98,30.00L17.32,35.00"],
+  ]) {
+    const tiles = atlasGeography({ tiles: [a, b].map(c => ({ ...c, biome: "plains" })) }).tiles;
+    const states = [{ id: "east", hexes: [a] }, { id: "west", hexes: [b] }];
+    const layer = atlasStates({ states }, tiles);
+    assert.equal(layer.borders, edge);
+    assert.notEqual(layer.at(a).color, layer.at(b).color);
+    assert.equal(atlasStates({ states: states.toReversed() }, tiles).at(a).color, layer.at(a).color);
+    assert.equal(atlasStates({ states: [{ id: "east", hexes: [a, b] }] }, tiles).borders, "");
+  }
+});
+
+test("political layers reveal only visible land, clip at fog, and keep the coast in place", () => {
+  const land = cell(0, 0), hidden = cell(0, 1), sea = cell(1, 0);
+  const { tiles } = atlasGeography({ tiles: [tile(0, 0, "hills"), tile(1, 0, "coast")] });
+  const atlas = { states: [
+    { id: "league", hexes: [land, sea] },
+    { id: "unseen", hexes: [hidden] },
+  ] };
+  const layer = atlasStates(atlas, tiles, { states: [{ id: "unseen", standing: -90, fame: 91 }] });
+  assert.deepEqual(layer.states.map(state => state.id), ["league"]);
+  assert.equal(layer.at(land).reputation, undefined);
+  assert.equal(layer.at(hidden), undefined);
+  assert.equal(layer.at(sea), undefined);
+  assert.equal(layer.borders, "M17.32,5.00L17.32,15.00");
+  assert.equal(atlasStates({}, tiles).states.length, 0);
+});
+
+test("legend targets a known settlement in each state and attaches only its own standing and fame", () => {
+  const town = { ...cell(1, 0), faction_id: "league", kind: "city" };
+  const village = { ...cell(0, 0), faction_id: "league", kind: "village" };
+  const atlas = {
+    tiles: [tile(0, 0, "hills"), tile(1, 0, "plains"), tile(2, 0, "forest")],
+    sites: [village, town],
+    states: [{ id: "league", hexes: [cell(0, 0), cell(1, 0)] }, { id: "court", hexes: [cell(2, 0)] }],
+  };
+  const score = { id: "league", standing: -15, fame: 30 };
+  const layer = atlasStates(atlas, atlasGeography(atlas).tiles, { states: [score] });
+  assert.deepEqual(layer.at(village).focus, town);
+  assert.deepEqual(layer.at(town).reputation, score);
+  assert.equal(layer.at(cell(2, 0)).reputation, undefined);
+  assert.deepEqual(layer.at(cell(2, 0)).focus, cell(2, 0));
+});
 
 test("river segments join the same hex centers, end at visible water, and use the world's water palette", () => {
   const atlas = {

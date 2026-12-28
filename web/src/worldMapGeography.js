@@ -12,15 +12,56 @@ function neighbors({ x, y }) {
   ];
 }
 
-function shore(cell, tiles, waterOutside) {
+function hexEdges(cell, include) {
   const center = hexCenter(cell.x, cell.y);
   const half = Math.sqrt(3) * 5;
   const corners = [[0, -10], [half, -5], [half, 5], [0, 10], [-half, 5], [-half, -5]];
   const point = i => (center.x + corners[i][0]).toFixed(2) + "," + (center.y + corners[i][1]).toFixed(2);
-  return neighbors(cell).map((other, i) => {
-    const tile = tiles.get(key(other));
-    return tile && isWater(tile.biome) === waterOutside ? "M" + point(i) + "L" + point((i + 1) % 6) : "";
-  }).join("");
+  return neighbors(cell).map((other, i) => include(key(other)) ? "M" + point(i) + "L" + point((i + 1) % 6) : "").join("");
+}
+
+function shore(cell, tiles, waterOutside) {
+  return hexEdges(cell, id => tiles.has(id) && isWater(tiles.get(id).biome) === waterOutside);
+}
+
+function stateColor(id) {
+  let hash = 0x811c9dc5;
+  for (const c of id) hash = Math.imul(hash ^ c.charCodeAt(0), 0x01000193);
+  const hue = (Math.imul(hash, 0x9e3779b1) >>> 0) * 360 / 2 ** 32;
+  return `hsl(${hue.toFixed(2)} 78% 57%)`;
+}
+
+export function atlasStates(atlas, tiles, reputation) {
+  const scores = new Map((reputation?.states || []).map(row => [row.id, row]));
+  const owners = new Map(), states = [], borders = [];
+  for (const { id, name, hexes } of atlas?.states || []) {
+    const state = { id, name, color: stateColor(id), reputation: scores.get(id) };
+    const cells = [];
+    for (const cell of hexes) {
+      const tile = tiles.get(key(cell));
+      if (!tile || isWater(tile.biome)) continue;
+      state.focus ??= cell;
+      owners.set(key(cell), state);
+      cells.push(hexPath(cell.x, cell.y));
+    }
+    if (!cells.length) continue;
+    state.path = cells.join("");
+    states.push(state);
+  }
+  for (const site of atlas?.sites || []) {
+    const state = owners.get(key(site));
+    if (state && state.id === site.faction_id && state.focus.kind !== "city" && (!state.focus.kind || site.kind === "city")) {
+      state.focus = site;
+    }
+  }
+  for (const [id, state] of owners) {
+    const path = hexEdges(tiles.get(id), other => {
+      const next = owners.get(other);
+      return next ? state.id < next.id : tiles.has(other);
+    });
+    if (path) borders.push(path);
+  }
+  return { states, borders: borders.join(""), at: cell => cell && owners.get(key(cell)) };
 }
 
 function roadNetwork(geography, tiles, outgoing, corners) {

@@ -16,7 +16,7 @@ pub fn site_properties() -> Map<String, Value> {
         "name":text,"kind":kind,
         "center":hex_schema(),
         "near_place_id":{"type":"string","description":"For create_site, place the new site on available land near this existing atlas site."},
-        "faction_id":{"type":"string","description":"Ruling faction ID for a settlement. An empty string makes it independent."},
+        "faction_id":{"type":"string","description":"Map state ID governing this settlement. Changes redraw nearby borders. An empty string makes it independent."},
         "buildings":{"type":"array","items":text,"description":"Complete resulting list of building types in this settlement."},
         "floors":{"type":"integer","minimum":1,"description":"Total floors of a dungeon."},
         "description":{"type":"string","maxLength":4000,"description":"Player-safe, lasting description of the site."},

@@ -164,6 +164,10 @@ fn reordering_profiles_keeps_seeded_results_and_secret_continents_out_of_fog() {
     assert!(!atlas.geography.islands.is_empty());
     for &island in &atlas.geography.islands {
         let region = atlas.region_at(island).unwrap();
+        assert_eq!(
+            atlas.state_at(island).map(|f| &f.id),
+            region.faction_id.as_ref()
+        );
         for n in island.neighbors(atlas.settings.width, atlas.settings.height) {
             if atlas.geography.is_island(n) {
                 assert_eq!(atlas.region_at(n), Some(region));
