@@ -28,7 +28,7 @@ pub use geography::{AtlasGeography, RiverSegment};
 pub use labels::AtlasMapLabel;
 pub use paths::{AtlasBridge, RoadSegment};
 pub use regions::{AtlasRegion, AtlasRegionCenter};
-pub use states::AtlasState;
+pub use states::{AtlasEstate, AtlasState};
 pub use survey::SurveyedPaths;
 
 use std::collections::BTreeSet;

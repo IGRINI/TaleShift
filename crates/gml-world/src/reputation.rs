@@ -154,6 +154,9 @@ impl WorldCanon {
         if let Some(f) = self.faction_by_name(&name) {
             return Ok((f.faction_id.clone(), f.name.clone()));
         }
+        if let Some(house) = self.political_house_named(&name) {
+            return Ok(house);
+        }
         let id = stable_id(
             &self.world_seed,
             "organization",
@@ -259,7 +262,7 @@ impl WorldCanon {
         if deed
             .faction_id
             .as_ref()
-            .is_some_and(|id| !self.factions.contains_key(id))
+            .is_some_and(|id| !self.factions.contains_key(id) && self.political_house(id).is_none())
         {
             return Err("Unknown faction_id. Use inspect or register first".into());
         }
@@ -277,6 +280,9 @@ impl WorldCanon {
             return Err(
                 "A different local reaction requires a public faction deed in a state".into(),
             );
+        }
+        if let Some(id) = &deed.faction_id {
+            self.materialize_house(id);
         }
         self.record_change(Change {
             id,
@@ -310,6 +316,12 @@ impl World {
                 if !self.npcs.contains_key(&npc_id) {
                     return Err("Use an existing NPC id".into());
                 }
+                if !joining && canon.is_dynast(&npc_id, &faction_id) {
+                    return Err(
+                        "A dynastic link cannot be removed through faction membership".into(),
+                    );
+                }
+                canon.materialize_house(&faction_id);
                 let faction = canon
                     .factions
                     .get_mut(&faction_id)

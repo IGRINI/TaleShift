@@ -1185,6 +1185,7 @@ fn world_from_payload(v: Option<&Value>) -> Result<World, String> {
     if let Some(quests) = data.get("quests") {
         world.restore_quests(quests)?;
     }
+    world.initialize_politics();
     Ok(world)
 }
 

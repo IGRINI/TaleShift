@@ -1180,6 +1180,7 @@ pub fn build_canon_gm_tools() -> Vec<Value> {
             "place_id": {"type": "string",
                          "description": "Canon place where the NPC lives or appears. Defaults to the player's current place."},
             "origin_site_id": {"type":"string","description":"Optional exact mapped place_id for an established birthplace or homeland. Omit for an unspecified origin."},
+            "political_id": {"type":"string","description":"For a known political figure without an NPC card pass their exact person ID from politics inspect. Preserve their established identity, title and kin. Reuse an existing npc_id if present."},
             "faction_id": {"type":"string","description":"For a known member use the exact organization ID from reputation inspect or register. This grants access to faction knowledge. Never infer membership from location, race or a client relationship."},
             "present": {"type": "boolean",
                         "description": "When true, place the NPC into the current scene now. Default true."},

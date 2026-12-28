@@ -42,6 +42,9 @@ impl World {
     ) -> Result<Option<(String, String)>, String> {
         let canon = &self.world_canon;
         if let Some(id) = &terms.faction_id {
+            if let Some(name) = canon.political_house(id) {
+                return Ok(Some((id.clone(), name.into())));
+            }
             let faction = canon
                 .factions
                 .get(id)
@@ -50,6 +53,9 @@ impl World {
         }
         if let Some(faction) = canon.faction_by_name(terms.giver.trim()) {
             return Ok(Some((faction.faction_id.clone(), faction.name.clone())));
+        }
+        if let Some(house) = canon.political_house_named(&terms.giver) {
+            return Ok(Some(house));
         }
         guild_name(canon, &terms.giver)
             .map(|name| canon.faction_identity(&name))

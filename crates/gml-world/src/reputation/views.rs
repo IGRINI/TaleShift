@@ -74,6 +74,17 @@ impl Faction {
 }
 
 impl WorldCanon {
+    pub(crate) fn public_accounts(&self, state_id: &str) -> Vec<Value> {
+        self.reputation
+            .events
+            .iter()
+            .rev()
+            .filter(|e| e.state_id.as_deref() == Some(state_id))
+            .take(3)
+            .map(|e| e.account(true))
+            .collect()
+    }
+
     fn state_view(&self, state: &AtlasFaction) -> Value {
         let scores = self.reputation.states.get(&state.id);
         let standing = scores.map_or(0, |row| row.standing);
@@ -123,7 +134,7 @@ impl World {
             .iter()
             .flat_map(|atlas| {
                 atlas.factions.iter().filter(|state| {
-                    ledger.knows_state(&state.id)
+                    canon.recognizes_government(&state.id)
                         || atlas.sites.iter().any(|site| {
                             site.faction_id.as_ref() == Some(&state.id)
                                 && canon.atlas_discovery.known_sites.contains(&site.place_id)

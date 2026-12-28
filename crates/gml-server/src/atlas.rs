@@ -218,6 +218,16 @@ fn studio_response(
         if !fog && !dungeon_fog {
             view.sites.clone_from(&map.sites);
         }
+        let world = state.world_store.get_world(id).map_err(|e| e.to_string())?;
+        let lore = serde_json::from_value(world["world_lore"].clone()).unwrap_or_default();
+        let locale = world["atlas_content_locale"]
+            .as_str()
+            .or_else(|| world["response_language"].as_str())
+            .map(gml_types::ContentLocale::from_language_tag)
+            .unwrap_or_else(|| crate::response_content_locale(state));
+        let (politics, estates) = gml_world::WorldCanon::founding_map(map, &view, lore, locale);
+        result["politics"] = politics;
+        result["estates"] = json!(estates);
         result["atlas"] = json!(view);
     }
     Ok(result)
@@ -296,7 +306,7 @@ async fn campaign(
                 .factions
                 .iter()
                 .filter(|f| {
-                    canon.reputation.knows_state(&f.id)
+                    canon.recognizes_government(&f.id)
                         && !view.factions.iter().any(|known| known.id == f.id)
                 })
                 .cloned()
@@ -308,6 +318,7 @@ async fn campaign(
         }
         Ok::<_, &str>(json!({
             "ok":true, "atlas":view, "reputation":world.player_reputation(),
+            "politics":world.player_politics(), "estates":canon.atlas_estates(&view),
             "current_hex":canon.atlas_hex_for_place(&canon.player_place_id),
             "art_url":image,
         }))

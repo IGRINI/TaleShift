@@ -431,6 +431,7 @@ fn perform(world: &mut World, args: &Value) -> Result<Value, String> {
             }
             let result = json!({"ok":true,"site":site});
             canon.atlas = Some(next);
+            canon.reconcile_political_map();
             if canon.player_place_id == id {
                 world.refresh_scene_from_canon();
             }

@@ -125,8 +125,17 @@ impl World {
         }
         canon.atlas_origin = Some(origin);
         canon.atlas_discovery = AtlasDiscovery::default();
+        if canon
+            .atlas
+            .as_ref()
+            .is_some_and(|prior| prior.seed != atlas.seed)
+        {
+            canon.politics = Default::default();
+        }
         canon.atlas = Some(atlas);
         canon.record_atlas_visit();
+        self.initialize_politics();
+        self.world_canon.reconcile_political_map();
     }
 }
 

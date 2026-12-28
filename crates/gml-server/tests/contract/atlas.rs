@@ -45,6 +45,11 @@ async fn public_deeds_reveal_a_governments_name_without_revealing_hidden_sites()
     let campaign = body(get(&state, &format!("/chats/{id}/atlas")).await);
     let player = body(get(&state, "/state").await);
     assert_eq!(campaign["reputation"],player["reputation"]);
+    assert_eq!(campaign["politics"],player["politics"]);
+    assert_eq!(campaign["politics"]["current_state_id"],owner);
+    assert_eq!(campaign["estates"],json!([]));
+    assert_eq!(campaign["politics"]["estates"],json!([]));
+    assert!(!campaign["politics"].to_string().contains(&town.place_id));
     assert_eq!(campaign["reputation"]["current_state_id"],owner);
     assert_eq!(campaign["reputation"]["states"][0]["fame"],10);
     let view = &campaign["atlas"];
@@ -56,6 +61,38 @@ async fn public_deeds_reveal_a_governments_name_without_revealing_hidden_sites()
         assert!(view["tiles"].as_array().unwrap().iter()
             .any(|tile|tile["x"] == cell["x"] && tile["y"] == cell["y"]));
     }
+}
+
+#[tokio::test]
+async fn studio_and_campaign_agree_on_public_houses_without_sharing_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let id = create_saved_world(&state,"Two Rivers").await;
+    architect_layout(&state,&id,json!({"seed":42,"factions":[
+        {"id":"vale","name":"Kingdom of the Vale"},{"id":"ford","name":"Ford Republic"}
+    ]}));
+    let path = format!("/worlds/{id}/atlas");
+    let studio = body(get(&state,&path).await);
+    let entry = &studio["estates"][0];
+    assert!(entry["hexes"].as_array().is_some_and(|tiles| !tiles.is_empty()));
+    assert_eq!(studio["politics"]["governments"].as_array().unwrap().len(),2);
+    let site_id = entry["id"].as_str().unwrap();
+    let chat = state.store.get_active("shared").unwrap();
+    let mut runtime = state.store.load_chat("shared",&chat).unwrap();
+    let world = &mut runtime.session.world;
+    world.restore_legacy_atlas(state.world_store.world_atlas(&id).unwrap().map);
+    let canon = &mut world.world_canon;
+    canon.atlas_discovery=Default::default();
+    canon.atlas_discovery.learn_site(canon.atlas.as_ref().unwrap(),site_id);
+    world.politics_action(&json!({"op":"charter","request_id":"motto","reason":"New charter",
+        "args":{"house_id":entry["house_id"],"motto":"We stand alone"}})).unwrap();
+    state.store.save_owned(runtime).unwrap();
+    let play = body(get(&state,&format!("/chats/{chat}/atlas")).await);
+    assert_eq!(play["estates"].as_array().unwrap().len(),1);
+    assert_eq!(play["estates"][0]["id"],entry["id"]);
+    assert_eq!(play["estates"][0]["house_id"],entry["house_id"]);
+    assert!(play["politics"].to_string().contains("We stand alone"));
+    assert_eq!(body(get(&state,&path).await),studio);
 }
 
 #[tokio::test]

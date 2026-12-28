@@ -104,6 +104,9 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
     if let Some(reputation) = live_state.remove("reputation") {
         data.insert("reputation".into(), reputation);
     }
+    if let Some(politics) = live_state.remove("politics") {
+        data.insert("politics".into(), politics);
+    }
     if let Some(native) = live_state.remove("narrative") {
         data.insert("narrative".into(), native);
     }
@@ -432,6 +435,9 @@ pub fn export_data(runtime: &mut DialogRuntime, cfg: &Config) -> Value {
     });
     if let Some(reputation) = session.world.player_reputation() {
         export["world"]["reputation"] = reputation;
+    }
+    if let Some(politics) = session.world.player_politics() {
+        export["world"]["politics"] = politics;
     }
     if !session.chapters.is_empty() {
         export["chapters"] = json!(&session.chapters);

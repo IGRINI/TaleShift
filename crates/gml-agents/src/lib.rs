@@ -32,6 +32,7 @@ pub mod bestiary_tools;
 mod economy;
 pub mod atlas_tools;
 mod quests;
+mod politics;
 mod reputation;
 pub mod narrative_architect;
 pub mod character;
@@ -153,6 +154,7 @@ pub async fn gm_turn(
     tools.push(economy::schema());
     tools.push(reputation::schema());
     if world.world_canon.atlas.is_some() {
+        tools.push(politics::schema());
         tools.push(atlas_tools::schema());
     }
     let tools = Value::Array(tools);
@@ -221,6 +223,7 @@ pub fn gm_stream_request(
         }}));
     }
     if world.world_canon.atlas.is_some() {
+        tools.push(politics::schema());
         tools.push(atlas_tools::schema());
     }
     let tools = Value::Array(tools);

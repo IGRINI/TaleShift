@@ -654,6 +654,7 @@ async fn drive(
             fell_through = false;
             break;
         }
+        narrative::note_politics(session);
     }
 
     if fell_through {
@@ -1107,7 +1108,7 @@ fn private_catalog_call(session: &Session, call: &ParsedCall) -> bool {
     if call_targets_tool(call, "generate_location") {
         return session.world.world_canon.atlas.is_some();
     }
-    ["bestiary", "quest", "reputation", "world_atlas", "economy", "recall_chapter"]
+    ["bestiary", "quest", "reputation", "politics", "world_atlas", "economy", "recall_chapter"]
         .iter()
         .any(|name| call_targets_tool(call, name))
 }
@@ -1255,6 +1256,10 @@ async fn run_executable_tool(
             tool_result(&json_compact(&chapters), None, None, false)
         }
         "quest" => quests::execute(&mut session.world, args),
+        "politics" => match session.world.politics_action(args) {
+            Ok(report) => tool_result("Politics", Some(&report.to_string()), None, false),
+            Err(error) => tool_error(name, &error, Some("Politics"), "invalid_political_action", &[]),
+        },
         "reputation" => match session.world.reputation_action(args) {
             Ok(report) => tool_result("Reputation", Some(&report.to_string()), None, false),
             Err(error) => tool_error(name, &error, Some("Reputation"), "invalid_reputation_action", &[]),
@@ -5259,12 +5264,27 @@ async fn run_generate_npc(session: &mut Session, args: &Value, sink: &Sink) -> T
         ));
         return tool_error("generate_npc", msg, None, "missing_generator_request", &[]);
     }
+    let canon = &session.world.world_canon;
+    let political_id=args.get("political_id").filter(|v| !v.is_null()).map(|v|v.as_str().unwrap_or_default())
+        .or_else(||canon.political_id_for_name(arg_str(args,"name")));
+    let political = if let Some(id) = political_id {
+        let identity = match canon.political_identity(id) {
+            Ok(identity) => identity,
+            Err(error) => return tool_error("generate_npc", &error, Some("Political identity"), "invalid_political_identity", &[]),
+        };
+        let name = arg_str(args,"name").trim();
+        if !name.is_empty() && identity["name"]!=name {
+            return tool_error("generate_npc", "Use the exact name from politics inspect.", Some("Political identity"), "political_name_mismatch", &[]);
+        }
+        Some(identity)
+    } else {None};
     let faction = if let Some(value) = args.get("faction_id").filter(|v| !v.is_null()) {
-        let Some(faction) = value.as_str().and_then(|id| session.world.world_canon.factions.get(id)) else {
+        let id=value.as_str().unwrap_or_default();
+        let Some(name) = canon.factions.get(id).map(|f| f.name.as_str()).or_else(||canon.political_house(id)) else {
             return tool_error("generate_npc", "Select an established organization with reputation inspect or register.",
                 Some("Unknown faction"), "unknown_faction", &[]);
         };
-        Some((faction.faction_id.clone(), faction.name.clone()))
+        Some((id.to_owned(),name.to_owned()))
     } else {
         None
     };
@@ -5315,7 +5335,8 @@ async fn run_generate_npc(session: &mut Session, args: &Value, sink: &Sink) -> T
     // gate (observed live: two near-identical NPCs stamped back-to-back).
     let retry_requested = args.get("retry").map(crate::truthy).unwrap_or(false);
     let retry = retry_requested && session.character_generator_retry_armed;
-    let name_arg = arg_str(args, "name").trim().to_string();
+    let name_arg = political.as_ref().and_then(|p|p["name"].as_str())
+        .unwrap_or_else(||arg_str(args,"name").trim()).to_owned();
     let appearance = arg_str(args, "appearance").trim().to_string();
     let power_tier = arg_str(args, "power_tier").trim().to_string();
     let present = args.get("present").map(crate::truthy).unwrap_or(true);
@@ -5404,6 +5425,10 @@ async fn run_generate_npc(session: &mut Session, args: &Value, sink: &Sink) -> T
     if let Some((id, name)) = faction {
         request_payload["faction_id"] = json!(id);
         request_payload["faction_name"] = json!(name);
+    }
+    if let Some(identity)=political {
+        request_payload["political_id"]=identity["id"].clone();
+        request_payload["political_identity"]=identity;
     }
 
     // 4. Dedicated generator client + rolling history/anti-repeat snapshot.
@@ -5598,8 +5623,11 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
             "Unnamed Character",
         ),
     );
-    let role = nonempty_string(generated_str(generated, "role"), &role_req);
-    let public_label = nonempty_string(generated_str(generated, "public_label"), &name);
+    let identity = &request["political_identity"];
+    let name = identity["name"].as_str().map(str::to_owned).unwrap_or(name);
+    let role = identity["title"].as_str().map(str::to_owned)
+        .unwrap_or_else(||nonempty_string(generated_str(generated, "role"), &role_req));
+    let public_label = if identity.is_object() { name.clone() } else {nonempty_string(generated_str(generated, "public_label"), &name)};
     let pronouns = generated_str(generated, "pronouns");
     let persona = generated_str(generated, "persona");
     let agenda = generated_str(generated, "agenda");
@@ -5670,6 +5698,12 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
     ];
 
     let mut staged = session.world.world_canon.clone();
+    if let Some(id)=request["faction_id"].as_str() {staged.materialize_house(id);}
+    if let Some(id)=request["political_id"].as_str() {
+        if let Err(reason)=staged.bind_court_npc(id,&npc_id) {
+            return json!({"ok":false,"committed":false,"code":"invalid_political_identity","reason":reason});
+        }
+    }
     let mut committed_events = Vec::new();
     for (action, reason) in actions {
         let mut proposed = ProposedAction::new(action, "character_generator", &reason);
@@ -6257,6 +6291,12 @@ only absence, travel/search, or generic scene response."
     let npc = session.world.npcs[&resolved].clone();
     let constraints = session.world.constraints.clone();
     let mut scene_slice = session.world.npc_scene_slice(&resolved);
+    if let Some(known)=session.world.npc_politics(&resolved) {
+        let guidance = render_prompt(PromptId::NpcPolitics, json!({"politics":known.to_string()}))
+            .expect("embedded NPC politics prompt must render");
+        scene_slice.push('\n');
+        scene_slice.push_str(&guidance);
+    }
     if let Some(reports) = session.world.npc_reputation(&resolved) {
         let guidance = render_prompt(PromptId::NpcReputation, json!({"reports":reports.to_string()}))
             .expect("embedded NPC reputation prompt must render");

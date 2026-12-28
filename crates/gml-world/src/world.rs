@@ -4766,6 +4766,7 @@ impl World {
     }
 
     fn refresh_scene_after_move(&mut self, lead_mounts: bool) {
+        self.sync_court_roles();
         if self.world_canon.player_place_id.is_empty()
             || self
                 .world_canon
@@ -5586,6 +5587,7 @@ impl World {
             self.player_character.card_revision += 1;
         }
         self.reconcile_goods();
+        self.sync_political_person("player");
         let changed_sorted: Vec<String> = changed.into_iter().collect();
         let player_character = self.player_character_export(true);
         let public_updated = changed_sorted
@@ -6361,6 +6363,7 @@ impl World {
         if changed.iter().any(|field| field != "color") {
             npc.card_revision += 1;
         }
+        self.sync_political_person(npc_id);
         true
     }
 
@@ -6427,6 +6430,7 @@ impl World {
         } else {
             npc.public_label.clone()
         };
+        self.sync_political_person(&resolved_id);
         Ok(json!({
             "ok": true,
             "target": "npc",

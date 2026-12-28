@@ -2,7 +2,14 @@ use super::{arg_str, ev, event_kind, tool_error, tool_result, Session, Sink, Too
 use gml_prompts::{render_prompt, PromptId};
 use serde_json::{json, Value};
 
+pub(super) fn note_politics(session: &mut Session) {
+    if let Some(context) = session.world.political_context() {
+        note_change(&mut session.gm_messages, "CURRENT POLITICS ", context);
+    }
+}
+
 pub(super) fn note_conditions(session: &mut Session) {
+    note_politics(session);
     if let Some(context) = session.world.reputation_context() {
         note_change(&mut session.gm_messages, "CURRENT REPUTATION ", context);
     }

@@ -27,6 +27,7 @@ pub mod model;
 pub mod narrative;
 pub mod narrative_setup;
 mod public_state;
+pub mod politics;
 pub mod quests;
 pub mod reputation;
 pub mod wallet;

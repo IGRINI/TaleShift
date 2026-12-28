@@ -448,6 +448,9 @@ impl World {
         if let Some(reputation) = self.player_reputation() {
             state["reputation"] = reputation;
         }
+        if let Some(politics) = self.player_politics() {
+            state["politics"] = politics;
+        }
         if let Some(narrative) = &self.narrative {
             state["ruleset_id"] = json!(self.ruleset_id());
             state["narrative"] = narrative.player_view(self);

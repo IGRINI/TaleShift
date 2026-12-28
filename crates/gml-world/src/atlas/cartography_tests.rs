@@ -72,6 +72,126 @@ fn borders_follow_land_ownership_without_crossing_water_or_claiming_free_towns()
 }
 
 #[test]
+fn war_frontier_uses_touching_land_and_never_a_neutral_or_isolated_town() {
+    let mut map = borderlands();
+    let west = map.factions[0].id.clone();
+    let east = map.factions[1].id.clone();
+    assert_eq!(
+        map.border_estates(&west, &east),
+        BTreeSet::from(["atlas_west".to_owned()])
+    );
+    assert_eq!(
+        map.border_estates(&east, &west),
+        BTreeSet::from(["atlas_east".to_owned()])
+    );
+    map.tiles[strip(5).index(map.settings.width)].biome = Biome::Ocean;
+    assert!(map.border_estates(&west, &east).is_empty());
+}
+
+#[test]
+fn estates_keep_their_own_boundaries_under_one_crown_and_respect_fog() {
+    let mut map = borderlands();
+    let west = map.factions[0].id.clone();
+    map.transfer_settlement("atlas_east", &west).unwrap();
+    let estates = map.visible_estates(&map.tiles, &map.sites);
+    assert_eq!(estates.len(), 2);
+    assert_eq!(estates[0].hexes, (1..=4).map(strip).collect::<Vec<_>>());
+    assert_eq!(estates[1].hexes, (5..=8).map(strip).collect::<Vec<_>>());
+    assert!(map.estate_at(strip(9)).is_none());
+    assert!(map.estate_at(strip(10)).is_none());
+    assert!(map.estate_at(strip(11)).is_none());
+    map.sites.reverse();
+    for estate in estates {
+        assert_eq!(estate.state_id, west);
+        for hex in estate.hexes {
+            let seat = map.estate_at(hex).unwrap();
+            assert_eq!(seat.place_id, estate.id);
+            assert_eq!(seat.name, estate.name);
+            assert_eq!(seat.hex(), estate.hex);
+            assert_eq!(map.state_at(hex), map.faction_for(seat));
+        }
+    }
+
+    let mut known = AtlasDiscovery::default();
+    known.learn_tile(&map, strip(4));
+    known.learn_tile(&map, strip(5));
+    let view = map.view(&known, true, true);
+    assert!(map.visible_estates(&view.tiles, &map.sites).is_empty());
+    known.learn_site(&map, "atlas_west");
+    known.learn_tile(&map, strip(8));
+    let view = map.view(&known, true, true);
+    let visible = map.visible_estates(&view.tiles, &view.sites);
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id, "atlas_west");
+    assert_eq!(visible[0].hexes, [strip(2), strip(4)]);
+}
+
+#[test]
+fn founding_and_transfers_preserve_every_other_property_and_round_trip() {
+    let mut map = borderlands();
+    let mut expected = map.clone();
+    map.found_state("atlas_free", "haven", " Haven ").unwrap();
+    expected.factions.push(AtlasFaction {
+        id: "haven".into(),
+        name: "Haven".into(),
+        culture: String::new(),
+        architecture: String::new(),
+    });
+    expected.sites[2].faction_id = Some("haven".into());
+    assert_eq!(map, expected);
+    assert_eq!(map.estate_at(strip(9)), Some(&map.sites[2]));
+    map.transfer_settlement("atlas_east", "haven").unwrap();
+    expected.sites[1].faction_id = Some("haven".into());
+    assert_eq!(map.state_at(strip(5)).unwrap().id, "haven");
+    assert_eq!(map.state_at(strip(4)), Some(&map.factions[0]));
+    assert_eq!(map, expected);
+    let saved = serde_json::json!(map);
+    assert!(saved.get("estates").is_none());
+    assert_eq!(
+        serde_json::from_value::<WorldAtlas>(saved).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn invalid_estate_changes_are_atomic() {
+    let mut map = borderlands();
+    map.sites[2].kind = SiteKind::Ruin;
+    map.sites[2].buildings.clear();
+    let before = map.clone();
+    let west = &before.factions[0];
+    for (place, state) in [
+        ("atlas_west", west.id.as_str()),
+        ("atlas_east", ""),
+        ("atlas_east", "unknown"),
+        ("atlas_missing", &west.id),
+        ("atlas_free", &west.id),
+    ] {
+        assert!(map.transfer_settlement(place, state).is_err());
+        assert_eq!(map, before);
+    }
+    for (place, id, name) in [
+        ("atlas_west", west.id.as_str(), "Other"),
+        ("atlas_west", "invalid id", "Other"),
+        ("atlas_west", "other", "   "),
+        ("atlas_west", "other", &west.name.to_uppercase()),
+        ("atlas_west", "other", &"я".repeat(101)),
+        ("atlas_missing", "other", "Other"),
+        ("atlas_free", "other", "Other"),
+    ] {
+        assert!(map.found_state(place, id, name).is_err());
+        assert_eq!(map, before);
+    }
+    while map.factions.len() < 32 {
+        let id = format!("state_{}", map.factions.len());
+        map.found_state("atlas_east", &id, &id).unwrap();
+    }
+    let full = map.clone();
+    assert!(map.found_state("atlas_west", "last", "Last").is_err());
+    assert_eq!(map, full);
+}
+
+#[test]
 fn malformed_grids_and_out_of_range_sites_do_not_create_false_claims() {
     let mut map = borderlands();
     let mut tiles = map.tiles.clone();
@@ -87,6 +207,8 @@ fn malformed_grids_and_out_of_range_sites_do_not_create_false_claims() {
     assert!(map.visible_states(&tiles, west).is_empty());
     map.tiles.truncate(3 * usize::from(map.settings.width) + 10);
     assert_eq!(map.state_at(strip(3)), None);
+    assert_eq!(map.estate_at(strip(3)), None);
+    assert!(map.visible_estates(&tiles, &map.sites).is_empty());
     tiles.push(AtlasTile {
         x: u16::MAX,
         y: u16::MAX,

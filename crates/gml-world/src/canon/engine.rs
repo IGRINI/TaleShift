@@ -73,6 +73,7 @@ pub fn apply_at_speed(
         )
     {
         canon.clock_minutes += proposed.time_delta;
+        canon.advance_politics(canon.clock_minutes);
     }
 
     let now = canon.clock_minutes;
@@ -1173,6 +1174,7 @@ fn move_actor(canon: &mut WorldCanon, actor_id: &str, to_place: &str) {
 /// NEVER promoting hidden info into a player-visible scope (TZ §10). Deterministic
 /// and bounded by `gen_budget.max_events_per_turn`.
 pub fn tick_offscreen(canon: &mut WorldCanon, now_minutes: i64, turn: i64) -> Vec<CanonEvent> {
+    canon.advance_politics(now_minutes);
     let mut produced = Vec::new();
     let due = canon.event_log.due_scheduled(now_minutes);
     let cap = canon.gen_budget.max_events_per_turn;
