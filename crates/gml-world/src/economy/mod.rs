@@ -1,5 +1,6 @@
 mod ammunition;
 mod catalog;
+mod checks;
 mod trade;
 use crate::{
     bestiary::{CreatureSize, LootQuality},
@@ -9,6 +10,7 @@ use crate::{
 pub use catalog::{
     catalog, find_recipe, hide_area, material, Estimate, Material, CHARMS, MATERIALS, RECIPES,
 };
+pub use checks::{GearCheck, GearGroup, GearRole, GearUse, NarrativeGear};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -91,6 +93,10 @@ impl Good {
     }
 
     pub fn view(&self, id: &str) -> Result<Value, String> {
+        self.item_view(id, true)
+    }
+
+    fn item_view(&self, id: &str, narrative: bool) -> Result<Value, String> {
         let mut data = json!(self);
         data["id"] = json!(id);
         data["equip_slots"] = json!(crate::equipment::recipe_slots(&self.spec.kind));
@@ -98,7 +104,11 @@ impl Good {
             data["ammunition"] = json!(true);
         }
         data["material_ru"] = json!(material(&self.spec.material)?.ru);
-        data["estimate"] = json!(self.estimate()?);
+        let mut estimate = self.estimate()?;
+        if !narrative {
+            estimate.narrative = None;
+        }
+        data["estimate"] = json!(estimate);
         Ok(data)
     }
 
@@ -167,40 +177,30 @@ impl Economy {
             .filter(|(_, g)| g.location != Location::Scene)
     }
     pub fn project(&self, sheet: &mut Value) {
-        let rows: Vec<_> = self.held().filter_map(|(id, g)| g.view(id).ok()).collect();
+        self.project_goods(sheet, false);
+    }
+
+    pub fn project_narrative(&self, sheet: &mut Value) {
+        self.project_goods(sheet, true);
+    }
+
+    fn project_goods(&self, sheet: &mut Value, narrative: bool) {
+        let rows: Vec<_> = self
+            .held()
+            .filter_map(|(id, g)| g.item_view(id, narrative).ok())
+            .collect();
         if !rows.is_empty() {
             sheet["goods"] = json!(rows);
         }
     }
 
     pub fn bonuses(&self, ability: &str, skill: Option<&str>) -> Vec<(String, String, i16)> {
-        let mut bonuses = BTreeMap::new();
-        for (id, g) in self
-            .held()
-            .filter(|(_, g)| g.location == Location::Equipment)
-        {
-            let Ok(price) = g.estimate() else { continue };
-            let Ok(recipe) = find_recipe(&g.spec.kind) else {
-                continue;
-            };
-            if price.skill_edge != 0
-                && skill.is_some_and(|s| recipe.skills.contains(&s.trim().to_lowercase().as_str()))
-            {
-                bonuses
-                    .entry("skill")
-                    .or_insert((id.clone(), g.name.clone(), price.skill_edge));
-            }
-            for effect in price.effects {
-                if effect.ability == Some(ability) {
-                    bonuses.entry(effect.code).or_insert((
-                        format!("{id}.{}", effect.code),
-                        g.name.clone(),
-                        1,
-                    ));
-                }
-            }
-        }
-        bonuses.into_values().collect()
+        self.check_bonuses(GearCheck {
+            ability,
+            skill,
+            skill_type: None,
+            role: GearRole::Action,
+        })
     }
 }
 
@@ -279,8 +279,8 @@ impl World {
         let mut lines = vec![];
         for (id, g) in self.economy.held() {
             if let Ok(p) = g.estimate() {
-                lines.push(format!(
-                    "{} {} [{} {} ×{}] {:?}, buy/sell bronze {}/{}{}",
+                let mut line = format!(
+                    "{} {} [{} {} ×{}] {:?}, buy/sell bronze {}/{}",
                     id,
                     g.name,
                     g.spec.material,
@@ -288,20 +288,18 @@ impl World {
                     g.spec.quantity,
                     g.location,
                     p.buy_bronze,
-                    p.sell_bronze,
-                    if p.effects.is_empty() {
-                        String::new()
-                    } else {
-                        format!(
-                            ", {}",
-                            p.effects
-                                .into_iter()
-                                .map(|e| e.effect)
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        )
+                    p.sell_bronze
+                );
+                if self.narrative.is_some() && g.location == Location::Equipment {
+                    if let Some(gear) = p.narrative.filter(|gear| !gear.uses.is_empty()) {
+                        line.push_str(&format!(", checks {:+} {}", gear.edge, json!(gear.uses)));
                     }
-                ));
+                }
+                for effect in p.effects {
+                    line.push_str(", ");
+                    line.push_str(effect.effect);
+                }
+                lines.push(line);
             }
         }
         lines.join("\n")

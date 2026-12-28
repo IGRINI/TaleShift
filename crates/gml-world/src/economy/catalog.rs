@@ -1,4 +1,4 @@
-use super::{Grade, Spec, Wear};
+use super::{GearUse, Grade, NarrativeGear, Spec, Wear};
 use crate::bestiary::{CreatureSize, LootQuality};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -37,6 +37,7 @@ pub struct Recipe {
     pub labor: u64,
     pub slot: &'static str,
     pub skills: &'static [&'static str],
+    pub uses: &'static [GearUse],
 }
 
 const fn recipe(
@@ -46,7 +47,7 @@ const fn recipe(
     fittings: u64,
     labor: u64,
     slot: &'static str,
-    skills: &'static [&'static str],
+    uses: &'static [GearUse],
 ) -> Recipe {
     Recipe {
         code,
@@ -55,12 +56,16 @@ const fn recipe(
         fittings,
         labor,
         slot,
-        skills,
+        skills: match uses {
+            [primary, ..] => primary.skills(),
+            [] => &[],
+        },
+        uses,
     }
 }
 
-const SWORDS: &[&str] = &["fencing", "swordsmanship", "фехтование", "владение мечом"];
-const BOWS: &[&str] = &["archery", "стрельба из лука"];
+use GearUse::*;
+const SWORDS: &[GearUse] = &[Sword, Melee, Parry];
 const PLATES: &[&str] = &["metal", "plate", "stone", "bone"];
 pub const RECIPES: &[Recipe] = &[
     recipe(
@@ -73,7 +78,15 @@ pub const RECIPES: &[Recipe] = &[
         SWORDS,
     ),
     recipe("sword", &["metal", "bone"], 1200, 12, 40, "hand", SWORDS),
-    recipe("greatsword", &["metal", "bone"], 2200, 18, 60, "both_hands", SWORDS),
+    recipe(
+        "greatsword",
+        &["metal", "bone"],
+        2200,
+        18,
+        60,
+        "both_hands",
+        SWORDS,
+    ),
     recipe("training_sword", &["wood"], 500, 1, 1, "hand", SWORDS),
     recipe(
         "knife",
@@ -82,7 +95,7 @@ pub const RECIPES: &[Recipe] = &[
         2,
         6,
         "hand",
-        &["knives", "ножевой бой"],
+        &[Knife, Melee, Parry, Skinning],
     ),
     recipe(
         "axe",
@@ -91,7 +104,7 @@ pub const RECIPES: &[Recipe] = &[
         6,
         14,
         "hand",
-        &["axes", "владение топором"],
+        &[Axe, Melee, Parry, Woodcutting],
     ),
     recipe(
         "hammer",
@@ -100,7 +113,7 @@ pub const RECIPES: &[Recipe] = &[
         6,
         15,
         "hand",
-        &["hammers", "дробящее оружие"],
+        &[Hammer, Melee, Parry, Demolition],
     ),
     recipe(
         "spear",
@@ -109,9 +122,9 @@ pub const RECIPES: &[Recipe] = &[
         8,
         7,
         "hand",
-        &["spears", "владение копьём"],
+        &[Spear, Melee, Parry],
     ),
-    recipe("bow", &["wood", "bone"], 900, 4, 28, "both_hands", BOWS),
+    recipe("bow", &["wood", "bone"], 900, 4, 28, "both_hands", &[Bow]),
     recipe("arrow", &["wood"], 25, 1, 0, "", &[]),
     recipe("bolt", &["wood"], 35, 1, 0, "", &[]),
     recipe("sling_bullet", &["metal", "stone"], 30, 0, 0, "", &[]),
@@ -122,7 +135,7 @@ pub const RECIPES: &[Recipe] = &[
         4,
         12,
         "hand",
-        &["staves", "бой посохом"],
+        &[Staff, Melee, Parry, Magic],
     ),
     recipe(
         "shield",
@@ -131,49 +144,17 @@ pub const RECIPES: &[Recipe] = &[
         12,
         28,
         "shield",
-        &["shield", "щит", "владение щитом"],
+        &[Shield, Block],
     ),
-    recipe(
-        "cuirass",
-        PLATES,
-        6500,
-        28,
-        95,
-        "body",
-        &["armor", "доспехи"],
-    ),
-    recipe("helmet", PLATES, 1400, 7, 26, "head", &["armor", "доспехи"]),
+    recipe("cuirass", PLATES, 6500, 28, 95, "body", &[Armor]),
+    recipe("helmet", PLATES, 1400, 7, 26, "head", &[Armor]),
     recipe("leggings", &["cloth"], 9500, 6, 18, "legs", &[]),
-    recipe("greaves", PLATES, 2400, 12, 36, "legs", &["armor", "доспехи"]),
+    recipe("greaves", PLATES, 2400, 12, 36, "legs", &[Armor]),
     recipe("gloves", &["cloth"], 1800, 2, 9, "gloves", &[]),
-    recipe("gauntlets", PLATES, 800, 6, 24, "gloves", &["armor", "доспехи"]),
-    recipe(
-        "leather_armor",
-        &["cloth"],
-        16000,
-        20,
-        45,
-        "body",
-        &["armor", "доспехи"],
-    ),
-    recipe(
-        "cloak",
-        &["cloth"],
-        18000,
-        3,
-        14,
-        "back",
-        &["stealth", "скрытность"],
-    ),
-    recipe(
-        "boots",
-        &["cloth"],
-        4500,
-        4,
-        12,
-        "feet",
-        &["hiking", "пешие переходы"],
-    ),
+    recipe("gauntlets", PLATES, 800, 6, 24, "gloves", &[Armor]),
+    recipe("leather_armor", &["cloth"], 16000, 20, 45, "body", &[Armor]),
+    recipe("cloak", &["cloth"], 18000, 3, 14, "back", &[Stealth]),
+    recipe("boots", &["cloth"], 4500, 4, 12, "feet", &[Hiking]),
     recipe(
         "pickaxe",
         &["metal", "stone"],
@@ -181,17 +162,9 @@ pub const RECIPES: &[Recipe] = &[
         5,
         18,
         "hand",
-        &["mining", "горное дело"],
+        &[Mining],
     ),
-    recipe(
-        "smith_hammer",
-        &["metal"],
-        1100,
-        4,
-        15,
-        "hand",
-        &["smithing", "кузнечное дело"],
-    ),
+    recipe("smith_hammer", &["metal"], 1100, 4, 15, "hand", &[Smithing]),
     recipe("ring", &["metal", "bone", "gem"], 5, 1, 15, "ring", &[]),
     recipe(
         "amulet",
@@ -293,7 +266,8 @@ pub fn catalog(filter: &str) -> Value {
             f.is_empty() || m.family == f || m.code.contains(&f) || m.ru.to_lowercase().contains(&f)
         })
         .collect();
-    json!({"materials":rows,"recipes":RECIPES,"enchantments":CHARMS})
+    json!({"materials":rows,"recipes":RECIPES,"enchantments":CHARMS,
+        "narrative":super::checks::rules()})
 }
 
 pub fn find_recipe(kind: &str) -> Result<&'static Recipe, String> {
@@ -328,6 +302,8 @@ pub struct Estimate {
     pub capacity: u8,
     pub load: u8,
     pub skill_edge: i16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub narrative: Option<NarrativeGear>,
     pub effects: Vec<&'static Charm>,
 }
 
@@ -344,11 +320,11 @@ impl Spec {
             return Err("Invalid amount or too many enchantments".into());
         }
         let master = self.grade == Grade::Master;
-        let (units, fittings, labor, slot) = if self.kind == "raw" {
+        let (units, fittings, labor, slot, uses) = if self.kind == "raw" {
             if master || !self.enchantments.is_empty() {
                 return Err("Raw materials cannot be masterwork or enchanted".into());
             }
-            (count, 0, 0, "")
+            (count, 0, 0, "", &[] as &[GearUse])
         } else {
             let r = find_recipe(&self.kind)?;
             let supported = match self.kind.as_str() {
@@ -395,6 +371,7 @@ impl Spec {
                 r.fittings * count,
                 r.labor * count * if master { 2 } else { 1 },
                 r.slot,
+                r.uses,
             )
         };
         let mut effects = vec![];
@@ -467,6 +444,14 @@ impl Spec {
             capacity,
             load,
             skill_edge: edge,
+            narrative: (!slot.is_empty()).then(|| {
+                NarrativeGear::new(
+                    uses,
+                    self.wear,
+                    edge,
+                    effects.iter().any(|e| e.ability.is_some()),
+                )
+            }),
             effects,
         })
     }

@@ -19,6 +19,27 @@ function materialName(material, ru) {
   return ru ? material.ru : material.code.replaceAll("_", " ");
 }
 
+function CheckEffects({ good, ru }) {
+  const { t } = useTranslation("game");
+  const { narrative, skill_edge, effects } = good.estimate;
+  const labels = effects.map(e => <span key={e.code}>{ru ? e.ru : e.effect}</span>);
+  if (!narrative) return <>
+    {skill_edge !== 0 && <span>{t("goods.edge")} {skill_edge > 0 ? "+" : ""}{skill_edge}</span>}
+    {labels}
+  </>;
+  const { uses, edge, enchantment_edge } = narrative;
+  if (!uses.length && !enchantment_edge) return labels;
+  return <>
+    <strong>{t(good.location === "equipment" ? "goods.check.equipped" : "goods.check.stowed")}</strong>
+    {uses.length > 0 && <>
+      <span><b>{edge > 0 ? "+" : ""}{edge}</b> · {uses.map(use => t("goods.check.uses." + use)).join(", ")}</span>
+      {edge <= 0 && <span>{t("goods.check.repair")}</span>}
+    </>}
+    {labels}
+    <span>{t("goods.check.stack")}</span>
+  </>;
+}
+
 export function GoodDetails({ good }) {
   const { t, i18n } = useTranslation("game");
   if (!good?.estimate) return null;
@@ -32,8 +53,7 @@ export function GoodDetails({ good }) {
     <div>{t("goods.price")} <Price value={estimate.buy_bronze} /></div>
     <div>{t("goods.sale")} <Price value={estimate.sell_bronze} /></div>
     {estimate.capacity > 0 && <span>{t("goods.magic")} {estimate.load} / {estimate.capacity}</span>}
-    {estimate.skill_edge !== 0 && <span>{t("goods.edge")} {estimate.skill_edge > 0 ? "+" : ""}{estimate.skill_edge}</span>}
-    {estimate.effects.map(e => <span key={e.code}>{ru ? e.ru : e.effect}</span>)}
+    <CheckEffects good={good} ru={ru} />
   </div>;
 }
 

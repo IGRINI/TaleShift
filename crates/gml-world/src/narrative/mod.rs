@@ -538,7 +538,7 @@ impl World {
         };
         let mut sheet = state.character_package();
         state.show_resources(self, "player", &mut sheet);
-        self.economy.project(&mut sheet);
+        self.economy.project_narrative(&mut sheet);
         let identity = self.character_identity();
         sheet
             .as_object_mut()

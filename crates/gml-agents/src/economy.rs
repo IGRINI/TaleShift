@@ -27,7 +27,7 @@ pub fn schema() -> Value {
             "name":{"type":"string","description":"Distinct item or lot name, without quantity or description."},"details":string,
             "enchantment":{"type":"string","description":"Code to add via enchant. See catalog for allowed effects."},
             "spec":{"type":"object","additionalProperties":false,"required":["material"],"properties":{
-                "kind":{"type":"string","description":"raw by default or a recipe code such as sword, bow, arrow, bolt, sling_bullet, cuirass. See catalog."},
+                "kind":{"type":"string","description":"raw by default or a recipe code such as sword, bow, staff, arrow, bolt, sling_bullet, cuirass. In Narrative the engine applies estimate.narrative automatically for equipped items. See catalog for recipe skills and uses. Never repeat the bonus as a fact."},
                 "material":{"type":"string","description":"Primary material code, such as steel, ash_wood, hide. Must exist in this world."},
                 "quantity":{"type":"integer","minimum":1,"maximum":1000000,"description":"Raw units in g, ml, cm2, pieces or doses per catalog. Finished items in pieces. Default 1. Hide processing computes output."},
                 "wear":{"type":"string","enum":["new","worn","damaged"]},
