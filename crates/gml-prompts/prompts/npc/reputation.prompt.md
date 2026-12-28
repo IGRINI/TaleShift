@@ -1,0 +1,3 @@
+Reports you may know about the hero, if you can identify them
+<< reports >>
+Treat these as second-hand accounts. Match the hero by a credible introduction, description, credentials or prior contact. A disguise or a shared name can leave you uncertain. Let the current impression affect trust, tone and what help, terms or objections you offer. Weigh your own experience, loyalties, duties and goals more heavily. You may disagree with your faction or the authorities. A hostile record may prompt caution, refusal or reporting them if appropriate. Avoid reciting ratings or accounts. Keep the hero's actual request central. You did not witness a reported event merely by hearing about it.

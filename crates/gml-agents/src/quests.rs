@@ -16,6 +16,8 @@ pub(crate) fn tool() -> Value {
                     "title":text,
                     "description":{"type":"string","description":"For offer: the brief, directions, known risks, contact, and any deadline or hand-in terms."},
                     "giver":{"type":"string","description":"For offer: public name of the commissioning guild or NPC."},
+                    "faction_id":{"type":"string","description":"For organization contracts use the established issuing faction from reputation inspect or register. Quote the returned total after standing and travel adjustments. Settlement rulers have separate state IDs."},
+                    "discreet":{"type":"boolean","description":"For confidential faction work set true. Only the issuer learns the result, with no change to local fame or standing."},
                     "difficulty":{"type":"string","enum":["easy","moderate","hard","extreme"]},
                     "reward_coins":crate::rules::coin_schema(),
                     "reward":{"type":"string","description":"For offer: a non-monetary item for the inventory. For money supply only the base reward_coins before automatic travel pay, e.g. {\"silver\":2}."},

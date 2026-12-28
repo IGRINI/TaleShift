@@ -1,0 +1,45 @@
+.reputation-launch .ico:last-child { margin-left: auto; }
+.reputation-list {
+  display: grid; gap: 20px; overflow-wrap: anywhere;
+  font: 400 13px/1.5 var(--font-ui); font-variant-numeric: tabular-nums;
+}
+.reputation-list h3, .reputation-list h4, .reputation-list p, .reputation-list ol { margin: 0; }
+.reputation-list h3 { font-size: 14px; font-weight: 600; }
+.reputation-list p { color: var(--text-3); font-size: 12px; }
+.reputation-list h3 + p { margin-top: 3px; }
+.reputation-list [data-tone="gain"] { color: var(--ok); }
+.reputation-list [data-tone="loss"] { color: var(--danger); }
+.reputation-list [data-tone="neutral"] { color: var(--text-2); }
+.reputation-list [data-tone="fame"] { color: var(--warn); }
+.reputation-entry {
+  display: grid; gap: 5px; margin-top: 8px; padding: 11px 13px;
+  background: var(--surface-0); border: 1px solid var(--border-1); border-radius: var(--r-md);
+}
+.reputation-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.reputation-name h4 { font: 600 13px/1.5 var(--font-ui); }
+.reputation-name span, .reputation-entry p {
+  display: flex; align-items: center; gap: 4px; color: var(--brand-text); font-size: 12px;
+}
+.reputation-name strong { margin-left: auto; font-size: 12px; font-weight: 500; }
+.reputation-entry p { margin-top: 2px; color: var(--text-2); }
+.reputation-entry .ico { flex: none; }
+.reputation-rating {
+  display: grid; grid-template-columns: 7em minmax(0, 1fr) 3.25em; align-items: center; gap: 8px; font-size: 12px;
+}
+.reputation-rating > span:first-child { color: var(--text-2); }
+.reputation-rating b { text-align: right; white-space: nowrap; }
+.reputation-track { position: relative; height: 5px; border-radius: 3px; background: var(--surface-3); }
+.reputation-track span { position: absolute; height: 100%; background: currentColor; border-radius: inherit; }
+.reputation-rating:not([data-tone="fame"]) .reputation-track::after {
+  content: ""; position: absolute; left: 50%; inset-block: -2px; width: 1px; background: var(--text-3);
+}
+.reputation-changes { padding: 0; list-style: none; }
+.reputation-changes li { padding: 10px 0; }
+.reputation-changes li + li { border-top: 1px solid var(--border-1); }
+.reputation-changes strong { font-weight: 500; }
+.reputation-changes div {
+  display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline;
+  margin-top: 3px; color: var(--text-3); font-size: 12px;
+}
+.reputation-changes span { margin-right: auto; }
+.reputation-changes b { font-weight: 600; white-space: nowrap; }

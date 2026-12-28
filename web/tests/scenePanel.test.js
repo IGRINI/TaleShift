@@ -10,9 +10,10 @@ import { createServer } from "vite";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const en = {};
-const ru = { narrative: JSON.parse(await readFile(new URL("../src/locales/ru/narrative.json", import.meta.url), "utf8")) };
+const ru = {};
 for (const name of ["game", "studio", "narrative"]) {
   en[name] = JSON.parse(await readFile(new URL(`../src/locales/en/${name}.json`, import.meta.url), "utf8"));
+  ru[name] = JSON.parse(await readFile(new URL(`../src/locales/ru/${name}.json`, import.meta.url), "utf8"));
 }
 const i18n = createInstance();
 await i18n.init({ lng: "en", resources: { en, ru }, interpolation: { escapeValue: false } });
@@ -23,8 +24,8 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true },
 });
 const load = async name => (await vite.ssrLoadModule(`/src/components/${name}.jsx`)).default;
-const [Panel, Sheet, Detail, { SkillGain, SkillXpCard, NarrativeSkills }, { default: Journal, CheckList }] = await Promise.all([
-  load("ScenePanel"), load("CharacterSheet"), load("WorldDetailModal"),
+const [Panel, Sheet, Detail, Quests, Reputation, { SkillGain, SkillXpCard, NarrativeSkills }, { default: Journal, CheckList }] = await Promise.all([
+  load("ScenePanel"), load("CharacterSheet"), load("WorldDetailModal"), load("QuestJournal"), load("ReputationJournal"),
   vite.ssrLoadModule("/src/components/NarrativeSkills.jsx"),
   vite.ssrLoadModule("/src/components/NarrativeJournal.jsx"),
 ]).finally(() => vite.close());
@@ -32,6 +33,56 @@ const [Panel, Sheet, Detail, { SkillGain, SkillXpCard, NarrativeSkills }, { defa
 function render(component, props) {
   return renderToStaticMarkup(createElement(I18nextProvider, { i18n }, createElement(component, props)));
 }
+
+test("reputation distinguishes a faction's trust from notoriety in the current state", () => {
+  const reputation = {
+    current_state_id: "state_2",
+    factions: [{ id: "guild_1", name: "Rangers", standing: 67, tier: "honored", contract_percent: 20 }],
+    states: [
+      { id: "state_1", name: "Islands", standing: 0, fame: 1, tier: "neutral" },
+      { id: "state_2", name: "Crown", standing: -61, fame: 89, tier: "hunted" },
+    ],
+    recent: [
+      { reason: "Defied a decree", faction_id: "guild_1", delta: 7, state_id: "state_2", state_delta: -8, fame_delta: 9 },
+      { reason: "Took an oath", faction_id: "guild_1", delta: 4 },
+    ],
+  };
+  const html = render(Reputation, { reputation, onShowMap: () => {} });
+  assert.match(html, /Rangers.*Honored.*\+67.*\+20%/);
+  assert.match(html, /Crown.*You are here.*Hunted.*Standing.*-61.*Fame.*89.*pursue.*Islands/);
+  assert.match(html, /Defied a decree.*Rangers.*\+7.*Crown.*-8.*Fame \+9.*Took an oath.*World map/);
+  assert.doesNotMatch(html, /guild_1|state_1|state_2|undefined/);
+  assert.equal(reputation.states[0].name, "Islands");
+});
+
+test("a faction can bar contracts without a known state, including in the Russian mini rail", () => {
+  assert.equal(render(Reputation, {}), "");
+  const reputation = { factions: [{ id: "guild", name: "Дозор", tier: "hunted", standing: -80, contract_percent: 0 }] };
+  const html = renderToStaticMarkup(createElement(I18nextProvider, { i18n: i18n.cloneInstance({ lng: "ru" }) },
+    createElement(Reputation, { compact: true, reputation, onShowMap: () => {} })));
+  assert.match(html, /class="icon-btn".*aria-label="Репутация".*Дозор.*Преследование.*-80.*заказы недоступны/);
+  assert.doesNotMatch(html, /Карта мира|Государства|0% к базовой оплате|undefined/);
+});
+
+test("a deed still names a faction at maximum standing when only local fame changes", () => {
+  const html = render(Reputation, { reputation: {
+    factions: [{ id: "guild", name: "Guard", tier: "honored", standing: 100, contract_percent: 20 }],
+    states: [{ id: "valley", name: "Vale", tier: "neutral", standing: 0, fame: 23 }],
+    recent: [{ reason: "Saved a bridge", faction_id: "guild", delta: 0, state_id: "valley", state_delta: 0, fame_delta: 4 }],
+  } });
+  assert.match(html, /Saved a bridge.*Guard.*No change.*Vale.*Fame \+4/);
+});
+
+test("monetary quests disclose the signed modifier already included in the reward", () => {
+  const quest = { id: "run", title: "Run", status: "offered", difficulty: "easy", objectives: [], reward_coins: { silver: 9 } };
+  const journal = overrides => render(Quests, { quests: [{ ...quest, ...overrides }] });
+  assert.match(journal({ contract_percent: -10 }), /Silver coin: 9.*-10% of base pay, included in reward/);
+  assert.match(journal({ contract_percent: 20 }), /\+20% of base pay/);
+  assert.doesNotMatch(journal({ contract_percent: 0 }), /base pay/);
+  assert.doesNotMatch(journal({ reward_coins: null, reward: "Ring", contract_percent: 10 }), /base pay/);
+  assert.match(journal({ faction_id: "guild", discreet: true }), /Confidential.*Only the faction/);
+  assert.doesNotMatch(journal({ faction_id: "guild" }), /Confidential/);
+});
 
 test("the collapsed check journal shows a count only when history is available", () => {
   assert.equal(render(Journal, { state: { history: [] } }), "");

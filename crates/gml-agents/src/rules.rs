@@ -39,7 +39,7 @@ const SHARED_TOOLS: &[&str] = &[
 ];
 
 pub fn permits(ruleset: Ruleset, name: &str) -> bool {
-    if matches!(name, "bestiary" | "economy") {
+    if matches!(name, "bestiary" | "economy" | "reputation") {
         return true;
     }
     match ruleset {

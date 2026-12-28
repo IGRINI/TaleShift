@@ -101,6 +101,9 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
         live_state.remove("quests").unwrap_or_else(|| json!([])),
     );
     data.insert("ruleset_id".into(), json!(w.ruleset_id()));
+    if let Some(reputation) = live_state.remove("reputation") {
+        data.insert("reputation".into(), reputation);
+    }
     if let Some(native) = live_state.remove("narrative") {
         data.insert("narrative".into(), native);
     }
@@ -427,6 +430,9 @@ pub fn export_data(runtime: &mut DialogRuntime, cfg: &Config) -> Value {
         "transcript": transcript,
         "gm_messages": gm_messages,
     });
+    if let Some(reputation) = session.world.player_reputation() {
+        export["world"]["reputation"] = reputation;
+    }
     if !session.chapters.is_empty() {
         export["chapters"] = json!(&session.chapters);
     }

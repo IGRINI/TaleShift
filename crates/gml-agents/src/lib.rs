@@ -32,6 +32,7 @@ pub mod bestiary_tools;
 mod economy;
 pub mod atlas_tools;
 mod quests;
+mod reputation;
 pub mod narrative_architect;
 pub mod character;
 pub mod architect_map;
@@ -150,6 +151,7 @@ pub async fn gm_turn(
         false,
     );
     tools.push(economy::schema());
+    tools.push(reputation::schema());
     if world.world_canon.atlas.is_some() {
         tools.push(atlas_tools::schema());
     }
@@ -204,6 +206,7 @@ pub fn gm_stream_request(
         policy.pictures,
     );
     tools.push(economy::schema());
+    tools.push(reputation::schema());
     if policy.bestiary {
         tools.push(bestiary_tools::schema(Some(world.ruleset())));
     }

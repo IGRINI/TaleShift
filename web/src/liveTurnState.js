@@ -121,6 +121,10 @@ export function applyStateSyncEvent(current, event) {
     next.quests = state.quests;
     changed = true;
   }
+  if (hasOwn(state, "reputation")) {
+    next.reputation = state.reputation;
+    changed = true;
+  }
   if (hasOwn(state, "narrative")) {
     next.narrative = state.narrative;
     changed = true;

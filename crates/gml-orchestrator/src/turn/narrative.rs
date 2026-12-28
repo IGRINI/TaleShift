@@ -3,6 +3,9 @@ use gml_prompts::{render_prompt, PromptId};
 use serde_json::{json, Value};
 
 pub(super) fn note_conditions(session: &mut Session) {
+    if let Some(context) = session.world.reputation_context() {
+        note_change(&mut session.gm_messages, "CURRENT REPUTATION ", context);
+    }
     note_change(
         &mut session.gm_messages,
         "CURRENT PLAYER wallet ",

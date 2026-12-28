@@ -5,6 +5,8 @@ use serde_json::{json, Value};
 
 use crate::{atlas::AtlasHex, wallet::Wallet, World};
 
+mod standing;
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuestDifficulty {
@@ -30,6 +32,10 @@ pub struct QuestTerms {
     pub title: String,
     pub description: String,
     pub giver: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faction_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub discreet: bool,
     pub destination: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination_id: Option<String>,
@@ -65,6 +71,8 @@ pub struct Quest {
     pub arrived: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     travel_bonus: Option<Wallet>,
+    #[serde(default, skip_serializing_if = "standing::no_adjustment")]
+    contract_percent: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     acceptance_place_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,6 +152,13 @@ impl Quest {
             if bonus.is_empty() || total.spend(bonus)?.is_empty() {
                 return Err("Invalid travel bonus".into());
             }
+        }
+        if self.contract_percent != 0
+            && (!matches!(self.contract_percent, -10 | 10 | 20)
+                || terms.faction_id.is_none()
+                || terms.reward_coins.is_none())
+        {
+            return Err("Invalid quest reputation adjustment".into());
         }
         let mut texts = BTreeSet::new();
         if self.objectives.is_empty()
@@ -278,10 +293,19 @@ impl World {
                 .terms
                 .normalize_reward(self.world_canon.content_locale)?;
             self.validate_quest(quest)?;
+            if quest
+                .terms
+                .faction_id
+                .as_ref()
+                .is_some_and(|id| !self.world_canon.factions.contains_key(id))
+            {
+                return Err("Unknown contract faction in snapshot".into());
+            }
             if !ids.insert(&quest.terms.id) {
                 return Err("Duplicate quest id in snapshot".into());
             }
         }
+        self.restore_contract_factions(&mut quests);
         self.quests = quests;
         Ok(())
     }
@@ -341,6 +365,13 @@ impl World {
             .terms
             .normalize_reward(self.world_canon.content_locale)?;
         let existing = self.quests.iter().find(|q| q.terms.id == offer.terms.id);
+        let issuer = self.contract_issuer(&offer.terms)?;
+        offer.terms.faction_id = issuer.as_ref().map(|(id, _)| id.clone());
+        let percent = match existing {
+            Some(q) => q.contract_percent,
+            None => self.contract_rate(&offer.terms)?,
+        };
+        let mut contract_percent = 0;
         let mut travel_bonus = None;
         if let Some(base) = offer.terms.reward_coins {
             travel_bonus = match existing {
@@ -359,14 +390,18 @@ impl World {
                         .transpose()?
                 }
             };
-            if let Some(bonus) = travel_bonus {
-                let total = base.receive(bonus)?;
+            if travel_bonus.is_some() || percent != 0 {
+                contract_percent = percent;
+                let total = base
+                    .percentage_rounded_up((100 + percent) as u64)?
+                    .receive(travel_bonus.unwrap_or_default())?;
                 offer.terms.reward_coins = Some(total);
                 offer.terms.reward = total.label(self.world_canon.content_locale);
             }
         }
         let quest = Quest {
             travel_bonus,
+            contract_percent,
             terms: offer.terms,
             objectives: offer
                 .objectives
@@ -412,6 +447,9 @@ impl World {
             canon
                 .atlas_discovery
                 .learn_tile(canon.atlas.as_ref().unwrap(), hex);
+        }
+        if let Some((id, name)) = issuer {
+            self.world_canon.register_faction(id, name);
         }
         let view = self.player_quest(&quest);
         self.quests.push(quest);
@@ -527,6 +565,7 @@ impl World {
                 }
             }
         }
+        quest.settle_standing(&mut self.world_canon);
         Ok(self.player_quest(&self.quests[index]))
     }
 }

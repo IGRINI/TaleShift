@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { questHex } from "../questMap.js";
 import CoinBalance from "./CoinBalance.jsx";
 import Icon from "./Icon.jsx";
-import "./quest-journal.css";
+import JournalDialog from "./JournalDialog.jsx";
 
 function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, onDecision, onTravel, onShowHex }) {
   const { t } = useTranslation("game", { keyPrefix: "questJournal" });
@@ -28,6 +28,12 @@ function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, on
         <p>{quest.description}</p>
         <dl>
           <div><dt>{t("giver")}</dt><dd>{quest.giver}</dd></div>
+          {quest.faction_id && quest.discreet && <div>
+            <dt>{t("discreet")}</dt><dd>{t("discreetHint")}</dd>
+          </div>}
+          {quest.faction_id && quest.discreet && <div>
+            <dt>{t("discreet")}</dt><dd>{t("discreetHint")}</dd>
+          </div>}
           <div><dt>{t("destination")}</dt><dd>{quest.destination}
             {hex && <button className="quest-hex" type="button" onClick={() => onShowHex(hex)}
               title={t("showHex", hex)} aria-label={t("showHex", hex)}>
@@ -37,6 +43,10 @@ function QuestEntry({ quest, initiallyOpen, actionsDisabled, currentLocation, on
           </dd></div>
           <div><dt>{t("difficulty")}</dt><dd>{t("difficulties." + quest.difficulty)}</dd></div>
           <div><dt>{t("reward")}</dt><dd>{quest.reward_coins ? <CoinBalance wallet={quest.reward_coins} /> : quest.reward}</dd></div>
+          {quest.reward_coins && !!quest.contract_percent && <div>
+            <dt>{t("standing")}</dt>
+            <dd>{t("contractPay", { percent: quest.contract_percent > 0 ? "+" + quest.contract_percent : quest.contract_percent })}</dd>
+          </div>}
           {quest.travel_bonus && <div><dt>{t("travelBonus")}</dt><dd><CoinBalance wallet={quest.travel_bonus} /></dd></div>}
         </dl>
         <div>
@@ -86,7 +96,6 @@ export default function QuestJournal({ quests, busy, currentLocation, onTurn, on
   const { t } = useTranslation("game", { keyPrefix: "questJournal" });
   const { t: atlas } = useTranslation("atlas");
   const dialog = useRef(null);
-  const titleId = useId();
   const active = quests.filter((quest) => quest.status === "active");
   const offered = quests.filter((quest) => quest.status === "offered");
   const archive = quests.filter((quest) => ["completed", "failed", "abandoned"].includes(quest.status));
@@ -147,30 +156,18 @@ export default function QuestJournal({ quests, busy, currentLocation, onTurn, on
           <Icon name="chevron-right" size={14} />
         </button>
       )}
-      <dialog ref={dialog} className="quest-journal" aria-labelledby={titleId}
-        onClick={(event) => { if (event.target === dialog.current) dialog.current.close(); }}>
-        <div className="quest-page">
-          <header>
-            <Icon name="book" size={20} />
-            <h2 id={titleId}>{t("title")}</h2>
-            <button type="button" className="icon-btn" onClick={() => dialog.current.close()}
-              aria-label={t("common.closeAria", { keyPrefix: "" })}><Icon name="x" size={16} /></button>
-          </header>
-          <div className="quest-list">
-            {!openQuests.length && <p className="quest-empty">{t("empty")}</p>}
-            {openQuests.map((quest, index) => entry(quest, index === 0))}
-            {archive.length > 0 && <details className="quest-archive">
-              <summary>{t("archive", { total: archive.length })}</summary>
-              {archive.map((quest) => entry(quest))}
-            </details>}
-          </div>
-          <footer>
-            <button type="button" className="btn" disabled={busy} onClick={() => send(t("askIntent"))}>
-              <Icon name="message" size={15} />{t("ask")}
-            </button>
-          </footer>
-        </div>
-      </dialog>
+      <JournalDialog ref={dialog} icon="book" title={t("title")} footer={
+        <button type="button" className="btn" disabled={busy} onClick={() => send(t("askIntent"))}>
+          <Icon name="message" size={15} />{t("ask")}
+        </button>
+      }>
+        {!openQuests.length && <p className="quest-empty">{t("empty")}</p>}
+        {openQuests.map((quest, index) => entry(quest, index === 0))}
+        {archive.length > 0 && <details className="quest-archive">
+          <summary>{t("archive", { total: archive.length })}</summary>
+          {archive.map((quest) => entry(quest))}
+        </details>}
+      </JournalDialog>
     </section>
   );
 }

@@ -210,6 +210,8 @@ pub struct WorldCanon {
     pub actors: BTreeMap<String, Actor>,
     #[serde(default)]
     pub factions: BTreeMap<String, Faction>,
+    #[serde(default, skip_serializing_if = "crate::reputation::Reputation::is_empty")]
+    pub reputation: crate::reputation::Reputation,
     #[serde(default)]
     pub event_log: EventLog,
     /// Durable, scoped facts keyed by `fact_id` (TZ §8.2).
@@ -246,6 +248,7 @@ impl WorldCanon {
             && self.districts.is_empty()
             && self.actors.is_empty()
             && self.factions.is_empty()
+            && self.reputation.is_empty()
             && self.event_log.is_empty()
             && self.facts.is_empty()
             && self.memory.is_empty()

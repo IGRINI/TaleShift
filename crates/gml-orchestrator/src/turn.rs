@@ -1107,7 +1107,7 @@ fn private_catalog_call(session: &Session, call: &ParsedCall) -> bool {
     if call_targets_tool(call, "generate_location") {
         return session.world.world_canon.atlas.is_some();
     }
-    ["bestiary", "quest", "world_atlas", "economy", "recall_chapter"]
+    ["bestiary", "quest", "reputation", "world_atlas", "economy", "recall_chapter"]
         .iter()
         .any(|name| call_targets_tool(call, name))
 }
@@ -1190,8 +1190,13 @@ async fn run_tool(
     } else {
         run_executable_tool(session, name, &args, metas, sink, turn_tool_state).await
     };
-    if prior_place != session.world.encounter_place_id() && !session.world.creatures.is_empty() {
-        result = with_model_reminder(result, &session.world.encounter_context());
+    if prior_place != session.world.encounter_place_id() {
+        if !session.world.creatures.is_empty() {
+            result = with_model_reminder(result, &session.world.encounter_context());
+        }
+        if let Some(state) = session.world.local_standing() {
+            result = with_model_reminder(result, &format!("Local government and recognition here: {state}"));
+        }
     }
     emit_state_sync_if_changed(session, sink, turn_tool_state);
     crate::appearance::with_reminder(result, crate::appearance::due_reminder(session))
@@ -1250,6 +1255,10 @@ async fn run_executable_tool(
             tool_result(&json_compact(&chapters), None, None, false)
         }
         "quest" => quests::execute(&mut session.world, args),
+        "reputation" => match session.world.reputation_action(args) {
+            Ok(report) => tool_result("Reputation", Some(&report.to_string()), None, false),
+            Err(error) => tool_error(name, &error, Some("Reputation"), "invalid_reputation_action", &[]),
+        },
         "narrative_action" => narrative::execute(session, &args, sink),
         "resolve_downtime" => narrative::downtime(session, args, sink),
         "tool_search" => run_tool_search(session, args, sink),
@@ -5250,6 +5259,15 @@ async fn run_generate_npc(session: &mut Session, args: &Value, sink: &Sink) -> T
         ));
         return tool_error("generate_npc", msg, None, "missing_generator_request", &[]);
     }
+    let faction = if let Some(value) = args.get("faction_id").filter(|v| !v.is_null()) {
+        let Some(faction) = value.as_str().and_then(|id| session.world.world_canon.factions.get(id)) else {
+            return tool_error("generate_npc", "Select an established organization with reputation inspect or register.",
+                Some("Unknown faction"), "unknown_faction", &[]);
+        };
+        Some((faction.faction_id.clone(), faction.name.clone()))
+    } else {
+        None
+    };
     let origin = if let Some(value) = args.get("origin_site_id").filter(|v| !v.is_null()) {
         let Some(site) = value
             .as_str()
@@ -5382,6 +5400,10 @@ async fn run_generate_npc(session: &mut Session, args: &Value, sink: &Sink) -> T
     if let Some((id, name)) = origin {
         request_payload["origin_site_id"] = json!(id);
         request_payload["origin_site_name"] = json!(name);
+    }
+    if let Some((id, name)) = faction {
+        request_payload["faction_id"] = json!(id);
+        request_payload["faction_name"] = json!(name);
     }
 
     // 4. Dedicated generator client + rolling history/anti-repeat snapshot.
@@ -5628,7 +5650,7 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
                 public_label: public_label.clone(),
                 place_id: actor_place_id.clone(),
                 role: role.clone(),
-                faction_id: String::new(),
+                faction_id: generated_str(request, "faction_id"),
             },
             "generate significant npc".to_string(),
         ),
@@ -6235,6 +6257,12 @@ only absence, travel/search, or generic scene response."
     let npc = session.world.npcs[&resolved].clone();
     let constraints = session.world.constraints.clone();
     let mut scene_slice = session.world.npc_scene_slice(&resolved);
+    if let Some(reports) = session.world.npc_reputation(&resolved) {
+        let guidance = render_prompt(PromptId::NpcReputation, json!({"reports":reports.to_string()}))
+            .expect("embedded NPC reputation prompt must render");
+        scene_slice.push('\n');
+        scene_slice.push_str(&guidance);
+    }
     if let Some(narrative) = &session.world.narrative {
         scene_slice.push_str(&format!("\nNarrative: {}", narrative.npc_context(&session.world,&resolved)));
     }

@@ -49,6 +49,7 @@ import GameContextBar from "./components/GameContextBar.jsx";
 import ScenePanel, { MovementPicker } from "./components/ScenePanel.jsx";
 import useSaveCharacterControl from "./components/SaveCharacterControl.jsx";
 import QuestJournal from "./components/QuestJournal.jsx";
+import ReputationJournal from "./components/ReputationJournal.jsx";
 import CharacterNotes from "./components/CharacterNotes.jsx";
 import Toasts, { useToasts } from "./components/Toasts.jsx";
 import BestiaryScreen from "./components/BestiaryScreen.jsx";
@@ -157,6 +158,7 @@ const EMPTY_SRV = {
   worldRef: null,
   npcs: [],
   quests: [],
+  reputation: null,
   entities: { byKey: {} },
   statusLabels: {},
   locationGraph: null,
@@ -554,6 +556,7 @@ export default function App() {
       worldRef: s.world_ref || null,
       npcs: s.npcs || [],
       quests: s.quests || [],
+      reputation: s.reputation || null,
       entities: normalizeEntities(s.entities, s.npcs),
       statusLabels: s.status_labels || {},
       locationGraph: s.location_graph || null,
@@ -1510,7 +1513,7 @@ export default function App() {
     setMainView("bestiary");
   }, []);
   const openAtlas = target => {
-    setAtlasTarget(target);
+    setAtlasTarget(previous => ({ ...target, revision: (previous.revision || 0) + 1 }));
     setStatus("");
     setMainView("atlas");
   };
@@ -2669,6 +2672,8 @@ export default function App() {
         onTurn={sendTurn}
         onTravel={requestMappedLocationTravel}
       />}
+      {activeChatId && <ReputationJournal compact={pulse} key={"reputation-" + activeChatId}
+        reputation={srv.reputation} onShowMap={() => openAtlas({ chatId: activeChatId })} />}
       {activeChatId && <CharacterNotes compact={pulse} key={"notes-" + activeChatId}
         chatId={activeChatId} name={srv.playerCharacter?.name} />}
     </>
@@ -2753,7 +2758,8 @@ export default function App() {
           </MiniRail>
         )}
         {mainView === "atlas" ? (
-          <WorldMapScreen movementMode={selectedMode} chatId={activeChatId} worlds={isTelegram ? [] : worlds} initialWorldId={atlasTarget.worldId}
+          <WorldMapScreen key={atlasTarget.revision} movementMode={selectedMode} chatId={activeChatId} worlds={isTelegram ? [] : worlds} initialWorldId={atlasTarget.worldId}
+            initialCampaign={!!activeChatId && atlasTarget.chatId === activeChatId}
             quests={srv.quests} initialHex={atlasTarget.chatId === activeChatId ? atlasTarget.hex : null}
             busy={interactionBusy} onReturn={requestMappedLocationTravel}
             onTravel={command => {

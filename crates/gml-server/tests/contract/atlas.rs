@@ -21,6 +21,44 @@ pub(super) fn architect_layout(state: &super::AppState, id: &str, options: Value
 }
 
 #[tokio::test]
+async fn public_deeds_reveal_a_governments_name_without_revealing_hidden_sites() {
+    use gml_world::atlas::WorldAtlas;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    let id = state.store.get_active("shared").unwrap();
+    let mut runtime = state.store.load_chat("shared", &id).unwrap();
+    let world = &mut runtime.session.world;
+    let atlas = WorldAtlas::generate(42, Default::default()).unwrap();
+    let town = atlas.sites.iter().find(|s| s.faction_id.is_some()).unwrap().clone();
+    let owner = town.faction_id.clone().unwrap();
+    world.restore_legacy_atlas(atlas);
+    let canon = &mut world.world_canon;
+    canon.atlas_place_hexes.insert(canon.player_place_id.clone(), town.hex());
+    canon.atlas_discovery = Default::default();
+    canon.atlas_discovery.visit_tile(canon.atlas.as_ref().unwrap(), town.hex());
+    assert!(world.player_reputation().unwrap()["current_state_id"].is_null());
+    world.reputation_action(&json!({
+        "op":"deed","event_id":"vigil","public":true,"impact":"service","reason":"Held the watch"
+    })).unwrap();
+    state.store.save_owned(runtime).unwrap();
+    let campaign = body(get(&state, &format!("/chats/{id}/atlas")).await);
+    let player = body(get(&state, "/state").await);
+    assert_eq!(campaign["reputation"],player["reputation"]);
+    assert_eq!(campaign["reputation"]["current_state_id"],owner);
+    assert_eq!(campaign["reputation"]["states"][0]["fame"],10);
+    let view = &campaign["atlas"];
+    assert!(view["sites"].as_array().unwrap().is_empty());
+    assert!(view["factions"].as_array().unwrap().is_empty());
+    assert_eq!(view["states"][0]["id"],owner);
+    assert!(!view.to_string().contains(&town.place_id));
+    for cell in view["states"][0]["hexes"].as_array().unwrap() {
+        assert!(view["tiles"].as_array().unwrap().iter()
+            .any(|tile|tile["x"] == cell["x"] && tile["y"] == cell["y"]));
+    }
+}
+
+#[tokio::test]
 async fn atlas_reads_the_committed_map_while_a_turn_is_streaming() {
     use super::{assert_successful_done, gated_turn_state, post_turn_request};
     use gml_world::atlas::WorldAtlas;

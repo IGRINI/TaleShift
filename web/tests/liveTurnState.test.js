@@ -94,6 +94,14 @@ test("quest offers, progress and an empty journal replace the previous projectio
   assert.deepEqual(applyStateSyncEvent(progressed, sync(4, { quests: [] })).quests, []);
 });
 
+test("reputation follows authoritative state updates and survives unrelated tool calls", () => {
+  const reputation = { current_state_id: "valley", states: [{ id: "valley", standing: 6, fame: 12 }] };
+  const known = applyStateSyncEvent({}, sync(1, { reputation }));
+  const waiting = applyStateSyncEvent(known, sync(2, { time: { time_of_day: "Dusk" } }));
+  assert.equal(waiting.reputation, reputation);
+  assert.equal(applyStateSyncEvent(waiting, sync(3, { reputation: null })).reputation, null);
+});
+
 test("non-sync events and empty syncs are no-ops", () => {
   const current = { scene: { title: "Рынок" } };
   assert.equal(applyStateSyncEvent(current, { kind: "scene_update", data: {} }), current);

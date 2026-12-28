@@ -445,6 +445,9 @@ impl World {
             "location_graph": location_graph,
             "quests": self.player_quests(),
         });
+        if let Some(reputation) = self.player_reputation() {
+            state["reputation"] = reputation;
+        }
         if let Some(narrative) = &self.narrative {
             state["ruleset_id"] = json!(self.ruleset_id());
             state["narrative"] = narrative.player_view(self);

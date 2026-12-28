@@ -290,8 +290,24 @@ async fn campaign(
         let image = illustration::campaign_art(&store, world, atlas)
             .map(|(world_id, name)| illustration::url(&world_id, Some(&id), &name, &query))
             .unwrap_or_default();
+        let mut view = atlas.view(&canon.atlas_discovery, fog, dungeon_fog);
+        if fog {
+            let learned: Vec<_> = atlas
+                .factions
+                .iter()
+                .filter(|f| {
+                    canon.reputation.knows_state(&f.id)
+                        && !view.factions.iter().any(|known| known.id == f.id)
+                })
+                .cloned()
+                .collect();
+            if !learned.is_empty() {
+                view.states
+                    .extend(atlas.visible_states(&view.tiles, &learned));
+            }
+        }
         Ok::<_, &str>(json!({
-            "ok":true, "atlas":atlas.view(&canon.atlas_discovery, fog, dungeon_fog),
+            "ok":true, "atlas":view, "reputation":world.player_reputation(),
             "current_hex":canon.atlas_hex_for_place(&canon.player_place_id),
             "art_url":image,
         }))

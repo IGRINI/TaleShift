@@ -28,6 +28,7 @@ pub mod narrative;
 pub mod narrative_setup;
 mod public_state;
 pub mod quests;
+pub mod reputation;
 pub mod wallet;
 pub mod rng;
 pub mod seed;

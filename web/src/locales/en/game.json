@@ -369,6 +369,32 @@
     "conflict": "Notes changed in another window. Copy your text before closing this window.",
     "discard": "Close without saving"
   },
+  "reputation": {
+    "title": "Reputation",
+    "factions": "Factions",
+    "states": "States",
+    "here": "You are here",
+    "standing": "Standing",
+    "fame": "Fame",
+    "factionsHint": "Members weigh your standing alongside their own experiences. A faction can also change what it pays for new contracts.",
+    "fameHint": "Fame (0–100) affects how many locals recognize you. Standing (−100 to +100) shows whether they’ve heard good or bad things.",
+    "recent": "Recent changes",
+    "unchanged": "No change",
+    "map": "World map",
+    "empty": "Your reputation will appear here as word of your deeds reaches factions and states.",
+    "contracts": "{{percent}}% base pay on new contracts",
+    "blocked": "The faction is hunting you. Regular contracts are unavailable.",
+    "pursuit": "The authorities may pursue you in this territory.",
+    "tiers": {
+      "hunted": "Hunted",
+      "hostile": "Hostile",
+      "wary": "Wary",
+      "neutral": "Neutral",
+      "friendly": "Friendly",
+      "trusted": "Trusted",
+      "honored": "Honored"
+    }
+  },
   "questJournal": {
     "title": "Quest journal",
     "current": "Quest",
@@ -381,6 +407,10 @@
     "difficulty": "Difficulty",
     "reward": "Reward",
     "travelBonus": "Travel pay included",
+    "standing": "Reputation",
+    "contractPay": "{{percent}}% of base pay, included in reward",
+    "discreet": "Confidential",
+    "discreetHint": "Only the faction learns the outcome. Your local fame stays the same.",
     "objectives": "Objectives",
     "visited": "Reached",
     "done": "Done",

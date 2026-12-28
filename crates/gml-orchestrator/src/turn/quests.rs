@@ -40,6 +40,13 @@ fn perform(world: &mut World, args: &Value) -> Result<Value, String> {
             if result["reward_coins"].is_object() && result["status"] == "completed" {
                 result["wallet"] = json!(world.player_character.wallet);
             }
+            if matches!(result["status"].as_str(), Some("completed" | "failed")) {
+                if let Some(change) =
+                    world.quest_reputation(result["id"].as_str().unwrap_or_default())
+                {
+                    result["reputation"] = change;
+                }
+            }
             Ok(result)
         }
         _ => Err("Unknown quest operation".into()),
