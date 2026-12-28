@@ -129,6 +129,20 @@ pub fn as_dict(value: &Value) -> serde_json::Map<String, Value> {
     }
 }
 
+pub fn npc_goals(value: Option<&Value>) -> Vec<String> {
+    let rows = match value {
+        Some(Value::Array(rows)) => rows.as_slice(),
+        Some(single) => std::slice::from_ref(single),
+        None => return Vec::new(),
+    };
+    rows.iter()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|goal| !goal.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// `_as_joined_str(value)` — for a list, join non-empty `_as_str`s with ", ";
 /// otherwise `_as_str`.
 pub fn as_joined_str(value: &Value) -> String {

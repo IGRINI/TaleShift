@@ -7,6 +7,8 @@ Put the hero's stowed items in inventory and worn or wielded items in equipment 
 Use riding or animal_handling for the corresponding skill. For an owned, available vehicle, record a player-visible transport.airship or transport.vehicle fact with its short name. Handle living mounts as individual bestiary creatures in play.
 <% if kind != "character" %>
 Include scene.open_sky as a boolean indicating whether takeoff and landing under open sky are possible at the opening location.
+<% include "npc/author.prompt.md" %>
+Use a short string for each NPC's goals. Preserve the role when revising the cast.
 <% endif %>
 <% if kind == "character" %>
 Verify named origins and other major places on the saved map when available. For a standalone hero or an unavailable map, preserve names already established in the supplied material and use a generic origin for new background details. Leave origin_site_id unset without a map.

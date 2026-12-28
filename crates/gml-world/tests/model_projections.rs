@@ -12,6 +12,52 @@ use gml_world::{
 use serde_json::{json, Map, Value};
 
 #[test]
+fn strict_and_loose_story_seeds_keep_the_same_role() {
+    let npc = json!({
+        "id":"inn","name":"Ina","persona":"Genial","personality":"Trades in favors",
+        "goals":[" Win a seat ", null, " ", "Oust a rival"],
+        "values":"Prestige","habits":"Counts witnesses","pressure_response":"Takes credit",
+        "boundaries":"Keeps sworn oaths","voice":"Formal"
+    });
+    for seed in [
+        json!({"npcs":[npc],"scene":{"title":"Inn","present_npcs":["inn"],"items":[],"exits":[]}}),
+        json!({"npcs":{"inn":npc},"present_npcs":["inn"],"location":"Inn"}),
+    ] {
+        let world = World::from_seed(&seed);
+        let inn = &world.npcs["inn"];
+        assert_eq!(inn.goals, "Win a seat; Oust a rival");
+        assert_eq!(inn.personality, "Trades in favors");
+        assert_eq!(inn.pressure_response, "Takes credit");
+        assert_eq!(inn.values, "Prestige");
+        assert_eq!(inn.habits, "Counts witnesses");
+        assert_eq!(inn.boundaries, "Keeps sworn oaths");
+        assert!(inn.missing_portrayal().is_empty());
+    }
+}
+
+#[test]
+fn generic_goals_can_be_replaced_but_authored_fields_win_over_a_pending_reply() {
+    let seed = json!({"npcs":[{"id":"inn","name":"Ina","personality":"Curious"}],
+        "scene":{"title":"Inn","present_npcs":["inn"],"items":[],"exits":[]}});
+    for locale in [ContentLocale::Russian, ContentLocale::English] {
+        let mut world = World::from_seed_for_locale(&seed, locale);
+        let npc = world.npcs.get_mut("inn").unwrap();
+        assert!(npc.missing_portrayal().contains(&"goals"));
+        let patch = json!({"goals":"Win the cup","personality":"Rash","voice":"Quiet",
+            "pressure_response":"Shouts","secret":"Invented","knowledge":"Invented"});
+        npc.voice = "Loud".into();
+        npc.complete_portrayal(patch.as_object().unwrap());
+        npc.complete_portrayal(patch.as_object().unwrap());
+        assert_eq!(npc.card_revision, 1);
+        assert_eq!(npc.goals, "Win the cup");
+        assert_eq!(npc.voice, "Loud");
+        assert_eq!(npc.personality, "Curious");
+        assert_ne!(npc.knowledge, "Invented");
+        assert_ne!(npc.secret, "Invented");
+    }
+}
+
+#[test]
 fn narrative_facts_reach_lexical_and_vector_search_for_their_readers_only() {
     let mut world = World::new_campaign_for_locale(ContentLocale::English);
     for (key, text, readers) in [

@@ -699,6 +699,9 @@ fn pending_to_payload(pending: &BTreeMap<String, PendingDraft>) -> Value {
         pending_row.insert("speech".to_string(), json!(row.speech));
         pending_row.insert("action".to_string(), json!(row.action));
         pending_row.insert("claims".to_string(), json!(row.claims));
+        if !row.portrayal.is_empty() {
+            pending_row.insert("portrayal".to_string(), json!(row.portrayal));
+        }
         pending_row.insert("witnesses".to_string(), json!(witnesses));
         pending_row.insert(
             "user_message".to_string(),
@@ -742,6 +745,7 @@ fn pending_from_payload(v: Option<&Value>) -> BTreeMap<String, PendingDraft> {
                 speech: s(&m, "speech"),
                 action: s(&m, "action"),
                 claims: str_list(m.get("claims")),
+                portrayal: json_dict(m.get("portrayal")),
                 witnesses: str_list(m.get("witnesses")).into_iter().collect(),
                 user_message,
                 assistant_message,

@@ -17,6 +17,8 @@ validate and commit into canon.
    believable disagreements, competing interests, and difficult choices.
 
 ## Anti-Repeat
+<% include "npc/author.prompt.md" %>
+Use agenda only for the activity someone can see right now.
 Reuse neither recent anti_repeat_key values nor their names, archetypes, voices,
 motifs, or social setups. Do NOT use the fixated names Elara, Elias Thorne, or Kael,
 including their transliterations, localized spellings, or close variants.
@@ -62,10 +64,10 @@ descriptions, not output-language requirements.
   "equipment_slots": {"body": "Visible worn gear only. Use occupied slots from head, body, legs, gloves, amulet, ring_1, ring_2, back, feet, shirt, main_hand and off_hand or both_hands. Keep gear out of current_appearance."},
   "persona": "Observable manner and typical choices",
   "personality": "Traits expressed through habits and reactions",
-  "values": "Priorities expressed through decisions and what the character protects",
+  "values": "Whose interests count and what this person considers fair game",
   "habits": "Noticeable habits",
   "pressure_response": "How the character behaves under pressure",
-  "boundaries": "What the character will not do even under pressure",
+  "boundaries": "Where they draw the line, or a practical restraint if unscrupulous",
   "voice": "Conversational register, vocabulary, and rhythm; give a usable performance cue",
   "goals": ["1-3 character goals"],
   "agenda": "What the character is doing in the scene right now",

@@ -39,6 +39,8 @@ pub enum PromptId {
     NpcSystem,
     NpcSystemTemplate,
     NpcCard,
+    NpcAuthor,
+    NpcRoleplay,
     NpcCompactSystem,
     ResponseLanguage,
     NarrationStyle,
@@ -154,6 +156,8 @@ impl PromptId {
         Self::NpcSystem,
         Self::NpcSystemTemplate,
         Self::NpcCard,
+        Self::NpcAuthor,
+        Self::NpcRoleplay,
         Self::NpcCompactSystem,
         Self::ResponseLanguage,
         Self::NarrationStyle,
@@ -269,6 +273,8 @@ impl PromptId {
             Self::NpcSystem => "npc/system.prompt.md",
             Self::NpcSystemTemplate => "npc/system_template.prompt.md",
             Self::NpcCard => "npc/card.prompt.md",
+            Self::NpcAuthor => "npc/author.prompt.md",
+            Self::NpcRoleplay => "npc/roleplay.prompt.md",
             Self::NpcCompactSystem => "npc/compact_system.prompt.md",
             Self::ResponseLanguage => "shared/response_language.prompt.md",
             Self::NarrationStyle => "narration/style.prompt.md",
@@ -803,7 +809,7 @@ mod tests {
     // The selected response language is injected separately at request time.
     const GM_SYSTEM_SHA: &str = "520813a012181cbf9f645ec75a44992a5056e2be349627df272fd2f0f335fab9";
     const NPC_SYSTEM_STATIC_SHA: &str =
-        "dfa9201fdfa21a2f3816f30f3f26d4df4eb9d84371e59775bf2f4d8a91890c2b";
+        "bc4d609731ded8e8cde93cb2287219f1f9fa2dfb2da560d7476816bd5a9dbd4c";
     const NPC_CARD_TEMPLATE_SHA: &str =
         "7996b4189350ed25fac6bfafa96d3fff4fe00e6f1ef15576403ef2a4b331a147";
     const NPC_COMPACT_SYSTEM_SHA: &str =
@@ -832,8 +838,8 @@ mod tests {
     fn npc_system_static_byte_identical() {
         assert_bytes_eq!(npc_system_static(), "NPC_SYSTEM_STATIC.txt");
         assert_eq!(sha256_hex(NPC_SYSTEM_STATIC), NPC_SYSTEM_STATIC_SHA);
-        assert_eq!(NPC_SYSTEM_STATIC.chars().count(), 7976);
-        assert_eq!(NPC_SYSTEM_STATIC.len(), 7976);
+        assert_eq!(NPC_SYSTEM_STATIC.chars().count(), 10051);
+        assert_eq!(NPC_SYSTEM_STATIC.len(), 10051);
     }
 
     #[test]
@@ -862,9 +868,32 @@ mod tests {
             .expect("NPC system output example");
         let parsed: serde_json::Value =
             serde_json::from_str(example).expect("valid NPC output JSON example");
+        assert!(parsed.get("aim").is_some());
         assert!(parsed.get("response").is_some());
         assert!(parsed.get("beats").is_some());
         assert!(parsed.get("claims").is_some());
+    }
+
+    #[test]
+    fn npc_portrayal_example_names_only_missing_traits() {
+        let render = |missing: &[&str]| {
+            render_prompt(
+                PromptId::NpcRoleplay,
+                serde_json::json!({
+                    "personality": "An opportunist", "values": "", "boundaries": "",
+                    "pressure": "Deflects", "voice": "Terse", "goals": "Win", "missing": missing
+                }),
+            )
+            .unwrap()
+        };
+        let first = render(&["values", "boundaries"]);
+        let example: serde_json::Value =
+            serde_json::from_str(first.trim_end().lines().last().unwrap()).unwrap();
+        assert_eq!(
+            example["portrayal"],
+            serde_json::json!({"values":"<short text>", "boundaries":"<short text>"})
+        );
+        assert!(!render(&[]).contains("portrayal"));
     }
 
     fn render_legacy_fixture(template: &str, fields: &[(&str, &str)]) -> String {

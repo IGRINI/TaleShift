@@ -6,7 +6,7 @@
 use gml_types::ContentLocale;
 use serde_json::{json, Map, Value};
 
-use crate::helpers::{as_list, as_str, get_str, safe_id};
+use crate::helpers::{as_list, as_str, get_str, npc_goals, safe_id};
 
 /// Returns the seed unchanged when it already matches the strict shape; else
 /// rebuilds it from the looser fields. Always returns a JSON object map.
@@ -157,7 +157,7 @@ pub fn normalize_seed_for_locale(seed: &Value, locale: ContentLocale) -> Map<Str
             "persona": persona,
             "voice": get_str(&raw, "voice"),
             "goals": nonempty(
-                get_str(&raw, "goals"),
+                npc_goals(raw.get("goals")).join("; "),
                 localized(
                     locale,
                     "Реагировать правдоподобно и защищать свои интересы.",
@@ -170,6 +170,17 @@ pub fn normalize_seed_for_locale(seed: &Value, locale: ContentLocale) -> Map<Str
                 localized(locale, "Личная тайна не задана.", "No personal secret is specified."),
             ),
         });
+        for key in [
+            "personality",
+            "values",
+            "habits",
+            "pressure_response",
+            "boundaries",
+        ] {
+            if let Some(text) = raw.get(key).and_then(Value::as_str) {
+                card[key] = json!(text);
+            }
+        }
         if let Some(origin) = raw.get("origin_site_id").and_then(Value::as_str) {
             card["origin_site_id"] = json!(origin);
         }

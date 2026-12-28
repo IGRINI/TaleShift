@@ -5631,7 +5631,7 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
     let pronouns = generated_str(generated, "pronouns");
     let persona = generated_str(generated, "persona");
     let agenda = generated_str(generated, "agenda");
-    let goals_list = generated_string_list(generated, "goals");
+    let goals_list = gml_world::helpers::npc_goals(generated.get("goals"));
     let attitude = generated
         .get("attitude_to_player")
         .and_then(Value::as_i64)
@@ -6061,6 +6061,12 @@ fn run_npc_tool(
     }
 }
 
+struct NpcReply {
+    out: Map<String, Value>,
+    portrayal: Map<String, Value>,
+    stats: Map<String, Value>,
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn npc_turn_stream_with_tools(
     session: &mut Session,
@@ -6074,8 +6080,26 @@ async fn npc_turn_stream_with_tools(
     user_message: &Value,
     sink: &Sink,
     emitted: &mut usize,
-) -> Result<(Map<String, Value>, Map<String, Value>), BackendError> {
+) -> Result<NpcReply, BackendError> {
     let mut messages = gml_agents::npc_request_messages(npc, history, summary, user_message);
+    let missing = npc.missing_portrayal();
+    let role = render_prompt(
+        PromptId::NpcRoleplay,
+        json!({
+            "personality": npc.personality.trim().chars().take(480).collect::<String>(),
+            "goals": npc.personal_goals().chars().take(320).collect::<String>(),
+            "values": npc.values.trim().chars().take(200).collect::<String>(),
+            "boundaries": npc.boundaries.trim().chars().take(200).collect::<String>(),
+            "pressure": npc.pressure_response.trim().chars().take(180).collect::<String>(),
+            "voice": npc.voice.trim().chars().take(160).collect::<String>(),
+            "missing": missing,
+        }),
+    )
+    .expect("embedded NPC role prompt must render");
+    if let Some(Value::String(content)) = messages.last_mut().and_then(|m| m.get_mut("content")) {
+        content.push_str("\n\n");
+        content.push_str(&role);
+    }
     let tools = Value::Array(gml_agents::build_npc_tools());
     let mut total_stats = Map::new();
 
@@ -6102,11 +6126,19 @@ async fn npc_turn_stream_with_tools(
         merge_llm_stats(&mut total_stats, &output.stats);
 
         if output.calls.is_empty() {
-            let data = gml_llm::loads_map(&output.content);
-            return Ok((
-                gml_agents::norm_npc_with_reasoning(&Value::Object(data), &output.thinking),
-                total_stats,
-            ));
+            let mut data = gml_llm::loads_map(&output.content);
+            let portrayal = match data.remove("portrayal") {
+                Some(Value::Object(mut fields)) => {
+                    fields.retain(|key, value| missing.contains(&key.as_str()) && value.is_string());
+                    fields
+                }
+                _ => Map::new(),
+            };
+            return Ok(NpcReply {
+                out: gml_agents::norm_npc_with_reasoning(&Value::Object(data), &output.thinking),
+                portrayal,
+                stats: total_stats,
+            });
         }
 
         if hop == NPC_TOOL_HOPS {
@@ -6333,7 +6365,11 @@ only absence, travel/search, or generic scene response."
     )
     .await;
 
-    let (out, stats) = match stream_result {
+    let NpcReply {
+        out,
+        stats,
+        portrayal,
+    } = match stream_result {
         Ok(v) => v,
         Err(e) => {
             if correction.is_some() {
@@ -6438,6 +6474,9 @@ only absence, travel/search, or generic scene response."
         Some(assistant_message),
         Some(exchange_witnesses),
     );
+    if let Some(draft) = session.pending.get_mut(&resolved) {
+        draft.portrayal = portrayal;
+    }
 
     let label = session.world.npc_player_label(&resolved, "player");
     let payload = json!({

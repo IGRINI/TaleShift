@@ -11,7 +11,7 @@ use crate::canon::{
 use crate::dice;
 use crate::helpers::{
     actor_key, anchor_label, as_dict, as_int_or_none, as_joined_str, as_list, as_str, get_str,
-    item_entry_string, item_head, item_tail, match_words, safe_id,
+    item_entry_string, item_head, item_tail, match_words, npc_goals, safe_id,
 };
 use crate::model::*;
 use crate::rng::{MersenneTwister, RngState};
@@ -1464,7 +1464,7 @@ impl World {
                 boundaries: get_str(raw, "boundaries"),
                 voice: get_str(raw, "voice"),
                 goals: nonempty_or(
-                    get_str(raw, "goals"),
+                    npc_goals(raw.get("goals")).join("; "),
                     localized_text(
                         locale,
                         "Реагировать правдоподобно и защищать свои интересы.",
@@ -7981,6 +7981,56 @@ fn set_pc_field(pc: &mut PlayerCharacter, key: &str, value: Value) {
         "spell_slots_max" => pc.spell_slots_max = value_as_object(value),
         "concentration" => pc.concentration = value_as_string(&value),
         _ => {}
+    }
+}
+
+impl Npc {
+    pub fn personal_goals(&self) -> &str {
+        match self.goals.trim() {
+            "Реагировать правдоподобно и защищать свои интересы."
+            | "React believably and protect their own interests."
+            | "Оставаться в безопасности и правдоподобно реагировать на игрока."
+            | "Stay safe and react believably to the player." => "",
+            goals => goals,
+        }
+    }
+
+    pub fn missing_portrayal(&self) -> Vec<&'static str> {
+        let core = [
+            ("personality", self.personality.trim()),
+            ("goals", self.personal_goals()),
+            ("pressure_response", self.pressure_response.trim()),
+            ("values", self.values.trim()),
+            ("boundaries", self.boundaries.trim()),
+            ("voice", self.voice.trim()),
+        ];
+        if core.iter().all(|(_, value)| !value.is_empty()) {
+            return Vec::new();
+        }
+        core.into_iter()
+            .chain([("habits", self.habits.trim())])
+            .filter_map(|(key, value)| value.is_empty().then_some(key))
+            .collect()
+    }
+
+    pub fn complete_portrayal(&mut self, additions: &Map<String, Value>) {
+        let mut changed = false;
+        for key in self.missing_portrayal() {
+            let Some(text) = additions.get(key).and_then(Value::as_str).map(str::trim) else {
+                continue;
+            };
+            if matches!(text, "" | "(not specified)" | "<short text>")
+                || text.chars().count() > 480
+                || npc_field_value(self, key) == text
+            {
+                continue;
+            }
+            set_npc_field(self, key, json!(text));
+            changed = true;
+        }
+        if changed {
+            self.card_revision += 1;
+        }
     }
 }
 

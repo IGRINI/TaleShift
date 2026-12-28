@@ -160,6 +160,18 @@ impl Backend for IdentityBackend {
         reasoning_role: &str,
         sink: &mut (dyn DeltaSink + Send),
     ) -> Result<ChatStreamOutput, BackendError> {
+        if reasoning_role == "npc" && !self.scripted_json.is_empty() {
+            let reply = self.chat_json(messages, think, reasoning_role).await?;
+            let content = Value::Object(reply).to_string();
+            sink.emit("content", &content);
+            return Ok(ChatStreamOutput {
+                thinking: String::new(),
+                assistant_msg: json!({"role":"assistant","content":content}),
+                content,
+                calls: vec![],
+                stats: Map::new(),
+            });
+        }
         self.inner
             .chat_stream(messages, tools, think, reasoning_role, sink)
             .await

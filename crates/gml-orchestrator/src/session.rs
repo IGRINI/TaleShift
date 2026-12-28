@@ -643,6 +643,11 @@ fn compact_character_generator_result(generated: &Value) -> Value {
         "role",
         "public_label",
         "persona",
+        "personality",
+        "values",
+        "boundaries",
+        "pressure_response",
+        "goals",
         "voice",
         "agenda",
         "knowledge",
@@ -766,6 +771,7 @@ pub struct PendingDraft {
     pub speech: String,
     pub action: String,
     pub claims: Vec<String>,
+    pub portrayal: Map<String, Value>,
     pub witnesses: BTreeSet<String>,
     pub user_message: Option<Value>,
     pub assistant_message: Option<Value>,
@@ -1682,6 +1688,9 @@ impl Session {
         if !tail.is_empty() {
             let mut rendered = Vec::new();
             for msg in tail {
+                if gml_agents::is_npc_card_message(msg) {
+                    continue;
+                }
                 let role = msg.get("role").and_then(Value::as_str).unwrap_or("?");
                 let content = msg.get("content").and_then(Value::as_str).unwrap_or("");
                 if role == "user" {
@@ -1697,7 +1706,9 @@ impl Session {
                     rendered.push(format!("{role}:\n{}", content.trim()));
                 }
             }
-            parts.push(format!("Recent messages:\n{}", rendered.join("\n\n")));
+            if !rendered.is_empty() {
+                parts.push(format!("Recent messages:\n{}", rendered.join("\n\n")));
+            }
         }
         if parts.is_empty() {
             "NPC history is empty.".to_string()
@@ -1958,6 +1969,7 @@ impl Session {
                 speech: speech.to_string(),
                 action: action.to_string(),
                 claims,
+                portrayal: Map::new(),
                 witnesses: event_witnesses,
                 user_message,
                 assistant_message,
@@ -2186,6 +2198,11 @@ impl Session {
         for (npc_id, d) in pending {
             if d.response.is_empty() && d.speech.is_empty() && d.action.is_empty() {
                 continue;
+            }
+            if !d.portrayal.is_empty() {
+                if let Some(npc) = self.world.npcs.get_mut(&npc_id) {
+                    npc.complete_portrayal(&d.portrayal);
+                }
             }
             let witnesses = if d.witnesses.is_empty() {
                 self.present()

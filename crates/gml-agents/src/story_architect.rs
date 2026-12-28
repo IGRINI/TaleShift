@@ -239,6 +239,13 @@ fn draft_story_plot_schema() -> Value {
             "age": {"type":"string","description":"Apparent age or age range."},
             "physical_type": {"type":"string","description":"Sex, visible race or species, height and build of the ordinary form."},
             "persona": {"type": "string", "description": "How they present — manner, mood, and surface."},
+            "personality": {"type": "string", "description": "Two short sentences on how they make choices and what can sway them."},
+            "values": {"type": "string"},
+            "habits": {"type": "string"},
+            "pressure_response": {"type": "string"},
+            "boundaries": {"type": "string"},
+            "voice": {"type": "string"},
+            "goals": {"type": "string", "description": "Private personal motivation."},
             "equipment_slots": crate::economy::slots_schema(true),
             "secret": {"type": "string", "description": "GM-only secret; must not leak to the player directly."}
         }

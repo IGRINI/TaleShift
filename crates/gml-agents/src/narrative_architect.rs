@@ -52,6 +52,9 @@ fn fields(kind: NativeStudio) -> Value {
         "id",
         "role",
         "persona",
+        "habits",
+        "pressure_response",
+        "boundaries",
         "goals",
         "secret",
         "knowledge",
@@ -356,6 +359,32 @@ pub async fn build_seed(client: &dyn Backend, brief: &str) -> Result<Value, Back
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_story_paths_ask_for_playable_npcs_without_rewriting_the_hero() {
+        let draft = fields(NativeStudio::Story);
+        let npc = &draft["npcs"]["items"]["properties"];
+        for key in [
+            "personality",
+            "values",
+            "habits",
+            "pressure_response",
+            "boundaries",
+            "voice",
+            "goals",
+        ] {
+            assert_eq!(npc[key]["type"], "string", "{key}");
+        }
+        for kind in ["seed", "story"] {
+            let system = prompt(kind);
+            assert!(system.contains("playable disposition"));
+            assert!(system.contains("pressure_response"));
+        }
+        assert!(!prompt("character").contains("playable disposition"));
+        assert!(fields(NativeStudio::Character)
+            .get("pressure_response")
+            .is_none());
+    }
 
     #[test]
     fn replacing_equipment_releases_previously_occupied_hands() {

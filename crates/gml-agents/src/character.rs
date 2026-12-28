@@ -58,8 +58,19 @@ pub fn character_generator_messages(
             .npcs
             .values()
             .map(|npc| {
-                let persona = clip_phrase(&npc.persona);
-                format!("- {}; {}; {}", npc.name, npc.role, persona)
+                let cue = if npc.personality.trim().is_empty() {
+                    &npc.persona
+                } else {
+                    &npc.personality
+                };
+                let mut line = format!("- {}; {}; {}", npc.name, npc.role, clip_phrase(cue));
+                if (world.scene.present_npcs.contains(&npc.npc_id)
+                    || request["role"].as_str() == Some(npc.role.as_str()))
+                    && !npc.values.trim().is_empty()
+                {
+                    line.push_str(&format!("; {}", clip_phrase(&npc.values)));
+                }
+                line
             })
             .collect::<Vec<_>>()
             .join("\n")
