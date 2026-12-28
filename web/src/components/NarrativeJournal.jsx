@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import Icon from "./Icon.jsx";
 import "./narrative-journal.css";
 
+const defended = { success: "failure", partial: "setback", stalemate: "stalemate", setback: "partial", failure: "success" };
+
 function Participant({ side, name }) {
   const { t } = useTranslation("narrative");
   const ability = side.ability && t("stats." + side.ability);
@@ -12,7 +14,9 @@ function Participant({ side, name }) {
     : side.training > 0 && t("check.training", { value: side.training });
   return <div className="check-participant">
     <strong>{name}</strong>
-    <span>{[ability && [ability, side.ability_score].join(" ").trim(), skill].filter(Boolean).join(" · ")}</span>
+    <span>{[ability && [ability, side.ability_score].join(" ").trim(), skill,
+      side.skill && side.training_bonus != null && t("check.contribution", { value: side.training_bonus }),
+      side.score != null && t("check.total", { value: side.score })].filter(Boolean).join(" · ")}</span>
     {side.factors?.map((text, i) => <p key={i}>{text}</p>)}
   </div>;
 }
@@ -34,11 +38,11 @@ function CheckDetails({ entry, names }) {
   </div>;
 }
 
-export function CheckList({ history, playerName, npcs }) {
+export function CheckList({ history = [], playerName, npcs = [], creatures = [], exchanges = [] }) {
   const { t } = useTranslation("narrative");
-  const [expanded, setExpanded] = useState(history.at(-1).id);
+  const [expanded, setExpanded] = useState(history.at(-1)?.id);
   const active = useRef(null);
-  const names = new Map(npcs.map(npc => [npc.id, npc.label || npc.name || npc.public_label]));
+  const names = new Map([...npcs, ...creatures].map(npc => [npc.id, npc.label || npc.name || npc.public_label]));
   names.set("player", playerName || t("check.player"));
   useLayoutEffect(() => {
     const row = active.current;
@@ -51,13 +55,22 @@ export function CheckList({ history, playerName, npcs }) {
   }, [expanded]);
 
   return <div className="check-list">
+    {exchanges.map(row => {
+      const step = row.player_at_risk ? "peril" : row.phase === "withdrawing" ? "withdrawing"
+        : row.counter_due ? "counter" : row.can_finish ? "opening" : row.phase;
+      return <div key={row.creature_id} className="check-exchange">
+        <strong>{names.get(row.creature_id) || t("check.opponent")}</strong>
+        <span>{t("exchange." + step)}</span>
+      </div>;
+    })}
     {[...history].reverse().map(entry => {
       const current = expanded === entry.id;
-      const outcome = t("outcomes." + entry.outcome);
+      const defending = entry.opponent === "player";
+      const outcome = defending ? defended[entry.outcome] : entry.outcome;
       return <section key={entry.id} className="check-entry" ref={current ? active : null}>
         <button type="button" className="check-summary" aria-expanded={current}
           onClick={() => setExpanded(current ? null : entry.id)}>
-          <span className="check-outcome" data-outcome={entry.outcome}>{outcome}</span>
+          <span className="check-outcome" data-outcome={outcome}>{t((defending ? "defense." : "outcomes.") + outcome)}</span>
           {entry.turn != null && <span className="check-turn">{t("gainTurn", { turn: entry.turn })}</span>}
           {entry.intent && <span className="check-intent">{entry.intent}</span>}
           <Icon name="chevron-down" size={15} />
@@ -68,15 +81,16 @@ export function CheckList({ history, playerName, npcs }) {
   </div>;
 }
 
-export default function NarrativeJournal({ state, playerName, npcs = [], compact = false }) {
+export default function NarrativeJournal({ state, playerName, npcs = [], creatures = [], compact = false }) {
   const { t } = useTranslation("narrative");
   const id = useId();
   const anchor = useRef(null);
   const panel = useRef(null);
   const [open, setOpen] = useState(false);
-  const count = state?.history?.length;
+  const count = state?.history?.length || 0;
+  const engaged = !!state?.exchanges?.length;
   useLayoutEffect(() => {
-    if (!open || !count) return;
+    if (!open || (!count && !engaged)) return;
     const node = panel.current;
     const trigger = anchor.current;
     return autoUpdate(trigger, node, () => {
@@ -88,17 +102,17 @@ export default function NarrativeJournal({ state, playerName, npcs = [], compact
       node.style.bottom = Math.max(8, window.innerHeight - bottom) + "px";
       node.style.maxHeight = Math.min(window.innerHeight * 0.65, bottom - 8, 520) + "px";
     });
-  }, [open, count, compact]);
-  if (!count) return null;
+  }, [open, count, engaged, compact]);
+  if (!count && !engaged) return null;
   const title = <>
     <Icon name="scroll" size={15} />
     <span>{t("journal")}</span>
-    <span className="check-count">{count}</span>
+    <span className="check-count">{engaged ? t("inCombat") : count}</span>
   </>;
   return <div className="narrative-journal" ref={anchor}>
     <button className="check-launch" type="button" popoverTarget={id} aria-expanded={open} aria-haspopup="dialog"
-      title={compact ? t("journal") : undefined} aria-label={compact ? t("journal") + " · " + count : undefined}>
-      {compact ? <><Icon name="help" size={20} /><span className="check-count">{count}</span></>
+      title={compact ? t("journal") : undefined} aria-label={compact ? t("journal") + " · " + (engaged ? t("inCombat") : count) : undefined}>
+      {compact ? <><Icon name="help" size={20} /><span className="check-count">{engaged ? "!" : count}</span></>
         : <>{title}<Icon name="chevron-up" size={14} /></>}
     </button>
     <div className="check-panel" id={id} role="dialog" aria-label={t("journal")} ref={panel} popover="auto"
@@ -109,7 +123,8 @@ export default function NarrativeJournal({ state, playerName, npcs = [], compact
           <button type="button" className="icon-btn" autoFocus popoverTarget={id} popoverTargetAction="hide"
             aria-label={t("game:common.closeAria")}><Icon name="x" size={16} /></button>
         </div>
-        <CheckList history={state.history} playerName={playerName || state.player_character?.name} npcs={npcs} />
+        <CheckList history={state.history} playerName={playerName || state.player_character?.name}
+          npcs={npcs} creatures={creatures} exchanges={state.exchanges} />
       </>}
     </div>
   </div>;

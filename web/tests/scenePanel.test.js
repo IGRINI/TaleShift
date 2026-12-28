@@ -66,6 +66,30 @@ test("checks show the latest explanation first and only the ratings disclosed by
   assert.doesNotMatch(html, /guard_id|Walk|undefined|null/);
 });
 
+test("the journal separates a creature’s roll from the defending player's result", () => {
+  const exchanges = [{ creature_id: "wyrm", counter_due: true, player_at_risk: true }];
+  const creatures = [{ id: "wyrm", name: "Slate drake" }];
+  assert.match(render(Journal, { state: { history: [], exchanges } }), /In combat/);
+  const html = render(CheckList, {
+    creatures, exchanges, playerName: "Pilot",
+    history: [{ id: "one", actor: "wyrm", opponent: "player", outcome: "failure",
+      assessment: {
+        actor: { actor: "wyrm", ability: "str" },
+        opposition: { actor: "player", skill: "wind", training: 53, training_bonus: 20, score: 23 },
+      } }],
+  });
+  assert.match(html, /Slate drake.*could take you out.*data-outcome="success">Defense held.*wind 53 · Skill bonus \+20 · Total 23/);
+  assert.doesNotMatch(html, /wyrm|undefined|null/);
+});
+
+test("the character sheet shows used concentration and maintained effects without internal ids", () => {
+  const html = render(Sheet, { narrativeSheet: { name: "Pilot", skills: {}, concentration: {
+    used: 1, capacity: 3, available: 2, effects: [{ id: "focus_12_1", name: "Wind shield", cost: 1 }],
+  } } });
+  assert.match(html, /Concentration.*2 available.*Wind shield · 1/);
+  assert.doesNotMatch(html, /focus_12_1/);
+});
+
 test("the hero comes first and only the location detail displays scene art", () => {
   const scene = { title: "Lighthouse", image_url: "/moment.png", base_image_url: "/shore.png" };
   const html = render(Panel, {

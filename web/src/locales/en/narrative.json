@@ -46,6 +46,8 @@
   "add": "Add",
   "journal": "Why it happened",
   "check": {
+    "contribution": "Skill bonus +{{value}}",
+    "total": "Total {{value}}",
     "actor": "Participant",
     "player": "You",
     "opponent": "Opponent",
@@ -81,6 +83,24 @@
     "stalemate": "Stalemate",
     "setback": "Setback",
     "failure": "Failure"
+  },
+  "concentration": "Concentration",
+  "focusAvailable": "{{available}} available",
+  "inCombat": "In combat",
+  "exchange": {
+    "counter": "The opponent is about to strike. Choose a defense or retreat.",
+    "peril": "This attack could take you out of the fight. Choose your response.",
+    "withdrawing": "Defend against one last attack as you retreat.",
+    "opening": "There is an opening. A decisive attack can end the fight.",
+    "engaged": "Look for a way past the opponent’s defenses.",
+    "pressured": "The opponent is under pressure. Keep the advantage."
+  },
+  "defense": {
+    "success": "Defense held",
+    "partial": "Partial defense",
+    "stalemate": "Stalemate",
+    "setback": "Defense faltered",
+    "failure": "Defense failed"
   },
   "xp": "{{xp}}/{{total}} XP",
   "xpRate": "XP ×{{factor}}",

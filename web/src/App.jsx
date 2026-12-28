@@ -2598,7 +2598,7 @@ export default function App() {
   const modelWindow = currentModel?.context_window || currentModel?.max_context_window || 0;
   const checkJournal = srv.narrative && (
     <NarrativeJournal key={`check-journal-${activeChatId}`} compact={pulse}
-      state={srv.narrative} playerName={srv.playerCharacter?.name} npcs={srv.npcs} />
+      state={srv.narrative} playerName={srv.playerCharacter?.name} npcs={srv.npcs} creatures={srv.scene?.creatures} />
   );
   const mapChat = chats.find(chat => sameChatId(chat.id, activeChatId));
   const isGame = mainView === "chat";

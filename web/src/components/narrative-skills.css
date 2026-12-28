@@ -22,6 +22,7 @@
 }
 .sheet-resource { --pool: #83cda5; display: flex; flex-direction: column; gap: 6px; }
 .sheet-resource.mana { --pool: #90b8ff; }
+.sheet-resource.concentration { --pool: #cdb0ff; overflow-wrap: anywhere; }
 .sheet-resource-name { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 1px 6px; }
 .sheet-resource-name strong { color: var(--pool); font-variant-numeric: tabular-nums; }
 .sheet-resource-name span, .sheet-resource small { color: var(--text-3); font-weight: 450; font-size: 11.5px; }
@@ -31,6 +32,9 @@
 .sheet-resource meter::-moz-meter-bar { background: var(--pool); border-radius: 4px; }
 @media (max-width: 480px) {
   .sheet-resource-name { flex-direction: column; }
+  .sheet-resources:has(.concentration) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sheet-resource.concentration { grid-column: 1 / -1; }
+  .sheet-resource.concentration .sheet-resource-name { flex-direction: row; }
 }
 .sheet-skill { display: grid; gap: 4px; padding: 9px 0; }
 .sheet-skill + .sheet-skill { border-top: 1px solid var(--border-1); }

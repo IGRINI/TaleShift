@@ -105,10 +105,10 @@ export function SkillXpCard({ awards }) {
   );
 }
 
-export function NarrativeResources({ resources }) {
+export function NarrativeResources({ resources, concentration }) {
   const { t } = useTranslation("narrative");
   const pools = ["mana", "stamina"].filter(key => resources?.[key]);
-  if (!pools.length) return null;
+  if (!pools.length && !concentration) return null;
   return (
     <section className="sheet-resources">
       {pools.map(name => {
@@ -121,6 +121,17 @@ export function NarrativeResources({ resources }) {
           {Number.isFinite(recovery) && <small>{t("regen", { rate: Number(recovery.toFixed(2)) })}</small>}
         </div>;
       })}
+      {concentration && <div className="sheet-resource concentration">
+        <div className="sheet-resource-name">
+          <b>{t("concentration")}</b>
+          <strong>{concentration.used}<span>/{concentration.capacity}</span></strong>
+        </div>
+        <meter min={0} max={concentration.capacity} value={concentration.used} aria-label={t("concentration")} />
+        <small>{t("focusAvailable", { available: concentration.available })}</small>
+        {concentration.effects.map(effect => <small key={effect.id}>
+          {effect.name} · {effect.cost}
+        </small>)}
+      </div>}
     </section>
   );
 }

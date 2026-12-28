@@ -333,7 +333,7 @@ export default function CharacterSheet({ pc, narrativeSheet, onRegenerate, baseP
       <div className="sheet-page">
         <Vitals pc={hero} />
         <Abilities pc={hero} narrative={narrativeSheet} />
-        {narrativeSheet && <NarrativeResources resources={narrativeSheet.resources} />}
+        {narrativeSheet && <NarrativeResources resources={narrativeSheet.resources} concentration={narrativeSheet.concentration} />}
         <Equipment pc={hero} onTurn={onEquipmentTurn} />
         <div className="sheet-columns">
           {narrativeSheet ? <NarrativeSkills sheet={narrativeSheet} />
