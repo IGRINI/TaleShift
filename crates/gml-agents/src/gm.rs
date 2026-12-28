@@ -209,13 +209,12 @@ pub struct GmRequestPolicy {
     pub bestiary: bool,
     pub content_rating: ContentRating,
     pub creative_mode: bool,
-    /// Image generation is on: the GM may show a picture of a character on
-    /// request. Only the tool list follows it, not the request messages.
+    /// Enables the picture tools and their usage guidance.
     pub pictures: bool,
 }
 
 /// [`gm_request_messages`] with the policy blocks spliced in at index 1:
-/// `[system][content rating][creative mode?][player input format][world setup]...`.
+/// `[system][content rating][creative mode?][pictures?][player input format][world setup]...`.
 pub fn gm_policy_request_messages(
     world: &World,
     gm_messages: &[Value],
@@ -223,18 +222,21 @@ pub fn gm_policy_request_messages(
     policy: GmRequestPolicy,
 ) -> Value {
     let mut messages = gm_request_messages(world, gm_messages, summary);
-    if world.narrative.is_some() && policy.creative_mode {
-        messages.splice(1..1,[gm_content_rating_message(policy.content_rating),json!({"role":"system","content":"Collaborate with the player's worldbuilding. Apply established Narrative facts consistently to contested actions."})]);
-    } else {
-        messages.splice(1..1, gm_policy_messages(policy));
-    }
+    messages.splice(1..1, gm_policy_messages(policy, world.narrative.is_some()));
     Value::Array(messages)
 }
 
-fn gm_policy_messages(policy: GmRequestPolicy) -> Vec<Value> {
+fn gm_policy_messages(policy: GmRequestPolicy, narrative: bool) -> Vec<Value> {
     let mut messages = vec![gm_content_rating_message(policy.content_rating)];
     if policy.creative_mode {
-        messages.push(gm_creative_mode_message());
+        messages.push(if narrative {
+            json!({"role":"system","content":"Collaborate with the player's worldbuilding. Apply established Narrative facts consistently to contested actions."})
+        } else {
+            gm_creative_mode_message()
+        });
+    }
+    if policy.pictures {
+        messages.push(json!({"role":"system","content":render(PromptId::GmPictures, json!({}))}));
     }
     messages
 }

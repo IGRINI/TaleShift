@@ -379,14 +379,13 @@ export function createTimeline() {
         });
       }
     } else if (k === "illustration") {
-      // A picture of a character the player asked to see; drawn after the
-      // narration, so it closes the turn.
       const imageUrl = typeof d?.image_url === "string" ? d.image_url.trim() : "";
       if (imageUrl || d?.status === "pending" || d?.status === "failed") {
         push({
           type: "illustration",
           illustrationId: String(d.id || ""),
           status: d.status || "ready",
+          handoutKind: d.handout_kind,
           characterId: String(d.character_id || ""),
           name: String(d.name || ""),
           view: String(d.view || ""),
@@ -511,7 +510,6 @@ export function createTimeline() {
       });
       if (changed) notify();
     },
-    // A picture of a character was drawn again: show the new file in its row.
     updateIllustration(illustrationId, imageUrl, status = "ready") {
       const index = arr.findIndex(
         (message) => message.type === "illustration" && message.illustrationId === illustrationId

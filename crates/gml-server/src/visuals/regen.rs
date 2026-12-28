@@ -311,9 +311,11 @@ async fn portrait(
     }
 }
 
-/// A picture the player asked to see is drawn again from the prompt it was made
-/// with, so the same moment is shown again; the portrait is its likeness
-/// reference. Answers with the updated event data.
+enum IllustrationSource {
+    Character(String, Option<Box<DialogVisualAsset>>),
+    Handout(gml_orchestrator::HandoutKind),
+}
+
 async fn illustration(
     state: &AppState,
     chat_id: &str,
@@ -321,18 +323,27 @@ async fn illustration(
 ) -> Result<Value, ImageServiceError> {
     let id = id.trim().to_string();
     let lookup = id.clone();
-    let (prompt, character, mut current, binding, original, origin, setting) =
+    let (prompt, mut source, binding, original, origin, setting) =
         read(state, chat_id, move |runtime| {
             let (_, data) = illustrations::find(runtime, &lookup)?;
             let prompt = data.get("prompt").and_then(Value::as_str)?.to_string();
-            let character = data
-                .get("character_id")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let source = if let Some(kind) = data.get("handout_kind") {
+                IllustrationSource::Handout(serde_json::from_value(kind.clone()).ok()?)
+            } else {
+                let id = data.get("character_id")?.as_str()?;
+                IllustrationSource::Character(
+                    id.to_owned(),
+                    runtime
+                        .visual_assets
+                        .characters
+                        .get(id)
+                        .cloned()
+                        .map(Box::new),
+                )
+            };
             Some((
                 prompt,
-                character.to_string(),
-                runtime.visual_assets.characters.get(character).cloned(),
+                source,
                 runtime.session.model_binding().clone(),
                 data,
                 receipt(runtime),
@@ -341,38 +352,59 @@ async fn illustration(
         })
         .await?
         .ok_or_else(|| not_found("no such picture"))?;
-    if !current
-        .as_ref()
-        .is_some_and(DialogVisualAsset::has_scene_portrait)
-    {
-        portrait(state, chat_id, &character, Kind::Character).await?;
-        let key = character.clone();
-        current = read(state, chat_id, move |runtime| {
-            runtime.visual_assets.characters.get(&key).cloned()
-        })
-        .await?;
+    if original["status"] == "pending" {
+        return Err(changed());
     }
-    let asset = illustrations::draw(
-        state,
-        &PromptModel::new(state, &binding),
-        &prompt,
-        &setting,
-        current.as_ref(),
-        gml_orchestrator::session::PortraitReference::Current,
-    )
-    .await?;
+    let writer = PromptModel::new(state, &binding);
+    let asset = match &mut source {
+        IllustrationSource::Handout(kind) => {
+            illustrations::draw_handout(state, &writer, *kind, &prompt).await?
+        }
+        IllustrationSource::Character(character, current) => {
+            if !current
+                .as_deref()
+                .is_some_and(DialogVisualAsset::has_scene_portrait)
+            {
+                portrait(state, chat_id, character, Kind::Character).await?;
+                let key = character.clone();
+                *current = read(state, chat_id, move |runtime| {
+                    runtime
+                        .visual_assets
+                        .characters
+                        .get(&key)
+                        .cloned()
+                        .map(Box::new)
+                })
+                .await?;
+            }
+            illustrations::draw(
+                state,
+                &writer,
+                &prompt,
+                &setting,
+                current.as_deref(),
+                gml_orchestrator::session::PortraitReference::Current,
+            )
+            .await?
+        }
+    };
     crate::image_debug::stage("save_visual");
     save(state, chat_id, move |runtime| {
         if !still_present(runtime, &origin)
-            || runtime
-                .visual_assets
-                .characters
-                .get(&character)
-                .map(|p| &p.base)
-                != current.as_ref().map(|p| &p.base)
             || illustrations::find(runtime, &id).is_none_or(|(_, data)| data != original)
         {
             return Err(changed());
+        }
+        if let IllustrationSource::Character(character, current) = &source {
+            if runtime
+                .visual_assets
+                .characters
+                .get(character)
+                .map(|p| &p.base)
+                != current.as_ref().map(|p| &p.base)
+            {
+                return Err(changed());
+            }
         }
         illustrations::replace_picture(runtime, &id, &asset).ok_or_else(changed)
     })

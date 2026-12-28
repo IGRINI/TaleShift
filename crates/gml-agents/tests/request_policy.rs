@@ -39,6 +39,32 @@ fn both_rulesets_receive_the_player_notation_as_system_guidance() {
 }
 
 #[test]
+fn map_guidance_follows_the_image_setting_in_both_rulesets() {
+    for campaign in [
+        world(),
+        World::new_campaign_for_locale(gml_types::ContentLocale::Russian),
+    ] {
+        for creative_mode in [true, false] {
+            for pictures in [true, false] {
+                let policy = GmRequestPolicy {
+                    creative_mode,
+                    pictures,
+                    ..Default::default()
+                };
+                let messages = gm_policy_request_messages(&campaign, &[], "", policy);
+                let guidance = messages.as_array().unwrap().iter().any(|message| {
+                    message["role"] == "system"
+                        && content(message).contains("call show_illustration")
+                        && content(message).contains("floor plan")
+                        && content(message).contains("Keep unknown areas blank")
+                });
+                assert_eq!(guidance, pictures);
+            }
+        }
+    }
+}
+
+#[test]
 fn both_rulesets_leave_the_answer_to_the_npc() {
     for campaign in [
         world(),

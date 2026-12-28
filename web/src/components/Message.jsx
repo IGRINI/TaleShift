@@ -479,7 +479,7 @@ function Message({
           ? () => visualActions.regenerate({ kind: "illustration", key: m.illustrationId })
           : undefined;
       return (
-        <figure className="illustration-card">
+        <figure className="illustration-card" data-handout={m.handoutKind}>
           {!m.imageUrl ? (
             <div role="status">
               {t(m.status === "failed" ? "message.illustration.failed" : "message.illustration.pending")}

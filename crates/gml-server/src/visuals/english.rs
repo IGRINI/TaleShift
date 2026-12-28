@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use gml_llm::Backend;
+use gml_orchestrator::HandoutKind;
 use gml_prompts::{render_prompt, PromptId};
 use gml_types::Role;
 use serde::{Deserialize, Serialize};
@@ -215,13 +216,18 @@ fn trait_value<'a>(reply: &'a Map<String, Value>, key: &str) -> Result<&'a str, 
 pub(super) enum Shot {
     Neutral,
     Scene(&'static str),
+    Handout(HandoutKind),
 }
 
 impl Shot {
-    fn direction(self) -> &'static str {
+    fn direction(self) -> String {
         match self {
-            Self::Neutral => NEUTRAL_VIEW,
-            Self::Scene(direction) => direction,
+            Self::Neutral => NEUTRAL_VIEW.to_owned(),
+            Self::Scene(direction) => direction.to_owned(),
+            Self::Handout(kind) => render_prompt(PromptId::VisualHandout, json!({"kind":kind}))
+                .expect("embedded handout prompt")
+                .trim()
+                .to_owned(),
         }
     }
 }
@@ -260,6 +266,7 @@ async fn write(
         PromptId::VisualPromptWriter,
         json!({
             "translate":shot.is_none(), "neutral":matches!(shot, Some(Shot::Neutral)), "creature":creature,
+            "handout":matches!(shot, Some(Shot::Handout(_))),
         }),
     )
     .expect("embedded image prompt writer");

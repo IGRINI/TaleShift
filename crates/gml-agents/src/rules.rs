@@ -31,6 +31,7 @@ const SHARED_TOOLS: &[&str] = &[
     "generate_location",
     "generate_npc",
     "show_character_picture",
+    "show_illustration",
     "update_character",
     "quest",
     "world_atlas",

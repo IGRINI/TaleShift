@@ -1313,7 +1313,8 @@ async fn run_executable_tool(
         "generate_npc" => run_generate_npc(session, args, sink).await,
         "read_state" => run_read_state(session, args, sink),
         "ask_npc" => run_ask_npc_tool(session, args, metas, sink).await,
-        "show_character_picture" => crate::pictures::run(session, args),
+        gml_agents::pictures::SHOW_CHARACTER_PICTURE_TOOL => crate::pictures::character(session, args),
+        gml_agents::pictures::SHOW_ILLUSTRATION_TOOL => crate::pictures::handout(session, args),
         other => tool_error(
             if other.is_empty() { "unknown" } else { other },
             &format!("unknown tool: {other} — tool not loaded; find it via tool_search"),

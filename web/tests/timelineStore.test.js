@@ -488,16 +488,22 @@ test("a picture of a character becomes a timeline row and can be swapped after a
   assert.equal(store.updateIllustration("pic-3-1", ""), false);
 });
 
-test("a deferred illustration keeps its turn position while a later turn is shown", () => {
+test("a requested map keeps its caption and turn position through a failed draw and retry", () => {
   const store = createTimeline();
   store.dispatchMany([
-    { kind: "illustration", data: { id: "pic-1", status: "pending", image_url: "" } },
+    { kind: "illustration", data: {
+      id: "pic-1", handout_kind: "map", name: "План местности", status: "pending", image_url: "",
+    } },
     { kind: "gm_narration", sid: "turn2", data: "At the bridge." },
   ]);
   assert.equal(store.updateIllustration("pic-1", "", "failed"), true);
   assert.equal(store.getSnapshot()[0].status, "failed");
   assert.equal(store.updateIllustration("pic-1", "/image-files/run/retry.png"), true);
   assert.equal(store.getSnapshot()[0].status, "ready");
+  assert.equal(store.getSnapshot()[0].handoutKind, "map");
+  assert.equal(store.getSnapshot()[0].name, "План местности");
+  assert.equal(store.getSnapshot()[0].characterId, "");
+  assert.equal(store.getSnapshot()[0].imageUrl, "/image-files/run/retry.png");
   assert.equal(store.getSnapshot()[1].text, "At the bridge.");
   assert.equal(store.updateIllustration("pic-1", "/image-files/run/retry.png"), false);
 });

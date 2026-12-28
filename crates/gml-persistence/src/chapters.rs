@@ -68,7 +68,7 @@ impl DialogStore {
         });
         rt.visual_assets
             .pending
-            .retain(|_, job| job["task"].get("Picture").is_none());
+            .retain(|key, _| !key.starts_with("picture/"));
         Ok(ChapterCommit {
             source,
             destination,

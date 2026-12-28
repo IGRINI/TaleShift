@@ -1,13 +1,10 @@
-//! Pictures of a character the player asked to see.
-//!
-//! The game master asks for one with `show_character_picture` when the player
-//! looks someone over. The tool only validates and queues the request: drawing
-//! takes a while and needs the image service, so the host takes the queue after
-//! the turn (see [`Session::take_pending_pictures`]) and draws it then, once the
-//! narration is complete.
-
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use gml_agents::pictures::{
+    ILLUSTRATION_DETAILS_CHARS, ILLUSTRATION_TITLE_CHARS, SHOW_CHARACTER_PICTURE_TOOL,
+    SHOW_ILLUSTRATION_TOOL,
+};
 use gml_types::ToolExecutionResult;
 
 use crate::helpers::{json_compact, tool_error, tool_result};
@@ -21,16 +18,25 @@ const MAX_DETAILS_CHARS: usize = 900;
 const DEFAULT_VIEW: &str = "full body, head to toe";
 const REMINDER: &str = "Describe what the player sees in words, as you normally would. Never mention the picture, tools, or image generation to the player.";
 
-/// One picture the player is to be shown after the turn.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoutKind {
+    Map,
+    Document,
+    Object,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PictureSubject {
+    Character { character_id: String, view: String },
+    Handout(HandoutKind),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PictureRequest {
-    /// Unique within the chat (`pic-<turn>-<n>`).
     pub id: String,
-    /// Roster id of the character, or `player`.
-    pub character_id: String,
-    /// The label the player knows the character by.
+    pub subject: PictureSubject,
     pub name: String,
-    pub view: String,
     pub details: String,
 }
 
@@ -77,13 +83,15 @@ fn resolve(session: &Session, wanted: &str) -> Result<(String, String), String> 
     Ok((npc_id, name))
 }
 
-/// `show_character_picture`.
-pub(crate) fn run(session: &mut Session, args: &Value) -> ToolExecutionResult {
-    let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").trim();
-    let wanted = text("character_id");
+fn text<'a>(args: &'a Value, key: &str) -> &'a str {
+    args.get(key).and_then(Value::as_str).unwrap_or("").trim()
+}
+
+pub(crate) fn character(session: &mut Session, args: &Value) -> ToolExecutionResult {
+    let wanted = text(args, "character_id");
     if wanted.is_empty() {
         return tool_error(
-            "show_character_picture",
+            SHOW_CHARACTER_PICTURE_TOOL,
             "character_id is required: a roster id of a character on the scene, or `player`.",
             None,
             "missing_character",
@@ -94,7 +102,7 @@ pub(crate) fn run(session: &mut Session, args: &Value) -> ToolExecutionResult {
         Ok(found) => found,
         Err(message) => {
             return tool_error(
-                "show_character_picture",
+                SHOW_CHARACTER_PICTURE_TOOL,
                 &message,
                 None,
                 "unknown_character",
@@ -102,47 +110,91 @@ pub(crate) fn run(session: &mut Session, args: &Value) -> ToolExecutionResult {
             )
         }
     };
-    if session.pending_pictures.len() >= MAX_PICTURES_PER_TURN {
-        return tool_error(
-            "show_character_picture",
-            "one picture is already coming for this turn; ask for another one on a later turn.",
-            None,
-            "one_picture_per_turn",
-            &[],
-        );
-    }
-
     let view = {
-        let view = clip(text("view"), MAX_VIEW_CHARS);
+        let view = clip(text(args, "view"), MAX_VIEW_CHARS);
         if view.is_empty() {
             DEFAULT_VIEW.to_string()
         } else {
             view
         }
     };
-    let request = PictureRequest {
-        id: format!(
-            "pic-{}-{}",
-            session.turn,
-            session.pending_pictures.len() + 1
-        ),
-        character_id,
-        name: name.clone(),
-        view: view.clone(),
-        details: clip(text("visible_details"), MAX_DETAILS_CHARS),
+    queue(
+        session,
+        PictureSubject::Character { character_id, view },
+        name,
+        clip(text(args, "visible_details"), MAX_DETAILS_CHARS),
+    )
+}
+
+pub(crate) fn handout(session: &mut Session, args: &Value) -> ToolExecutionResult {
+    let Ok(kind) = serde_json::from_value(args["kind"].clone()) else {
+        return tool_error(
+            SHOW_ILLUSTRATION_TOOL,
+            "kind must be map, document or object.",
+            None,
+            "invalid_illustration_kind",
+            &[],
+        );
     };
-    let payload = json!({
-        "ok": true,
-        "status": "queued",
-        "id": request.id,
-        "character_id": request.character_id,
-        "view": request.view,
+    let title = clip(text(args, "title"), ILLUSTRATION_TITLE_CHARS);
+    let details = clip(text(args, "visible_details"), ILLUSTRATION_DETAILS_CHARS);
+    if title.is_empty() || details.is_empty() {
+        return tool_error(
+            SHOW_ILLUSTRATION_TOOL,
+            "Supply a short title and self-contained visible_details.",
+            None,
+            "missing_illustration_details",
+            &[],
+        );
+    }
+    queue(session, PictureSubject::Handout(kind), title, details)
+}
+
+fn queue(
+    session: &mut Session,
+    subject: PictureSubject,
+    name: String,
+    details: String,
+) -> ToolExecutionResult {
+    let id = format!(
+        "pic-{}-{}",
+        session.turn,
+        session.pending_pictures.len() + 1
+    );
+    let mut payload = json!({"ok": true, "status": "queued", "id": id});
+    let (tool, summary) = match &subject {
+        PictureSubject::Character { character_id, view } => {
+            payload["character_id"] = json!(character_id);
+            payload["view"] = json!(view);
+            (
+                SHOW_CHARACTER_PICTURE_TOOL,
+                format!("character: {name}\nview: {view}"),
+            )
+        }
+        PictureSubject::Handout(kind) => {
+            payload["kind"] = json!(kind);
+            (SHOW_ILLUSTRATION_TOOL, format!("title: {name}"))
+        }
+    };
+    if session.pending_pictures.len() >= MAX_PICTURES_PER_TURN {
+        return tool_error(
+            tool,
+            "one picture is already coming for this turn; ask for another one on a later turn.",
+            None,
+            "one_picture_per_turn",
+            &[],
+        );
+    }
+    session.pending_pictures.push(PictureRequest {
+        id,
+        subject,
+        name,
+        details,
     });
-    session.pending_pictures.push(request);
     tool_result(
         &json_compact(&payload),
         Some(&format!(
-            "PICTURE QUEUED\ncharacter: {name}\nview: {view}\nThe player will see this picture right after your reply."
+            "PICTURE QUEUED\n{summary}\nThe player will see this picture right after your reply."
         )),
         Some(REMINDER),
         false,

@@ -1,14 +1,7 @@
-//! Pictures of a character the player asked to see.
-//!
-//! The game master queues one with `show_character_picture` while it narrates a
-//! close look. The picture is drawn here, after the turn, from the character's
-//! recorded look with their portrait as the likeness reference, and joins the
-//! chat as an `illustration` event. It can be drawn again from its stored prompt.
-
 use axum::http::StatusCode;
-use gml_orchestrator::PictureRequest;
+use gml_orchestrator::{HandoutKind, PictureRequest, PictureSubject};
 use gml_persistence::{DialogRuntime, DialogVisualAsset};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use super::super::{dialog_visual_asset, AppState, ImageServiceError};
 use super::dialog::portrait_references;
@@ -53,25 +46,43 @@ pub(crate) async fn draw(
         .map_err(|message| ImageServiceError::new(StatusCode::BAD_GATEWAY, message))
 }
 
-pub(super) fn event_data(
-    request: &PictureRequest,
+pub(super) async fn draw_handout(
+    state: &AppState,
+    writer: &super::prompt_model::PromptModel<'_>,
+    kind: HandoutKind,
     prompt: &str,
-    asset: &DialogVisualAsset,
-) -> Value {
-    let mut data = Map::new();
-    data.insert("id".into(), json!(request.id));
-    data.insert("character_id".into(), json!(request.character_id));
-    data.insert("name".into(), json!(request.name));
-    data.insert("view".into(), json!(request.view));
-    data.insert("prompt".into(), json!(prompt));
-    data.insert("image_url".into(), json!(asset.url));
-    if !asset.provider.is_empty() {
-        data.insert("provider".into(), json!(asset.provider));
+) -> Result<DialogVisualAsset, ImageServiceError> {
+    let generated = generate_picture(
+        state,
+        writer,
+        Shot::Handout(kind),
+        prompt,
+        "",
+        &[],
+        None,
+        Picture::Handout(kind),
+    )
+    .await?;
+    dialog_visual_asset(&generated)
+        .map_err(|message| ImageServiceError::new(StatusCode::BAD_GATEWAY, message))
+}
+
+pub(super) fn pending_data(request: &PictureRequest, prompt: &str) -> Value {
+    let mut data = json!({
+        "id": request.id,
+        "name": request.name,
+        "prompt": prompt,
+        "image_url": "",
+        "status": "pending",
+    });
+    match &request.subject {
+        PictureSubject::Character { character_id, view } => {
+            data["character_id"] = json!(character_id);
+            data["view"] = json!(view);
+        }
+        PictureSubject::Handout(kind) => data["handout_kind"] = json!(kind),
     }
-    if !asset.model.is_empty() {
-        data.insert("model".into(), json!(asset.model));
-    }
-    Value::Object(data)
+    data
 }
 
 /// The stored illustration event with this id, as `(row index, data)`.
@@ -123,23 +134,22 @@ mod tests {
     fn the_event_carries_what_the_chat_shows_and_what_a_redraw_needs() {
         let request = PictureRequest {
             id: "pic-3-1".into(),
-            character_id: "mira".into(),
+            subject: PictureSubject::Character {
+                character_id: "mira".into(),
+                view: "full body".into(),
+            },
             name: "Mira".into(),
-            view: "full body".into(),
             details: "soot on the cheek".into(),
         };
-        let asset = DialogVisualAsset {
-            url: "/image-files/run/a.png".into(),
-            provider: "local".into(),
-            ..DialogVisualAsset::default()
-        };
-        let data = event_data(&request, "the stored prompt", &asset);
+        let data = pending_data(&request, "the stored prompt");
         assert_eq!(data["id"], "pic-3-1");
         assert_eq!(data["character_id"], "mira");
         assert_eq!(data["name"], "Mira");
         assert_eq!(data["prompt"], "the stored prompt");
-        assert_eq!(data["image_url"], "/image-files/run/a.png");
-        assert_eq!(data["provider"], "local");
+        assert_eq!(data["view"], "full body");
+        assert_eq!(data["image_url"], "");
+        assert_eq!(data["status"], "pending");
+        assert!(data.get("handout_kind").is_none());
         assert!(data.get("model").is_none());
         assert!(
             data.get("details").is_none(),

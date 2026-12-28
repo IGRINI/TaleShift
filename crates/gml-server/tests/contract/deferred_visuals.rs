@@ -9,6 +9,9 @@ mod image_api;
 #[path = "base_portraits.rs"]
 mod base_portraits;
 
+#[path = "handouts.rs"]
+mod handouts;
+
 #[path = "scene_moments.rs"]
 mod scene_moments;
 

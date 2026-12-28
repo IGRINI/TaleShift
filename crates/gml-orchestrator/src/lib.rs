@@ -38,7 +38,7 @@ pub mod travel_geography;
 pub mod turn;
 pub mod worldstate;
 
-pub use pictures::PictureRequest;
+pub use pictures::{HandoutKind, PictureRequest, PictureSubject};
 pub use session::{ClientFactory, CompactionThresholds, NpcClientState, PendingDraft, Session};
 pub use turn::{resume_turn_into, run_tool_collect, run_turn, run_turn_into, TurnOutcome};
 

@@ -10,6 +10,9 @@ Return one JSON object with a "prompt" string.
 Translate the supplied image prompt or art style faithfully. Preserve its format, tag weights,
 composition, setting, and requested effects. Return one JSON object with a "prompt" string.
 <% endif %>
+<% elif handout %>
+Describe the supplied subject itself using only visible_details. The subject field is a caption for context. Leave it out of the artwork. For maps and plans translate all spatial relations precisely. Represent named places with distinct symbols in their stated positions. Preserve paths, intersections and the player's marker when specified. Omit extra sites, routes and labels. Leave the art style to the renderer.
+Return one JSON object with string fields "setting" (genre or era in one to five English words) and "prompt" (a concrete visual description up to 1,000 characters).
 <% else %>
 Compose a single drawable moment. Select the form visible in the requested shot. Keep only
 observable anatomy, hair, clothing, pose, expression, visible action, surroundings and light.

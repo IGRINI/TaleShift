@@ -2,6 +2,7 @@
 
 use axum::http::StatusCode;
 use base64::Engine as _;
+use gml_orchestrator::HandoutKind;
 use gml_world::bestiary::CreatureSize;
 use serde_json::{json, Map, Value};
 
@@ -115,6 +116,7 @@ pub(super) enum Picture {
     Location,
     Moment,
     Illustration,
+    Handout(HandoutKind),
 }
 
 impl Picture {
@@ -123,13 +125,19 @@ impl Picture {
             Self::BasePortrait | Self::ScenePortrait => (1536, 1152),
             Self::Location | Self::Moment => (1024, 576),
             Self::Illustration => (768, 1152),
+            Self::Handout(HandoutKind::Map) => (1536, 1024),
+            Self::Handout(HandoutKind::Document) => (1024, 1536),
+            Self::Handout(HandoutKind::Object) => (1024, 1024),
         };
         let mut request = json!({
             "require_references": has_references,
             "edit_picture": matches!(self, Self::ScenePortrait | Self::Moment | Self::Illustration),
             "width": width, "height": height, "batch": 1,
         });
-        if matches!(self, Self::BasePortrait | Self::ScenePortrait) {
+        if matches!(
+            self,
+            Self::BasePortrait | Self::ScenePortrait | Self::Handout(_)
+        ) {
             request["use_requested_size"] = json!(true);
             request["preserve_frame"] = json!(true);
         }

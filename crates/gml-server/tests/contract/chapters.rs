@@ -40,6 +40,17 @@ async fn manual_chapter_keeps_the_autosave_and_scoped_memories() {
     let dir = tempfile::tempdir().unwrap();
     let state = mock_state(&dir);
     let source = played(&state, false);
+    let mut game = state.store.load_chat("shared", &source).unwrap();
+    for (key, task) in [
+        ("picture/map", "Handout"),
+        ("picture/hero", "Picture"),
+        ("place/town", "Asset"),
+    ] {
+        game.visual_assets
+            .pending
+            .insert(key.into(), json!({"task":{(task):{}}}));
+    }
+    state.store.save_owned(game).unwrap();
     state
         .store
         .save_character_notes("shared", &source, "Check the desk", 0)
@@ -69,6 +80,8 @@ async fn manual_chapter_keeps_the_autosave_and_scoped_memories() {
     assert_eq!(saved.to_payload(), old.to_payload());
     assert_eq!(saved.rewindable_turns, vec![1]);
     let next = state.store.load_chat("shared", id).unwrap();
+    assert_eq!(next.visual_assets.pending.len(), 1);
+    assert!(next.visual_assets.pending.contains_key("place/town"));
     assert!(next.rewindable_turns.is_empty());
     assert_eq!(next.turn_count, 1);
     assert_eq!(next.session.turn, old.session.turn);

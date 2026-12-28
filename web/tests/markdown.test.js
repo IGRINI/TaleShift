@@ -12,9 +12,9 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true },
 });
 const [{ default: MarkdownText, MarkdownInline }, { default: Message }, { ArchitectSegment },
-  { EntityRegistryContext, normalizeEntities }, { setUiLanguage }, { SpeechContext }] = await Promise.all([
+  { EntityRegistryContext, normalizeEntities }, { setUiLanguage }, { SpeechContext }, { VisualActionsContext }] = await Promise.all([
   "/src/components/MarkdownText.jsx", "/src/components/Message.jsx", "/src/components/architectShared.jsx",
-  "/src/entityContext.js", "/src/i18n/index.js", "/src/ttsStore.js",
+  "/src/entityContext.js", "/src/i18n/index.js", "/src/ttsStore.js", "/src/visualActionsContext.js",
 ].map(path => vite.ssrLoadModule(path))).finally(() => vite.close());
 
 await setUiLanguage("ru");
@@ -29,6 +29,19 @@ function playerMessage(text, npcs, scene) {
   const refs = npcs.map(({ id, name, color }) => ({ kind: "npc", id, label: name, title: name, color }));
   return render(Message, { m: { type: "player", text } }, { ...normalizeEntities(refs, npcs), scene });
 }
+
+test("a map message shows its caption while drawing and offers zoom and redraw when ready", () => {
+  const picture = { type: "illustration", illustrationId: "pic-1-1", handoutKind: "map", name: "План местности" };
+  const card = (status, imageUrl = "") => render(VisualActionsContext.Provider, {
+    value: { regenerate: () => {} },
+    children: createElement(Message, { m: { ...picture, status, imageUrl } }),
+  });
+  assert.match(card("pending"), /role="status">Создаётся иллюстрация….*План местности/);
+  assert.match(card("failed"), /Не удалось создать иллюстрацию.*<button.*Нарисовать эту картинку заново/);
+  const ready = card("ready", "/image-files/run/map.png");
+  assert.match(ready, /data-handout="map".*zoomable-image illustration-art.*alt="План местности"/);
+  assert.match(ready, /src="\/image-files\/run\/map.png".*regen-btn.*<figcaption[^>]*>План местности/);
+});
 
 test("a merchant's description never makes her the tanner, but her visible name works anywhere", () => {
   const name = "Веса Марен, торговка дорожным снаряжением у кожевника";

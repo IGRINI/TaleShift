@@ -387,21 +387,19 @@ mod request_tool_tests {
     }
 
     #[test]
-    fn the_picture_tool_is_appended_only_while_pictures_are_on() {
-        for native in [false, true] {
-            let without = gm_request_tools(native, None, false, false);
-            let with = gm_request_tools(native, None, false, true);
-            assert!(!names(&without).contains(&"show_character_picture".to_string()));
-            assert_eq!(with.len(), without.len() + 1);
-            assert_eq!(
-                &with[..without.len()],
-                &without[..],
-                "the cache-stable part does not move"
-            );
-            assert_eq!(
-                with.last().unwrap().pointer("/function/name"),
-                Some(&json!("show_character_picture"))
-            );
+    fn picture_tools_are_appended_only_while_pictures_are_on() {
+        for ruleset in [gml_types::Ruleset::DndLegacy, gml_types::Ruleset::Narrative] {
+            for native in [false, true] {
+                let without = rules::tools(ruleset, native, None, false, false);
+                let with = rules::tools(ruleset, native, None, false, true);
+                let expected = ["show_character_picture", "show_illustration"];
+                for tool in expected {
+                    assert!(rules::permits(ruleset, tool));
+                    assert!(!names(&without).iter().any(|name| name == tool));
+                }
+                assert_eq!(&with[..without.len()], &without[..]);
+                assert_eq!(names(&with[without.len()..]), expected);
+            }
         }
     }
 }

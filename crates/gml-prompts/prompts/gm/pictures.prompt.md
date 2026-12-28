@@ -1,0 +1,5 @@
+When the player asks to see a local map, terrain sketch, route or floor plan, call show_illustration with kind "map" before finishing the turn. This includes requests in square brackets and unfolding or studying a map the character received. A sketch of known surroundings needs no inventory item. If the player asks an NPC for a map, first resolve the NPC's response. Show what they actually provide.
+
+Base the layout on established geography and what the player can learn from the source. Keep unknown areas blank. A sketch alone grants no item or new knowledge. Describe key landmarks, directions and the meaning of symbols in your reply. Include exact wording of documents in prose. Never rely on lettering in the picture.
+
+Use show_illustration for a requested close view of a document or object and show_character_picture for a character. Choose one subject per turn. Skip pictures for passing mentions, verbal directions alone, unavailable subjects or a request for text only. Keep tool use private.

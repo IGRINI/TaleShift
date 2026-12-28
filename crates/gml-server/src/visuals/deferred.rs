@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use gml_orchestrator::session::PortraitReference;
+use gml_orchestrator::{HandoutKind, PictureRequest, PictureSubject};
 use gml_persistence::{DialogRuntime, DialogVisualAsset, LocationArtMeta};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -22,6 +23,11 @@ enum Task {
         look: String,
         #[serde(default)]
         location: Option<String>,
+    },
+    Handout {
+        id: String,
+        kind: HandoutKind,
+        prompt: String,
     },
 }
 
@@ -111,6 +117,65 @@ pub(super) fn base_replaced(rt: &mut DialogRuntime, character: &str) {
     }
 }
 
+fn prepare_picture(
+    rt: &DialogRuntime,
+    picture: &PictureRequest,
+    subjects: &mut BTreeSet<String>,
+) -> Option<(Task, Value)> {
+    let world = &rt.session.world;
+    let id = picture.id.clone();
+    match &picture.subject {
+        PictureSubject::Handout(kind) => {
+            let prompt = json!({
+                "subject": picture.name,
+                "visible_details": picture.details,
+                "genre": world.world_canon.world_lore.genre,
+            })
+            .to_string();
+            let data = illustrations::pending_data(picture, &prompt);
+            Some((
+                Task::Handout {
+                    id,
+                    kind: *kind,
+                    prompt,
+                },
+                data,
+            ))
+        }
+        PictureSubject::Character { character_id, view } => {
+            let look = dialog::look_of(world, character_id)?;
+            subjects.insert(character_id.clone());
+            let portrait = rt
+                .visual_assets
+                .characters
+                .get(character_id)
+                .filter(|asset| asset.has_scene_portrait())
+                .cloned();
+            let location = dialog::portrait_location(world, character_id);
+            let source = match &portrait {
+                Some(p) if location.is_some() && p.portrait_location != location => {
+                    PortraitReference::Base
+                }
+                Some(p) if p.look == look.signature() => PortraitReference::Current,
+                _ => dialog::source_for(&rt.session, character_id),
+            };
+            let prompt =
+                look.illustration_prompt(view, &picture.details, &look.scene_context(world));
+            let data = illustrations::pending_data(picture, &prompt);
+            let task = Task::Picture {
+                id,
+                character: character_id.clone(),
+                prompt,
+                source,
+                portrait,
+                look: look.signature(),
+                location,
+            };
+            Some((task, data))
+        }
+    }
+}
+
 pub(crate) fn stage(state: &AppState, rt: &mut DialogRuntime, request: &str) -> bool {
     if !dialog::capable(state) {
         return false;
@@ -127,29 +192,9 @@ pub(crate) fn stage(state: &AppState, rt: &mut DialogRuntime, request: &str) -> 
     let turn = rt.turn_count;
     let mut subjects = BTreeSet::new();
     for picture in rt.session.take_pending_pictures() {
-        let world = &rt.session.world;
-        let Some(look) = dialog::look_of(world, &picture.character_id) else {
+        let Some((task, data)) = prepare_picture(rt, &picture, &mut subjects) else {
             continue;
         };
-        subjects.insert(picture.character_id.clone());
-        let prompt =
-            look.illustration_prompt(&picture.view, &picture.details, &look.scene_context(world));
-        let portrait = rt
-            .visual_assets
-            .characters
-            .get(&picture.character_id)
-            .filter(|asset| asset.has_scene_portrait())
-            .cloned();
-        let location = dialog::portrait_location(world, &picture.character_id);
-        let source = match &portrait {
-            Some(p) if location.is_some() && p.portrait_location != location => {
-                PortraitReference::Base
-            }
-            Some(p) if p.look == look.signature() => PortraitReference::Current,
-            _ => dialog::source_for(&rt.session, &picture.character_id),
-        };
-        let mut data = illustrations::event_data(&picture, &prompt, &DialogVisualAsset::default());
-        data["status"] = json!("pending");
         let event = gml_types::Event::new(
             illustrations::ILLUSTRATION_EVENT,
             Some("GM".into()),
@@ -163,15 +208,7 @@ pub(crate) fn stage(state: &AppState, rt: &mut DialogRuntime, request: &str) -> 
             json!(Work {
                 request: request.to_owned(),
                 turn,
-                task: Task::Picture {
-                    id: picture.id,
-                    character: picture.character_id,
-                    prompt,
-                    source,
-                    portrait,
-                    look: look.signature(),
-                    location,
-                },
+                task,
             }),
         );
     }
@@ -340,6 +377,9 @@ async fn render(
             source,
             ..
         } => illustrations::draw(state, writer, prompt, setting, portrait.as_ref(), *source).await,
+        Task::Handout { kind, prompt, .. } => {
+            illustrations::draw_handout(state, writer, *kind, prompt).await
+        }
     }
 }
 
@@ -356,14 +396,14 @@ fn complete(
     rt.visual_assets.pending.remove(key);
     match (&work.task, result) {
         (Task::Asset(candidate), Ok(asset)) => apply_asset(rt, candidate, asset, &work),
-        (Task::Picture { id, .. }, Ok(asset)) => {
+        (Task::Picture { id, .. } | Task::Handout { id, .. }, Ok(asset)) => {
             illustrations::replace_picture(rt, id, &asset);
         }
         (task, Err(error)) => {
             tracing::warn!(visual=key, status=%error.status, error=%error.message, "background visual failed");
             match task {
                 Task::Asset(_) => super::redraw::failed(&rt.chat_id, key),
-                Task::Picture { id, .. } => {
+                Task::Picture { id, .. } | Task::Handout { id, .. } => {
                     if let Some((index, _)) = illustrations::find(rt, id) {
                         rt.transcript[index]["event"]["data"]["status"] = json!("failed");
                     }

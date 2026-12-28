@@ -586,7 +586,7 @@
     "illustration": {
       "pending": "Drawing the picture…",
       "failed": "The picture could not be drawn.",
-      "alt": "Picture of a character",
+      "alt": "Game master’s illustration",
       "regenerate": "Draw this picture again"
     },
     "whereabouts": {

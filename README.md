@@ -48,7 +48,7 @@ Use **Interface & sound** to change the interface language, scene background and
 
 By default, text and response options appear as soon as they arrive while speech plays in the background. To reveal text as it's read aloud, enable **Sync text with speech** under **Interface & sound** and save. This option is available for OmniVoice, VoiceStudio and OpenAI.
 
-Requested illustrations are queued. Play can continue while an image is being drawn. The finished picture appears in its original message.
+With image generation on, try **[Show me a map of the area with the landmarks we know.]** or **I unfold the map they gave me and study it.** The GM can also show floor plans, documents and objects. One requested picture per turn appears in the chat. You can keep playing while it draws, then click to zoom in or redraw it. The sketch is approximate and leaves the campaign atlas unchanged.
 
 - stream narrative and dialogue;
 - undo and retry turns;
