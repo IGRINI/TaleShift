@@ -39,6 +39,55 @@ fn both_rulesets_receive_the_player_notation_as_system_guidance() {
 }
 
 #[test]
+fn both_rulesets_leave_the_answer_to_the_npc() {
+    for campaign in [
+        world(),
+        World::new_campaign_for_locale(gml_types::ContentLocale::Russian),
+    ] {
+        let messages = gm_policy_request_messages(&campaign, &[], "", GmRequestPolicy::default());
+        assert!(messages.as_array().unwrap().iter().any(|message| {
+            message["role"] == "system"
+                && content(message).contains("who wants what from whom")
+                && content(message).contains("separate from the player's goal")
+        }));
+        let tools = gml_agents::rules::tools(campaign.ruleset(), true, None, false, false);
+        let ask = tools
+            .iter()
+            .find(|t| t["function"]["name"] == "ask_npc")
+            .unwrap();
+        let fields = &ask["function"]["parameters"]["properties"];
+        let situation = fields["situation"]["description"].as_str().unwrap();
+        assert!(situation.contains("exact addressed words"));
+        assert!(situation.contains("Never coach the reply"));
+        assert!(situation.contains("Do not narrow the question to the NPC's profession"));
+        assert!(fields["correction"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("polish wording or steer the answer"));
+    }
+}
+
+#[test]
+fn npc_keeps_a_previous_suggestion_separate_from_a_new_goal() {
+    let campaign = world();
+    let npc = &campaign.npcs["borin"];
+    let history = [
+        gml_agents::npc_card_message(npc),
+        gml_agents::npc_user_message("What can I learn here?", "", "", None, &[], ""),
+        serde_json::json!({"role": "assistant", "content": "You could learn my trade."}),
+    ];
+    let current = gml_agents::npc_user_message("I want to study magic.", "", "", None, &[], "");
+    let messages = gml_agents::npc_request_messages(npc, &history, "", &current);
+    let policy = content(&messages[0]);
+    assert!(policy.contains("player's latest question or clarification"));
+    assert!(policy.contains("even if the brief suggests an answer"));
+    assert!(policy.contains("Query the current subject in the player's terms"));
+    assert!(content(&messages[2]).contains("PREVIOUS NPC SITUATION"));
+    assert_eq!(messages[3], history[2]);
+    assert_eq!(messages.last(), Some(&current));
+}
+
+#[test]
 fn both_rulesets_prompt_for_unaddressed_witnesses() {
     for campaign in [world(), World::new_campaign_for_locale(gml_types::ContentLocale::Russian)] {
         let messages = gm_policy_request_messages(&campaign, &[], "", GmRequestPolicy::default());

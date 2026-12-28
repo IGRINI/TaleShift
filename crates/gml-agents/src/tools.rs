@@ -24,8 +24,9 @@ use crate::tool_guidance;
 const SITUATION_DESC: &str =
     "What is happening now from this NPC's viewpoint: \
 only what this NPC can see, hear, already know, or plausibly infer from visible \
-pressure. Include the player's action and exact addressed words; quote player phrases \
-unchanged when precision matters. Preserve declared delivery exactly: whisper, quiet \
+pressure. Include the player's action and exact addressed words. Keep the latest \
+clarification intact. Never coach the reply or suggest examples, even as options. \
+Do not narrow the question to the NPC's profession. Preserve declared delivery exactly: whisper, quiet \
 voice, clenched-teeth mutter, silent gesture, or public speech. Do not upgrade a \
 whisper/threat to shouting. If secrecy is risky because the room is crowded, describe \
 that as risk of body language/proximity being noticed, not as other people hearing the \
@@ -418,10 +419,9 @@ fn build_gm_tools_for_ruleset(ruleset: Ruleset) -> Vec<Value> {
                        "description": "Whom to wake: the npc_id of a present NPC from the current roster."},
             "situation": {"type": "string", "description": SITUATION_DESC},
             "correction": {"type": "string",
-                           "description": "Fill in ONLY when sending an NPC response back for a redo: \
-    what is wrong and what to fix. Omit this \
-    field on the first ask_npc call for a fresh player \
-    action."},
+                           "description": "Only for a redo of this turn's reply when it violates an \
+    established constraint. State the conflict and let the NPC resolve it. Never request \
+    a redo to polish wording or steer the answer. Omit for a fresh player action."},
         }, "required": ["npc_id", "situation"], "additionalProperties": false},
     }});
     let move_npc = json!({"type": "function", "function": {
