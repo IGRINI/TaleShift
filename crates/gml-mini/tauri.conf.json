@@ -25,6 +25,9 @@
     "active": true,
     "targets": ["app", "dmg", "nsis"],
     "category": "Game",
+    "macOS": {
+      "entitlements": "Entitlements.plist"
+    },
     "icon": ["../gml-app/icons/icon.png", "../gml-app/icons/icon.ico", "../gml-app/icons/icon.icns"]
   }
 }

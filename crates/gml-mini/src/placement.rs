@@ -76,9 +76,44 @@ impl Placement {
 
     fn apply(self, window: &WebviewWindow, monitor: &Monitor) -> tauri::Result<()> {
         let work = monitor.work_area();
-        let (size, pos) = self.fit(work.position, work.size, monitor.scale_factor());
+        let scale = monitor.scale_factor();
+        let (size, pos) = self.fit(work.position, work.size, scale);
+        if cfg!(target_os = "macos") {
+            window.set_size(size.to_logical::<f64>(scale))?;
+            return window.set_position(pos.to_logical::<f64>(scale));
+        }
         window.set_position(pos)?;
         window.set_size(size)
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn under_icon(
+        center_x: i32,
+        bottom: i32,
+        work: tauri::PhysicalRect<i32, u32>,
+        scale: f64,
+        saved: Option<Self>,
+    ) -> Self {
+        let gap = (8. * scale).round() as i32;
+        let left = work.position.x + gap;
+        let right = work.position.x + work.size.width as i32 - gap;
+        let top = bottom.max(work.position.y) + gap;
+        let lower_edge = work.position.y + work.size.height as i32 - gap;
+        let width = saved
+            .map_or(WIDTH, |s| s.width)
+            .min((right - left) as f64 / scale)
+            .max(MIN_WIDTH);
+        let height = saved
+            .map_or(HEIGHT, |s| s.height)
+            .min((lower_edge - top) as f64 / scale)
+            .max(MIN_HEIGHT);
+        let pixels = (width * scale).round() as i32;
+        Self {
+            x: (center_x - pixels / 2).clamp(left, (right - pixels).max(left)),
+            y: top,
+            width,
+            height,
+        }
     }
 }
 
@@ -110,13 +145,52 @@ pub fn remember(window: &WebviewWindow) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn menu_bar(
+    window: &WebviewWindow,
+    saved: Option<Placement>,
+) -> tauri::Result<Option<(Placement, Monitor)>> {
+    let Some(icon) = window
+        .app_handle()
+        .tray_by_id(crate::TRAY_ID)
+        .and_then(|tray| tray.rect().ok().flatten())
+    else {
+        return Ok(None);
+    };
+    let pos = icon.position.to_physical::<i32>(1.);
+    let size = icon.size.to_physical::<u32>(1.);
+    let center_x = pos.x + size.width as i32 / 2;
+    let bottom = pos.y + size.height as i32;
+    for monitor in window.available_monitors()? {
+        let origin = monitor.position();
+        let screen = monitor.size();
+        if (origin.x..origin.x + screen.width as i32).contains(&center_x)
+            && (origin.y..origin.y + screen.height as i32).contains(&(bottom - 1))
+        {
+            let rect = Placement::under_icon(
+                center_x,
+                bottom,
+                *monitor.work_area(),
+                monitor.scale_factor(),
+                saved,
+            );
+            return Ok(Some((rect, monitor)));
+        }
+    }
+    Ok(None)
+}
+
 pub fn restore(window: &WebviewWindow) -> tauri::Result<()> {
-    let saved = window
-        .path()
-        .app_config_dir()
-        .ok()
-        .and_then(|dir| fs::read(dir.join("window.json")).ok())
-        .and_then(|bytes| serde_json::from_slice::<Placement>(&bytes).ok());
+    let normal = *window.state::<History>().normal.lock().unwrap();
+    let saved = normal.or_else(|| {
+        let dir = window.path().app_config_dir().ok()?;
+        let bytes = fs::read(dir.join("window.json")).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    });
+    #[cfg(target_os = "macos")]
+    if let Some((rect, monitor)) = menu_bar(window, saved)? {
+        return rect.apply(window, &monitor);
+    }
     if let Some(rect) = saved {
         if let Some(monitor) = window.monitor_from_point(rect.x.into(), rect.y.into())? {
             return rect.apply(window, &monitor);
@@ -162,6 +236,10 @@ pub fn toggle_size(window: &WebviewWindow) -> tauri::Result<()> {
     if let Some(monitor) = window.current_monitor()? {
         let rect = Placement::read(window)?;
         let next = rect.toggle(&mut window.state::<History>().compact.lock().unwrap());
+        #[cfg(target_os = "macos")]
+        if let Some((anchored, screen)) = menu_bar(window, Some(next))? {
+            return anchored.apply(window, &screen);
+        }
         next.apply(window, &monitor)?;
     }
     Ok(())
@@ -177,6 +255,32 @@ mod tests {
         width: 432.,
         height: 552.,
     };
+
+    #[test]
+    fn menu_bar_centers_on_the_icon_and_keeps_clear_of_the_dock_on_retina() {
+        let work = tauri::PhysicalRect {
+            position: PhysicalPosition::new(0, 60),
+            size: PhysicalSize::new(2880, 1610),
+        };
+        let panel = Placement::under_icon(2000, 60, work, 2., None);
+        assert_eq!((panel.x, panel.y), (1628, 76));
+        assert_eq!((panel.width, panel.height), (WIDTH, HEIGHT));
+        let wide = panel.toggle(&mut None);
+        let panel = Placement::under_icon(2860, 60, work, 2., Some(wide));
+        assert_eq!((panel.x, panel.y), (1184, 76));
+        assert_eq!((panel.width, panel.height), (840., 789.));
+    }
+
+    #[test]
+    fn menu_bar_keeps_custom_size_but_follows_the_icon_to_another_screen() {
+        let work = tauri::PhysicalRect {
+            position: PhysicalPosition::new(-1440, -180),
+            size: PhysicalSize::new(1440, 900),
+        };
+        let panel = Placement::under_icon(-1410, -174, work, 1., Some(SAVED));
+        assert_eq!((panel.x, panel.y), (-1432, -166));
+        assert_eq!((panel.width, panel.height), (SAVED.width, SAVED.height));
+    }
 
     #[test]
     fn restores_user_size_and_position_at_display_scale() {

@@ -13,6 +13,7 @@ use tauri::{
 };
 
 const USE_TASKBAR: bool = cfg!(windows);
+const TRAY_ID: &str = "mini";
 
 fn hide(window: &WebviewWindow) -> tauri::Result<()> {
     placement::remember(window);
@@ -23,19 +24,41 @@ fn hide(window: &WebviewWindow) -> tauri::Result<()> {
     }
 }
 
-fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
+fn reveal(app: &AppHandle, settings: bool) -> tauri::Result<()> {
+    let window = if let Some(window) = app.get_webview_window("pulse") {
+        if settings {
+            let mut url = server::launcher();
+            url.set_query(Some("settings"));
+            window.navigate(url)?;
+        }
+        window
+    } else {
+        let window = create_panel(app, settings)?;
+        #[cfg(not(target_os = "macos"))]
+        placement::restore(&window)?;
+        window
+    };
+    #[cfg(target_os = "macos")]
+    if !window.is_visible()? {
+        placement::restore(&window)?;
+    }
     window.unminimize()?;
     window.show()?;
     window.set_focus()
 }
 
-fn toggle(app: &AppHandle) {
+fn toggle(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window("pulse") {
-        if window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false) {
-            let _ = hide(&window);
-        } else {
-            let _ = reveal(&window);
+        if window.is_visible()? && !window.is_minimized()? {
+            return hide(&window);
         }
+    }
+    reveal(app, false)
+}
+
+fn report(result: tauri::Result<()>) {
+    if let Err(error) = result {
+        eprintln!("Could not update Mini window: {error}");
     }
 }
 
@@ -56,15 +79,18 @@ fn mini_window(window: WebviewWindow, action: Action) -> tauri::Result<()> {
     }
 }
 
-fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "macos")]
-    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-
-    let handle = app.handle().clone();
-    let window = WebviewWindowBuilder::new(app, "pulse", WebviewUrl::App("index.html".into()))
+fn create_panel(app: &AppHandle, settings: bool) -> tauri::Result<WebviewWindow> {
+    let handle = app.clone();
+    let page = if settings {
+        "index.html?settings"
+    } else {
+        "index.html"
+    };
+    let window = WebviewWindowBuilder::new(app, "pulse", WebviewUrl::App(page.into()))
         .title("TaleShift Mini")
         .inner_size(placement::WIDTH, placement::HEIGHT)
         .visible(false)
+        .visible_on_all_workspaces(cfg!(target_os = "macos"))
         .decorations(false)
         .shadow(false)
         .transparent(true)
@@ -93,13 +119,23 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            let _ = hide(&panel);
+            report(hide(&panel));
+        }
+        #[cfg(target_os = "macos")]
+        WindowEvent::Focused(false) if panel.is_visible().unwrap_or(false) => {
+            report(hide(&panel));
         }
         WindowEvent::Moved(_) | WindowEvent::Resized(_) if USE_TASKBAR => {
             let _ = placement::track(&panel);
         }
         _ => {}
     });
+    Ok(window)
+}
+
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
     let menu = MenuBuilder::new(app)
         .text("toggle", "TaleShift Mini")
@@ -107,8 +143,13 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .separator()
         .text("quit", "Quit TaleShift Mini")
         .build()?;
-    TrayIconBuilder::new()
-        .icon(app.default_window_icon().unwrap().clone())
+    #[cfg(target_os = "macos")]
+    let icon = tauri::include_image!("menu-bar.png");
+    #[cfg(not(target_os = "macos"))]
+    let icon = app.default_window_icon().unwrap().clone();
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(icon)
+        .icon_as_template(cfg!(target_os = "macos"))
         .tooltip("TaleShift Mini")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -121,31 +162,26 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                     ..
                 }
             ) {
-                toggle(tray.app_handle());
+                report(toggle(tray.app_handle()));
             }
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "toggle" => toggle(app),
-            "server" => {
-                if let Some(panel) = app.get_webview_window("pulse") {
-                    let mut url = server::launcher();
-                    url.set_query(Some("settings"));
-                    let _ = panel.navigate(url);
-                    let _ = reveal(&panel);
-                }
-            }
+            "toggle" => report(toggle(app)),
+            "server" => report(reveal(app, true)),
             "quit" => app.exit(0),
             _ => {}
         })
         .build(app)?;
-    placement::restore(&window)?;
-    reveal(&window)?;
+    #[cfg(not(target_os = "macos"))]
+    reveal(app.handle(), false)?;
     Ok(())
 }
 
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| toggle(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            report(toggle(app))
+        }))
         .manage(server::Server::default())
         .manage(placement::History::default())
         .invoke_handler(tauri::generate_handler![
@@ -156,11 +192,14 @@ fn main() {
         .setup(setup)
         .build(tauri::generate_context!())
         .expect("TaleShift Mini")
-        .run(|app, event| {
-            if let tauri::RunEvent::ExitRequested { .. } = event {
+        .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => report(reveal(app, false)),
+            tauri::RunEvent::ExitRequested { .. } => {
                 if let Some(window) = app.get_webview_window("pulse") {
                     placement::remember(&window);
                 }
             }
+            _ => {}
         });
 }

@@ -17,6 +17,7 @@ crates/gml-prompts/prompts/**/*.prompt.md text eol=lf
 *.py text eol=lf
 *.ps1 text eol=crlf
 *.cmd text eol=crlf
+*.sh text eol=lf
 
 # Golden reference fixtures must stay byte-identical to the Python source.
 # Keep these overrides after the generic extension rules: the last matching

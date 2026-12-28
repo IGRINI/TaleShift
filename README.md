@@ -268,13 +268,15 @@ Mini is a separate desktop client. It loads the compact UI from an updated TaleS
 
 - On the server, rebuild the web UI and start the server as above. Use `-Lan` for another computer on your trusted network.
 - On Windows, run `.\mini.cmd`. It builds the client on first use with the project's MSVC toolchain. Use `.\mini.cmd -BuildOnly` after client changes. You can also run `target\fast\gml-mini.exe` by itself with WebView2 installed.
-- On macOS, with Xcode command line tools and Rust installed, run `cargo run --locked -p gml-mini`. To package a local app with Tauri CLI 2, run `cd crates/gml-mini` then `cargo tauri build --bundles app`. The transparent window uses the macOS private API feature for direct distribution.
+- On macOS, install the Xcode command line tools, Rust via rustup and Tauri CLI 2 (`cargo install tauri-cli --version '^2' --locked`). Run `./mini.sh` from the repository root to build and open Mini. Use `./mini.sh --build-only` to rebuild without launching. You can copy `target/fast/bundle/macos/TaleShift Mini.app` to `~/Applications`. The app uses an ad hoc signature for local use and the macOS private API feature for transparency.
 
 Enter the server origin, including its port, for example `http://127.0.0.1:8000`. Use the server computer's LAN address from another machine. HTTPS requires a trusted certificate. The client remembers the last successful address. Before the first connection you can set `TALESHIFT_SERVER`. Right-click the tray or menu bar icon and choose **Server…** to change it, or **Quit TaleShift Mini** to exit.
 
-On Windows, click the Mini taskbar button to bring the window forward or minimize it when active. The button stays on the taskbar when you close the window or click **−**. You can also toggle Mini from the Windows system tray or the macOS menu bar.
+On macOS, Mini starts as a die icon in the menu bar, with no Dock icon. Click the die to open the panel below it. Click again or switch to another app to hide it. The next click reopens the same page under the icon. If macOS asks for local network access, allow it to connect to your LAN server.
 
-Drag the header or empty space in the left rail to move the window. Drag the edges to resize it. Mini starts at 372 × 690 and remembers its size and position across restarts. At 620 pixels wide, the scene appears beside the chat. The diagonal arrows also switch between the compact and expanded layouts.
+On Windows, click the Mini taskbar button to bring the window forward or minimize it when active. The button stays on the taskbar when you close the window or click **−**. You can also toggle Mini from the Windows system tray.
+
+Drag the header or empty space in the left rail to move the window. Drag the edges to resize it. Mini starts at 372 × 690 and remembers its size across restarts. On Windows it also remembers its position. At 620 pixels wide, the scene appears beside the chat. The diagonal arrows also switch between the compact and expanded layouts.
 
 The left rail has the character portrait, the **Why it happened** journal (question mark), the context ring and the clock for switching games. Tap the model name with the lightning bolt to choose a model and its supported speeds. The speaker at the top right toggles narration. Choose the travel method next to the chat input. These controls are shared with the mobile layout.
 

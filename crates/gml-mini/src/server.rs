@@ -23,7 +23,7 @@ impl Server {
         (url.scheme() == home.scheme()
             && url.host() == home.host()
             && url.port().is_none()
-            && matches!(url.path(), "/" | "/index.html"))
+            && matches!(url.path(), "" | "/" | "/index.html"))
             || self.0.lock().unwrap().as_ref() == Some(url)
     }
 }
@@ -168,6 +168,22 @@ mod tests {
             "host#settings",
         ] {
             assert!(endpoint(value).is_none(), "{value}");
+        }
+    }
+
+    #[test]
+    fn tauri_launcher_allows_the_bare_origin_and_rejects_other_pages() {
+        let server = Server::default();
+        let origin = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        for path in ["", "/", "/index.html", "/index.html?settings"] {
+            assert!(server.allows(&Url::parse(&format!("{origin}{path}")).unwrap()));
+        }
+        for suffix in [":8080", ".example.org", "/other.html"] {
+            assert!(!server.allows(&Url::parse(&format!("{origin}{suffix}")).unwrap()));
         }
     }
 
