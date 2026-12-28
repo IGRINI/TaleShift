@@ -28,6 +28,9 @@ enum Difficulty {
     Demanding,
     Formidable,
     Legendary,
+    Master,
+    Archmage,
+    Divine,
 }
 
 impl Difficulty {
@@ -38,6 +41,9 @@ impl Difficulty {
             Self::Demanding => 4,
             Self::Formidable => 7,
             Self::Legendary => 11,
+            Self::Master => 17,
+            Self::Archmage => 21,
+            Self::Divine => 25,
         }
     }
 }
@@ -77,6 +83,13 @@ fn player() -> String {
     "player".into()
 }
 
+fn training_bonus(rank: u8) -> u8 {
+    match rank {
+        0..=10 => rank,
+        _ => 10 + (rank - 10) / 4,
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Side {
     actor: String,
@@ -84,6 +97,8 @@ struct Side {
     ability_score: u8,
     skill: Option<String>,
     training: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    training_bonus: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     strength_bonus: Option<u8>,
     score: i64,
@@ -124,6 +139,9 @@ impl Decision {
             if gm || s.actor == reader && s.factors.iter().all(|f| f.visible(reader)) {
                 view["ability_score"] = json!(s.ability_score);
                 view["training"] = json!(s.training);
+                if let Some(bonus) = s.training_bonus {
+                    view["training_bonus"] = json!(bonus);
+                }
                 if let Some(bonus) = s.strength_bonus {
                     view["strength_bonus"] = json!(bonus);
                 }
@@ -324,8 +342,9 @@ impl NarrativeState {
             .present_creature(actor)
             .filter(|c| training > 0 && c.template.strength > 10)
             .map(|c| c.template.strength - 10);
+        let bonus = training_bonus(training);
         let score = (i64::from(ability_score) - 10).div_euclid(2)
-            + i64::from(training)
+            + i64::from(bonus)
             + edge
             + i64::from(strength_bonus.unwrap_or_default());
         Ok(Side {
@@ -334,6 +353,7 @@ impl NarrativeState {
             ability_score,
             skill,
             training,
+            training_bonus: Some(bonus),
             strength_bonus,
             score,
             factors,
@@ -450,8 +470,10 @@ impl NarrativeState {
         if let Some(skill) = session_skill {
             self.credit(world, skill, turn, activity, &mut award);
             let rank = self.actors["player"].training(skill)?;
-            actor.score += i64::from(rank) - i64::from(actor.training);
+            let bonus = training_bonus(rank);
+            actor.score += i64::from(bonus) - i64::from(training_bonus(actor.training));
             actor.training = rank;
+            actor.training_bonus = Some(bonus);
         }
         let outcome = match actor.score - resistance {
             3.. => Outcome::Success,
