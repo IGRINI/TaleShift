@@ -1,12 +1,16 @@
 use super::{ev, finalize_turn_time, meta, Sink, TurnOutcome};
 use crate::Session;
+use gml_config::RuntimeSettings;
 use gml_llm::{BackendError, ChatStreamOutput, NullSink};
 use gml_prompts::{render_prompt, PromptId};
-use gml_types::{event_kind, Role};
+use gml_types::{event_kind, ContentLocale, Role};
 use gml_world::World;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
+
+mod dialogue;
+pub use dialogue::legacy_dialogue;
 
 #[derive(Serialize, Deserialize)]
 pub struct Scene {
@@ -210,7 +214,7 @@ pub(super) async fn play(
     mut scene: Scene,
     input: &str,
     reason: &str,
-    cheat: bool,
+    settings: &RuntimeSettings,
     metas: &mut Vec<Value>,
     sink: &Sink,
 ) -> Option<TurnOutcome> {
@@ -227,7 +231,13 @@ pub(super) async fn play(
     };
     let system =
         render_prompt(PromptId::RomanceDirector, json!({})).expect("embedded scene director");
-    let context = scene.context(&session.world, input, reason, cheat);
+    let options = settings.get();
+    let context = scene.context(
+        &session.world,
+        input,
+        reason,
+        settings.lustful_cheat(Some(&options)),
+    );
     let messages = client.narrative_messages(json!([
         {"role":"system","content":system},
         {"role":"user","content":context.to_string()},
@@ -256,19 +266,24 @@ pub(super) async fn play(
         scene.finish(session);
         return None;
     }
-    let narration = field("narration");
-    if !matches!(state, "continue" | "end") || narration.is_empty() || field("recap").is_empty() {
+    if !matches!(state, "continue" | "end") || field("recap").is_empty() {
         return fail("Incomplete scene response. Retry or use /return.".into());
     }
+    let russian =
+        ContentLocale::from_language_tag(&settings.response_language(Some(&options))).is_russian();
+    let Some(lines) = dialogue::read(&reply.data, &scene.actors, russian) else {
+        return fail("Invalid scene dialogue or speaker. Retry or use /return.".into());
+    };
     if reason != "continue"
         && session.gm_messages.last() == Some(&gml_agents::gm_user_message(input))
     {
         session.gm_messages.pop();
     }
+    let narration = dialogue::publish(lines, session, sink);
     scene.recap = clip(field("recap"), 1200);
     scene
         .exchanges
-        .push((clip(input, 1800), clip(narration, 3000)));
+        .push((clip(input, 1800), clip(&narration, 3000)));
     if scene.exchanges.len() > 6 {
         scene.exchanges.remove(0);
     }
@@ -276,7 +291,7 @@ pub(super) async fn play(
         continued: reason == "continue",
         actors: scene.actors.clone(),
         model: client.model(),
-        narration: clip(narration, 2400),
+        narration: clip(&narration, 2400),
         shot: clip(field("shot"), 800),
     });
     if state == "end" {
@@ -284,12 +299,6 @@ pub(super) async fn play(
     } else {
         session.romance_scene = Some(scene);
     }
-    sink.emit(ev(
-        event_kind::GM_NARRATION,
-        Some("GM"),
-        json!(narration),
-        Some(&sid),
-    ));
     finalize_turn_time(session);
     session.commit_turn_without_memory_consolidation();
     Some(TurnOutcome::Completed)

@@ -265,11 +265,88 @@ fn romantic_session(gm: Arc<ScriptedGm>, grok: Arc<ScriptedGm>, age: &str) -> Se
 fn beat(state: &str) -> Move {
     Move::Final(
         json!({
-            "state":state,"narration":"A private reply.","recap":"The couple agreed to meet again.",
+            "state":state,"beats":[{"kind":"narration","text":"A private reply."}],
+            "recap":"The couple agreed to meet again.",
             "shot":"They hold hands on the terrace."
         })
         .to_string(),
     )
+}
+
+#[tokio::test]
+async fn grok_dialogue_uses_character_bubbles_and_ordered_voice_beats() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));
+    settings.update(
+        json!({"mode_21_plus":true,"gm_content_rating":"adult","response_language":"en"})
+            .as_object(),
+    );
+    let gm = Arc::new(ScriptedGm::new(
+        vec![Move::Final("I cannot write this scene.".into())],
+        None,
+    ));
+    let reply = json!({
+        "state":"continue","recap":"They danced.","shot":"They smile.",
+        "beats":[
+            {"kind":"narration","text":"Music plays."},
+            {"kind":"action","npc_id":"ada","text":"Ada smiles."},
+            {"kind":"speech","npc_id":"ada","text":"«One more dance?»"},
+            {"kind":"action","npc_id":"ada","text":"She pauses."},
+            {"kind":"speech","npc_id":"ada","text":"Please."},
+            {"kind":"narration","text":"The music stops."},
+            {"kind":"speech","npc_id":"ada","text":"Oh."}
+        ]
+    });
+    let grok = Arc::new(ScriptedGm::new(
+        vec![Move::Final(reply.to_string()), beat("end")],
+        None,
+    ));
+    let mut s = romantic_session(gm, grok.clone(), "31");
+    let events = run_turn(&mut s, &settings, "We kiss.").await;
+    let lines: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e.kind.as_str(), "npc_start" | "npc_speech" | "gm_narration"))
+        .collect();
+    assert_eq!(
+        lines.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(),
+        [
+            "gm_narration",
+            "npc_start",
+            "npc_speech",
+            "gm_narration",
+            "npc_start",
+            "npc_speech",
+        ]
+    );
+    assert_eq!(lines[0].data, "Music plays.");
+    assert_eq!(lines[3].data, "The music stops.");
+    for i in [1, 4] {
+        assert_eq!(lines[i].agent.as_deref(), Some("Ada"));
+        assert_eq!(lines[i].data["npc_id"], "ada");
+        assert_eq!(lines[i].sid, lines[i + 1].sid);
+        assert_eq!(lines[i + 1].data["npc_id"], "ada");
+    }
+    assert_ne!(lines[1].sid, lines[4].sid);
+    assert_ne!(lines[0].sid, lines[3].sid);
+    assert_eq!(
+        lines[2].data["response"],
+        "Ada smiles. “One more dance?” She pauses. “Please.”"
+    );
+    assert_eq!(lines[2].data["speech"], "One more dance?\nPlease.");
+    assert_eq!(
+        lines[2].data["beats"],
+        json!([
+            {"kind":"action","text":"Ada smiles."},{"kind":"speech","text":"One more dance?"},
+            {"kind":"action","text":"She pauses."},{"kind":"speech","text":"Please."}
+        ])
+    );
+    assert_eq!(lines[5].data["speech"], "Oh.");
+    let image = &s.romance_frame.as_ref().unwrap().narration;
+    assert_eq!(image.matches("One more dance?").count(), 1);
+    assert!(image.contains("[Ada]") && image.contains("The music stops."));
+    run_turn(&mut s, &settings, "We finish dancing.").await;
+    let history = json!(grok.request_log.lock().unwrap()[1]).to_string();
+    assert!(history.contains("One more dance?") && history.contains("She pauses."));
 }
 
 #[tokio::test]

@@ -384,7 +384,7 @@ async fn drive(
                         scene,
                         player_text,
                         "continue",
-                        lustful_cheat,
+                        settings,
                         metas,
                         sink,
                     )
@@ -499,7 +499,7 @@ async fn drive(
                     scene,
                     player_text,
                     reason,
-                    lustful_cheat,
+                    settings,
                     metas,
                     sink,
                 )

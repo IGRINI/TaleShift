@@ -327,18 +327,66 @@ fn sanitize_player_name(
     event.clone()
 }
 
+fn legacy_scene_speech(
+    rows: &[Value],
+    index: usize,
+    labels: &Map<String, Value>,
+) -> Option<[Value; 2]> {
+    let row = rows.get(index)?;
+    let event = &row["event"];
+    let sid = event["sid"].as_str()?;
+    let turn = row["turn"].as_i64()?;
+    let previous = rows.get(index.checked_sub(1)?)?;
+    let meta = &previous["event"];
+    if previous["turn"] != turn
+        || meta["kind"] != "meta"
+        || meta["sid"] != sid
+        || meta["data"]["scope"] != "romance"
+    {
+        return None;
+    }
+    let image = rows[index + 1..]
+        .iter()
+        .take_while(|row| row["turn"] == turn)
+        .map(|row| &row["event"])
+        .find(|event| event["kind"] == "illustration" && event["data"]["romance"] == true)?;
+    let source: Value = serde_json::from_str(image["data"]["prompt"].as_str()?).ok()?;
+    let [player, actor] = source["brief"]["cast"].as_array()?.as_slice() else {
+        return None;
+    };
+    let name = actor["name"].as_str()?;
+    let mut matches = labels
+        .iter()
+        .filter(|(_, label)| label.as_str() == Some(name));
+    let (id, _) = matches.next()?;
+    if player["name"] == name || matches.next().is_some() {
+        return None;
+    }
+    let data = gml_orchestrator::turn::romance::legacy_dialogue(id, event["data"].as_str()?)?;
+    Some([
+        json!({"kind":"npc_start","sid":sid,"agent":name,"turn":turn,"data":{"npc_id":id}}),
+        json!({"kind":"npc_speech","sid":sid,"agent":name,"turn":turn,"data":data}),
+    ])
+}
+
 /// `replay_events(dialog)` — drop `delta` rows, sanitize NPC names to the labels
 /// the player currently knows.
 pub fn replay_events(runtime: &mut DialogRuntime) -> Vec<Value> {
     let (by_id, by_name) = npc_label_maps(&mut runtime.session);
     let mut events = Vec::new();
-    for row in &runtime.transcript {
+    for (index, row) in runtime.transcript.iter().enumerate() {
         let event = match row.get("event") {
             Some(Value::Object(_)) => row.get("event").unwrap(),
             _ => continue,
         };
         if event.get("kind").and_then(Value::as_str) == Some("delta") {
             continue;
+        }
+        if event["kind"] == "gm_narration" {
+            if let Some(dialogue) = legacy_scene_speech(&runtime.transcript, index, &by_id) {
+                events.extend(dialogue);
+                continue;
+            }
         }
         let mut replayed = sanitize_player_name(event, &by_id, &by_name);
         if let Some(replayed) = replayed.as_object_mut() {
@@ -361,6 +409,71 @@ pub fn replay_events(runtime: &mut DialogRuntime) -> Vec<Value> {
         events.push(replayed);
     }
     events
+}
+
+#[cfg(test)]
+mod romance_tests {
+    use super::*;
+
+    #[test]
+    fn replay_recovers_quoted_lines_only_for_an_unambiguous_old_scene() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = crate::chat_concurrency_tests::state(&tmp);
+        let chat = state
+            .store
+            .create_chat("test", None, None, 0, None, None, true)
+            .unwrap();
+        let mut rt = state.store.load_chat("test", &chat).unwrap();
+        rt.session.world.npcs.insert(
+            "emily".into(),
+            serde_json::from_value(json!({
+                "npc_id":"emily","name":"Эмилия","role":"художница","age":"25",
+                "persona":"","goals":"","voice":"","knowledge":"","secret":""
+            }))
+            .unwrap(),
+        );
+        let text = "Эмилия тихо говорит:\n\n«Останься».\n\nОна улыбается. — «Ещё немного?»";
+        let prompt = json!({"brief":{"cast":[{"name":"Арон"},{"name":"Эмилия"}]}}).to_string();
+        rt.transcript = vec![
+            json!({"turn":1,"event":{"kind":"meta","sid":"s1","data":{"scope":"romance"}}}),
+            json!({"turn":1,"event":{"kind":"gm_narration","sid":"s1","agent":"GM","data":text}}),
+            json!({"turn":1,"event":{"kind":"meta_total","data":{}}}),
+            json!({"turn":1,"event":{"kind":"illustration","data":{"romance":true,"prompt":prompt}}}),
+        ];
+        let saved = rt.transcript.clone();
+        let replay = replay_events(&mut rt);
+        assert_eq!(rt.transcript, saved);
+        assert_eq!(replay[1]["kind"], "npc_start");
+        assert_eq!(replay[1]["agent"], "Эмилия");
+        assert_eq!(replay[2]["kind"], "npc_speech");
+        assert_eq!(replay[2]["sid"], replay[1]["sid"]);
+        assert_eq!(replay[2]["turn"], 1);
+        let data = &replay[2]["data"];
+        assert_eq!(data["npc_id"], "emily");
+        assert_eq!(data["response"], text);
+        assert_eq!(data["speech"], "Останься\nЕщё немного?");
+        assert_eq!(data["beats"][2]["kind"], "action");
+        assert_eq!(data["beats"][2]["text"], "Она улыбается.");
+        assert_eq!(replay[4]["kind"], "illustration");
+        for (scope, sid, cast) in [
+            ("gm", "s1", json!(["Арон", "Эмилия"])),
+            ("romance", "s2", json!(["Арон", "Эмилия"])),
+            ("romance", "s1", json!(["Арон", "Эмилия", "Ива"])),
+            ("romance", "s1", json!(["Арон", "Незнакомка"])),
+        ] {
+            let actors: Vec<_> = cast
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|name| json!({"name":name}))
+                .collect();
+            rt.transcript[0]["event"]["data"]["scope"] = json!(scope);
+            rt.transcript[1]["event"]["sid"] = json!(sid);
+            rt.transcript[3]["event"]["data"]["prompt"] =
+                json!(json!({"brief":{"cast":actors}}).to_string());
+            assert_eq!(replay_events(&mut rt)[1]["kind"], "gm_narration");
+        }
+    }
 }
 
 // =========================================================================
