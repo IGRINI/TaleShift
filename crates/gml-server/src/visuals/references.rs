@@ -176,7 +176,8 @@ pub(super) async fn generate_picture(
             urls.push(url);
         }
     }
-    let prepared = english::prepared_shot(state, writer, shot, prompt, setting, &urls).await?;
+    let prepared =
+        english::prepared_shot(state, writer, shot, picture, prompt, setting, &urls).await?;
     render_prepared(state, writer, prepared, &references, picture).await
 }
 

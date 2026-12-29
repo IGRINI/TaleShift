@@ -241,6 +241,69 @@ impl Backend for ScriptedGm {
     }
 }
 
+#[tokio::test]
+async fn mode_21_plus_scopes_the_extra_trait_to_adult_turns_without_saving_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));
+    for (enabled, player_age, age, expected) in [
+        (true, "27", "18 лет", true),
+        (true, "17", "24", true),
+        (true, "27", "17", false),
+        (true, "27", "", false),
+        (false, "27", "25", false),
+    ] {
+        settings.update(json!({"mode_21_plus":enabled,"gm_suggest_options":false}).as_object());
+        let gm = Arc::new(ScriptedGm::new(
+            vec![
+                Move::Tool {
+                    content: "A bell rings.".into(),
+                    call: (
+                        "ask_npc".into(),
+                        json!({"npc_id":"guide","situation":"A guest greets you."}),
+                    ),
+                },
+                Move::Final("The gate opens.".into()),
+            ],
+            None,
+        ));
+        let actor = Arc::new(ScriptedGm::new(
+            vec![Move::Final(json!({"response":"Welcome."}).to_string())],
+            None,
+        ));
+        let seed = json!({
+            "player_character":{"name":"Guest","age":player_age},
+            "scene":{"title":"Gate","present_npcs":["guide"]},
+            "npcs":[{"id":"guide","name":"Ada","age":age,"pronouns":"F","role":"guard"}]
+        });
+        let world = gml_world::World::from_seed_for_locale(&seed, ContentLocale::English);
+        let factory = gml_orchestrator::session::default_client_factory(gm.clone());
+        let mut s = Session::with_world(gm.clone(), world, factory);
+        s.npc_clients.insert("guide".into(), actor.clone());
+        let tags = s.world.npcs["guide"].personality_tags.clone();
+        run_turn(&mut s, &settings, "Hello.").await;
+        let gm_log = gm.request_log.lock().unwrap();
+        let mode = gm_log[0]
+            .iter()
+            .find_map(|m| m["content"].as_str().filter(|t| t.starts_with("21+ MODE")));
+        assert_eq!(mode.is_some(), enabled);
+        assert_eq!(mode.is_some_and(|t| t.contains("guide.")), expected);
+        let requests = actor.request_log.lock().unwrap();
+        let role = requests[0].last().unwrap()["content"].as_str().unwrap();
+        assert_eq!(
+            role.contains("Additional trait for this exchange only: lustful"),
+            expected
+        );
+        assert_eq!(
+            role.contains("free of flirtation"),
+            expected && player_age == "17"
+        );
+        assert_eq!(s.world.npcs["guide"].personality_tags, tags);
+        let saved = s.to_payload().to_string();
+        assert!(!saved.contains("Additional trait for this exchange"));
+        assert!(!saved.contains("21+ MODE"));
+    }
+}
+
 fn four_options() -> Value {
     json!([
         {"label": "Спросить", "message": "Спрашиваю ближайшего свидетеля."},

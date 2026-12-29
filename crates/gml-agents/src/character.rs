@@ -18,6 +18,11 @@ fn render_character_generator_system() -> String {
         .expect("embedded character generator system prompt must render")
 }
 
+pub(crate) fn character_mode_block() -> String {
+    render_prompt(PromptId::CharacterMode21Plus, json!({}))
+        .expect("embedded character mode prompt must render")
+}
+
 fn render_character_generator_user(
     scene: &str,
     canon_world: &str,
@@ -47,6 +52,7 @@ pub fn character_generator_messages(
     request: &Value,
     recent_anti_repeat: &[String],
     history: &[Value],
+    mode_21_plus: bool,
 ) -> Vec<Value> {
     let scene = world.scene_context();
     let canon_world = world.canon_world_context();
@@ -109,6 +115,9 @@ pub fn character_generator_messages(
         render_character_generator_system()
     };
     let mut messages = vec![json!({"role": "system", "content": system})];
+    if mode_21_plus {
+        messages.push(json!({"role": "system", "content": character_mode_block()}));
+    }
     messages.extend(history.iter().filter_map(character_history_message));
     messages.push(json!({"role": "user", "content": user}));
     messages
@@ -120,12 +129,14 @@ pub async fn generate_character(
     request: &Value,
     recent_anti_repeat: &[String],
     history: &[Value],
+    mode_21_plus: bool,
 ) -> Result<Map<String, Value>, BackendError> {
     let messages = Value::Array(character_generator_messages(
         world,
         request,
         recent_anti_repeat,
         history,
+        mode_21_plus,
     ));
     client
         .chat_json(&messages, Some(true), Role::Character.as_str())
@@ -165,6 +176,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mode_21_plus_adds_authoring_guidance_without_changing_the_brief_or_static_prompt() {
+        let mut world = World::from_worldgen(&Default::default());
+        let request = json!({"request":"A guide at the gate."});
+        for narrative in [false, true] {
+            if narrative {
+                world
+                    .activate_narrative(&json!({"player_character":{"name":"Lee"}}))
+                    .unwrap();
+            }
+            let plain = character_generator_messages(&mut world, &request, &[], &[], false);
+            let enabled = character_generator_messages(&mut world, &request, &[], &[], true);
+            assert_eq!(plain[0], enabled[0]);
+            assert_eq!(plain[1..], enabled[2..]);
+            assert_eq!(enabled[1]["role"], "system");
+            let text = enabled[1]["content"].as_str().unwrap();
+            assert!(text.contains("18 or older") && text.contains("more revealing"));
+        }
+    }
+
+    #[test]
     fn npc_naming_uses_world_culture_with_a_russian_request_and_response() {
         let culture = "Heian Japan";
         let lore = gml_world::WorldLore {
@@ -179,7 +210,7 @@ mod tests {
                     .activate_narrative(&json!({"player_character": {"name": "Akiko"}}))
                     .unwrap();
             }
-            let messages = character_generator_messages(&mut world, &request, &[], &[]);
+            let messages = character_generator_messages(&mut world, &request, &[], &[], false);
             let localized = gml_llm::messages_with_response_language(&Value::Array(messages), "ru");
             let generator = localized[0]["content"].as_str().unwrap();
             let language = localized[1]["content"].as_str().unwrap();

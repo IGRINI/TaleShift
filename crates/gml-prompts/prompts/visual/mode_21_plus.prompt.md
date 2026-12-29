@@ -1,0 +1,1 @@
+Wardrobe for << subjects >> only, adults aged 18 or older. Give their existing clothes a noticeably more revealing, fitted cut suited to the setting, such as an open neckline, bare shoulders, an open back or a high slit. Keep chest, groin and buttocks covered with opaque fabric. Preserve identity, colors, required gear and pose. Leave all other figures unchanged.

@@ -126,7 +126,10 @@ pub(crate) async fn build(
         lore.as_slice(),
         &draft,
         &prompt,
-        false,
+        narrative_architect::Options {
+            mode_21_plus: app.settings.mode_21_plus(None),
+            ..Default::default()
+        },
         &mut map,
     )
     .await

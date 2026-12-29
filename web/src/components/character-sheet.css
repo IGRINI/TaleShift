@@ -45,6 +45,16 @@
 .sheet-identity { display: grid; gap: 12px; }
 .sheet-identity h2 { font: 650 23px/1.35 "Literata Variable", Georgia, serif; color: var(--text-1); letter-spacing: -.025em; }
 .sheet-identity p { margin-top: 3px; font-size: 12px; color: var(--text-3); }
+.sheet-mode-trait {
+  display: inline-flex;
+  margin-top: 8px;
+  padding: 3px 9px;
+  border-radius: var(--r-sm);
+  background: var(--brand-tint);
+  color: var(--brand-text);
+  font-size: 12px;
+  cursor: help;
+}
 .sheet-photo .wd-character-portrait {
   display: block;
   width: 100%;

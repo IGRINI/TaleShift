@@ -305,6 +305,7 @@ async fn live_generation_retains_motivation_and_compares_behavior_without_public
         &request(),
         &session.character_generator_anti_repeat,
         &[],
+        false,
     );
     let roster = next.last().unwrap()["content"].as_str().unwrap();
     assert!(roster.contains("Baits rivals into bets"));

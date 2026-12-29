@@ -391,6 +391,81 @@ async fn redraw(state: &AppState, kind: &str, key: &str) -> Value {
 }
 
 #[tokio::test]
+async fn mode_21_plus_reaches_both_prompt_stages_and_never_replaces_saved_traits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, images) = image_state(&tmp);
+    get(&state, "/state").await;
+    let chat = state.store.active_chat_id("shared").unwrap().unwrap();
+    let mut rt = state.store.load_chat("shared", &chat).unwrap();
+    let world = &mut rt.session.world;
+    world.player_character.age = "18 лет".into();
+    for (id, age) in [
+        ("guide", "На вид около тридцати лет."),
+        ("young", "17"),
+        ("unknown", ""),
+    ] {
+        world.npcs.insert(
+            id.into(),
+            serde_json::from_value(json!({
+                "npc_id":id, "name":id, "pronouns":"F", "age":age, "persona":"",
+                "voice":"", "goals":"", "knowledge":"", "secret":""
+            }))
+            .unwrap(),
+        );
+    }
+    world.ensure_personality_tags();
+    let saved = world.npcs["guide"].personality_tags.clone();
+    state.store.save_owned(rt).unwrap();
+
+    for enabled in [false, true, false] {
+        let (status, body) = post(&state, "/settings", json!({"mode_21_plus":enabled})).await;
+        assert_eq!(status, StatusCode::OK);
+        let result: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(result["settings"]["mode_21_plus"], enabled);
+        let player = &result["state"]["player_character"];
+        assert_eq!(player["personality_tags"][0]["id"] == "lustful", enabled);
+        let debug = image_log(&state, "/debug").await;
+        for npc in debug["npcs"].as_array().unwrap() {
+            let tags = npc["personality_tags"].as_array().unwrap();
+            let active = enabled && npc["id"] == "guide";
+            assert_eq!(tags.iter().any(|t| t["id"] == "lustful"), active);
+            if active {
+                assert_eq!(tags.len(), saved.len() + 1);
+                assert_eq!(tags.last().unwrap()["ru"], "развратная");
+            }
+        }
+        if enabled {
+            let mut inconsistent = visual_artist::profile("Incorrect age.");
+            inconsistent["age"] = json!("15");
+            images
+                .artist
+                .replies
+                .lock()
+                .unwrap()
+                .push_back(inconsistent);
+        }
+        redraw(&state, "portrait_base", "player").await;
+        let prompt = images.prompts.lock().unwrap().last().unwrap().clone();
+        assert_eq!(prompt.contains("more revealing"), enabled);
+        assert!(!prompt.contains("Incorrect age"));
+        assert!(prompt.contains("general audience"));
+    }
+    let writes = images.artist.requests.lock().unwrap().clone();
+    let bases: Vec<_> = writes
+        .iter()
+        .map(Value::to_string)
+        .filter(|text| text.contains("One full-body character reference"))
+        .collect();
+    assert_eq!(bases.len(), 3);
+    assert!(!bases[0].contains("more revealing"));
+    assert!(bases[1].contains("more revealing"));
+    assert!(bases[2].contains("apparent age must match"));
+    let rt = state.store.load_chat("shared", &chat).unwrap();
+    assert_eq!(rt.session.world.npcs["guide"].personality_tags, saved);
+    assert!(!rt.session.to_payload().to_string().contains("lustful"));
+}
+
+#[tokio::test]
 async fn a_fresh_base_replaces_only_the_selected_character_and_guides_later_drawings() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, _) = image_state(&tmp);

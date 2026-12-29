@@ -1066,6 +1066,7 @@ function PlayerCard({ player, narrativeSheet, onEdit }) {
       </div>
 
       <h4>{t("debug.fields.personality")}</h4>
+      <PersonalityTags npc={player} />
       <DebugList items={[
         player.personality && t("debug.npcCard.trait", { label: t("debug.fields.personality"), value: player.personality }),
         player.values && t("debug.npcCard.trait", { label: t("debug.fields.values"), value: player.values }),

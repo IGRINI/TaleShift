@@ -67,6 +67,7 @@ const GM_CONTENT_RATING: &str = "gm_content_rating";
 const GM_CONTEXT_TOKENS: &str = "gm_context_tokens";
 const IMAGE_CONTENT_RATING: &str = "image_content_rating";
 const CREATIVE_MODE: &str = "creative_mode";
+const MODE_21_PLUS: &str = "mode_21_plus";
 const IMAGE_STYLE: &str = "image_style";
 const IMAGE_DEBUG: &str = "image_debug";
 const IMAGE_STEPS: &str = "image_steps";
@@ -628,6 +629,10 @@ impl RuntimeSettings {
         self.bool_setting(settings, CREATIVE_MODE, false)
     }
 
+    pub fn mode_21_plus(&self, settings: Option<&SettingsMap>) -> bool {
+        self.bool_setting(settings, MODE_21_PLUS, false)
+    }
+
     pub fn gm_content_rating(&self, settings: Option<&SettingsMap>) -> ContentRating {
         self.content_rating(settings, GM_CONTENT_RATING)
     }
@@ -953,6 +958,10 @@ impl RuntimeSettings {
         }
         if let Some(style) = data.get(IMAGE_STYLE).and_then(Value::as_str) {
             out.insert(IMAGE_STYLE.into(), Value::from(clean_image_style(style)));
+        }
+
+        if let Some(enabled) = data.get(MODE_21_PLUS).and_then(Value::as_bool) {
+            out.insert(MODE_21_PLUS.into(), Value::from(enabled));
         }
 
         for key in [GM_CONTENT_RATING, IMAGE_CONTENT_RATING] {
@@ -1346,6 +1355,7 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
         Value::from(DEFAULT_IMAGE_REDRAW_MIN_TURNS),
     );
     defaults.insert(CREATIVE_MODE.into(), Value::from(false));
+    defaults.insert(MODE_21_PLUS.into(), Value::from(false));
     for key in [GM_CONTENT_RATING, IMAGE_CONTENT_RATING] {
         defaults.insert(key.into(), Value::from(ContentRating::default().as_str()));
     }
@@ -1778,6 +1788,21 @@ mod tests {
         reloaded.update(Some(&update));
         assert_eq!(reloaded.gm_content_rating(None), ContentRating::Adult);
         assert_eq!(reloaded.image_content_rating(None), ContentRating::Adult);
+    }
+
+    #[test]
+    fn mode_21_plus_requires_an_explicit_opt_in_and_leaves_ratings_alone() {
+        let (settings, _dir) = temp_settings();
+        assert!(!settings.mode_21_plus(None));
+        settings.update(serde_json::json!({"mode_21_plus": "false"}).as_object());
+        assert!(!settings.mode_21_plus(None));
+        settings.update(serde_json::json!({"mode_21_plus": true}).as_object());
+        let reloaded = RuntimeSettings::new(&Config::from_env(), settings.settings_path().into());
+        assert!(reloaded.mode_21_plus(None));
+        assert_eq!(reloaded.gm_content_rating(None), ContentRating::Safe);
+        assert_eq!(reloaded.image_content_rating(None), ContentRating::Safe);
+        let saved = reloaded.update(serde_json::json!({"mode_21_plus": false}).as_object());
+        assert!(!reloaded.mode_21_plus(Some(&saved)));
     }
 
     #[test]

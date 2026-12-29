@@ -170,7 +170,13 @@ pub fn normalize_seed_for_locale(seed: &Value, locale: ContentLocale) -> Map<Str
                 localized(locale, "Личная тайна не задана.", "No personal secret is specified."),
             ),
         });
+        if raw.contains_key("age") {
+            card["age"] = json!(get_str(&raw, "age"));
+        }
         for key in [
+            "physical_type",
+            "distinctive_features",
+            "current_appearance",
             "personality",
             "values",
             "habits",

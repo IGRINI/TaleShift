@@ -11,12 +11,19 @@ pub(super) async fn generate_and_commit(
     session: &mut Session,
     client: &dyn Backend,
     request: &Value,
+    mode_21_plus: bool,
 ) -> Result<(Value, Value), BackendError> {
     let recent = &session.character_generator_anti_repeat;
     let history = &session.character_generator_messages;
-    let draft =
-        gml_agents::generate_character(client, &mut session.world, request, recent, history)
-            .await?;
+    let draft = gml_agents::generate_character(
+        client,
+        &mut session.world,
+        request,
+        recent,
+        history,
+        mode_21_plus,
+    )
+    .await?;
     let mut generated = Value::Object(draft);
     let applied = commit_generated_npc(session, request, &generated);
     if applied["code"] != INVALID {
@@ -28,6 +35,7 @@ pub(super) async fn generate_and_commit(
         request,
         &session.character_generator_anti_repeat,
         &session.character_generator_messages,
+        mode_21_plus,
     );
     let feedback = render_prompt(
         PromptId::NarrativeNpcRepair,

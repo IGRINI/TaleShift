@@ -218,7 +218,8 @@ function Fold({ title, children, open = false }) {
 }
 
 function Profile({ pc, onRegenerate, basePortraitActions, saveCharacterControl }) {
-  const { t } = useTranslation("studio");
+  const { t, i18n } = useTranslation("studio");
+  const language = (i18n.resolvedLanguage || i18n.language || "en").startsWith("ru") ? "ru" : "en";
   const [failed, setFailed] = useState("");
   const name = txt(pc.name) || t("worldDetail.character.playerCharacter");
   const image = txt(pc.portrait_url);
@@ -253,6 +254,12 @@ function Profile({ pc, onRegenerate, basePortraitActions, saveCharacterControl }
         <div>
           <h2>{name}</h2>
           {meta.length > 0 && <p>{meta.join(" · ")}</p>}
+          {arr(pc.personality_tags).map(tag => (
+            <Tooltip key={tag.id} className="sheet-mode-trait" pinnable
+              content={<TipContent title={t("settings:mode21Plus.label")} note={tag[language + "_speech"]} />}>
+              21+ · {tag[language]}
+            </Tooltip>
+          ))}
         </div>
       </div>
       {(condition || note) && (

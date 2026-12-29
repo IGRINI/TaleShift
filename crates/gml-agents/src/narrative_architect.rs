@@ -12,6 +12,22 @@ pub enum NativeStudio {
     Character,
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct Options {
+    pub creative_mode: bool,
+    pub mode_21_plus: bool,
+}
+
+impl Options {
+    pub fn from_settings(settings: &gml_config::RuntimeSettings) -> Self {
+        let values = settings.get();
+        Self {
+            creative_mode: settings.creative_mode_enabled(Some(&values)),
+            mode_21_plus: settings.mode_21_plus(Some(&values)),
+        }
+    }
+}
+
 fn prompt(kind: &str) -> String {
     render_prompt(PromptId::NarrativeArchitect, json!({"kind":kind}))
         .expect("embedded narrative architect prompt")
@@ -198,7 +214,7 @@ struct Author<'a> {
     source: &'a Value,
     instructions: String,
     references: &'a [String],
-    creative_mode: bool,
+    options: Options,
     rejected_edit: std::sync::Mutex<Option<String>>,
 }
 
@@ -226,11 +242,14 @@ impl ArchitectConfig for Author<'_> {
     }
     fn extra_system_blocks(&self) -> Vec<String> {
         let mut blocks = self.references.to_vec();
-        if self.creative_mode {
+        if self.options.creative_mode {
             blocks.push(creative_mode_block(match self.kind {
                 NativeStudio::Story => ArchitectKind::NarrativeStory,
                 NativeStudio::Character => ArchitectKind::NarrativeCharacter,
             }));
+        }
+        if self.options.mode_21_plus {
+            blocks.push(crate::character::character_mode_block());
         }
         blocks
     }
@@ -323,7 +342,7 @@ pub async fn turn(
     refs: &[String],
     draft: &Value,
     message: &str,
-    creative_mode: bool,
+    options: Options,
     sink: &mut (dyn ArchitectStream + Send),
 ) -> Result<ArchitectOutput, BackendError> {
     let instructions = prompt(match kind {
@@ -335,7 +354,7 @@ pub async fn turn(
         source: draft,
         instructions,
         references: refs,
-        creative_mode,
+        options,
         rejected_edit: Default::default(),
     };
     let output = architect_turn(&author, client, history, draft, message, sink).await?;

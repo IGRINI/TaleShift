@@ -69,6 +69,7 @@ async fn draw(
         state,
         &writer,
         Shot::Scene(COMPOSITION),
+        Picture::Moment,
         &source,
         &input.setting,
         refs.urls(),

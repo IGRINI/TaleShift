@@ -3576,7 +3576,7 @@ async fn post_story_architect_chat(State(state): State<AppState>, body: Bytes) -
             std::slice::from_ref(&resolved.lore_block),
             &draft,
             &message,
-            app.settings.creative_mode_enabled(None),
+            gml_agents::narrative_architect::Options::from_settings(&app.settings),
             &mut sink,
         );
         let Some(result) = turn.generate(generation).await else {
@@ -4474,7 +4474,7 @@ async fn post_character_architect_chat(State(state): State<AppState>, body: Byte
                 &base.context_blocks,
                 &draft,
                 &message,
-                app.settings.creative_mode_enabled(None),
+                gml_agents::narrative_architect::Options::from_settings(&app.settings),
                 &mut sink,
             )
             .await?;

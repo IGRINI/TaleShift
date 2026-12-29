@@ -44,6 +44,17 @@ pub struct SpeechTrait {
     speech: &'static str,
 }
 
+impl TraitView {
+    pub fn speech(self, locale: gml_types::ContentLocale) -> SpeechTrait {
+        let (name, speech) = if locale.is_russian() {
+            (self.ru, self.ru_speech)
+        } else {
+            (self.en, self.en_speech)
+        };
+        SpeechTrait { name, speech }
+    }
+}
+
 fn normalize(text: &str) -> String {
     text.to_lowercase()
         .replace('ё', "е")
@@ -208,14 +219,7 @@ impl Npc {
     pub fn speech_traits(&self, locale: gml_types::ContentLocale) -> Vec<SpeechTrait> {
         self.personality_traits()
             .into_iter()
-            .map(|t| {
-                let (name, speech) = if locale.is_russian() {
-                    (t.ru, t.ru_speech)
-                } else {
-                    (t.en, t.en_speech)
-                };
-                SpeechTrait { name, speech }
-            })
+            .map(|t| t.speech(locale))
             .collect()
     }
 
@@ -258,6 +262,30 @@ impl Npc {
 }
 
 impl World {
+    pub fn mode_trait(&self, id: &str, mode_21_plus: bool) -> Option<TraitView> {
+        if !mode_21_plus || !self.adult_character(id) {
+            return None;
+        }
+        let pronouns = if id == "player" {
+            &self.player_character.pronouns
+        } else {
+            &self.npcs.get(id)?.pronouns
+        };
+        Some(TraitView {
+            id: "lustful",
+            ru: inflect("развратный", pronouns),
+            en: "lustful".into(),
+            ru_speech: "Открыто выражает влечение, любит смелый флирт и двусмысленные шутки. Только со взрослыми от 18 лет при взаимном интересе. Уважает отказ.",
+            en_speech: "Open about attraction, enjoys bold flirting and double entendres. Only with interested adults aged 18 or older. Respects a refusal.",
+        })
+    }
+
+    pub fn add_player_mode_trait(&self, player: &mut serde_json::Value, mode_21_plus: bool) {
+        if let Some(extra) = self.mode_trait("player", mode_21_plus) {
+            player["personality_tags"] = serde_json::json!([extra]);
+        }
+    }
+
     pub fn ensure_personality_tags(&mut self) {
         for npc in self.npcs.values_mut() {
             if !npc.valid_personality_tags() {

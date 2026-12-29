@@ -56,7 +56,6 @@ pub mod world_architect;
 
 use serde_json::{json, Map, Value};
 
-use gml_config::ContentRating;
 use gml_llm::{Backend, BackendError, ChatOutput, ChatStreamOutput, DeltaSink, JsonStreamOutput};
 use gml_prompts::{render_prompt, PromptId};
 use gml_types::Role;
@@ -262,7 +261,7 @@ pub async fn gm_prelude_stream(
     player_text: &str,
     calls: &[Value],
     prelude_callbrief_chars: usize,
-    content_rating: ContentRating,
+    policy: GmRequestPolicy,
     sink: &mut (dyn DeltaSink + Send),
 ) -> Result<ChatStreamOutput, BackendError> {
     let mut call_brief: Vec<Value> = Vec::new();
@@ -293,11 +292,10 @@ pub async fn gm_prelude_stream(
         player_text.trim(),
         &brief_clip,
     );
-    let messages = client.narrative_messages(json!([
-        {"role": "system", "content": system},
-        gm::gm_content_rating_message(content_rating),
-        {"role": "user", "content": user},
-    ]));
+    let mut messages = vec![json!({"role": "system", "content": system})];
+    messages.extend(gm::gm_content_messages(policy, world));
+    messages.push(json!({"role": "user", "content": user}));
+    let messages = client.narrative_messages(Value::Array(messages));
     client
         .chat_stream(&messages, None, Some(false), Role::Gm.as_str(), sink)
         .await

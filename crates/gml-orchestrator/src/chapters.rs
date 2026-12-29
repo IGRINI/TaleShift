@@ -81,6 +81,7 @@ pub fn request_tokens(session: &Session, settings: &RuntimeSettings) -> i64 {
         bestiary: true,
         content_rating: settings.gm_content_rating(None),
         creative_mode: settings.creative_mode_enabled(None),
+        mode_21_plus: settings.mode_21_plus(None),
         pictures: settings.image_enabled(None),
     };
     let (messages, tools) = gm_stream_request(

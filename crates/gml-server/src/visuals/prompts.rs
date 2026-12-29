@@ -2,6 +2,9 @@
 //! character is built from.
 
 use gml_world::{Npc, PlayerCharacter, World};
+use serde_json::{json, Value};
+
+use super::references::Picture;
 
 pub(crate) const NEUTRAL_VIEW: &str = "One full-body character reference, front view, entire head and both feet visible with space around them. Neutral standing pose and relaxed expression on a seamless pure white background with even studio lighting. Show the ordinary visible form with clean, dry clothing and hair.";
 pub(crate) const BASE_IDENTITY: &str = "Use image 1 as the definitive reference for this character's face, body proportions and lasting features. Depict the requested appearance, action and surroundings.";
@@ -227,6 +230,53 @@ pub(super) fn portrait_source(
     })
 }
 
+fn adult_portrait(card: &Value) -> bool {
+    let field = |key: &str| card[key].as_str().unwrap_or_default();
+    gml_world::age::is_adult(
+        field("age"),
+        &[
+            field("role"),
+            field("physical_type"),
+            field("distinctive_features"),
+            field("current_appearance"),
+        ],
+    )
+}
+
+pub(super) fn wardrobe_direction(picture: Picture, source: &str) -> Option<String> {
+    if matches!(picture, Picture::Location | Picture::Handout(_)) {
+        return None;
+    }
+    let source: Value = serde_json::from_str(source).ok()?;
+    let subjects = match picture {
+        Picture::BasePortrait if adult_portrait(&source) => "the main character".to_owned(),
+        Picture::ScenePortrait | Picture::Illustration if adult_portrait(&source["character"]) => {
+            "the main character".to_owned()
+        }
+        Picture::Moment => {
+            let figures = source["cast"]
+                .as_array()?
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| adult_portrait(&row["character"]["appearance"]))
+                .map(|(i, _)| format!("Figure {}", i + 1))
+                .collect::<Vec<_>>();
+            if figures.is_empty() {
+                return None;
+            }
+            figures.join(", ")
+        }
+        _ => return None,
+    };
+    Some(
+        gml_prompts::render_prompt(
+            gml_prompts::PromptId::VisualMode21Plus,
+            json!({ "subjects": subjects }),
+        )
+        .expect("embedded wardrobe prompt"),
+    )
+}
+
 pub(super) fn setting_context(world: &World) -> String {
     let lore = &world.world_canon.world_lore;
     let premise = if lore.public_premise.trim().is_empty() {
@@ -374,6 +424,37 @@ mod tests {
             worn_equipment: serde_json::json!({}),
             condition: String::new(),
         }
+    }
+
+    #[test]
+    fn wardrobe_uses_only_adult_character_cards_and_targets_numbered_figures() {
+        let mut look = mira();
+        let base = look.card_fields().to_string();
+        assert!(wardrobe_direction(Picture::BasePortrait, &base).is_some());
+        assert!(wardrobe_direction(Picture::Location, &base).is_none());
+        for age in ["", "17 years", "unknown", "17-20"] {
+            look.age = age.into();
+            let prompt = look.illustration_prompt("full body", "age 25", "a stage");
+            assert!(wardrobe_direction(Picture::ScenePortrait, &prompt).is_none());
+            assert!(wardrobe_direction(Picture::Illustration, &prompt).is_none());
+            assert!(
+                wardrobe_direction(Picture::BasePortrait, &look.card_fields().to_string())
+                    .is_none()
+            );
+        }
+        let prompt = mira().illustration_prompt("full body", "", "");
+        assert!(wardrobe_direction(Picture::ScenePortrait, &prompt).is_some());
+        assert!(wardrobe_direction(Picture::Illustration, &prompt).is_some());
+        let group = json!({"cast":[
+            {"character":{"appearance":{"age":"15"}}},
+            {"character":{"appearance":mira().card_fields()}},
+            {"character":{"appearance":{"age":"adult", "physical_type":"childlike"}}},
+            {"character":{"appearance":{"age":"18"}}},
+            {"character":{"id":"creature"}}
+        ]});
+        let direction = wardrobe_direction(Picture::Moment, &group.to_string()).unwrap();
+        assert!(direction.contains("Figure 2, Figure 4 only"));
+        assert!(wardrobe_direction(Picture::Moment, r#"{"cast":[]}"#).is_none());
     }
 
     #[test]

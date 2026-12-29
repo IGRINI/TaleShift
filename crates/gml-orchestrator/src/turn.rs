@@ -22,7 +22,7 @@ use std::time::Instant;
 use serde_json::{json, Map, Value};
 use tokio::sync::mpsc;
 
-use gml_config::{ContentRating, RuntimeSettings};
+use gml_config::RuntimeSettings;
 use gml_llm::{channel, BackendError, ChatStreamOutput, DeltaSink};
 use gml_prompts::{render_prompt, PromptId};
 use gml_types::{event_kind, Event, NpcBeat, ParsedCall, Role, ToolExecutionResult};
@@ -308,15 +308,16 @@ async fn drive(
     metas: &mut Vec<Value>,
     sink: &Sink,
 ) -> TurnOutcome {
+    let mode_21_plus = settings.mode_21_plus(None);
     let mut journal_turn_state = None;
     let mut map_departure = None;
     let (source, selection) = match (entry, player_text.split_once(' ')) {
         (TurnEntry::Fresh, Some(("/quest", raw))) => {
-            journal_turn_state = Some(TurnToolState::new(session));
+            journal_turn_state = Some(TurnToolState::new(session, mode_21_plus));
             ("Quest", quests::player_input(&mut session.world, raw).map(Some))
         }
         (TurnEntry::Fresh, Some(("/atlas", raw))) => {
-            let mut state = TurnToolState::new(session);
+            let mut state = TurnToolState::new(session, mode_21_plus);
             state.travel_attempted = true;
             state.exclusive_movement = true;
             journal_turn_state = Some(state);
@@ -347,11 +348,11 @@ async fn drive(
             .unwrap_or(configured_player_options),
     };
     let stream_gm_content = settings.stream_gm_content_enabled(None) && session.world.narrative.is_none();
-    let gm_content_rating = settings.gm_content_rating(None);
     let gm_policy = gml_agents::GmRequestPolicy {
         chapters: session.chapters.len(),
         bestiary: session.bestiary.is_some(),
-        content_rating: gm_content_rating,
+        content_rating: settings.gm_content_rating(None),
+        mode_21_plus,
         creative_mode: settings.creative_mode_enabled(None),
         pictures: settings.image_enabled(None),
     };
@@ -428,7 +429,8 @@ async fn drive(
     let mut tool_hops = 0_i64;
     let mut recovered_window = false;
     let mut player_options_shown = false;
-    let mut turn_tool_state = journal_turn_state.unwrap_or_else(|| TurnToolState::new(session));
+    let mut turn_tool_state =
+        journal_turn_state.unwrap_or_else(|| TurnToolState::new(session, mode_21_plus));
 
     while max_tool_hops <= 0 || tool_hops < max_tool_hops {
         tool_hops += 1;
@@ -563,7 +565,7 @@ async fn drive(
                 &calls,
                 metas,
                 stream_gm_content,
-                gm_content_rating,
+                gm_policy,
                 sink,
             )
             .await;
@@ -769,7 +771,7 @@ async fn generate_pre_tool_prelude(
     calls: &[ParsedCall],
     metas: &mut Vec<Value>,
     stream_gm_content: bool,
-    content_rating: ContentRating,
+    policy: gml_agents::GmRequestPolicy,
     sink: &Sink,
 ) -> String {
     let player_text = crate::player_input::in_world_text(player_text);
@@ -795,7 +797,7 @@ async fn generate_pre_tool_prelude(
             &player_text,
             &calls_value,
             PRELUDE_CALLBRIEF_CHARS,
-            content_rating,
+            policy,
             &mut collector,
         )
         .await
@@ -1053,6 +1055,7 @@ fn tool_emits_visible_output(name: &str, result: &ToolExecutionResult) -> bool {
 // =========================================================================
 
 struct TurnToolState {
+    mode_21_plus: bool,
     exclusive_movement: bool,
     travel_scheduled_in_batch: bool,
     travel_attempted: bool,
@@ -1062,14 +1065,15 @@ struct TurnToolState {
 }
 
 impl TurnToolState {
-    fn new(session: &mut Session) -> Self {
+    fn new(session: &mut Session, mode_21_plus: bool) -> Self {
         Self {
+            mode_21_plus,
             exclusive_movement: false,
             travel_scheduled_in_batch: false,
             travel_attempted: false,
             travel_rejected: false,
             state_seq: 0,
-            last_player_state: session.world.player_state_export(),
+            last_player_state: session.world.player_state_for_mode(mode_21_plus),
         }
     }
 }
@@ -1079,7 +1083,9 @@ fn emit_state_sync_if_changed(
     sink: &Sink,
     turn_tool_state: &mut TurnToolState,
 ) {
-    let current = session.world.player_state_export();
+    let current = session
+        .world
+        .player_state_for_mode(turn_tool_state.mode_21_plus);
     if current == turn_tool_state.last_player_state {
         return;
     }
@@ -1153,7 +1159,7 @@ pub async fn run_tool_collect(
     let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
     let sink = Sink::root(tx);
     let mut metas: Vec<Value> = Vec::new();
-    let mut turn_tool_state = TurnToolState::new(session);
+    let mut turn_tool_state = TurnToolState::new(session, false);
     let result = run_tool(session, name, args, &mut metas, &sink, &mut turn_tool_state).await;
     drop(sink);
     let mut events = Vec::new();
@@ -1324,9 +1330,9 @@ async fn run_executable_tool(
             tool_result("World map", Some(&result.model), None, false)
         }
         "generate_location" => run_generate_location(session, args, sink, true).await,
-        "generate_npc" => run_generate_npc(session, args, sink).await,
+        "generate_npc" => run_generate_npc(session, args, sink, turn_tool_state.mode_21_plus).await,
         "read_state" => run_read_state(session, args, sink),
-        "ask_npc" => run_ask_npc_tool(session, args, metas, sink).await,
+        "ask_npc" => run_ask_npc_tool(session, args, metas, sink, turn_tool_state.mode_21_plus).await,
         gml_agents::pictures::SHOW_CHARACTER_PICTURE_TOOL => crate::pictures::character(session, args),
         gml_agents::pictures::SHOW_ILLUSTRATION_TOOL => crate::pictures::handout(session, args),
         other => tool_error(
@@ -5250,7 +5256,12 @@ fn commit_generated_location(
 /// ONE significant NPC via the dedicated character generator and commits a full
 /// canon card atomically. Mirrors [`run_generate_location`]. Consumes ZERO dice
 /// RNG; secrets/mechanics never leave the GM-private memory unit.
-async fn run_generate_npc(session: &mut Session, args: &Value, sink: &Sink) -> ToolExecutionResult {
+async fn run_generate_npc(
+    session: &mut Session,
+    args: &Value,
+    sink: &Sink,
+    mode_21_plus: bool,
+) -> ToolExecutionResult {
     let request = arg_str(args, "request").trim().to_string();
     let role = arg_str(args, "role").trim().to_string();
     // 1. Validate BEFORE any client / dedup work (no generator client on reject).
@@ -5433,7 +5444,9 @@ async fn run_generate_npc(session: &mut Session, args: &Value, sink: &Sink) -> T
 
     // 4. Dedicated generator client + rolling history/anti-repeat snapshot.
     let client = session.ensure_character_generator_client();
-    let result = npc_sheet::generate_and_commit(session, client.as_ref(), &request_payload).await;
+    let result =
+        npc_sheet::generate_and_commit(session, client.as_ref(), &request_payload, mode_21_plus)
+            .await;
     session.remember_character_generator_client();
     let (generated, applied) = match result {
         Ok(data) => data,
@@ -5780,7 +5793,7 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
         pronouns: pronouns.clone(),
         color: String::new(),
         public_label: public_label.clone(),
-        age: generated_str(generated, "age"),
+        age: gml_world::helpers::as_str(&generated["age"]),
         physical_type: generated_str(generated, "physical_type"),
         distinctive_features: generated_str(generated, "distinctive_features"),
         equipment_slots: gml_world::equipment::read_slots(generated.get("equipment_slots")).unwrap_or_default(),
@@ -5897,6 +5910,7 @@ async fn run_ask_npc_tool(
     args: &Value,
     metas: &mut Vec<Value>,
     sink: &Sink,
+    mode_21_plus: bool,
 ) -> ToolExecutionResult {
     let npc_id = arg_str(args, "npc_id").to_string();
     let situation = arg_str(args, "situation").trim().to_string();
@@ -5933,6 +5947,7 @@ async fn run_ask_npc_tool(
         correction.as_deref(),
         metas,
         sink,
+        mode_21_plus,
     )
     .await
 }
@@ -6082,13 +6097,19 @@ async fn npc_turn_stream_with_tools(
     user_message: &Value,
     sink: &Sink,
     emitted: &mut usize,
+    mode_21_plus: bool,
 ) -> Result<NpcReply, BackendError> {
     let mut messages = gml_agents::npc_request_messages(npc, history, summary, user_message);
     let missing = npc.missing_portrayal();
+    let locale = session.world.world_canon.content_locale;
+    let extra = session.world.mode_trait(npc_id, mode_21_plus);
+    let adult_player = extra.is_some() && session.world.adult_character("player");
     let role = render_prompt(
         PromptId::NpcRoleplay,
         json!({
-            "traits": npc.speech_traits(session.world.world_canon.content_locale),
+            "traits": npc.speech_traits(locale),
+            "mode_trait": extra.map(|t| t.speech(locale)),
+            "adult_player": adult_player,
             "personality": npc.personality.trim().chars().take(480).collect::<String>(),
             "goals": npc.personal_goals().chars().take(320).collect::<String>(),
             "values": npc.values.trim().chars().take(200).collect::<String>(),
@@ -6192,6 +6213,7 @@ async fn ask_npc(
     correction: Option<&str>,
     metas: &mut Vec<Value>,
     sink: &Sink,
+    mode_21_plus: bool,
 ) -> ToolExecutionResult {
     if let Some(creature) = session.world.present_creature(npc_id) {
         let detail = if creature.template.can_speak {
@@ -6365,6 +6387,7 @@ only absence, travel/search, or generic scene response."
         &user_message,
         sink,
         &mut emitted,
+        mode_21_plus,
     )
     .await;
 
@@ -6684,7 +6707,7 @@ mod tests {
             let (tx, _rx) = mpsc::unbounded_channel();
             let sink = Sink::root(tx);
             let mut metas = Vec::new();
-            let mut state = TurnToolState::new(&mut session);
+            let mut state = TurnToolState::new(&mut session, false);
 
             let result = run_tool(
                 &mut session,
@@ -6739,7 +6762,7 @@ mod tests {
             let (tx, _rx) = mpsc::unbounded_channel();
             let sink = Sink::root(tx);
             let mut metas = Vec::new();
-            let mut state = TurnToolState::new(&mut session);
+            let mut state = TurnToolState::new(&mut session, false);
 
             let result = run_tool(
                 &mut session,
@@ -6784,7 +6807,7 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         let sink = Sink::root(tx);
         let mut metas = Vec::new();
-        let mut state = TurnToolState::new(&mut session);
+        let mut state = TurnToolState::new(&mut session, false);
 
         let rejected = run_tool(
             &mut session,

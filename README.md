@@ -56,6 +56,8 @@ TaleShift skips repeated world snapshots when summarizing the GM's history. Each
 
 In **Settings → Game → Narration style**, choose a conversational or atmospheric preset, or enter your own prompt. It applies to new GM narration and player-visible NPC speech and actions in both rulesets. Each NPC keeps the manner of speech on their card. With **No style instructions**, the model uses its own phrasing. Architects, card generators and saved story openings are independent of this setting.
 
+Enable **Settings → Game → 21+ mode** and save to give characters aged 18 and up the temporary **Lustful** trait. NPCs can flirt more openly when interest is mutual. You still decide how your hero responds. New portraits and illustrations use more revealing outfits. The mode skips characters whose age is unclear or whose appearance is childlike. Turning it off removes the extra trait. Existing pictures stay as drawn until you regenerate them. The story and image ratings still apply.
+
 Use **Interface & sound** to change the interface language, scene background and speech playback. The interface language, background and visibility switches under **Developer** take effect immediately in this browser. Choose **Save** for game, model, speech and image settings. You can switch sections without losing pending changes.
 
 By default, text and response options appear as soon as they arrive while speech plays in the background. To reveal text as it's read aloud, enable **Sync text with speech** under **Interface & sound** and save. This option is available for OmniVoice, VoiceStudio and OpenAI.

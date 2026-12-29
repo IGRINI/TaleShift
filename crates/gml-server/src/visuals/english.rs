@@ -219,23 +219,41 @@ pub(super) enum Shot {
     Handout(HandoutKind),
 }
 
+struct ShotPlan {
+    shot: Shot,
+    direction: String,
+    adult_wardrobe: bool,
+}
+
 impl Shot {
-    fn direction(self) -> String {
-        match self {
+    fn plan(self, wardrobe: Option<String>) -> ShotPlan {
+        let mut direction = match self {
             Self::Neutral => NEUTRAL_VIEW.to_owned(),
             Self::Scene(direction) => direction.to_owned(),
             Self::Handout(kind) => render_prompt(PromptId::VisualHandout, json!({"kind":kind}))
                 .expect("embedded handout prompt")
                 .trim()
                 .to_owned(),
+        };
+        if let Some(text) = &wardrobe {
+            direction.push('\n');
+            direction.push_str(text);
+        }
+        ShotPlan {
+            shot: self,
+            direction,
+            adult_wardrobe: wardrobe.is_some(),
         }
     }
 }
 
-fn unpack(reply: &Map<String, Value>, shot: Option<Shot>) -> Result<(String, &str), String> {
+fn unpack<'a>(
+    reply: &'a Map<String, Value>,
+    plan: Option<&ShotPlan>,
+) -> Result<(String, &'a str), String> {
     let details = value(reply, "prompt")?;
     let mut direction = String::new();
-    if let Some(shot) = shot {
+    if let Some(plan) = plan {
         if details.chars().count() > 1_000 {
             return Err("Condense the visible description to at most 1,000 characters.".into());
         }
@@ -244,10 +262,15 @@ fn unpack(reply: &Map<String, Value>, shot: Option<Shot>) -> Result<(String, &st
             return Err("Shorten the setting to one to five words.".into());
         }
         direction = format!("Setting: {setting}.");
-        if matches!(shot, Shot::Neutral) {
+        if matches!(plan.shot, Shot::Neutral) {
             for (key, label) in PROFILE {
                 let part = trait_value(reply, key)?;
                 direction.push_str(&format!(" {label}: {part}."));
+            }
+            if plan.adult_wardrobe
+                && !gml_world::age::is_adult(trait_value(reply, "age")?, &[&direction, details])
+            {
+                return Err("The apparent age must match the adult character card. Give the age in years or an explicit adult category.".into());
             }
         }
     }
@@ -256,11 +279,12 @@ fn unpack(reply: &Map<String, Value>, shot: Option<Shot>) -> Result<(String, &st
 
 async fn write(
     client: &dyn Backend,
-    shot: Option<Shot>,
+    plan: Option<&ShotPlan>,
     source: &str,
     setting: &str,
     creature_feedback: Option<&str>,
 ) -> Result<PicturePrompt, ImageServiceError> {
+    let shot = plan.map(|p| p.shot);
     let creature = creature_feedback.is_some();
     let system = render_prompt(
         PromptId::VisualPromptWriter,
@@ -270,12 +294,12 @@ async fn write(
         }),
     )
     .expect("embedded image prompt writer");
-    let brief = shot.map(|shot| {
+    let brief = plan.map(|plan| {
         let source = serde_json::from_str::<Value>(source)
             .ok()
             .filter(Value::is_object)
             .unwrap_or_else(|| Value::from(source));
-        json!({"shot":shot.direction(), "setting_context":setting, "source":source})
+        json!({"shot":plan.direction, "setting_context":setting, "source":source})
     });
     let brief = brief.or_else(|| {
         creature_feedback.map(|reason| {
@@ -296,7 +320,7 @@ async fn write(
     for attempt in 1..=ATTEMPTS {
         crate::image_debug::step("prompt_write", Some(attempt));
         let reply = ask(client, &messages).await?;
-        reason = match unpack(&reply, shot) {
+        reason = match unpack(&reply, plan) {
             Ok((_, details)) if creature && has_scale_comparison(details) => SCALE_FEEDBACK.into(),
             Ok((fields, details)) => {
                 match rejection(
@@ -309,8 +333,8 @@ async fn write(
                 {
                     None => {
                         return Ok(PicturePrompt {
-                            direction: shot
-                                .map(|s| format!("{}\n{fields}", s.direction()))
+                            direction: plan
+                                .map(|p| format!("{}\n{fields}", p.direction))
                                 .unwrap_or_default(),
                             details: English(details.to_owned()),
                         })
@@ -342,29 +366,36 @@ pub(super) async fn compose(
     source: &str,
     setting: &str,
 ) -> Result<PicturePrompt, ImageServiceError> {
-    write(client, Some(shot), source, setting, None).await
+    write(client, Some(&shot.plan(None)), source, setting, None).await
 }
 
 pub(super) async fn prepared_shot(
     state: &crate::AppState,
     writer: &super::prompt_model::PromptModel<'_>,
     shot: Shot,
+    picture: super::references::Picture,
     source: &str,
     setting: &str,
     references: impl Serialize,
 ) -> Result<PicturePrompt, ImageServiceError> {
+    let wardrobe = if state.settings.mode_21_plus(None) {
+        super::prompts::wardrobe_direction(picture, source)
+    } else {
+        None
+    };
+    let plan = shot.plan(wardrobe);
     let input = json!([
         writer.binding(),
         state.settings.role_settings("image_prompt", None).effort,
         matches!(shot, Shot::Neutral),
-        shot.direction(),
+        plan.direction,
         source,
         setting,
         references
     ]);
     let key = format!("shot-v1/{:x}", Sha256::digest(input.to_string().as_bytes()));
     let saved = prepared::cached(state, key, async {
-        let prepared = compose(writer.client()?, shot, source, setting).await?;
+        let prepared = write(writer.client()?, Some(&plan), source, setting, None).await?;
         serde_json::to_string(&prepared).map_err(prepared::cache_error)
     })
     .await?;

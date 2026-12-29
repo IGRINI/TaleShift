@@ -1,0 +1,3 @@
+21+ MODE. Only the following adult characters (18 or older) have the additional Lustful trait in this scene: << actors >>.
+Let it show through candid attraction, bold compliments and playful innuendo between mutually interested adults. Follow the story rating and each person's boundaries. Leave the player's feelings, words, actions and consent entirely to the player. Keep each NPC's own voice and goals.
+When describing their clothes, favor a more revealing cut suited to the setting and their existing outfit. Preserve gear and explicit wardrobe choices. Keep everyone clothed. Apply neither change to anyone under 18, childlike or of uncertain age. Never change ages or write this temporary trait into the saved character.

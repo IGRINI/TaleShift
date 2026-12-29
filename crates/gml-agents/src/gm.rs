@@ -209,6 +209,7 @@ pub struct GmRequestPolicy {
     pub bestiary: bool,
     pub content_rating: ContentRating,
     pub creative_mode: bool,
+    pub mode_21_plus: bool,
     /// Enables the picture tools and their usage guidance.
     pub pictures: bool,
 }
@@ -222,14 +223,14 @@ pub fn gm_policy_request_messages(
     policy: GmRequestPolicy,
 ) -> Value {
     let mut messages = gm_request_messages(world, gm_messages, summary);
-    messages.splice(1..1, gm_policy_messages(policy, world.narrative.is_some()));
+    messages.splice(1..1, gm_policy_messages(policy, world));
     Value::Array(messages)
 }
 
-fn gm_policy_messages(policy: GmRequestPolicy, narrative: bool) -> Vec<Value> {
-    let mut messages = vec![gm_content_rating_message(policy.content_rating)];
+fn gm_policy_messages(policy: GmRequestPolicy, world: &World) -> Vec<Value> {
+    let mut messages = gm_content_messages(policy, world);
     if policy.creative_mode {
-        messages.push(if narrative {
+        messages.push(if world.narrative.is_some() {
             json!({"role":"system","content":"Collaborate with the player's worldbuilding. Apply established Narrative facts consistently to contested actions."})
         } else {
             gm_creative_mode_message()
@@ -241,11 +242,21 @@ fn gm_policy_messages(policy: GmRequestPolicy, narrative: bool) -> Vec<Value> {
     messages
 }
 
-pub(crate) fn gm_content_rating_message(rating: ContentRating) -> Value {
-    json!({
+pub(crate) fn gm_content_messages(policy: GmRequestPolicy, world: &World) -> Vec<Value> {
+    let mut messages = vec![json!({
         "role": "system",
-        "content": render(PromptId::GmContentRating, json!({"rating": rating.as_str()})).trim(),
-    })
+        "content": render(PromptId::GmContentRating, json!({"rating": policy.content_rating.as_str()})).trim(),
+    })];
+    if policy.mode_21_plus {
+        let actors = world.adult_scene_ids();
+        if !actors.is_empty() {
+            messages.push(json!({
+                "role": "system",
+                "content": render(PromptId::GmMode21Plus, json!({"actors": actors.join(", ")})),
+            }));
+        }
+    }
+    messages
 }
 
 fn gm_creative_mode_message() -> Value {

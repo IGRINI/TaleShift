@@ -81,6 +81,8 @@ function GameSettings({ draft, settingsOptions, set }) {
         <Choice label={t("general.verbosity")} value={draft.text_verbosity || "default"}
           options={settingsOptions.text_verbosities || ["default"]} onChange={text_verbosity => set({ text_verbosity })} />
         <Rating kind="gm" draft={draft} settingsOptions={settingsOptions} set={set} />
+        <Toggle label={t("mode21Plus.label")} hint={t("mode21Plus.hint")} checked={draft.mode_21_plus}
+          onChange={mode_21_plus => set({ mode_21_plus })} />
       </section>
       <section className="settings-section">
         <h3>{t("game.actions")}</h3>

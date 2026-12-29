@@ -185,7 +185,7 @@ pub(crate) async fn prepare_portrait(
     let source = super::prompts::portrait_source(
         field("pronouns"),
         field("class_role"),
-        field("age"),
+        &gml_world::helpers::as_str(&player["age"]),
         field("physical_type"),
         field("distinctive_features"),
         field("current_appearance"),
@@ -201,6 +201,7 @@ pub(crate) async fn prepare_portrait(
         state,
         &writer,
         super::english::Shot::Neutral,
+        super::references::Picture::BasePortrait,
         &source.to_string(),
         setting,
         &expected_reference,

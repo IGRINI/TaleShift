@@ -390,6 +390,12 @@ impl World {
         }
     }
 
+    pub fn player_state_for_mode(&mut self, mode_21_plus: bool) -> Value {
+        let mut state = self.player_state_export();
+        self.add_player_mode_trait(&mut state["player_character"], mode_21_plus);
+        state
+    }
+
     /// Exact player-visible state used by both the regular state endpoint and
     /// transient per-tool synchronization. This intentionally excludes model,
     /// settings and usage metadata, which cannot change inside a tool call.

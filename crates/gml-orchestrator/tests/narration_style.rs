@@ -213,7 +213,7 @@ async fn request_authoring_and_state(client: &dyn Backend, dnd: &mut World, narr
     let draft = json!({});
     let input = "Describe the river crossing.";
     for world in [dnd, narrative] {
-        agents::generate_character(client, world, &draft, &[], &[])
+        agents::generate_character(client, world, &draft, &[], &[], false)
             .await
             .unwrap();
         agents::generate_location(client, world, &draft, &[], &[])
@@ -234,9 +234,22 @@ async fn request_authoring_and_state(client: &dyn Backend, dnd: &mut World, narr
         .await
         .unwrap();
     for author in [NativeStudio::Story, NativeStudio::Character] {
-        narrative_architect::turn(author, client, &[], &[], &draft, input, true, &mut stream)
-            .await
-            .unwrap();
+        let options = narrative_architect::Options {
+            creative_mode: true,
+            ..Default::default()
+        };
+        narrative_architect::turn(
+            author,
+            client,
+            &[],
+            &[],
+            &draft,
+            input,
+            options,
+            &mut stream,
+        )
+        .await
+        .unwrap();
     }
     agents::build_world_seed(client, input).await.unwrap();
     narrative_architect::build_seed(client, input)

@@ -199,6 +199,7 @@ fn character_generator_receives_world_lore_guardrails() {
         }),
         &[],
         &[],
+        false,
     );
     let user = messages
         .last()

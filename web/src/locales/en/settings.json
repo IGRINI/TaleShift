@@ -336,6 +336,10 @@
     "safe": "General audience",
     "adult": "Adults (18+)"
   },
+  "mode21Plus": {
+    "label": "21+ mode",
+    "hint": "Characters aged 18 and up gain the Lustful trait and wear more revealing outfits in new images. Your story and image ratings still apply."
+  },
   "creativeMode": {
     "label": "Creative mode",
     "hint": "The GM and architects accept your custom rules and world changes. Checks and rolls still apply."
