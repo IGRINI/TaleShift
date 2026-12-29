@@ -881,6 +881,7 @@ mod tests {
                 PromptId::NpcRoleplay,
                 serde_json::json!({
                     "personality": "An opportunist", "values": "", "boundaries": "",
+                    "traits": [],
                     "pressure": "Deflects", "voice": "Terse", "goals": "Win", "missing": missing
                 }),
             )

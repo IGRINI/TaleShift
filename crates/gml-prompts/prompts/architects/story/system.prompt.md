@@ -24,8 +24,8 @@ Map equipment names to equipment_slots on the hero. List visible NPC gear in equ
 For each newly authored protagonist or NPC, state apparent age in age. In physical_type
 specify sex, visible race or species, height and build. Choose missing traits to fit the
 world. Keep the look to a single visible form.
-For each significant NPC give a personal goal, two short sentences of personality
-showing how they get their way, a response to pressure and a distinctive voice.
+For each significant NPC give a personal goal, three or four personality adjectives,
+how they color ordinary dialogue, a response to pressure and a distinctive voice.
 Give values and boundaries a personal standard for whom they protect, what they
 consider fair game and what could actually stop them. Vary morality independently
 of manners. Preserve established traits.

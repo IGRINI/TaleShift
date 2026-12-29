@@ -1690,6 +1690,18 @@
 .debug-grid b { display: block; margin-top: 2px; color: var(--text-1); font-size: 12px; line-height: 1.25; word-break: break-word; }
 .debug-stack { display: flex; flex-direction: column; gap: 4px; }
 .debug-npcs { display: flex; flex-direction: column; gap: 8px; }
+.dbg-traits { display: grid; gap: 6px; min-width: 0; color: var(--text-2); font-size: 13px; }
+.debug-npc .dbg-traits { margin: 0 12px 12px; }
+.dbg-traits small { color: var(--text-3); font-size: 12px; line-height: 1.4; }
+.dbg-trait-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.dbg-trait-list .dbg-trait {
+  display: inline-flex; align-items: center; padding: 4px 10px; cursor: pointer;
+  border: 1px solid var(--brand-line); border-radius: 999px;
+  background: var(--brand-tint); color: var(--brand-text); font-size: 13px; line-height: 1.35;
+}
+.dbg-trait-list .dbg-trait:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  border-color: var(--brand); color: var(--text-1);
+}
 .debug-npc summary span { display: flex; flex-direction: column; min-width: 0; }
 .debug-npc summary b { color: var(--text-1); font-size: 14px; }
 .debug-npc summary em { color: var(--text-3); font-style: normal; font-size: 11px; font-weight: 500; }

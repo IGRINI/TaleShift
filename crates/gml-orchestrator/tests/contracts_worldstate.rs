@@ -316,6 +316,7 @@ fn note_memory_records_player_known_npc_name_without_legacy_state_record() {
             life_status_note: String::new(),
             condition: String::new(),
             personality: String::new(),
+            personality_tags: Vec::new(),
             values: String::new(),
             habits: String::new(),
             pressure_response: String::new(),

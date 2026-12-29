@@ -64,11 +64,15 @@ pub fn character_generator_messages(
                     &npc.personality
                 };
                 let mut line = format!("- {}; {}; {}", npc.name, npc.role, clip_phrase(cue));
-                if (world.scene.present_npcs.contains(&npc.npc_id)
-                    || request["role"].as_str() == Some(npc.role.as_str()))
-                    && !npc.values.trim().is_empty()
+                if world.scene.present_npcs.contains(&npc.npc_id)
+                    || request["role"].as_str() == Some(npc.role.as_str())
                 {
-                    line.push_str(&format!("; {}", clip_phrase(&npc.values)));
+                    if !npc.personality_tags.is_empty() {
+                        line.push_str(&format!("; {}", npc.personality_tags.join(", ")));
+                    }
+                    if !npc.values.trim().is_empty() {
+                        line.push_str(&format!("; {}", clip_phrase(&npc.values)));
+                    }
                 }
                 line
             })

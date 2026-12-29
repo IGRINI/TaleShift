@@ -5764,7 +5764,7 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
             .unwrap_or("")
             .to_string()
     };
-    let card = gml_world::Npc {
+    let mut card = gml_world::Npc {
         npc_id: npc_id.clone(),
         name: name.clone(),
         origin_site_id: request
@@ -5796,6 +5796,7 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
         life_status_note: String::new(),
         condition: String::new(),
         personality: generated_str(generated, "personality"),
+        personality_tags: Vec::new(),
         values: generated_str(generated, "values"),
         habits: generated_str(generated, "habits"),
         pressure_response: generated_str(generated, "pressure_response"),
@@ -5812,6 +5813,7 @@ fn commit_generated_npc(session: &mut Session, request: &Value, generated: &Valu
         default_whereabouts: None,
         card_revision: 0,
     };
+    card.assign_personality(&world_seed);
     session.world.npcs.insert(npc_id.clone(), card);
     if !name.is_empty() && !session.world.extra_proper_nouns.contains(&name) {
         session.world.extra_proper_nouns.push(name.clone());
@@ -6086,6 +6088,7 @@ async fn npc_turn_stream_with_tools(
     let role = render_prompt(
         PromptId::NpcRoleplay,
         json!({
+            "traits": npc.speech_traits(session.world.world_canon.content_locale),
             "personality": npc.personality.trim().chars().take(480).collect::<String>(),
             "goals": npc.personal_goals().chars().take(320).collect::<String>(),
             "values": npc.values.trim().chars().take(200).collect::<String>(),

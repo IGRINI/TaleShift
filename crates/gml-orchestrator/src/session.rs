@@ -991,10 +991,11 @@ impl Session {
     /// canonical constructor for persisted and newly-created histories.
     pub fn with_world_binding(
         client: Arc<dyn Backend>,
-        world: World,
+        mut world: World,
         npc_client_factory: ClientFactory,
         model_binding: ModelBinding,
     ) -> Self {
+        world.ensure_personality_tags();
         Session {
             bestiary: None,
             trophy_model: None,
@@ -1774,6 +1775,11 @@ impl Session {
     /// dropped the card re-injects a fresh one) and BEFORE the request is built.
     /// Append-only and idempotent: no persisted message is ever rewritten.
     pub fn ensure_npc_card_injected(&mut self, npc_id: &str) {
+        if let Some(npc) = self.world.npcs.get_mut(npc_id) {
+            if npc.personality_tags.is_empty() {
+                npc.assign_personality(&self.world.world_canon.world_seed);
+            }
+        }
         let (rev, card_msg, update_msg) = match self.world.npcs.get(npc_id) {
             Some(npc) => (
                 npc.card_revision,

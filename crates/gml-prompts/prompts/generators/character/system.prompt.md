@@ -63,7 +63,7 @@ descriptions, not output-language requirements.
   "current_appearance": "Complete current appearance: clothing, hairstyle, and visible condition right now",
   "equipment_slots": {"body": "Visible worn gear only. Use occupied slots from head, body, legs, gloves, amulet, ring_1, ring_2, back, feet, shirt, main_hand and off_hand or both_hands. Keep gear out of current_appearance."},
   "persona": "Observable manner and typical choices",
-  "personality": "Traits expressed through habits and reactions",
+  "personality": "Temperament adjectives and how these traits color conversation",
   "values": "Whose interests count and what this person considers fair game",
   "habits": "Noticeable habits",
   "pressure_response": "How the character behaves under pressure",

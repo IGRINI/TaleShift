@@ -26,6 +26,7 @@ pub mod legacy_fate;
 pub mod model;
 pub mod narrative;
 pub mod narrative_setup;
+pub mod personality;
 mod public_state;
 pub mod politics;
 pub mod quests;

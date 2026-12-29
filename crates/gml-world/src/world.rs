@@ -787,6 +787,7 @@ impl World {
                     actor.agenda.clone()
                 },
                 personality: String::new(),
+                personality_tags: Vec::new(),
                 values: String::new(),
                 habits: String::new(),
                 pressure_response: String::new(),
@@ -1458,6 +1459,7 @@ impl World {
                 condition: get_str(raw, "condition"),
                 persona,
                 personality: get_str(raw, "personality"),
+                personality_tags: Vec::new(),
                 values: get_str(raw, "values"),
                 habits: get_str(raw, "habits"),
                 pressure_response: get_str(raw, "pressure_response"),
@@ -1564,6 +1566,7 @@ impl World {
                 life_status_note: String::new(),
                 condition: String::new(),
                 personality: String::new(),
+                personality_tags: Vec::new(),
                 values: String::new(),
                 habits: String::new(),
                 pressure_response: String::new(),
@@ -6360,6 +6363,9 @@ impl World {
         }
         let npc = self.npcs.get_mut(npc_id).expect("existing NPC");
         let changed = Self::apply_npc_character_fields(npc, &map, DEBUG_NPC_CHARACTER_FIELDS);
+        if changed.contains("personality") {
+            npc.assign_personality(&self.world_canon.world_seed);
+        }
         if changed.iter().any(|field| field != "color") {
             npc.card_revision += 1;
         }
@@ -6410,6 +6416,9 @@ impl World {
             .get_mut(&resolved_id)
             .expect("resolved NPC must exist");
         let mut changed = Self::apply_npc_character_fields(npc, &map, GM_NPC_CHARACTER_FIELDS);
+        if changed.contains("personality") {
+            npc.assign_personality(&self.world_canon.world_seed);
+        }
         if let Some(additions) = map.get("distinctive_features_add") {
             if Self::append_distinctive_features(&mut npc.distinctive_features, additions) {
                 changed.insert("distinctive_features".to_string());

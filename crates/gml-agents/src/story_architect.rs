@@ -239,7 +239,7 @@ fn draft_story_plot_schema() -> Value {
             "age": {"type":"string","description":"Apparent age or age range."},
             "physical_type": {"type":"string","description":"Sex, visible race or species, height and build of the ordinary form."},
             "persona": {"type": "string", "description": "How they present — manner, mood, and surface."},
-            "personality": {"type": "string", "description": "Two short sentences on how they make choices and what can sway them."},
+            "personality": {"type": "string", "description": "Temperament adjectives and how they shape the character's speech."},
             "values": {"type": "string"},
             "habits": {"type": "string"},
             "pressure_response": {"type": "string"},

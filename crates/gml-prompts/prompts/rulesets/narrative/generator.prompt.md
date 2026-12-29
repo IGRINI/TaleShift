@@ -20,7 +20,7 @@ In a mapped world use the GM's supplied place names and directions for the NPC's
 <% include "npc/author.prompt.md" %>
 Include this required set of fields alongside name and role in the same object:
 "persona":"first impression",
-"personality":"two short sentences describing how they act and what sways them",
+"personality":"temperament adjectives and how they sound in conversation",
 "goals":["one to three personal aims"],
 "pressure_response":"what they do when cornered",
 "values":"who matters and what conduct they find acceptable", "habits":"a telling habit",

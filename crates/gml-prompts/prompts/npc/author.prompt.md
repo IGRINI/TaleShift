@@ -1,11 +1,12 @@
 Give each significant NPC a playable disposition in their top-level fields.
-- persona is the impression they give in public. In personality write two short sentences
-  for the performer. Show what they instinctively notice and how they go after what they
-  want. Include a weakness, appetite or contradiction when it changes a choice. Keep the
-  description under 40 words and each supporting cue to a single phrase.
+- persona is the impression they give in public. Start personality with three or four
+  distinct temperament adjectives. Describe in one short sentence how these traits
+  sound when speaking to someone, across topics and situations. A scene action or
+  a wish alone is insufficient. Keep the description under 40 words.
 - Give them a personal motive in goals that matters even if the hero leaves. In
   pressure_response say how they react when something they care about is at risk.
-  Give voice a distinct conversational rhythm and degree of precision. A habit is optional.
+  Give voice a distinct conversational rhythm, vocabulary and degree of precision
+  in a short phrase. Keep example dialogue out of voice. A habit is optional.
 - Write a personal moral code in two short, concrete strings. In values say whose
   interests count and what conduct they consider fair game. In boundaries say where
   they draw the line or what actually stops them if they have no scruples about it.

@@ -83,6 +83,8 @@ pub struct Npc {
     pub condition: String,
     #[serde(default)]
     pub personality: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub personality_tags: Vec<String>,
     #[serde(default)]
     pub values: String,
     #[serde(default)]

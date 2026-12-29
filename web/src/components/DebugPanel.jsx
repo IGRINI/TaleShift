@@ -371,7 +371,26 @@ function SceneEditor({ scene, npcs, onSave }) {
   );
 }
 
-// --- Редактор карточки персонажа (полная карточка) ---
+export function PersonalityTags({ npc, editing = false }) {
+  const { t, i18n } = useTranslation("developer");
+  if (!npc.personality_tags?.length) return null;
+  const lang = (i18n.resolvedLanguage || i18n.language || "en").startsWith("ru") ? "ru" : "en";
+  return (
+    <div className="dbg-traits">
+      <b>{t("debug.fields.traits")}</b>
+      <div className="dbg-trait-list">
+        {npc.personality_tags.map(tag => (
+          <Tooltip key={tag.id} className="dbg-trait" pinnable
+            content={<TipContent title={tag[lang]} note={tag[lang + "_speech"]} />}>
+            {tag[lang]}
+          </Tooltip>
+        ))}
+      </div>
+      {editing && <small>{t("debug.fields.traitHint")}</small>}
+    </div>
+  );
+}
+
 function NpcEditor({ npc, statusLabels, onSave, narrative }) {
   const { t } = useTranslation("developer");
   const mechanics = npc.mechanics || {};
@@ -478,7 +497,8 @@ function NpcEditor({ npc, statusLabels, onSave, narrative }) {
 
       <EditField label={t("debug.fields.currentAppearance")}><textarea rows={2} value={d.current_appearance} onChange={(e) => set({ current_appearance: e.target.value })} /></EditField>
       <EditField label={t("debug.fields.description")}><textarea rows={2} value={d.persona} onChange={(e) => set({ persona: e.target.value })} /></EditField>
-      <EditField label={t("debug.fields.personality")}><textarea rows={2} value={d.personality} onChange={(e) => set({ personality: e.target.value })} /></EditField>
+      <PersonalityTags npc={npc} editing />
+      <EditField label={t("debug.fields.behavior")}><textarea rows={2} value={d.personality} onChange={(e) => set({ personality: e.target.value })} /></EditField>
       <EditField label={t("debug.fields.values")}><textarea rows={2} value={d.values} onChange={(e) => set({ values: e.target.value })} /></EditField>
       <EditField label={t("debug.fields.habits")}><textarea rows={2} value={d.habits} onChange={(e) => set({ habits: e.target.value })} /></EditField>
       <EditField label={t("debug.fields.pressureResponse")}><textarea rows={2} value={d.pressure_response} onChange={(e) => set({ pressure_response: e.target.value })} /></EditField>
@@ -969,9 +989,10 @@ function NpcCard({ npc, statusLabels = {}, onEdit, basePortraitActions, onPortra
       </div>
 
       <h4>{t("debug.npcCard.personality")}</h4>
+      <PersonalityTags npc={npc} />
       <TextBlock>{npc.persona}</TextBlock>
       <DebugList items={[
-        npc.personality && t("debug.npcCard.trait", { label: t("debug.fields.personality"), value: npc.personality }),
+        npc.personality && t("debug.npcCard.trait", { label: t("debug.fields.behavior"), value: npc.personality }),
         npc.values && t("debug.npcCard.trait", { label: t("debug.fields.values"), value: npc.values }),
         npc.habits && t("debug.npcCard.trait", { label: t("debug.fields.habits"), value: npc.habits }),
         npc.pressure_response && t("debug.npcCard.trait", { label: t("debug.fields.underPressure"), value: npc.pressure_response }),

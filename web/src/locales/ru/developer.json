@@ -330,6 +330,8 @@
       "publicLabel": "Публичный ярлык", "publicLabelPlaceholder": "трактирщик", "knownName": "Известное имя", "age": "Возраст",
       "physicalTypeNpc": "Тип/размер/вид", "physicalType": "Тип/вид", "currentAppearance": "Текущий внешний вид", "features": "Приметы", "lifeStatus": "Статус жизни",
       "statusNote": "Заметка статуса", "currentCondition": "Текущее состояние", "description": "Описание", "personality": "Характер",
+      "traits": "Черты характера", "behavior": "Поведение и мотивы",
+      "traitHint": "Нажмите на черту, чтобы узнать, как она влияет на речь. Для нового подбора впишите прилагательные в описание поведения и сохраните карточку.",
       "values": "Ценности", "habits": "Привычки", "pressureResponse": "Реакция на давление", "underPressure": "Под давлением",
       "boundaries": "Границы", "voice": "Голос", "goals": "Мотивы", "knowledge": "Что знает",
       "secretNoContext": "Секрет (в контекст ГМ не попадает)", "mechanics": "Механика", "ac": "КД",

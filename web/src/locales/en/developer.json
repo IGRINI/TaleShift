@@ -330,6 +330,8 @@
       "publicLabel": "Public label", "publicLabelPlaceholder": "innkeeper", "knownName": "Known name", "age": "Age",
       "physicalTypeNpc": "Type/size/species", "physicalType": "Type/species", "currentAppearance": "Current appearance", "features": "Distinctive features", "lifeStatus": "Life status",
       "statusNote": "Status note", "currentCondition": "Current condition", "description": "Description", "personality": "Personality",
+      "traits": "Personality traits", "behavior": "Behavior and motives",
+      "traitHint": "Select a trait to see how it shapes speech. To change the selection, add adjectives to the behavior description and save the card.",
       "values": "Values", "habits": "Habits", "pressureResponse": "Response under pressure", "underPressure": "Under pressure",
       "boundaries": "Boundaries", "voice": "Voice", "goals": "Motives", "knowledge": "Knowledge",
       "secretNoContext": "Secret (not included in GM context)", "mechanics": "Mechanics", "ac": "AC",

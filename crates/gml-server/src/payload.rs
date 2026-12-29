@@ -701,6 +701,7 @@ pub fn debug_data(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeS
             "whereabouts": whereabouts,
             "persona": npc.persona,
             "personality": npc.personality,
+            "personality_tags": npc.personality_traits(),
             "values": npc.values,
             "habits": npc.habits,
             "pressure_response": npc.pressure_response,

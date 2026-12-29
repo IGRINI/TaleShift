@@ -49,6 +49,60 @@ fn challenge() -> Value {
 }
 
 #[tokio::test]
+async fn old_complete_role_gets_stable_speech_traits_before_the_first_reply() {
+    let (session, _) = old_acquaintance(vec![]);
+    let mut snapshot = session.to_payload();
+    let old = &mut snapshot["world"]["npcs"]["ari"];
+    old.as_object_mut().unwrap().remove("personality_tags");
+    old["pronouns"] = json!("она/её");
+    old["personality"] = json!("Ищет предлог побыть вдвоём.");
+    old["voice"] =
+        json!("Говорит негромко. Задаёт по одному вопросу и даёт собеседнику договорить.");
+    old["pressure_response"] = json!("Прямо говорит, что её задело.");
+    old["values"] = json!("Дружба");
+    old["boundaries"] = json!("Не предаст друзей.");
+    let mut restored = Session::from_payload(&snapshot, client(), factory()).unwrap();
+    let before = restored.world.npcs["ari"].personality_tags.clone();
+    assert!(before.contains(&"affectionate".into()));
+    assert!(before.contains(&"curious".into()));
+    assert!(before.contains(&"soft_spoken".into()));
+    let (actor, seen) = scripted(
+        "npc",
+        vec![json!({
+            "response":"А ты?", "personality_tags":["rude"],"portrayal":{"personality_tags":["rude"]}
+        })],
+    );
+    restored.npc_clients.insert("ari".into(), actor);
+    let (_, reply) = run_tool_collect(&mut restored, "ask_npc", &challenge()).await;
+    let calls = seen.lock().unwrap();
+    let prompt = calls[0].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(prompt.contains("ласковая: Придаёт даже коротким ответам личную теплоту"));
+    assert!(prompt.contains("любознательная: Цепляется за интересную подробность"));
+    assert!(!prompt.contains("Complete portrayal FIRST"));
+    assert!(!reply.full.contains("ласковая"));
+    assert!(!reply.model.contains("personality_tags"));
+    restored.commit_turn();
+    let saved = restored.to_payload();
+    assert_eq!(
+        saved["world"]["npcs"]["ari"]["personality_tags"],
+        json!(before)
+    );
+    let mut next = Session::from_payload(&saved, client(), factory()).unwrap();
+    assert_eq!(next.world.npcs["ari"].personality_tags, before);
+    next.try_apply_debug_edit(
+        "ari",
+        &json!({"fields":{"personality":"Дерзкая, упрямая, раскрепощённая"}}),
+    )
+    .unwrap();
+    let tags = &next.world.npcs["ari"].personality_tags;
+    for key in ["cheeky", "stubborn", "uninhibited"] {
+        assert!(tags.iter().any(|id| id == key));
+    }
+}
+
+#[tokio::test]
 async fn personal_standards_reach_the_actor_even_if_other_traits_are_missing() {
     let (mut session, seen) = old_acquaintance(vec![json!({
         "aim":"Keep the prize",
@@ -234,6 +288,7 @@ async fn live_generation_retains_motivation_and_compares_behavior_without_public
     assert!(prompt.contains("playable disposition"));
     let npc = &session.world.npcs[id];
     assert!(npc.missing_portrayal().is_empty());
+    assert!((5..=6).contains(&npc.personality_tags.len()));
     assert_eq!(npc.goals, "Win the contest");
     assert_eq!(
         session.world.world_canon.actors[id].goals,
