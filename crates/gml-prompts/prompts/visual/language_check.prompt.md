@@ -9,6 +9,8 @@ must be drawable in this shot. Reject narration, voices, unseen or conditional a
 an inactive alternate form named even in a negation, and invented details that contradict
 the source. For a neutral reference, check the five identifying traits against the ordinary
 visible form. Allow concrete choices consistent with the available description when a trait is missing.
+<% if adult_scene is defined and adult_scene %>For this hand-drawn illustration of consenting adults, compare the candidate to player_action, visible_actions, interaction and the current looks. They take priority over a conflicting camera or shot. Reject a reaction-only portrait when an ongoing action is established. Check who acts on whom, the actual contact point, body positions and the state of dress. Reject invented clothing or coverage, omitted visible contact, and photorealism. Do not require an attempted action that was declined, interrupted or superseded. Give precise correction instructions using only scene facts.
+<% endif -%>
 Return {"english_only":true,"fits_shot":true} on success. On failure set the relevant flag
 to false and give a short actionable English "correction".
 <% else %>

@@ -119,7 +119,7 @@ fn plain_script(text: &str) -> bool {
 const LANGUAGE_FEEDBACK: &str =
     "Rewrite every non-English word or phrase in English, including tags and setting.";
 
-async fn rejection(
+pub(super) async fn rejection(
     client: &dyn Backend,
     text: &str,
     brief: Option<&Value>,
@@ -150,7 +150,7 @@ async fn rejection(
     }
     let system = render_prompt(
         PromptId::VisualLanguageCheck,
-        json!({"visual":brief.is_some()}),
+        json!({"visual":brief.is_some(), "adult_scene":brief.is_some_and(|b| b["adult_scene"] == true)}),
     )
     .expect("embedded image language check");
     let input = match brief {

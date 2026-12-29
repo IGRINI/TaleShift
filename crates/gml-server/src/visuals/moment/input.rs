@@ -157,8 +157,11 @@ impl MomentInput {
             let source = latest()
                 .map(|row| &row["event"]["data"])
                 .find(|data| data["romance"] == true)?;
+            let mut frame: super::super::romance::SceneImage =
+                serde_json::from_str(source["prompt"].as_str()?).ok()?;
+            frame.include_actions(&runtime.transcript, runtime.turn_count);
             return Some(Self {
-                romance: Some(serde_json::from_str(source["prompt"].as_str()?).ok()?),
+                romance: Some(frame),
                 turn: runtime.turn_count,
                 receipt,
                 location,

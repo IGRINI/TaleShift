@@ -1,0 +1,1 @@
+No card change has been applied. Decide first if this action starts a mutual private scene. If so, call start_romance_scene alone now. Otherwise reissue the ordinary game tools needed for this action.

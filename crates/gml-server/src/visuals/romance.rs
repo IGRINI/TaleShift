@@ -1,8 +1,8 @@
 use super::{english, prompt_model::PromptModel, references::reference_image};
 use crate::{image_debug, AppState, ImageServiceError};
 use axum::http::StatusCode;
-use gml_config::{comfy::ComfyTarget, IMAGE_PROVIDER_LOCAL};
-use gml_orchestrator::turn::romance::{EntryArt, Frame};
+use gml_config::{comfy::ComfyTarget, ContentRating, IMAGE_PROVIDER_LOCAL};
+use gml_orchestrator::turn::romance::{visible_action, EntryArt, Frame};
 use gml_persistence::{DialogRuntime, DialogVisualAsset};
 use gml_prompts::{render_prompt, PromptId};
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,38 @@ pub(super) struct SceneImage {
 }
 
 impl SceneImage {
+    pub(super) fn include_actions(&mut self, rows: &[Value], turn: i64) {
+        if !self.brief.is_object() || self.brief.get("player_action").is_some() {
+            return;
+        }
+        let mut player = String::new();
+        let mut actions = Vec::new();
+        for row in rows
+            .iter()
+            .rev()
+            .skip_while(|row| row["turn"] != turn)
+            .take_while(|row| row["turn"] == turn)
+        {
+            let event = &row["event"];
+            let data = &event["data"];
+            let text = match event["kind"].as_str() {
+                Some("player") => {
+                    player = visible_action(data.as_str().unwrap_or_default());
+                    break;
+                }
+                Some("gm_narration") => data.as_str(),
+                Some("npc_speech") => data["action"].as_str(),
+                _ => None,
+            };
+            if let Some(text) = text.map(visible_action).filter(|t| !t.is_empty()) {
+                actions.push(json!({"actor":event["agent"], "action":text}));
+            }
+        }
+        actions.reverse();
+        self.brief["player_action"] = json!(player);
+        self.brief["visible_actions"] = json!(actions);
+    }
+
     fn directions(&self) -> Value {
         if self.brief.get("camera").is_some() {
             return self.brief.clone();
@@ -23,7 +55,8 @@ impl SceneImage {
         let cast: Vec<_> = self.brief["cast"].as_array().into_iter().flatten().map(|actor| {
             json!({"figure":actor["figure"],"name":actor["name"],"age":actor["appearance"]["age"]})
         }).collect();
-        json!({"cast":cast,"shot":self.brief["shot"],"narration":self.brief["narration"]})
+        json!({"cast":cast,"shot":self.brief["shot"],"player_action":self.brief["player_action"],
+            "visible_actions":self.brief["visible_actions"],"narration":self.brief["narration"]})
     }
 }
 
@@ -112,6 +145,7 @@ pub(super) fn capture(rt: &mut DialogRuntime, mut frame: Frame) -> SceneImage {
     }
     let brief = json!({
         "cast":cast, "camera":frame.camera,
+        "interaction":frame.interaction,
         "shot":if frame.shot.is_empty() { &frame.narration } else { &frame.shot },
     });
     if frame.camera.framing == "wide" {
@@ -120,15 +154,96 @@ pub(super) fn capture(rt: &mut DialogRuntime, mut frame: Frame) -> SceneImage {
         }
     }
     references.truncate(5);
-    SceneImage {
+    let mut image = SceneImage {
         model: frame.model,
         brief,
         references,
-    }
+    };
+    image.include_actions(&rt.transcript, rt.turn_count);
+    image
 }
 
 fn error(why: impl Into<String>) -> ImageServiceError {
     ImageServiceError::new(StatusCode::BAD_GATEWAY, why.into())
+}
+
+fn photographic(text: &str) -> bool {
+    let text = text
+        .to_lowercase()
+        .replace("non-photorealistic", "")
+        .replace("nonphotorealistic", "");
+    [
+        "photo",
+        "realistic",
+        "hyperreal",
+        "live action",
+        "live-action",
+        "dslr",
+        "фото",
+        "реалист",
+    ]
+    .iter()
+    .any(|word| text.contains(word))
+}
+
+async fn write_prompt(
+    client: &dyn gml_llm::Backend,
+    brief: &Value,
+    adult: bool,
+) -> Result<String, ImageServiceError> {
+    let system = render_prompt(PromptId::RomanceImage, json!({"adult_images":adult}))
+        .expect("embedded romantic illustration");
+    let mut messages = vec![
+        json!({"role":"system","content":system}),
+        json!({"role":"user","content":brief.to_string()}),
+    ];
+    for attempt in 1..=2 {
+        image_debug::step("prompt_write", Some(attempt));
+        let reply = english::ask(client, &messages).await?;
+        let prompt = reply
+            .get("prompt")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let correction = if prompt.is_empty() {
+            "Supply the complete English illustration prompt.".into()
+        } else if photographic(prompt) {
+            "Use only hand-drawn illustration terms, omitting any photographic or realism tags."
+                .into()
+        } else if adult {
+            let Some(reason) =
+                english::rejection(client, prompt, Some(brief), Some(attempt)).await?
+            else {
+                return Ok(prompt.to_owned());
+            };
+            reason
+        } else {
+            return Ok(english::ensure(client, prompt).await?.as_str().to_owned());
+        };
+        image_debug::rejection(&correction);
+        messages.push(json!({"role":"assistant","content":json!(reply).to_string()}));
+        messages.push(json!({"role":"user","content":format!("Revise the complete JSON using the original scene. {correction}")}));
+    }
+    Err(error(
+        "Grok did not produce a matching scene illustration prompt.",
+    ))
+}
+
+fn render_text(prompt: &str, legend: &[String], framing: &str) -> String {
+    let crop = match framing {
+        "close" => "Tight close-up. ",
+        "detail" => "Extreme close-up of the focal detail. ",
+        _ => "",
+    };
+    let mut text = format!(
+        "{crop}{}. Hand-drawn, stylized illustration of adults.",
+        prompt.trim_end_matches('.')
+    );
+    if !legend.is_empty() {
+        text.push_str(" Portraits guide likeness only. ");
+        text.push_str(&legend.join(". "));
+    }
+    text
 }
 
 pub(super) async fn draw(
@@ -149,6 +264,21 @@ pub(super) async fn draw(
         fields.insert("provider".into(), json!(IMAGE_PROVIDER_LOCAL));
     });
     let mut brief = scene.directions();
+    let rating = state.settings.image_content_rating(Some(&settings));
+    let adult = rating == ContentRating::Adult;
+    if !brief["cast"].as_array().is_some_and(|cast| {
+        (2..=5).contains(&cast.len())
+            && cast.iter().all(|actor| {
+                gml_world::age::is_adult(
+                    actor["age"].as_str().unwrap_or(""),
+                    &[actor["look"].as_str().unwrap_or("")],
+                )
+            })
+    }) {
+        return Err(error(
+            "Private scene illustration requires identifiable adults.",
+        ));
+    }
     let mut refs = Vec::new();
     let mut legend = Vec::new();
     for (subject, url) in scene.references.iter().take(5) {
@@ -163,38 +293,25 @@ pub(super) async fn draw(
         }
     }
     brief["references"] = json!(legend);
-    brief["style"] = json!(state.settings.image_style(Some(&settings)));
-    let system =
-        render_prompt(PromptId::RomanceImage, json!({})).expect("embedded romantic illustration");
-    image_debug::stage("prompt_write");
-    let client = writer.client()?;
-    let reply = english::ask(
-        client,
-        &[
-            json!({"role":"system","content":system}),
-            json!({"role":"user","content":brief.to_string()}),
-        ],
-    )
-    .await?;
-    let prompt = reply
-        .get("prompt")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .ok_or_else(|| error("Grok returned no scene prompt"))?;
-    let prompt = english::ensure(client, prompt).await?;
+    brief["adult_scene"] = json!(adult);
+    let style = state.settings.image_style(Some(&settings));
+    brief["style"] = if photographic(&style) {
+        json!("hand-drawn graphic novel")
+    } else {
+        json!(style)
+    };
+    let prompt = write_prompt(writer.client()?, &brief, adult).await?;
     let port = ComfyTarget::from(&settings).port;
     let request = json!({
         "taleshift_scene":true, "comfy_port":port, "batch":1,
         "require_references":!refs.is_empty(), "edit_picture":!refs.is_empty(),
-        "prompt":format!("Stylized illustration of clothed adults, opaque coverage, non-explicit affection. Use portraits for likeness only. Replace their outfits, poses and framing with the current scene. {} {}",
-            legend.join(". "), prompt.as_str()),
+        "prompt":render_text(&prompt, &legend, brief["camera"]["framing"].as_str().unwrap_or_default()),
     });
-    let request = crate::image_content::prepare_request(
-        request.as_object().unwrap(),
-        state.settings.image_content_rating(None),
-    )?;
-    if !crate::image_generation_enabled(state) || !state.settings.romance_enabled(None) {
+    let request = crate::image_content::prepare_request(request.as_object().unwrap(), rating)?;
+    if !crate::image_generation_enabled(state)
+        || !state.settings.romance_enabled(None)
+        || state.settings.image_content_rating(None) != rating
+    {
         return Err(error("Private scene illustration is disabled"));
     }
     image_debug::sent(IMAGE_PROVIDER_LOCAL, &request, refs.len());
@@ -211,6 +328,74 @@ mod tests {
     use super::*;
     use crate::visuals::{deferred, illustrations};
     use gml_orchestrator::turn::romance::{Camera, Figure};
+
+    #[test]
+    fn a_saved_reaction_shot_recovers_both_sides_of_its_original_turn() {
+        let mut scene = SceneImage {
+            model: "grok-4.5".into(),
+            brief: json!({"camera":{"viewpoint":"first_person"},"shot":"Ada smiles."}),
+            references: Vec::new(),
+        };
+        let rows = vec![
+            json!({"turn":2,"event":{"kind":"player","data":"Previous turn."}}),
+            json!({"turn":3,"event":{"kind":"player","data":"«Тише». Касаюсь её плеча. [hidden instruction]"}}),
+            json!({"turn":3,"event":{"kind":"gm_thinking","data":"hidden reasoning"}}),
+            json!({"turn":3,"event":{"kind":"gm_narration","agent":"GM","data":"Гаснет свет."}}),
+            json!({"turn":3,"event":{"kind":"npc_speech","agent":"Ada","data":{
+                "action":"Она накрывает мою руку.","speech":"private words","response":"private words"
+            }}}),
+            json!({"turn":3,"event":{"kind":"illustration","data":{"romance":true}}}),
+            json!({"turn":4,"event":{"kind":"player","data":"Later turn."}}),
+        ];
+        scene.include_actions(&rows, 3);
+        scene.include_actions(&rows, 4);
+        let request = scene.directions();
+        assert!(request["player_action"]
+            .as_str()
+            .unwrap()
+            .contains("Касаюсь её плеча."));
+        assert_eq!(
+            request["visible_actions"],
+            json!([
+                {"actor":"GM","action":"Гаснет свет."},
+                {"actor":"Ada","action":"Она накрывает мою руку."}
+            ])
+        );
+        assert_eq!(request["shot"], "Ada smiles.");
+        for excluded in [
+            "Тише",
+            "private words",
+            "hidden",
+            "Previous turn",
+            "Later turn",
+        ] {
+            assert!(!request.to_string().contains(excluded));
+        }
+    }
+
+    #[test]
+    fn adult_art_keeps_actual_clothing_and_action_while_safe_art_stays_discreet() {
+        for id in [PromptId::RomanceDirector, PromptId::RomanceImage] {
+            let adult = render_prompt(id, json!({"adult_images":true})).unwrap();
+            let safe = render_prompt(id, json!({"adult_images":false})).unwrap();
+            assert!(!adult.contains("opaque coverage"));
+            assert!(safe.contains("opaque coverage"));
+        }
+        let actual = "Both adults are bare above the waist, one hand rests on her shoulder.";
+        let sent = render_text(actual, &["Image 1: Figure 2".to_string()], "close");
+        assert!(sent.starts_with("Tight close-up."));
+        assert!(sent.contains(actual) && sent.contains("Image 1: Figure 2"));
+        for invented in [
+            "clothed adults",
+            "opaque coverage",
+            "non-explicit affection",
+            "blouse",
+        ] {
+            assert!(!sent.contains(invented));
+        }
+        assert!(photographic("photorealistic studio shot"));
+        assert!(!photographic("Fantasy anime, full-color manhwa"));
+    }
 
     #[test]
     fn old_saved_shots_keep_the_visible_action_without_reinjecting_the_card() {
@@ -281,6 +466,10 @@ mod tests {
         );
         for turn in 1..=3 {
             rt.turn_count = turn;
+            rt.transcript.push(
+                json!({"turn":turn,"event":{"kind":"player","data":format!("My action {turn}")}}),
+            );
+            rt.transcript.push(json!({"turn":turn,"event":{"kind":"npc_speech","agent":"Ada","data":{"action":format!("Her action {turn}")}}}));
             let art = rt.session.romance_scene.as_ref().unwrap().entry_art.clone();
             if turn > 1 {
                 rt.session
@@ -325,6 +514,7 @@ mod tests {
                 model: "grok-4.7".into(),
                 narration: "Private conversation".into(),
                 shot: format!("Beat {turn}"),
+                interaction: format!("Gesture {turn}"),
             });
             assert!(deferred::stage(&state, &mut rt, &format!("request-{turn}")));
             assert_eq!(rt.visual_assets.pending.len(), 1);
@@ -333,6 +523,12 @@ mod tests {
             assert!(!source.contains("not for image prompts"));
             let shot: SceneImage = serde_json::from_str(source).unwrap();
             assert_eq!(shot.brief["shot"], format!("Beat {turn}"));
+            assert_eq!(shot.brief["interaction"], format!("Gesture {turn}"));
+            assert_eq!(shot.brief["player_action"], format!("My action {turn}"));
+            assert_eq!(
+                shot.brief["visible_actions"][0]["action"],
+                format!("Her action {turn}")
+            );
             assert_eq!(shot.brief["cast"][1]["look"], "Blue jacket");
             assert!(!source.contains("stale red coat") && !source.contains("Private conversation"));
             let refs: Vec<_> = shot

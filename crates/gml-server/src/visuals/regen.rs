@@ -326,10 +326,15 @@ async fn illustration(
     let lookup = id.clone();
     let (prompt, mut source, binding, original, origin, setting) =
         read(state, chat_id, move |runtime| {
-            let (_, data) = illustrations::find(runtime, &lookup)?;
+            let (index, data) = illustrations::find(runtime, &lookup)?;
             let prompt = data.get("prompt").and_then(Value::as_str)?.to_string();
             let source = if data["romance"] == true {
-                IllustrationSource::Romance(serde_json::from_str(&prompt).ok()?)
+                let mut scene: super::romance::SceneImage = serde_json::from_str(&prompt).ok()?;
+                scene.include_actions(
+                    &runtime.transcript,
+                    runtime.transcript[index]["turn"].as_i64()?,
+                );
+                IllustrationSource::Romance(scene)
             } else if let Some(kind) = data.get("handout_kind") {
                 IllustrationSource::Handout(serde_json::from_value(kind.clone()).ok()?)
             } else {

@@ -465,6 +465,8 @@ async fn drive(
         journal_turn_state.unwrap_or_else(|| TurnToolState::new(session, mode_21_plus, lustful_cheat));
     let mut allow_romance = !returning && matches!(entry, TurnEntry::Fresh)
         && decision.is_none() && settings.romance_enabled(None) && session.romance_client.is_some();
+    let mut wardrobe_checked = false;
+    let mut reconsider_wardrobe = false;
 
     while max_tool_hops <= 0 || tool_hops < max_tool_hops {
         tool_hops += 1;
@@ -473,6 +475,11 @@ async fn drive(
 
         // gm_turn_stream — buffer deltas while streaming.
         let mut content_deltas: Vec<String> = Vec::new();
+        if reconsider_wardrobe {
+            let reminder = render_prompt(PromptId::RomanceWardrobe, json!({}))
+                .expect("embedded wardrobe handoff");
+            session.gm_messages.push(json!({"role":"user","content":reminder}));
+        }
         let stream_result = {
             let mut collector = GmDeltaCollector {
                 sink,
@@ -493,7 +500,20 @@ async fn drive(
             .await
         };
 
+        if std::mem::take(&mut reconsider_wardrobe) {
+            session.gm_messages.pop();
+        }
         if gm_policy.romance {
+            if let Ok(output) = &stream_result {
+                if !wardrobe_checked && romance::check_before_wardrobe(output, player_text) {
+                    wardrobe_checked = true;
+                    reconsider_wardrobe = true;
+                    sink.reset_deltas("GM", &sid);
+                    metas.push(meta("GM — wardrobe decision", &output.stats, "gm"));
+                    tool_hops -= 1;
+                    continue;
+                }
+            }
             if let Some((scene, reason)) = romance::entry(session, &stream_result, player_text) {
                 allow_romance = false;
                 sink.reset_deltas("GM", &sid);

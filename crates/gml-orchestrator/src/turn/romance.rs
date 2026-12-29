@@ -1,6 +1,6 @@
 use super::{ev, finalize_turn_time, meta, Sink, TurnOutcome};
 use crate::Session;
-use gml_config::RuntimeSettings;
+use gml_config::{ContentRating, RuntimeSettings};
 use gml_llm::{BackendError, ChatStreamOutput, NullSink};
 use gml_prompts::{render_prompt, PromptId};
 use gml_types::{event_kind, ContentLocale, Role};
@@ -20,6 +20,8 @@ pub struct Scene {
     transition: String,
     recap: String,
     exchanges: Vec<(String, String)>,
+    #[serde(default)]
+    interaction: String,
     #[serde(default)]
     cast: Vec<Member>,
     #[serde(default)]
@@ -77,11 +79,18 @@ pub struct Frame {
     pub camera: Camera,
     pub model: String,
     pub shot: String,
+    pub interaction: String,
     pub narration: String,
 }
 
 fn clip(text: &str, limit: usize) -> String {
     text.trim().chars().take(limit).collect()
+}
+
+pub fn visible_action(input: &str) -> String {
+    crate::player_input::PlayerInput::parse(input)
+        .map(|p| clip(&p.action, 1800))
+        .unwrap_or_default()
 }
 
 pub fn private_turns(rows: &[Value]) -> BTreeSet<i64> {
@@ -194,6 +203,7 @@ impl Scene {
             "transition":self.exchanges.is_empty().then_some(&self.transition),
             "private_recap":self.recap, "recent_exchanges":self.exchanges,
             "previous_camera":self.camera,"rapport":self.rapport,
+            "ongoing_interaction":self.interaction,
             "player":member(&self.cast[0]),"actors":self.cast[1..].iter().map(member).collect::<Vec<_>>(),
             "player_input":input,
         })
@@ -270,6 +280,22 @@ fn romantic_context(input: &str) -> bool {
     ]
     .iter()
     .any(|word| text.contains(word))
+}
+
+pub(super) fn check_before_wardrobe(reply: &ChatStreamOutput, input: &str) -> bool {
+    romantic_context(input)
+        && reply.calls.iter().any(|call| {
+            let fields = if call.name == "invoke_loaded_tool" {
+                call.arguments
+                    .get("arguments")
+                    .and_then(|args| args.get("fields"))
+            } else {
+                call.arguments.get("fields")
+            };
+            (super::call_targets_tool(call, "update_character")
+                || super::call_targets_tool(call, "update_player_character"))
+                && fields.is_some_and(|v| v.get("current_appearance").is_some())
+        })
 }
 
 fn refused(text: &str) -> bool {
@@ -355,6 +381,7 @@ pub(super) fn entry(
         transition,
         recap: String::new(),
         exchanges: Vec::new(),
+        interaction: String::new(),
         cast: Vec::new(),
         camera: Camera::default(),
         rapport: Rapport::default(),
@@ -383,9 +410,14 @@ pub(super) async fn play(
     let Some(client) = session.romance_client.clone() else {
         return fail("Sign in to SuperGrok or use /return.".into());
     };
-    let system =
-        render_prompt(PromptId::RomanceDirector, json!({})).expect("embedded scene director");
     let options = settings.get();
+    let system = render_prompt(
+        PromptId::RomanceDirector,
+        json!({
+            "adult_images":settings.image_content_rating(Some(&options)) == ContentRating::Adult
+        }),
+    )
+    .expect("embedded scene director");
     scene.enter(&session.world);
     let context = scene.context(
         &session.world,
@@ -456,6 +488,7 @@ pub(super) async fn play(
     session.last_player_action.clear();
     scene.transition.clear();
     scene.recap = clip(field("recap"), 1200);
+    scene.interaction = clip(field("interaction"), 1200);
     if let Some(rapport) = reply
         .data
         .get("rapport")
@@ -477,6 +510,7 @@ pub(super) async fn play(
         model: client.model(),
         narration: clip(&narration, 2400),
         shot: clip(field("shot"), 800),
+        interaction: scene.interaction.clone(),
     });
     if state == "end" {
         scene.finish(session);

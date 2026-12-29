@@ -62,6 +62,8 @@ For intimate scenes, choose the **Adults (18+)** story rating and sign in to **S
 
 The scene captures the starting looks and portraits once. Grok then tracks clothing, poses and surroundings within the encounter. Outfit changes carry through subsequent frames and leave character cards and inventory unchanged. Grok chooses the framing and a first- or third-person viewpoint. The full scene stays in chat. The main GM receives only a neutral note about the meeting and any change in rapport. Chapter summaries and chapter searches for the GM exclude private details.
 
+With the **Adults (18+)** image rating, Grok checks the prompt against the player's action, each character's response and their current state of dress. The images use a hand-drawn style. The Safe rating uses discreet framing. Redrawing an earlier illustration uses the actions from its original turn.
+
 Choose the model for scene narration and image prompts in the mode settings. The default is `grok-4.7`. Each role keeps its existing reasoning level. With images enabled, each Grok reply gets its own chat illustration. Local ComfyUI on the selected port uses **TaleShift/03 - Edit with multiple references** for up to five references from the starting portraits and, for wide shots, the location. With no references, it uses **TaleShift/01 - Text to image**. Your normal game and image models stay selected.
 
 Use **Interface & sound** to change the interface language, scene background and speech playback. The interface language, background and visibility switches under **Developer** take effect immediately in this browser. Choose **Save** for game, model, speech and image settings. You can switch sections without losing pending changes.

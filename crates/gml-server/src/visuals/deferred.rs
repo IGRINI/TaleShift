@@ -93,6 +93,9 @@ pub(super) fn base_replaced(rt: &mut DialogRuntime, character: &str) {
         let Ok(mut work) = serde_json::from_value::<Work>(saved.clone()) else {
             continue;
         };
+        if let Task::Romance { scene, .. } = &mut work.task {
+            scene.include_actions(&rt.transcript, work.turn);
+        }
         match &mut work.task {
             Task::Asset(_) if key == &portrait_key => {}
             Task::Picture {

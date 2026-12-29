@@ -267,6 +267,7 @@ fn beat(state: &str) -> Move {
         json!({
             "state":state,"beats":[{"kind":"narration","text":"A private reply."}],
             "recap":"The couple agreed to meet again.", "rapport":"closer",
+            "interaction":"Ada and her partner hold hands by the railing.",
             "looks":{"player":"Black suit","ada":"Blue jacket"},
             "camera":{"focus":"Pillows","framing":"close","viewpoint":"first_person","angle":"Pillow height"},
             "shot":"They hold hands on the terrace."
@@ -352,10 +353,72 @@ async fn grok_dialogue_uses_character_bubbles_and_ordered_voice_beats() {
 }
 
 #[tokio::test]
-async fn romance_pauses_the_main_history_across_reload_and_only_returns_a_recap() {
+async fn private_wardrobe_changes_stay_out_of_character_cards_on_the_handoff_turn() {
     let temp = tempfile::tempdir().unwrap();
     let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));
     settings.update(json!({"mode_21_plus":true,"gm_content_rating":"adult"}).as_object());
+    let update = Move::Tool {
+        content: String::new(),
+        call: (
+            "update_character".into(),
+            json!({"target":"npc","npc_id":"ada","fields":{"current_appearance":"Blue jacket"}}),
+        ),
+    };
+    for private in [true, false] {
+        let next = if private {
+            Move::Tool {
+                content: String::new(),
+                call: (
+                    "start_romance_scene".into(),
+                    json!({
+                        "npc_ids":["ada"],"mutual_consent":true,"transition":"A private dance."
+                    }),
+                ),
+            }
+        } else {
+            update.clone()
+        };
+        let gm = Arc::new(ScriptedGm::new(
+            vec![update.clone(), next, Move::Final("Back outside.".into())],
+            None,
+        ));
+        let grok = Arc::new(ScriptedGm::new(vec![beat("continue")], None));
+        let mut s = romantic_session(gm.clone(), grok, "31");
+        s.world.npcs.get_mut("ada").unwrap().current_appearance = "Red jacket".into();
+        let events = run_turn(&mut s, &settings, "We embrace. Ada wears a blue jacket.").await;
+        assert_eq!(s.romance_scene.is_some(), private);
+        assert_eq!(
+            s.world.npcs["ada"].current_appearance,
+            if private { "Red jacket" } else { "Blue jacket" }
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.kind == "character_update")
+                .count(),
+            usize::from(!private)
+        );
+        assert!(!json!(s.gm_messages)
+            .to_string()
+            .contains("No card change has been applied"));
+        if private {
+            assert!(!json!(s.gm_messages).to_string().contains("We embrace."));
+            assert_eq!(
+                s.romance_frame.as_ref().unwrap().cast[1].look,
+                "Blue jacket"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn romance_pauses_the_main_history_across_reload_and_only_returns_a_recap() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));
+    settings.update(
+        json!({"mode_21_plus":true,"gm_content_rating":"adult","image_content_rating":"adult"})
+            .as_object(),
+    );
     let gm = Arc::new(ScriptedGm::new(
         vec![
             Move::Tool {
@@ -380,6 +443,10 @@ async fn romance_pauses_the_main_history_across_reload_and_only_returns_a_recap(
         .any(|e| e.kind == "gm_narration" && e.data == "A private reply."));
     assert!(first.romance_scene.is_some());
     let frame = first.romance_frame.as_ref().unwrap();
+    assert_eq!(
+        frame.interaction,
+        "Ada and her partner hold hands by the railing."
+    );
     assert_eq!(frame.cast[1].look, "Blue jacket");
     assert_eq!(frame.camera.viewpoint, "first_person");
     assert_eq!(frame.camera.focus, "Pillows");
@@ -410,11 +477,15 @@ async fn romance_pauses_the_main_history_across_reload_and_only_returns_a_recap(
     assert!(request.contains("They feel closer."));
     assert!(!request.contains("agreed to meet again"));
     assert!(!request.contains("Blue jacket") && !request.contains("Pillows"));
+    assert!(!request.contains("hold hands by the railing"));
     assert!(!request.contains("private last dance") && !request.contains("A private reply"));
     let log = grok.request_log.lock().unwrap();
     assert_eq!(log.len(), 2);
     assert!(json!(log[0]).to_string().contains("Red jacket"));
     let continued = json!(log[1]).to_string();
+    assert!(continued.contains("Ada and her partner hold hands by the railing."));
+    assert!(continued.contains("Make the established interaction the focal point"));
+    assert!(!continued.contains("opaque coverage"));
     assert!(continued.contains("Blue jacket") && continued.contains("Pillows"));
     assert!(!continued.contains("Red jacket") && !continued.contains("Green jacket"));
     assert!(json!(log[1]).to_string().contains("A private reply"));
