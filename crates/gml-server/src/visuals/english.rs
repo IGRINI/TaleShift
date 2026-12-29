@@ -150,7 +150,11 @@ pub(super) async fn rejection(
     }
     let system = render_prompt(
         PromptId::VisualLanguageCheck,
-        json!({"visual":brief.is_some(), "adult_scene":brief.is_some_and(|b| b["adult_scene"] == true)}),
+        json!({
+            "visual":brief.is_some(),
+            "scene_cast":brief.is_some_and(|b| b["cast"][0]["render_label"].is_string()),
+            "adult_scene":brief.is_some_and(|b| b["adult_scene"] == true)
+        }),
     )
     .expect("embedded image language check");
     let input = match brief {

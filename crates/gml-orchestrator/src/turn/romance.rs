@@ -69,6 +69,7 @@ pub struct Figure {
     pub id: String,
     pub name: String,
     pub age: String,
+    pub pronouns: String,
     pub look: String,
 }
 
@@ -241,6 +242,10 @@ impl Scene {
                     id: member.id.clone(),
                     name: member.name.clone(),
                     age: member.age.clone(),
+                    pronouns: member.role["pronouns"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
                     look,
                 }
             })

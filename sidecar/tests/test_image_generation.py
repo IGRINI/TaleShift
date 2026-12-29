@@ -82,9 +82,12 @@ class ExternalComfyTests(unittest.TestCase):
             *[node("LoadImage", "example.png", mode=4 if i else 0) for i in range(5)],
         ]}
         with mock.patch.object(image, "_comfy_get_json", return_value=template) as fetch:
-            for count in (0, 1, 5):
+            for count in (0, 1, 2, 5):
+                self.upload.reset_mock()
+                refs = [reference(png_bytes(colour=(20 + 30 * i, 0, 255, 255))) for i in range(count)]
+                prompt = "Man from <Image 1> gives Woman from <Image 2> a rose." if count >= 2 else "a castle"
                 result = image.generate(self.request(taleshift_scene=True, comfy_port=8188,
-                    references=[reference(self.source)] * count))
+                    prompt=prompt, references=refs))
                 self.assertEqual(result["references_used"], count)
                 self.assertIn("TaleShift%2F03" if count else "TaleShift%2F01", fetch.call_args.args[1])
                 endpoint, graph, _ = self.submit.call_args.args
@@ -92,9 +95,15 @@ class ExternalComfyTests(unittest.TestCase):
                 self.assertEqual(graph["size"]["class_type"], "GetImageSize" if count else "ResolutionSelector")
                 self.assertEqual(graph["sample"]["inputs"]["seed"], 7)
                 self.assertEqual(graph["loras"]["inputs"]["loras.0.lora_name"], "watercolor")
-                self.assertEqual(graph["encode"]["inputs"]["prompt"], "a castle")
+                self.assertEqual(graph["encode"]["inputs"]["prompt"], prompt)
                 slots = [i for i in graph["encode"]["inputs"] if i.startswith("images.")]
                 self.assertEqual(slots, [f"images.image_{i}" for i in range(count)])
+                self.assertEqual(self.upload.call_count, count)
+                for i, call in enumerate(self.upload.call_args_list):
+                    with Image.open(io.BytesIO(call.args[1])) as uploaded:
+                        self.assertEqual(uploaded.getpixel((0, 0))[0], 20 + 30 * i)
+                    self.assertEqual(graph[f"ref_{i}"]["inputs"]["image"], f"gmlab/{call.args[2]}")
+                    self.assertEqual(graph["encode"]["inputs"][slots[i]], [f"ref_{i}", 0])
                 self.assertNotIn("example.png", json.dumps(graph))
                 self.assertNotIn("SAMPLE PROMPT", json.dumps(graph))
             with self.assertRaisesRegex(image.ImageRequestError, "at most 5"):

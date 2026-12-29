@@ -8,6 +8,8 @@ use gml_prompts::{render_prompt, PromptId};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+mod casting;
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct SceneImage {
     model: String,
@@ -53,7 +55,8 @@ impl SceneImage {
             return self.brief.clone();
         }
         let cast: Vec<_> = self.brief["cast"].as_array().into_iter().flatten().map(|actor| {
-            json!({"figure":actor["figure"],"name":actor["name"],"age":actor["appearance"]["age"]})
+            json!({"figure":actor["figure"],"name":actor["name"],"age":actor["appearance"]["age"],
+                "pronouns":actor["appearance"]["pronouns"]})
         }).collect();
         json!({"cast":cast,"shot":self.brief["shot"],"player_action":self.brief["player_action"],
             "visible_actions":self.brief["visible_actions"],"narration":self.brief["narration"]})
@@ -141,7 +144,10 @@ pub(super) fn capture(rt: &mut DialogRuntime, mut frame: Frame) -> SceneImage {
                 references.push((figure.clone(), url.clone()));
             }
         }
-        cast.push(json!({"figure":figure, "name":actor.name, "age":actor.age, "look":actor.look, "viewer":viewer}));
+        cast.push(
+            json!({"figure":figure, "name":actor.name, "age":actor.age, "look":actor.look,
+            "pronouns":actor.pronouns,"viewer":viewer}),
+        );
     }
     let brief = json!({
         "cast":cast, "camera":frame.camera,
@@ -189,10 +195,13 @@ fn photographic(text: &str) -> bool {
 async fn write_prompt(
     client: &dyn gml_llm::Backend,
     brief: &Value,
-    adult: bool,
+    cast: &casting::Cast,
 ) -> Result<String, ImageServiceError> {
-    let system = render_prompt(PromptId::RomanceImage, json!({"adult_images":adult}))
-        .expect("embedded romantic illustration");
+    let system = render_prompt(
+        PromptId::RomanceImage,
+        json!({"adult_images":brief["adult_scene"]}),
+    )
+    .expect("embedded romantic illustration");
     let mut messages = vec![
         json!({"role":"system","content":system}),
         json!({"role":"user","content":brief.to_string()}),
@@ -210,26 +219,29 @@ async fn write_prompt(
         } else if photographic(prompt) {
             "Use only hand-drawn illustration terms, omitting any photographic or realism tags."
                 .into()
-        } else if adult {
-            let Some(reason) =
-                english::rejection(client, prompt, Some(brief), Some(attempt)).await?
-            else {
-                return Ok(prompt.to_owned());
-            };
-            reason
         } else {
-            return Ok(english::ensure(client, prompt).await?.as_str().to_owned());
+            match cast.resolve(prompt, reply.get("people"), brief) {
+                Err(reason) => reason,
+                Ok((resolved, check)) => {
+                    let Some(reason) =
+                        english::rejection(client, &resolved, Some(&check), Some(attempt)).await?
+                    else {
+                        return Ok(resolved);
+                    };
+                    reason
+                }
+            }
         };
         image_debug::rejection(&correction);
         messages.push(json!({"role":"assistant","content":json!(reply).to_string()}));
-        messages.push(json!({"role":"user","content":format!("Revise the complete JSON using the original scene. {correction}")}));
+        messages.push(json!({"role":"user","content":format!("Revise the complete JSON using the original scene. {correction} Use the original cast tokens throughout the prompt.")}));
     }
     Err(error(
         "Grok did not produce a matching scene illustration prompt.",
     ))
 }
 
-fn render_text(prompt: &str, legend: &[String], framing: &str) -> String {
+fn render_text(prompt: &str, cast: &casting::Cast, framing: &str) -> String {
     let crop = match framing {
         "close" => "Tight close-up. ",
         "detail" => "Extreme close-up of the focal detail. ",
@@ -239,9 +251,11 @@ fn render_text(prompt: &str, legend: &[String], framing: &str) -> String {
         "{crop}{}. Hand-drawn, stylized illustration of adults.",
         prompt.trim_end_matches('.')
     );
-    if !legend.is_empty() {
-        text.push_str(" Portraits guide likeness only. ");
-        text.push_str(&legend.join(". "));
+    if cast.has_portraits() {
+        text.push_str(" Use portraits for likeness only.");
+    }
+    if let Some(slot) = cast.location {
+        text.push_str(&format!(" Use <Image {slot}> for the setting only."));
     }
     text
 }
@@ -280,7 +294,7 @@ pub(super) async fn draw(
         ));
     }
     let mut refs = Vec::new();
-    let mut legend = Vec::new();
+    let mut subjects = Vec::new();
     for (subject, url) in scene.references.iter().take(5) {
         if subject == "previous frame"
             || (subject == "location" && brief["camera"]["framing"] != "wide")
@@ -289,10 +303,10 @@ pub(super) async fn draw(
         }
         if let Some(image) = reference_image(state, url).await {
             refs.push(image);
-            legend.push(format!("Image {}: {subject}", refs.len()));
+            subjects.push(subject.as_str());
         }
     }
-    brief["references"] = json!(legend);
+    let cast = casting::Cast::prepare(&mut brief, &subjects).map_err(error)?;
     brief["adult_scene"] = json!(adult);
     let style = state.settings.image_style(Some(&settings));
     brief["style"] = if photographic(&style) {
@@ -300,12 +314,12 @@ pub(super) async fn draw(
     } else {
         json!(style)
     };
-    let prompt = write_prompt(writer.client()?, &brief, adult).await?;
+    let prompt = write_prompt(writer.client()?, &brief, &cast).await?;
     let port = ComfyTarget::from(&settings).port;
     let request = json!({
         "taleshift_scene":true, "comfy_port":port, "batch":1,
         "require_references":!refs.is_empty(), "edit_picture":!refs.is_empty(),
-        "prompt":render_text(&prompt, &legend, brief["camera"]["framing"].as_str().unwrap_or_default()),
+        "prompt":render_text(&prompt, &cast, brief["camera"]["framing"].as_str().unwrap_or_default()),
     });
     let request = crate::image_content::prepare_request(request.as_object().unwrap(), rating)?;
     if !crate::image_generation_enabled(state)
@@ -382,9 +396,9 @@ mod tests {
             assert!(safe.contains("opaque coverage"));
         }
         let actual = "Both adults are bare above the waist, one hand rests on her shoulder.";
-        let sent = render_text(actual, &["Image 1: Figure 2".to_string()], "close");
+        let sent = render_text(actual, &casting::Cast::default(), "close");
         assert!(sent.starts_with("Tight close-up."));
-        assert!(sent.contains(actual) && sent.contains("Image 1: Figure 2"));
+        assert!(sent.contains(actual) && !sent.contains("Figure 2"));
         for invented in [
             "clothed adults",
             "opaque coverage",
@@ -395,6 +409,27 @@ mod tests {
         }
         assert!(photographic("photorealistic studio shot"));
         assert!(!photographic("Fantasy anime, full-color manhwa"));
+    }
+
+    #[test]
+    fn both_scene_ratings_check_identities_without_changing_other_visuals() {
+        for adult in [false, true] {
+            let prompt =
+                render_prompt(PromptId::RomanceImage, json!({"adult_images":adult})).unwrap();
+            assert!(prompt.contains("ACTOR_A") && prompt.contains("has_portrait"));
+            let check = render_prompt(
+                PromptId::VisualLanguageCheck,
+                json!({
+                    "visual":true, "scene_cast":true, "adult_scene":adult
+                }),
+            )
+            .unwrap();
+            assert!(check.contains("render_label") && check.contains("Reject swapped"));
+            assert!(!check.contains("Accept proper names"));
+            assert_eq!(check.contains("Allow discreet framing"), !adult);
+        }
+        let regular = render_prompt(PromptId::VisualLanguageCheck, json!({"visual":true})).unwrap();
+        assert!(regular.contains("Accept proper names") && !regular.contains("render_label"));
     }
 
     #[test]
@@ -489,12 +524,14 @@ mod tests {
                         id: "player".into(),
                         name: "Max".into(),
                         age: "29".into(),
+                        pronouns: "m".into(),
                         look: "Suit".into(),
                     },
                     Figure {
                         id: "ada".into(),
                         name: "Ada".into(),
                         age: "25".into(),
+                        pronouns: "f".into(),
                         look: "Blue jacket".into(),
                     },
                 ],
@@ -530,6 +567,8 @@ mod tests {
                 format!("Her action {turn}")
             );
             assert_eq!(shot.brief["cast"][1]["look"], "Blue jacket");
+            assert_eq!(shot.brief["cast"][0]["pronouns"], "m");
+            assert_eq!(shot.brief["cast"][1]["pronouns"], "f");
             assert!(!source.contains("stale red coat") && !source.contains("Private conversation"));
             let refs: Vec<_> = shot
                 .references
