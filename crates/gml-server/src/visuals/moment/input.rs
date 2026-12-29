@@ -82,6 +82,7 @@ pub(super) struct Subject {
 
 #[derive(PartialEq)]
 pub(super) struct MomentInput {
+    pub romance: Option<super::super::romance::SceneImage>,
     pub turn: i64,
     receipt: Option<String>,
     pub location: String,
@@ -138,6 +139,43 @@ impl MomentInput {
         let scene = scene.as_object()?;
         let location = location_keys(scene).next()?.to_owned();
         let background = background(scene, &runtime.visual_assets)?;
+        let latest = || {
+            runtime
+                .transcript
+                .iter()
+                .rev()
+                .take_while(|row| row["turn"] == runtime.turn_count)
+        };
+        let receipt = latest()
+            .find_map(|row| row["request_id"].as_str())
+            .map(str::to_owned);
+        if runtime.session.romance_scene.is_some()
+            || latest().any(|row| {
+                row["event"]["kind"] == "meta" && row["event"]["data"]["scope"] == "romance"
+            })
+        {
+            let source = latest()
+                .map(|row| &row["event"]["data"])
+                .find(|data| data["romance"] == true)?;
+            return Some(Self {
+                romance: Some(serde_json::from_str(source["prompt"].as_str()?).ok()?),
+                turn: runtime.turn_count,
+                receipt,
+                location,
+                scene_id: runtime.session.world.scene.scene_id.clone(),
+                background,
+                subjects: cast_ids(scene)
+                    .map(|id| Subject {
+                        id: id.into(),
+                        portrait: None,
+                        facts: Value::Null,
+                    })
+                    .collect(),
+                situation: Value::Null,
+                setting: String::new(),
+                binding: runtime.session.model_binding().clone(),
+            });
+        }
         let mut subjects = Vec::new();
         for id in std::iter::once(PLAYER_VISUAL_ID).chain(visible_npcs(scene)) {
             let look = look_of(world, id);
@@ -188,13 +226,9 @@ impl MomentInput {
         let setting = setting_context(world);
         situation["events_in_order"] = json!(visible_events(runtime, &subjects));
         Some(Self {
+            romance: None,
             turn: runtime.turn_count,
-            receipt: runtime
-                .transcript
-                .iter()
-                .rev()
-                .find_map(|r| r["request_id"].as_str())
-                .map(str::to_owned),
+            receipt,
             location,
             scene_id: runtime.session.world.scene.scene_id.clone(),
             background,

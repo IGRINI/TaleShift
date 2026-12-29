@@ -16,8 +16,11 @@
   the history's connector and inherit its current model.
 - With 21+ mode and Adult story rating, a private encounter can run in a
   separate xAI history. The original binding and cache identity stay in place.
-  The scene stores a bounded list of exchanges and returns a short recap.
-  Each queued illustration captures its own model, moment and references.
+  The scene stores its own cast, entry portraits, current looks, camera,
+  private notes and a bounded list of exchanges. Only the validated roster
+  and a fixed rapport outcome reach the GM at exit. Chapter summaries and
+  model-facing search excerpts omit these turns. Each queued illustration
+  captures the current direction and entry references for that moment.
   The scene model prepares its prompt and the local TaleShift workflows render it.
 - The optional loot planner runs once per species profile on a fresh child
   of the history's connector. It may use a separate model on that connector

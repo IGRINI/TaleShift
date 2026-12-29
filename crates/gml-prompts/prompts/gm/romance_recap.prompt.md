@@ -1,2 +1,2 @@
-The private interlude has ended. Resume the main story from the following continuity note. Treat it as past events. Do not replay the interlude or start it again without a new mutual invitation. A player input of /return is an out-of-character request to resume, never an action or spoken line.
-<< recap >>
+The player and << actors >> spent some time together in private. <% if rapport == "closer" %>They feel closer.<% elif rapport == "distant" %>They feel more distant.<% else %>Their relationship is unchanged.<% endif %>
+The interlude is over. Resume ordinary play from the existing location, character cards and inventory. Do not infer or describe details, change appearances, or reopen this scene. /return is an out-of-character instruction to resume.

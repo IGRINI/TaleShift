@@ -45,6 +45,15 @@ pub(crate) fn retain_current(runtime: &mut DialogRuntime) {
     if runtime.visual_assets.scene_moment.is_none() {
         return;
     }
+    if runtime
+        .visual_assets
+        .scene_moment
+        .as_ref()
+        .is_some_and(|m| m.private)
+    {
+        runtime.visual_assets.scene_moment = None;
+        return;
+    }
     let scene = runtime.session.world.scene_export();
     let matches = scene.as_object().is_some_and(|scene| {
         background(scene, &runtime.visual_assets)
@@ -60,6 +69,9 @@ async fn draw(
     state: &AppState,
     input: &MomentInput,
 ) -> Result<DialogVisualAsset, ImageServiceError> {
+    if let Some(scene) = &input.romance {
+        return super::romance::draw(state, scene).await;
+    }
     image_debug::stage("references");
     let refs = References::new(input, references::provider_limit(state).await?)?;
     let images = refs.load(state).await?;
@@ -120,6 +132,7 @@ async fn generate(
             return Err(changed());
         }
         runtime.visual_assets.scene_moment = Some(SceneMoment {
+            private: input.romance.is_some(),
             location: input.location,
             scene_id: input.scene_id,
             background: input.background,

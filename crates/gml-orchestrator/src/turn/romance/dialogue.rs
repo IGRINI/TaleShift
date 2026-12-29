@@ -158,7 +158,6 @@ pub(super) fn publish(lines: Vec<Line>, session: &mut Session, sink: &Sink) -> S
             }
             Line::Character { id, data } => {
                 let label = session.world.npc_player_label(&id, "player");
-                session.mark_npc_contact(&id);
                 transcript.push(format!("[{label}] {}", data["response"].as_str().unwrap()));
                 sink.emit(ev(
                     event_kind::NPC_START,

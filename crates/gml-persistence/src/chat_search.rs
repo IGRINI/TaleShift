@@ -827,15 +827,17 @@ impl crate::DialogStore {
         query: &str,
     ) -> Result<Vec<(usize, String)>, StoreError> {
         let query = query.chars().take(MAX_QUERY_CHARS).collect::<String>();
-        let Some(expression) = fts_expression(&search_tokens(&query), ChatSearchScope::Messages) else {
+        let tokens = search_tokens(&query);
+        let Some(expression) = fts_expression(&tokens, ChatSearchScope::Messages) else {
             return Ok(Vec::new());
         };
         let con = self.connect()?;
         let mut stmt = con.prepare(
             "SELECT json_extract(s.value, '$[0]'),
-                    snippet(dialog_chat_search_fts, 4, '', '', '…', 56)
+                    snippet(dialog_chat_search_fts, 4, '', '', '…', 56), c.payload
              FROM dialog_chat_search_fts
              JOIN dialog_chat_search_docs d ON d.id = dialog_chat_search_fts.rowid
+             JOIN dialog_chats c ON c.guest_id = d.guest_id AND c.chat_id = d.chat_id
              JOIN json_each(?1) s ON d.chat_id = json_extract(s.value, '$[1]')
                                 AND d.turn_count = json_extract(s.value, '$[2]')
              WHERE d.guest_id = ?2 AND d.playable = 1 AND dialog_chat_search_fts MATCH ?3
@@ -843,9 +845,35 @@ impl crate::DialogStore {
         )?;
         let rows = stmt.query_map(
             params![serde_json::json!(sources).to_string(), guest, expression],
-            |row| Ok((row.get(0)?, truncate_chars(&row.get::<_, String>(1)?, 900))),
+            |row| {
+                let payload = row.get::<_, String>(2)?;
+                let text = if payload.contains("\"romance\"") {
+                    let mut source: Value = serde_json::from_str(&payload).unwrap_or_default();
+                    let Some(rows) = source["transcript"].as_array_mut() else {
+                        return Ok(None);
+                    };
+                    let private = gml_orchestrator::turn::romance::private_turns(rows);
+                    rows.retain(|row| !row["turn"].as_i64().is_some_and(|n| private.contains(&n)));
+                    let public = visible_message_text(source.get("transcript"));
+                    let words = search_tokens(&public);
+                    if !tokens
+                        .iter()
+                        .all(|token| words.iter().any(|word| word.starts_with(token)))
+                    {
+                        return Ok(None);
+                    }
+                    message_snippet(&public, &tokens)
+                } else {
+                    truncate_chars(&row.get::<_, String>(1)?, 900)
+                };
+                Ok(Some((row.get(0)?, text)))
+            },
         )?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        Ok(rows
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect())
     }
 }
 

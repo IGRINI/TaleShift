@@ -183,28 +183,27 @@ fn prepare_picture(
 pub(crate) fn stage(state: &AppState, rt: &mut DialogRuntime, request: &str) -> bool {
     if let Some(frame) = rt.session.romance_frame.take() {
         rt.session.take_pending_pictures();
+        let scene = super::romance::capture(rt, frame);
         if crate::image_generation_enabled(state) && state.settings.romance_enabled(None) {
-            if let Some(scene) = super::romance::capture(rt, frame) {
-                let turn = rt.turn_count;
-                let id = format!("scene-{turn}-{}", uuid::Uuid::new_v4().simple());
-                let data = json!({"id":id,"romance":true,"status":"pending","image_url":"",
+            let turn = rt.turn_count;
+            let id = format!("scene-{turn}-{}", uuid::Uuid::new_v4().simple());
+            let data = json!({"id":id,"romance":true,"status":"pending","image_url":"",
                     "name":"", "prompt":json!(scene).to_string()});
-                let event = gml_types::Event::new(
-                    illustrations::ILLUSTRATION_EVENT,
-                    Some("GM".into()),
-                    data,
-                    None,
-                );
-                rt.transcript.push(json!({"turn":turn,"event":event}));
-                rt.visual_assets.pending.insert(
-                    format!("picture/{id}"),
-                    json!(Work {
-                        request: request.into(),
-                        turn,
-                        task: Task::Romance { id, scene }
-                    }),
-                );
-            }
+            let event = gml_types::Event::new(
+                illustrations::ILLUSTRATION_EVENT,
+                Some("GM".into()),
+                data,
+                None,
+            );
+            rt.transcript.push(json!({"turn":turn,"event":event}));
+            rt.visual_assets.pending.insert(
+                format!("picture/{id}"),
+                json!(Work {
+                    request: request.into(),
+                    turn,
+                    task: Task::Romance { id, scene }
+                }),
+            );
         }
         return !rt.visual_assets.pending.is_empty();
     }

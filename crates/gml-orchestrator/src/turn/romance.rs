@@ -7,7 +7,7 @@ use gml_types::{event_kind, ContentLocale, Role};
 use gml_world::World;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod dialogue;
 pub use dialogue::legacy_dialogue;
@@ -20,11 +20,61 @@ pub struct Scene {
     transition: String,
     recap: String,
     exchanges: Vec<(String, String)>,
+    #[serde(default)]
+    cast: Vec<Member>,
+    #[serde(default)]
+    camera: Camera,
+    #[serde(default)]
+    rapport: Rapport,
+    #[serde(default)]
+    pub entry_art: Option<EntryArt>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Member {
+    id: String,
+    name: String,
+    age: String,
+    role: Value,
+    look: Value,
+    trait_override: Value,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct EntryArt {
+    pub portraits: BTreeMap<String, String>,
+    pub location: Option<String>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Camera {
+    pub focus: String,
+    pub framing: String,
+    pub viewpoint: String,
+    pub angle: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Rapport {
+    Closer,
+    Distant,
+    #[default]
+    Unchanged,
+}
+
+pub struct Figure {
+    pub id: String,
+    pub name: String,
+    pub age: String,
+    pub look: String,
 }
 
 pub struct Frame {
     pub continued: bool,
-    pub actors: Vec<String>,
+    pub cast: Vec<Figure>,
+    pub entry_art: Option<EntryArt>,
+    pub camera: Camera,
     pub model: String,
     pub shot: String,
     pub narration: String,
@@ -34,6 +84,17 @@ fn clip(text: &str, limit: usize) -> String {
     text.trim().chars().take(limit).collect()
 }
 
+pub fn private_turns(rows: &[Value]) -> BTreeSet<i64> {
+    rows.iter()
+        .filter_map(|row| {
+            let event = row.get("event").unwrap_or(row);
+            let private = event["kind"] == "meta" && event["data"]["scope"] == "romance"
+                || event["kind"] == "illustration" && event["data"]["romance"] == true;
+            private.then(|| row["turn"].as_i64()).flatten()
+        })
+        .collect()
+}
+
 impl Scene {
     pub fn current(&self, world: &World) -> bool {
         self.scene_id == world.scene.scene_id
@@ -41,6 +102,12 @@ impl Scene {
             && world.romance_available()
             && (1..=4).contains(&self.actors.len())
             && self.actors.iter().collect::<BTreeSet<_>>().len() == self.actors.len()
+            && (self.cast.is_empty()
+                || self
+                    .cast
+                    .iter()
+                    .map(|m| m.id.as_str())
+                    .eq(std::iter::once("player").chain(self.actors.iter().map(String::as_str))))
             && self
                 .actors
                 .iter()
@@ -49,42 +116,125 @@ impl Scene {
 
     pub(super) fn finish(self, session: &mut Session) {
         if !self.recap.is_empty() {
-            let content = render_prompt(PromptId::RomanceRecap, json!({"recap":self.recap}))
-                .expect("embedded scene recap");
+            let content = render_prompt(
+                PromptId::RomanceRecap,
+                json!({
+                    "actors": self.actors.join(", "), "rapport":self.rapport,
+                }),
+            )
+            .expect("embedded scene recap");
             session
                 .gm_messages
                 .push(json!({"role":"user","content":content}));
-            for id in self.actors {
-                if session.world.npcs.contains_key(&id) {
-                    session
-                        .npc_messages
-                        .entry(id)
-                        .or_default()
-                        .push(json!({"role":"user","content":self.recap}));
-                }
-            }
+        }
+    }
+
+    fn enter(&mut self, world: &World) {
+        if !self.cast.is_empty() {
+            return;
+        }
+        let initial = self.exchanges.is_empty();
+        let p = &world.player_character;
+        self.cast.push(Member {
+            id: "player".into(),
+            name: p.name.clone(),
+            age: p.age.clone(),
+            role: json!({"pronouns":p.pronouns}),
+            look: if initial {
+                json!({
+                    "appearance":world.visual_appearance("player",&p.current_appearance),
+                    "build":p.physical_type,"features":p.distinctive_features,
+                    "condition":p.condition,"equipment":p.worn_appearance(),
+                })
+            } else {
+                Value::Null
+            },
+            trait_override: json!(world.mode_trait("player", true)),
+        });
+        for id in &self.actors {
+            let npc = &world.npcs[id];
+            self.cast.push(Member {
+                id: id.clone(),
+                name: world.npc_player_label(id, "player"),
+                age: npc.age.clone(),
+                role: json!({
+                    "role":npc.role,"pronouns":npc.pronouns, "personality":npc.personality,
+                    "traits":npc.personality_tags,"voice":npc.voice,
+                    "values":npc.values,"boundaries":npc.boundaries,
+                }),
+                look: if initial {
+                    json!({
+                        "appearance":world.visual_appearance(id,&npc.current_appearance),
+                        "build":npc.physical_type,"features":npc.distinctive_features,
+                        "condition":npc.condition,"equipment":npc.equipment_slots,
+                    })
+                } else {
+                    Value::Null
+                },
+                trait_override: json!(world.mode_trait(id, true)),
+            });
         }
     }
 
     fn context(&self, world: &World, input: &str, reason: &str, cheat: bool) -> Value {
-        let player = &world.player_character;
-        let actors: Vec<_> = self.actors.iter().map(|id| {
-            let npc = &world.npcs[id];
-            json!({
-                "id":id, "name":world.npc_player_label(id,"player"), "role":npc.role, "age":npc.age, "pronouns":npc.pronouns,
-                "appearance": world.visual_appearance(id, &npc.current_appearance),
-                "personality":npc.personality, "traits":npc.personality_tags, "voice":npc.voice,
-                "values":npc.values, "boundaries":npc.boundaries, "extra_trait":world.mode_trait(id, cheat),
-            })
-        }).collect();
+        let member = |m: &Member| {
+            let mut data = m.role.clone();
+            data["id"] = json!(m.id);
+            data["name"] = json!(m.name);
+            data["age"] = json!(m.age);
+            data["look"] = m.look.clone();
+            if cheat {
+                data["extra_trait"] = m.trait_override.clone();
+            }
+            data
+        };
         json!({
-            "reason":reason, "location":world.scene.title, "setting":world.scene.description,
-            "transition":self.transition, "recap":self.recap, "recent_exchanges":self.exchanges,
-            "player":{"name":player.name,"pronouns":player.pronouns,"age":player.age,
-                "appearance":world.visual_appearance("player", &player.current_appearance),
-                "extra_trait":world.mode_trait("player",cheat)},
-            "actors":actors,"player_input":input,
+            "reason":reason, "location":world.scene.title,
+            "entry_setting":self.exchanges.is_empty().then_some(&world.scene.description),
+            "transition":self.exchanges.is_empty().then_some(&self.transition),
+            "private_recap":self.recap, "recent_exchanges":self.exchanges,
+            "previous_camera":self.camera,"rapport":self.rapport,
+            "player":member(&self.cast[0]),"actors":self.cast[1..].iter().map(member).collect::<Vec<_>>(),
+            "player_input":input,
         })
+    }
+
+    fn update_visuals(&mut self, reply: &serde_json::Map<String, Value>) -> Vec<Figure> {
+        let looks = reply.get("looks").and_then(Value::as_object);
+        let camera = reply.get("camera").unwrap_or(&Value::Null);
+        let value = |key: &str| camera[key].as_str().unwrap_or("").trim();
+        self.camera = Camera {
+            focus: clip(value("focus"), 300),
+            framing: match value("framing") {
+                "wide" | "medium" | "close" | "detail" => value("framing"),
+                _ => "medium",
+            }
+            .into(),
+            viewpoint: if value("viewpoint") == "first_person" {
+                "first_person"
+            } else {
+                "third_person"
+            }
+            .into(),
+            angle: clip(value("angle"), 300),
+        };
+        self.cast
+            .iter_mut()
+            .map(|member| {
+                let look = looks
+                    .and_then(|map| map.get(&member.id))
+                    .and_then(Value::as_str)
+                    .map(|s| clip(s, 900))
+                    .unwrap_or_default();
+                member.look = json!(look);
+                Figure {
+                    id: member.id.clone(),
+                    name: member.name.clone(),
+                    age: member.age.clone(),
+                    look,
+                }
+            })
+            .collect()
     }
 }
 
@@ -205,6 +355,10 @@ pub(super) fn entry(
         transition,
         recap: String::new(),
         exchanges: Vec::new(),
+        cast: Vec::new(),
+        camera: Camera::default(),
+        rapport: Rapport::default(),
+        entry_art: None,
     };
     scene.current(world).then_some((scene, reason))
 }
@@ -232,6 +386,7 @@ pub(super) async fn play(
     let system =
         render_prompt(PromptId::RomanceDirector, json!({})).expect("embedded scene director");
     let options = settings.get();
+    scene.enter(&session.world);
     let context = scene.context(
         &session.world,
         input,
@@ -250,7 +405,21 @@ pub(super) async fn play(
         Err(error) => return fail(error.to_string()),
     };
     let sid = session.next_sid();
-    let usage = meta("Grok — 21+", &reply.stats, "romance");
+    let returning = reply
+        .data
+        .get("state")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        == Some("return");
+    let private_exit = returning
+        && reason == "continue"
+        && reply.data.get("public_action").and_then(Value::as_bool) != Some(true);
+    let scope = if returning && !private_exit {
+        "romance_control"
+    } else {
+        "romance"
+    };
+    let usage = meta("Grok — 21+", &reply.stats, scope);
     metas.push(usage.clone());
     sink.emit(ev(event_kind::META, Some("GM"), usage, Some(&sid)));
     let field = |key: &str| {
@@ -262,7 +431,11 @@ pub(super) async fn play(
             .trim()
     };
     let state = field("state");
-    if state == "return" {
+    if returning {
+        if private_exit {
+            session.mechanical_input = true;
+            session.last_player_action = "/return".into();
+        }
         scene.finish(session);
         return None;
     }
@@ -280,7 +453,16 @@ pub(super) async fn play(
         session.gm_messages.pop();
     }
     let narration = dialogue::publish(lines, session, sink);
+    session.last_player_action.clear();
+    scene.transition.clear();
     scene.recap = clip(field("recap"), 1200);
+    if let Some(rapport) = reply
+        .data
+        .get("rapport")
+        .and_then(|r| serde_json::from_value(r.clone()).ok())
+    {
+        scene.rapport = rapport;
+    }
     scene
         .exchanges
         .push((clip(input, 1800), clip(&narration, 3000)));
@@ -289,7 +471,9 @@ pub(super) async fn play(
     }
     session.romance_frame = Some(Frame {
         continued: reason == "continue",
-        actors: scene.actors.clone(),
+        cast: scene.update_visuals(&reply.data),
+        entry_art: scene.entry_art.clone(),
+        camera: scene.camera.clone(),
         model: client.model(),
         narration: clip(&narration, 2400),
         shot: clip(field("shot"), 800),

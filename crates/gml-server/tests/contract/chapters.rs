@@ -36,6 +36,41 @@ fn played(state: &AppState, long: bool) -> String {
 }
 
 #[tokio::test]
+async fn private_turns_remain_in_chat_but_never_reach_chapter_models() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = mock_state(&dir);
+    let id = played(&state, false);
+    let mut game = state.store.load_chat("shared", &id).unwrap();
+    game.turn_count = 2;
+    game.session.turn = 2;
+    game.transcript.extend([
+        json!({"turn":2,"event":{"kind":"player","data":"privatestart"}}),
+        json!({"turn":2,"event":{"kind":"meta","data":{"scope":"romance"}}}),
+        json!({"turn":2,"event":{"kind":"npc_speech","data":{"speech":"privatevoice"}}}),
+        json!({"turn":2,"event":{"kind":"gm_narration","data":"privatefinish"}}),
+    ]);
+    let events = gml_server::payload::replay_events(&mut game);
+    assert!(json!(events).to_string().contains("privatevoice"));
+    assert!(!public_text(&events).contains("private"));
+    state.store.save_owned(game).unwrap();
+    let sources = [(1, id, 2)];
+    for query in ["privatevoice", "privatefinish", "privatestart"] {
+        assert!(state
+            .store
+            .chapter_snippets("shared", &sources, query)
+            .unwrap()
+            .is_empty());
+    }
+    let public = state
+        .store
+        .chapter_snippets("shared", &sources, "key")
+        .unwrap();
+    assert_eq!(public.len(), 1);
+    assert!(public[0].1.contains("key"));
+    assert!(!public[0].1.contains("private"));
+}
+
+#[tokio::test]
 async fn manual_chapter_keeps_the_autosave_and_scoped_memories() {
     let dir = tempfile::tempdir().unwrap();
     let state = mock_state(&dir);

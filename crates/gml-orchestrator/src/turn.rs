@@ -343,7 +343,7 @@ async fn drive(
         }
     };
     session.mechanical_input = decision.is_some() || (returning && player_text.trim() == "/return");
-    let player_text = decision.as_ref().map(|(label, _)| label.as_str()).unwrap_or(player_text);
+    let mut player_text = decision.as_ref().map(|(label, _)| label.as_str()).unwrap_or(player_text);
     let configured_player_options = settings.gm_suggest_options_enabled(None);
     let include_player_options_tool = match entry {
         TurnEntry::Fresh => configured_player_options,
@@ -391,6 +391,9 @@ async fn drive(
                     .await
                     {
                         return outcome;
+                    }
+                    if session.mechanical_input {
+                        player_text = "/return";
                     }
                 } else {
                     scene.finish(session);

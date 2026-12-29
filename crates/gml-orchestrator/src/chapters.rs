@@ -99,8 +99,15 @@ pub fn request_tokens(session: &Session, settings: &RuntimeSettings) -> i64 {
 }
 
 pub fn public_text(events: &[Value]) -> String {
+    let private = crate::turn::romance::private_turns(events);
     let mut lines = Vec::new();
     for event in events {
+        if event["turn"]
+            .as_i64()
+            .is_some_and(|turn| private.contains(&turn))
+        {
+            continue;
+        }
         let data = &event["data"];
         let line = match event["kind"].as_str().unwrap_or_default() {
             "player" => format!(

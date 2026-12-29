@@ -112,6 +112,8 @@ pub struct LocationArtMeta {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SceneMoment {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
     pub location: String,
     pub scene_id: String,
     pub background: String,
