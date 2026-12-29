@@ -338,7 +338,17 @@
   },
   "mode21Plus": {
     "label": "21+ mode",
-    "hint": "Characters aged 18 and up gain the Lustful trait and wear more revealing outfits in new images. Your story and image ratings still apply."
+    "hint": "Characters aged 18 and up wear more revealing outfits. For intimate scenes, the GM shares dialogue and a scene description with Grok and receives a short recap afterwards.",
+    "cheat": "Lustful cheat",
+    "cheatHint": "Temporarily makes adult characters more openly flirtatious. Their other traits stay intact.",
+    "model": "Grok scene model",
+    "modelHint": "Uses the reasoning levels for each role. GM — {{gm}}, image prompts — {{prompt}}.",
+    "rating": "Choose the Adults (18+) story rating for intimate scenes.",
+    "login": "Sign in to SuperGrok under Connections to enable scenes.",
+    "images": "Local ComfyUI on port {{port}} illustrates every Grok reply using the TaleShift workflows and up to five references.",
+    "imagesOff": "Enable image generation for an illustration with every Grok reply.",
+    "active": "Scene narrated by {{model}}",
+    "return": "Return to GM"
   },
   "creativeMode": {
     "label": "Creative mode",

@@ -65,6 +65,43 @@ class ExternalComfyTests(unittest.TestCase):
         vars(request).update(options)
         return request
 
+    def test_taleshift_scenes_use_the_saved_pair_without_example_inputs(self):
+        def node(kind, *values, mode=0):
+            return {"type": kind, "widgets_values": values, "mode": mode}
+
+        template = {"nodes": [
+            node("UNETLoader", "story.safetensors", "default"),
+            node("CLIPLoader", "encoder.safetensors", "minimax", "default"),
+            node("VAELoader", "vae.safetensors"),
+            node("PrimitiveStringMultiline", "SAMPLE PROMPT"),
+            node("MiniMaxH3ImageConditioning"),
+            node("KSampler", 99, "randomize", 6, 1, "lcm", "simple", 1),
+            node("LoadLoraModel", 2, "disabled", 1, False, "watercolor", .5, True),
+            node("ResolutionSelector", "2:3 (Portrait Photo)", 4, 32),
+            node("ImageScaleToTotalPixels", "lanczos", 4, 32),
+            *[node("LoadImage", "example.png", mode=4 if i else 0) for i in range(5)],
+        ]}
+        with mock.patch.object(image, "_comfy_get_json", return_value=template) as fetch:
+            for count in (0, 1, 5):
+                result = image.generate(self.request(taleshift_scene=True, comfy_port=8188,
+                    references=[reference(self.source)] * count))
+                self.assertEqual(result["references_used"], count)
+                self.assertIn("TaleShift%2F03" if count else "TaleShift%2F01", fetch.call_args.args[1])
+                endpoint, graph, _ = self.submit.call_args.args
+                self.assertEqual(endpoint, "http://127.0.0.1:8188")
+                self.assertEqual(graph["size"]["class_type"], "GetImageSize" if count else "ResolutionSelector")
+                self.assertEqual(graph["sample"]["inputs"]["seed"], 7)
+                self.assertEqual(graph["loras"]["inputs"]["loras.0.lora_name"], "watercolor")
+                self.assertEqual(graph["encode"]["inputs"]["prompt"], "a castle")
+                slots = [i for i in graph["encode"]["inputs"] if i.startswith("images.")]
+                self.assertEqual(slots, [f"images.image_{i}" for i in range(count)])
+                self.assertNotIn("example.png", json.dumps(graph))
+                self.assertNotIn("SAMPLE PROMPT", json.dumps(graph))
+            with self.assertRaisesRegex(image.ImageRequestError, "at most 5"):
+                image.generate(self.request(taleshift_scene=True, references=[reference(self.source)] * 6))
+        self.queries.assert_not_called()
+        self.spawn.assert_not_called()
+
     def test_port_override_preserves_scheme_host_and_base_path(self):
         with mock.patch.object(image, "_configured_url", "https://[::1]:8000/comfy/"):
             self.assertEqual(image._endpoint(None).url, "https://[::1]:8000/comfy")

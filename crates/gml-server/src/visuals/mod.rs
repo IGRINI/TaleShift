@@ -18,6 +18,7 @@ pub(crate) mod prompts;
 pub(crate) mod redraw;
 pub(crate) mod references;
 pub(crate) mod regen;
+mod romance;
 pub(crate) mod scene;
 pub(crate) mod upload;
 

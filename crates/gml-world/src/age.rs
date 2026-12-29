@@ -76,6 +76,25 @@ pub fn is_adult(age: &str, description: &[&str]) -> bool {
 }
 
 impl World {
+    pub fn romance_available(&self) -> bool {
+        self.adult_character("player")
+            && self.player_character.life_status == "alive"
+            && self.local_creatures(false).is_empty()
+            && !self.scene.present_npcs.is_empty()
+            && self.scene.present_npcs.iter().all(|id| {
+                self.adult_character(id)
+                    && self
+                        .npcs
+                        .get(id)
+                        .is_some_and(|npc| npc.life_status == "alive")
+                    && self
+                        .scene
+                        .presence
+                        .get(id)
+                        .is_some_and(|p| p.visible && p.can_hear)
+            })
+    }
+
     pub fn adult_scene_ids(&self) -> Vec<&str> {
         std::iter::once("player")
             .chain(self.scene.present_npcs.iter().map(String::as_str))

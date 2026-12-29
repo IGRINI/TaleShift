@@ -53,6 +53,15 @@ impl<'a> PromptModel<'a> {
         })
     }
 
+    pub(super) fn fixed(state: &'a AppState, binding: &'a ModelBinding) -> Self {
+        Self {
+            state,
+            fallback: binding,
+            selected: None,
+            client: OnceLock::new(),
+        }
+    }
+
     fn open(&self, binding: &ModelBinding) -> Result<Arc<dyn Backend>, String> {
         self.state
             .store

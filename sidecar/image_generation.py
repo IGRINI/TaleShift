@@ -18,10 +18,10 @@ from pathlib import Path
 
 if __package__:
     from .comfy_catalog import ImageCatalog, external_catalog
-    from .comfy_workflow import build_workflow, is_p_image
+    from .comfy_workflow import build_scene_workflow, build_workflow, is_p_image
 else:
     from comfy_catalog import ImageCatalog, external_catalog
-    from comfy_workflow import build_workflow, is_p_image
+    from comfy_workflow import build_scene_workflow, build_workflow, is_p_image
 
 IMAGE_ENABLED = os.environ.get("IMAGE_ENABLED", "1") == "1"
 _IMAGE_RUNTIME_DEFAULT = Path(os.environ.get("GM_INFERENCE_HOME", ".")) / "image"
@@ -565,6 +565,33 @@ def _output_image(blob, width, height, downscale, preserve_frame=False):
         return out.getvalue(), result.size
 
 
+def _scene(req, prompt, progress, report_prepared):
+    references = _reference_blobs(req.references, min(5, IMAGE_MAX_REFERENCES))
+    if req.require_references and not references:
+        raise ImageRequestError(400, "Scene references are missing")
+    endpoint = Endpoint(f"http://127.0.0.1:{req.comfy_port or 8188}", False)
+    name = "03 - Edit with multiple references" if references else "01 - Text to image"
+    path = urllib.parse.quote(f"workflows/TaleShift/{name}.json", safe="")
+    with _image_lock:
+        _ensure_image_server(endpoint)
+        seed = req.seed if req.seed is not None else random.randint(0, 2**31 - 1)
+        try:
+            template = _comfy_get_json(endpoint.url, "/api/userdata/" + path, timeout=10)
+            if progress:
+                progress("references" if references else "workflow")
+            names = _upload_references(endpoint.url, references, report_prepared=report_prepared)
+            graph = build_scene_workflow(template, prompt, names, seed)
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            raise ImageRequestError(502, f"Cannot prepare TaleShift/{name}: {error}") from error
+        sample = graph["sample"]["inputs"]
+        return _render(req, endpoint, graph, progress, uuid.uuid4().hex, seed, len(names), {
+            "family": "h3", "model": graph["model"]["inputs"]["unet_name"],
+            "steps": sample["steps"], "batch": 1, "cfg": sample["cfg"], "workflow": name,
+            "text_encoder": graph["clip"]["inputs"]["clip_name"], "vae": graph["vae"]["inputs"]["vae_name"],
+            "edit_picture": bool(names),
+        })
+
+
 def generate(req, progress=None, report_prepared=None):
     if not IMAGE_ENABLED:
         raise ImageRequestError(503, "image generation disabled")
@@ -572,6 +599,8 @@ def generate(req, progress=None, report_prepared=None):
     if not prompt:
         raise ImageRequestError(400, "empty prompt")
 
+    if getattr(req, "taleshift_scene", False):
+        return _scene(req, prompt, progress, report_prepared)
     endpoint = _endpoint(req.comfy_port)
     if progress:
         progress("models")
@@ -629,40 +658,46 @@ def generate(req, progress=None, report_prepared=None):
                 lora_trigger=req.lora_trigger, run_id=run_id,
                 use_requested_size=req.use_requested_size or not edit_picture,
             )
-        if progress:
-            progress("comfy_submit")
-        elapsed, job_status, images, full = _submit_image_workflow(endpoint.url, graph, progress)
-        if job_status != "success" or not images:
-            detail = full.get("status", {}) if isinstance(full, dict) else full
-            raise ImageRequestError(502, f"ComfyUI generation failed: {detail}")
-        if progress:
-            progress("save_file")
-        run_dir = IMAGE_OUTPUT_DIR / run_id
-        run_dir.mkdir(parents=True, exist_ok=False)
-        out = []
-        try:
-            for index, (filename, subfolder, typ) in enumerate(images):
-                blob = _fetch_image_blob(endpoint.url, filename, subfolder, typ)
-                blob, size = _output_image(blob, width, height, req.downscale_to_requested, req.preserve_frame)
-                if index == 0:
-                    output_width, output_height = size
-                out_name = f"image_{index}.png"
-                (run_dir / out_name).write_bytes(blob)
-                out.append({"filename": out_name, "url": f"/image-files/{run_id}/{out_name}", "bytes": len(blob)})
-        except Exception:
-            shutil.rmtree(run_dir)
-            raise
-        finally:
-            if endpoint.managed:
-                _delete_comfy_outputs(images)
-        STATE["warm_url"] = endpoint.url
-        STATE["image_error"] = ""
+        return _render(req, endpoint, graph, progress, run_id, seed, len(reference_names), {
+            "model": model, "family": catalog.family, "steps": steps, "batch": batch, "cfg": cfg,
+            "text_encoder": text_encoder, "vae": vae, "lora": lora, "edit_picture": bool(edit_picture),
+        }, width, height)
+
+
+def _render(req, endpoint, graph, progress, run_id, seed, references_used, metadata, width=1024, height=1024):
+    if progress:
+        progress("comfy_submit")
+    elapsed, job_status, images, full = _submit_image_workflow(endpoint.url, graph, progress)
+    if job_status != "success" or not images:
+        detail = full.get("status", {}) if isinstance(full, dict) else full
+        raise ImageRequestError(502, f"ComfyUI generation failed: {detail}")
+    if progress:
+        progress("save_file")
+    run_dir = IMAGE_OUTPUT_DIR / run_id
+    run_dir.mkdir(parents=True, exist_ok=False)
+    out = []
+    try:
+        for index, (filename, subfolder, typ) in enumerate(images):
+            blob = _fetch_image_blob(endpoint.url, filename, subfolder, typ)
+            blob, size = _output_image(blob, width, height, req.downscale_to_requested, req.preserve_frame)
+            if index == 0:
+                output_width, output_height = size
+            out_name = f"image_{index}.png"
+            (run_dir / out_name).write_bytes(blob)
+            out.append({"filename": out_name, "url": f"/image-files/{run_id}/{out_name}", "bytes": len(blob)})
+    except Exception:
+        shutil.rmtree(run_dir)
+        raise
+    finally:
+        if endpoint.managed:
+            _delete_comfy_outputs(images)
+    STATE["warm_url"] = endpoint.url
+    STATE["image_error"] = ""
 
     result = {
-        "ok": True, "run_id": run_id, "seed": seed, "model": model, "family": catalog.family,
-        "steps": steps, "width": output_width, "height": output_height, "batch": batch, "cfg": cfg,
-        "text_encoder": text_encoder, "vae": vae, "lora": lora, "edit_picture": bool(edit_picture),
-        "references_used": len(reference_names), "elapsed_seconds": elapsed, "images": out,
+        **metadata, "ok": True, "run_id": run_id, "seed": seed,
+        "width": output_width, "height": output_height,
+        "references_used": references_used, "elapsed_seconds": elapsed, "images": out,
     }
     if progress:
         timings = {}

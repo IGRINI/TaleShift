@@ -549,6 +549,7 @@ export default function App() {
       scene: s.scene || s.public,
       time: s.time || null,
       playerCharacter: s.player_character || null,
+      romanceModel: s.romance_model || null,
       narrative: s.narrative || null,
       // K1 (§К1.5): the launched CHARACTER package provenance, when present.
       charRef: s.char_ref || null,
@@ -2203,10 +2204,10 @@ export default function App() {
     (rawText, chatId) => {
       const text = textValue(rawText);
       if (!text || turnInFlightRef.current || busy || chatActionBusy) return;
-      if (text.startsWith("/")) sendCommand(text, { chatId });
+      if (text.startsWith("/") && !(text === "/return" && srv.romanceModel)) sendCommand(text, { chatId });
       else sendTurn(text);
     },
-    [busy, chatActionBusy, sendCommand, sendTurn]
+    [busy, chatActionBusy, sendCommand, sendTurn, srv.romanceModel]
   );
 
   const interruptReading = useCallback((message = "") => {
@@ -2960,6 +2961,7 @@ export default function App() {
               {!pulse && checkJournal}
               <Composer
                 key={`composer-${activeChatId}`}
+                romanceModel={srv.romanceModel}
                 pulse={pulse}
                 drafts={drafts}
                 onSend={send}

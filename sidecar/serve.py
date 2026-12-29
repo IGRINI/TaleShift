@@ -497,6 +497,7 @@ DEFAULT_COMFY_PORT = _int_or_none(os.environ.get("GMLAB_COMFY_PORT"))
 
 class ImageGenerateReq(BaseModel):
     prompt: str
+    taleshift_scene: bool = False
     family: ImageFamily = DEFAULT_IMAGE_FAMILY
     comfy_port: ComfyPort | None = DEFAULT_COMFY_PORT
     text_encoder: str | None = None

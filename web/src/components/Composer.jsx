@@ -320,6 +320,7 @@ function QuickReplies({ playerOptions, busy, onPick }) {
 }
 
 export default function Composer({
+  romanceModel,
   pulse = false,
   drafts,
   onSend,
@@ -627,6 +628,11 @@ export default function Composer({
       <div className={"footer-main" + (vis.tokenCards ? "" : " no-usage")}>
         {vis.tokenCards ? <ContextUsage context={contextUsage} modelWindow={modelWindow} /> : null}
         <div className="composer-zone">
+          {romanceModel && <div className="romance-status">
+            <span>{t("settings:mode21Plus.active", { model: romanceModel })}</span>
+            <button type="button" className="btn small" disabled={sendBlocked}
+              onClick={() => onInterruptReading ? onInterruptReading("/return") : onSend("/return")}>{t("settings:mode21Plus.return")}</button>
+          </div>}
           <QuickReplies playerOptions={playerOptions} busy={sendBlocked} onPick={message => submit(String(message || ""))} />
           {showVoice ? (
             <div className={"voice-pending voice-" + voiceState} role="status">

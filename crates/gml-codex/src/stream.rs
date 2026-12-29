@@ -72,6 +72,9 @@ impl StreamAccumulator {
         let kind = event.get("type").and_then(|v| v.as_str()).unwrap_or("");
         let mut out: Vec<Delta> = Vec::new();
         match kind {
+            "response.refusal.delta" | "response.refusal.done" => {
+                return Err("provider_refusal".into());
+            }
             "response.output_text.delta" => {
                 let delta = str_delta(event);
                 if !delta.is_empty() {
@@ -113,6 +116,15 @@ impl StreamAccumulator {
                     .cloned()
                     .unwrap_or(Value::Object(Map::new()));
                 self.usage = response.get("usage").filter(|v| v.is_object()).cloned();
+                if response["output"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|item| item["content"].as_array().into_iter().flatten())
+                    .any(|part| part["type"] == "refusal")
+                {
+                    return Err("provider_refusal".into());
+                }
                 if self.content_parts.is_empty() {
                     let text = extract_output_text(&response);
                     if !text.is_empty() {
@@ -344,6 +356,17 @@ fn output_index(event: &Value) -> i64 {
 
 /// `_event_error_message(event)`.
 pub fn event_error_message(event: &Value) -> String {
+    for path in [
+        "/response/error/code",
+        "/error/code",
+        "/response/incomplete_details/reason",
+    ] {
+        if let Some(code @ ("content_filter" | "content_policy_violation")) =
+            event.pointer(path).and_then(Value::as_str)
+        {
+            return format!("{code}: provider declined this request");
+        }
+    }
     let candidates: Vec<Option<&str>> = vec![
         event.get("message").and_then(|v| v.as_str()),
         event
@@ -419,6 +442,28 @@ mod tests {
             }
         }
         acc.finish()
+    }
+
+    #[test]
+    fn preserves_refusals_separately_from_transport_errors() {
+        for event in [
+            json!({"type":"response.refusal.done"}),
+            json!({"type":"response.completed","response":{"output":[{"content":[{"type":"refusal"}]}]}}),
+        ] {
+            assert_eq!(
+                StreamAccumulator::new().handle(&event).unwrap_err(),
+                "provider_refusal"
+            );
+        }
+        let error = json!({"type":"response.incomplete","response":{"incomplete_details":{"reason":"content_filter"}}});
+        assert!(StreamAccumulator::new()
+            .handle(&error)
+            .unwrap_err()
+            .contains("content_filter"));
+        assert_eq!(
+            event_error_message(&json!({"error":{"message":"connection refused"}})),
+            "connection refused"
+        );
     }
 
     #[test]

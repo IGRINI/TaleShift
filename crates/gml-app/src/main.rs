@@ -38,7 +38,7 @@ mod telegram;
 #[cfg(test)]
 use gml_audio::InferenceFeatures;
 use gml_audio::{default_inference_home, installed_inference_features, Sidecar, SidecarConfig};
-use gml_config::{Config, RuntimeSettings, IMAGE_PROVIDER_LOCAL};
+use gml_config::{Config, RuntimeSettings};
 use gml_llm::{ConnectorId, ConnectorRegistry, ModelBinding};
 use gml_mock::MockConnector;
 use gml_openai_compatible::OpenAICompatConnector;
@@ -479,8 +479,7 @@ async fn build_app() -> Result<App, String> {
     let local_stt_enabled = env_flag("GM_STT_ENABLED") && sidecar_cfg.stt_available;
     let local_tts_enabled = state.settings.local_tts_enabled(None) && sidecar_cfg.tts_available;
     let local_image_enabled = state.config.image_enabled
-        && state.settings.image_enabled(None)
-        && state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL
+        && state.settings.needs_local_images(None)
         && sidecar_cfg.image_available;
     sidecar_cfg.envs.push((
         "EMBEDDER_MODEL".to_string(),
@@ -710,8 +709,7 @@ async fn run_server(lan: bool) {
         let stt = sidecar.stt_enabled();
         let tts = app.state.settings.local_tts_enabled(None) && sidecar.tts_available();
         let image = app.state.config.image_enabled
-            && app.state.settings.image_enabled(None)
-            && app.state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL
+            && app.state.settings.needs_local_images(None)
             && sidecar.image_available();
         tokio::spawn(async move {
             if !(rag || stt || tts || image) {
@@ -860,8 +858,7 @@ fn run_desktop() {
         let stt = sidecar.stt_enabled();
         let tts = state.settings.local_tts_enabled(None) && sidecar.tts_available();
         let image = state.config.image_enabled
-            && state.settings.image_enabled(None)
-            && state.settings.image_provider(None) == IMAGE_PROVIDER_LOCAL
+            && state.settings.needs_local_images(None)
             && sidecar.image_available();
         let _ = sidecar
             .ensure_started(state.settings.local_rag_enabled() || stt || tts || image)

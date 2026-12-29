@@ -68,6 +68,9 @@ const GM_CONTEXT_TOKENS: &str = "gm_context_tokens";
 const IMAGE_CONTENT_RATING: &str = "image_content_rating";
 const CREATIVE_MODE: &str = "creative_mode";
 const MODE_21_PLUS: &str = "mode_21_plus";
+const LUSTFUL_CHEAT: &str = "lustful_cheat";
+const ROMANCE_MODEL: &str = "romance_model";
+pub const DEFAULT_GROK_MODEL: &str = "grok-4.7";
 const IMAGE_STYLE: &str = "image_style";
 const IMAGE_DEBUG: &str = "image_debug";
 const IMAGE_STEPS: &str = "image_steps";
@@ -633,6 +636,30 @@ impl RuntimeSettings {
         self.bool_setting(settings, MODE_21_PLUS, false)
     }
 
+    pub fn lustful_cheat(&self, settings: Option<&SettingsMap>) -> bool {
+        self.mode_21_plus(settings) && self.bool_setting(settings, LUSTFUL_CHEAT, false)
+    }
+
+    pub fn romance_enabled(&self, settings: Option<&SettingsMap>) -> bool {
+        self.mode_21_plus(settings) && self.gm_content_rating(settings) == ContentRating::Adult
+    }
+
+    pub fn needs_local_images(&self, settings: Option<&SettingsMap>) -> bool {
+        self.image_enabled(settings)
+            && (self.image_provider(settings) == IMAGE_PROVIDER_LOCAL
+                || self.romance_enabled(settings))
+    }
+
+    pub fn romance_binding(&self) -> gml_llm::ModelBinding {
+        let settings = self.get();
+        let model = settings
+            .get(ROMANCE_MODEL)
+            .and_then(Value::as_str)
+            .unwrap_or(DEFAULT_GROK_MODEL);
+        gml_llm::ModelBinding::new(gml_llm::ConnectorId::new("xai").unwrap(), model)
+            .expect("normalized Grok model")
+    }
+
     pub fn gm_content_rating(&self, settings: Option<&SettingsMap>) -> ContentRating {
         self.content_rating(settings, GM_CONTENT_RATING)
     }
@@ -960,8 +987,17 @@ impl RuntimeSettings {
             out.insert(IMAGE_STYLE.into(), Value::from(clean_image_style(style)));
         }
 
-        if let Some(enabled) = data.get(MODE_21_PLUS).and_then(Value::as_bool) {
-            out.insert(MODE_21_PLUS.into(), Value::from(enabled));
+        for key in [MODE_21_PLUS, LUSTFUL_CHEAT] {
+            if let Some(enabled) = data.get(key).and_then(Value::as_bool) {
+                out.insert(key.into(), Value::from(enabled));
+            }
+        }
+        if let Some(model) = data.get(ROMANCE_MODEL).and_then(Value::as_str) {
+            if let Ok(binding) =
+                gml_llm::ModelBinding::new(gml_llm::ConnectorId::new("xai").unwrap(), model)
+            {
+                out.insert(ROMANCE_MODEL.into(), Value::from(binding.model_id()));
+            }
         }
 
         for key in [GM_CONTENT_RATING, IMAGE_CONTENT_RATING] {
@@ -1356,6 +1392,8 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     );
     defaults.insert(CREATIVE_MODE.into(), Value::from(false));
     defaults.insert(MODE_21_PLUS.into(), Value::from(false));
+    defaults.insert(LUSTFUL_CHEAT.into(), Value::from(false));
+    defaults.insert(ROMANCE_MODEL.into(), Value::from(DEFAULT_GROK_MODEL));
     for key in [GM_CONTENT_RATING, IMAGE_CONTENT_RATING] {
         defaults.insert(key.into(), Value::from(ContentRating::default().as_str()));
     }
@@ -1788,6 +1826,33 @@ mod tests {
         reloaded.update(Some(&update));
         assert_eq!(reloaded.gm_content_rating(None), ContentRating::Adult);
         assert_eq!(reloaded.image_content_rating(None), ContentRating::Adult);
+    }
+
+    #[test]
+    fn romance_keeps_the_two_role_efforts_and_requires_a_separate_cheat() {
+        let (settings, _dir) = temp_settings();
+        assert_eq!(settings.romance_binding().model_id(), "grok-4.7");
+        settings.update(
+            serde_json::json!({"mode_21_plus":true, "gm_content_rating":"adult",
+            "gm_reasoning_effort":"xhigh", "image_prompt_reasoning_effort":"medium",
+            "image_provider":"codex","image_enabled":true})
+            .as_object(),
+        );
+        assert!(settings.romance_enabled(None));
+        assert!(settings.needs_local_images(None));
+        assert!(!settings.lustful_cheat(None));
+        settings.update(
+            serde_json::json!({"romance_model":"grok-4.6","lustful_cheat":true}).as_object(),
+        );
+        let saved = RuntimeSettings::new(&Config::from_env(), settings.settings_path().into());
+        assert_eq!(saved.romance_binding().model_id(), "grok-4.6");
+        assert_eq!(saved.role_settings("gm", None).effort, "xhigh");
+        assert_eq!(saved.role_settings("image_prompt", None).effort, "medium");
+        assert!(saved.lustful_cheat(None));
+        saved.update(serde_json::json!({"mode_21_plus":false}).as_object());
+        assert!(!saved.lustful_cheat(None));
+        assert!(!saved.romance_enabled(None));
+        assert!(!saved.needs_local_images(None));
     }
 
     #[test]

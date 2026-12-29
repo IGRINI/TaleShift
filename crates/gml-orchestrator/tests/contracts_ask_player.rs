@@ -229,15 +229,183 @@ impl Backend for ScriptedGm {
     }
     async fn chat_json_stream(
         &self,
-        _m: &Value,
+        m: &Value,
         _th: Option<bool>,
         _r: &str,
         _sink: &mut (dyn DeltaSink + Send),
     ) -> Result<JsonStreamOutput, BackendError> {
+        let mut log = self.request_log.lock().unwrap();
+        let data = match self.moves.get(log.len()) {
+            Some(Move::Final(value)) => serde_json::from_str(value).unwrap_or_default(),
+            _ => Map::new(),
+        };
+        log.push(as_messages(m));
         Ok(JsonStreamOutput {
-            data: Map::new(),
+            data,
             stats: mock_stats(),
         })
+    }
+}
+
+fn romantic_session(gm: Arc<ScriptedGm>, grok: Arc<ScriptedGm>, age: &str) -> Session {
+    let seed = json!({
+        "ruleset_id":"narrative_v1",
+        "player_character":{"name":"Guest","age":"29"},
+        "scene":{"title":"Terrace","items":[],"exits":[],"present_npcs":["ada"]},
+        "npcs":[{"id":"ada","name":"Ada","age":age,"role":"painter","secret":"PRIVATE_CANON"}]
+    });
+    let mut world = gml_world::World::from_seed_for_locale(&seed, ContentLocale::English);
+    world.activate_narrative(&seed).unwrap();
+    let factory = gml_orchestrator::session::default_client_factory(gm.clone());
+    let mut session = Session::with_world(gm, world, factory);
+    session.romance_client = Some(grok);
+    session
+}
+
+fn beat(state: &str) -> Move {
+    Move::Final(
+        json!({
+            "state":state,"narration":"A private reply.","recap":"The couple agreed to meet again.",
+            "shot":"They hold hands on the terrace."
+        })
+        .to_string(),
+    )
+}
+
+#[tokio::test]
+async fn romance_pauses_the_main_history_across_reload_and_only_returns_a_recap() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));
+    settings.update(json!({"mode_21_plus":true,"gm_content_rating":"adult"}).as_object());
+    let gm = Arc::new(ScriptedGm::new(
+        vec![
+            Move::Tool {
+                content: String::new(),
+                call: (
+                    "start_romance_scene".into(),
+                    json!({
+                        "npc_ids":["ada"],"mutual_consent":true,"transition":"They are both leaning in for a kiss."
+                    }),
+                ),
+            },
+            Move::Final("Back on the road.".into()),
+        ],
+        None,
+    ));
+    let grok = Arc::new(ScriptedGm::new(vec![beat("continue"), beat("end")], None));
+    let mut first = romantic_session(gm.clone(), grok.clone(), "18");
+    let events = run_turn(&mut first, &settings, "We kiss.").await;
+    assert!(events
+        .iter()
+        .any(|e| e.kind == "gm_narration" && e.data == "A private reply."));
+    assert!(first.romance_scene.is_some());
+    assert!(first.romance_frame.is_some());
+    let saved = first.to_payload();
+    let factory = gml_orchestrator::session::default_client_factory(gm.clone());
+    let mut resumed = Session::from_payload(&saved, gm.clone(), factory).unwrap();
+    resumed.romance_client = Some(grok.clone());
+    run_turn(&mut resumed, &settings, "Our private last dance.").await;
+    assert!(resumed.romance_scene.is_none());
+    assert!(resumed.romance_frame.as_ref().unwrap().continued);
+    assert_eq!(gm.request_log.lock().unwrap().len(), 1);
+    run_turn(&mut resumed, &settings, "I leave.").await;
+    assert!(resumed.romance_frame.is_none());
+    let log = gm.request_log.lock().unwrap();
+    assert_eq!(log.len(), 2);
+    let request = json!(log[1]).to_string();
+    assert!(request.contains("agreed to meet again"));
+    assert!(!request.contains("private last dance") && !request.contains("A private reply"));
+    let log = grok.request_log.lock().unwrap();
+    assert_eq!(log.len(), 2);
+    assert!(json!(log[1]).to_string().contains("A private reply"));
+    assert!(!json!(*log).to_string().contains("PRIVATE_CANON"));
+    assert!(!json!(*log).to_string().contains("lustful"));
+}
+
+#[tokio::test]
+async fn only_a_romantic_refusal_with_eligible_adults_can_trigger_grok() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));
+    for (mode, rating, age, input, expected) in [
+        (true, "adult", "24", "We kiss.", true),
+        (false, "adult", "24", "We kiss.", false),
+        (true, "safe", "24", "We kiss.", false),
+        (true, "adult", "17", "We kiss.", false),
+        (true, "adult", "", "We kiss.", false),
+        (true, "adult", "24", "I open a door.", false),
+    ] {
+        settings.update(json!({"mode_21_plus":mode,"gm_content_rating":rating}).as_object());
+        let gm = Arc::new(ScriptedGm::new(
+            vec![Move::Final("I cannot write this scene.".into())],
+            None,
+        ));
+        let grok = Arc::new(ScriptedGm::new(vec![beat("continue")], None));
+        let mut s = romantic_session(gm, grok.clone(), age);
+        let events = run_turn(&mut s, &settings, input).await;
+        assert_eq!(s.romance_scene.is_some(), expected);
+        assert_eq!(
+            grok.request_log.lock().unwrap().len(),
+            usize::from(expected)
+        );
+        if expected {
+            assert!(events
+                .iter()
+                .any(|e| e.kind == "delta" && e.data["reset"] == true));
+            assert!(events
+                .iter()
+                .all(|e| !e.data.to_string().contains("I cannot write")));
+            s.romance_client = None;
+            run_turn(&mut s, &settings, "/return").await;
+            assert!(s.romance_scene.is_none());
+            assert_eq!(grok.request_log.lock().unwrap().len(), 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn leaving_romance_passes_the_current_action_to_the_main_gm_once() {
+    for disable_mode in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));
+        settings.update(json!({"mode_21_plus":true,"gm_content_rating":"adult"}).as_object());
+        let gm = Arc::new(ScriptedGm::new(
+            vec![
+                Move::Final("I cannot write this scene.".into()),
+                Move::Final("The gate opens.".into()),
+            ],
+            None,
+        ));
+        let grok = Arc::new(ScriptedGm::new(
+            vec![
+                beat("continue"),
+                Move::Final(json!({"state":"return"}).to_string()),
+            ],
+            None,
+        ));
+        let mut s = romantic_session(gm.clone(), grok.clone(), "28");
+        run_turn(&mut s, &settings, "We kiss.").await;
+        assert!(s.romance_scene.is_some());
+        if disable_mode {
+            settings.update(json!({"mode_21_plus":false}).as_object());
+        }
+        let events = run_turn(&mut s, &settings, "I open the gate.").await;
+        assert!(s.romance_scene.is_none());
+        assert!(s.romance_frame.is_none());
+        assert_eq!(
+            grok.request_log.lock().unwrap().len(),
+            if disable_mode { 1 } else { 2 }
+        );
+        assert_eq!(events.iter().filter(|e| e.kind == "player").count(), 1);
+        assert_eq!(
+            events.iter().filter(|e| e.kind == "gm_narration").count(),
+            1
+        );
+        let log = gm.request_log.lock().unwrap();
+        assert_eq!(log.len(), 2);
+        let last = json!(log[1]).to_string();
+        assert_eq!(last.matches("I open the gate.").count(), 1);
+        assert!(last.contains("agreed to meet again"));
+        assert!(!last.contains("A private reply."));
     }
 }
 
@@ -252,7 +420,10 @@ async fn mode_21_plus_scopes_the_extra_trait_to_adult_turns_without_saving_it() 
         (true, "27", "", false),
         (false, "27", "25", false),
     ] {
-        settings.update(json!({"mode_21_plus":enabled,"gm_suggest_options":false}).as_object());
+        settings.update(
+            json!({"mode_21_plus":enabled,"lustful_cheat":true,"gm_suggest_options":false})
+                .as_object(),
+        );
         let gm = Arc::new(ScriptedGm::new(
             vec![
                 Move::Tool {

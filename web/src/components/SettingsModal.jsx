@@ -4,7 +4,7 @@ import { useDevSettings, setDeveloperMode, setFlag, FLAG_META } from "../devSett
 import { DEFAULT_MINI_TRANSPARENCY, setMiniTransparency, useMiniTransparency } from "../interfaceSettings.js";
 import { isNativeMini, windowAction } from "../mini.js";
 import { availableLanguages, DEFAULT_LANGUAGE, resolveUiLanguage, setUiLanguage } from "../i18n/index.js";
-import { connectorAuthenticated, connectorById, connectorIdOf, modelsForConnector } from "../connectorCatalog.js";
+import { connectorAuthenticated, connectorById, connectorIdOf, modelIdOf, modelLabel, modelsForConnector } from "../connectorCatalog.js";
 import { changedSettings, effortPatch, roleChoices, roleModel } from "../settingsDraft.js";
 import { contextThresholds } from "../chapterBudget.js";
 import Icon from "./Icon.jsx";
@@ -62,7 +62,38 @@ function Rating({ kind, draft, settingsOptions, set }) {
   );
 }
 
-function GameSettings({ draft, settingsOptions, set }) {
+function RomanceSettings({ draft, set, connectors, models, onEnsureConnectorModels }) {
+  const { t } = useTranslation("settings");
+  const connector = connectorById(connectors, "xai");
+  const connected = connector && connectorAuthenticated(connector);
+  const choices = modelsForConnector(models, "xai");
+  const selected = draft.romance_model || "grok-4.7";
+  const enabled = draft.gm_content_rating === "adult";
+  useEffect(() => {
+    if (connected) onEnsureConnectorModels?.("xai");
+  }, [connected, onEnsureConnectorModels]);
+  return (
+    <>
+      <Toggle label={t("mode21Plus.cheat")} hint={t("mode21Plus.cheatHint")}
+        checked={draft.lustful_cheat} onChange={lustful_cheat => set({ lustful_cheat })} />
+      <Field label={t("mode21Plus.model")} hint={t("mode21Plus.modelHint", {
+        gm: draft.gm_reasoning_effort || "default", prompt: draft.image_prompt_reasoning_effort || "default",
+      })}>
+        <select value={selected} disabled={!connected || !choices.length}
+          onChange={event => set({ romance_model: event.target.value })}>
+          {!choices.some(model => modelIdOf(model) === selected) && <option value={selected}>{selected}</option>}
+          {choices.map(model => <option key={modelIdOf(model)} value={modelIdOf(model)}>{modelLabel(model)}</option>)}
+        </select>
+      </Field>
+      {!connected && <p className="settings-note">{t("mode21Plus.login")}</p>}
+      {!enabled && <p className="settings-note">{t("mode21Plus.rating")}</p>}
+      <p className="settings-note">{draft.image_enabled === false ? t("mode21Plus.imagesOff")
+        : t("mode21Plus.images", { port: draft.image_comfy_port })}</p>
+    </>
+  );
+}
+
+function GameSettings({ draft, settingsOptions, set, picker }) {
   const { t } = useTranslation("settings");
   const raw = String(draft.response_language || DEFAULT_LANGUAGE);
   const known = availableLanguages.find(language => language.code.toLowerCase() === raw.toLowerCase());
@@ -83,6 +114,7 @@ function GameSettings({ draft, settingsOptions, set }) {
         <Rating kind="gm" draft={draft} settingsOptions={settingsOptions} set={set} />
         <Toggle label={t("mode21Plus.label")} hint={t("mode21Plus.hint")} checked={draft.mode_21_plus}
           onChange={mode_21_plus => set({ mode_21_plus })} />
+        {draft.mode_21_plus && <RomanceSettings draft={draft} set={set} {...picker} />}
       </section>
       <section className="settings-section">
         <h3>{t("game.actions")}</h3>
@@ -616,7 +648,7 @@ export default function SettingsModal({
           </div>
           <div ref={panel} className="settings-main-body" role="tabpanel" aria-labelledby={prefix + active.id}
             id={prefix + "-panel"} inert={busy}>
-            {active.id === "game" && <GameSettings draft={draft} set={set} settingsOptions={settingsOptions} />}
+            {active.id === "game" && <GameSettings draft={draft} set={set} settingsOptions={settingsOptions} picker={picker} />}
             {active.id === "view" && <InterfaceSettings draft={draft} set={set} ttsKey={ttsKey}
               studio={sidecarStatus?.components?.tts} testing={testing} setTesting={setTesting}
               studioReady={!["tts_enabled", "tts_provider", "voicestudio_runtime", "voicestudio_model"].some(k => k in patch)}

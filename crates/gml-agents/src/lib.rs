@@ -211,6 +211,20 @@ pub fn gm_stream_request(
     if policy.bestiary {
         tools.push(bestiary_tools::schema(Some(world.ruleset())));
     }
+    if policy.romance
+        && policy.mode_21_plus
+        && policy.content_rating == gml_config::ContentRating::Adult
+    {
+        tools.push(json!({"type":"function","function":{
+            "name":"start_romance_scene",
+            "description":"Hand a private romantic scene to the scene director. Use alone, only for mutual close contact between the player and present, consenting adults.",
+            "parameters":{"type":"object","additionalProperties":false,"properties":{
+                "npc_ids":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":4},
+                "mutual_consent":{"type":"boolean"},
+                "transition":{"type":"string","description":"Brief visible context and established mutual interest."}
+            },"required":["npc_ids","mutual_consent","transition"]}
+        }}));
+    }
     if policy.chapters > 0 {
         tools.push(json!({"type":"function","function":{
             "name":"recall_chapter",

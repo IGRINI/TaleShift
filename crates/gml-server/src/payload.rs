@@ -83,7 +83,7 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
     let story_title = w.story_title.clone();
     let story_brief = w.story_brief.clone();
     let public = w.public.clone();
-    let mut live_state = w.player_state_for_mode(settings.mode_21_plus(Some(&settings_map)));
+    let mut live_state = w.player_state_for_mode(settings.lustful_cheat(Some(&settings_map)));
     crate::decorate_player_state_visuals(&mut live_state, &visual_assets);
     let live_state = live_state
         .as_object_mut()
@@ -96,6 +96,12 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
     let npcs = live_state.remove("npcs").unwrap_or_else(|| json!([]));
 
     let mut data = Map::new();
+    if session.romance_scene.is_some() && settings.romance_enabled(Some(&settings_map)) {
+        data.insert(
+            "romance_model".into(),
+            json!(settings.romance_binding().model_id()),
+        );
+    }
     data.insert(
         "quests".into(),
         live_state.remove("quests").unwrap_or_else(|| json!([])),
@@ -642,7 +648,7 @@ pub fn debug_data(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeS
         .collect();
     let scene = session.world.scene_export();
     let time = session.world.time_export();
-    let mode_21_plus = settings.mode_21_plus(Some(&settings_map));
+    let lustful_cheat = settings.lustful_cheat(Some(&settings_map));
     let mut player_character = if session.world.narrative.is_some() {
         let mut sheet = session.world.narrative_character_package();
         sheet["gm_notes"] = json!(session.world.player_character.gm_notes);
@@ -652,7 +658,7 @@ pub fn debug_data(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeS
     };
     session
         .world
-        .add_player_mode_trait(&mut player_character, mode_21_plus);
+        .add_player_mode_trait(&mut player_character, lustful_cheat);
     let roll_next = session.world.forced_die_next;
     let roll_all = session.world.forced_die_all;
     let rumors: Vec<Value> = session.world.rumors.iter().map(debug_rumor).collect();
@@ -684,7 +690,7 @@ pub fn debug_data(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeS
         let present = session.world.scene.present_npcs.contains(npc_id);
         let npc = &session.world.npcs[npc_id];
         let mut traits = npc.personality_traits();
-        traits.extend(session.world.mode_trait(npc_id, mode_21_plus));
+        traits.extend(session.world.mode_trait(npc_id, lustful_cheat));
         npcs.push(json!({
             "id": npc_id,
             "name": npc.name,

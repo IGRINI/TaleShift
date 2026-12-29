@@ -312,6 +312,7 @@ async fn portrait(
 }
 
 enum IllustrationSource {
+    Romance(super::romance::SceneImage),
     Character(String, Option<Box<DialogVisualAsset>>),
     Handout(gml_orchestrator::HandoutKind),
 }
@@ -327,7 +328,9 @@ async fn illustration(
         read(state, chat_id, move |runtime| {
             let (_, data) = illustrations::find(runtime, &lookup)?;
             let prompt = data.get("prompt").and_then(Value::as_str)?.to_string();
-            let source = if let Some(kind) = data.get("handout_kind") {
+            let source = if data["romance"] == true {
+                IllustrationSource::Romance(serde_json::from_str(&prompt).ok()?)
+            } else if let Some(kind) = data.get("handout_kind") {
                 IllustrationSource::Handout(serde_json::from_value(kind.clone()).ok()?)
             } else {
                 let id = data.get("character_id")?.as_str()?;
@@ -357,6 +360,7 @@ async fn illustration(
     }
     let writer = PromptModel::new(state, &binding);
     let asset = match &mut source {
+        IllustrationSource::Romance(scene) => super::romance::draw(state, scene).await?,
         IllustrationSource::Handout(kind) => {
             illustrations::draw_handout(state, &writer, *kind, &prompt).await?
         }

@@ -6,7 +6,7 @@ pub const DEFAULT_DISCOVERY_URL: &str = "https://auth.x.ai/.well-known/openid-co
 pub const DEFAULT_DEVICE_CODE_URL: &str = "https://auth.x.ai/oauth2/device/code";
 pub const DEFAULT_CLIENT_ID: &str = "b1a00492-073a-47ea-816f-4c329264a828";
 pub const DEFAULT_SCOPE: &str = "openid profile email offline_access grok-cli:access api:access";
-pub const DEFAULT_MODEL_ID: &str = "grok-4.5";
+pub const DEFAULT_MODEL_ID: &str = gml_config::DEFAULT_GROK_MODEL;
 /// Empty by default so xAI detects the spoken language automatically.
 pub const DEFAULT_STT_LANGUAGE: &str = "";
 pub const DEFAULT_STT_MAX_AUDIO_BYTES: usize = 32 * 1024 * 1024;

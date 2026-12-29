@@ -5782,8 +5782,7 @@ fn local_stt_available(state: &AppState) -> bool {
 
 fn local_image_generation_enabled(state: &AppState, settings: Option<&SettingsMap>) -> bool {
     state.config.image_enabled
-        && state.settings.image_enabled(settings)
-        && state.settings.image_provider(settings) == IMAGE_PROVIDER_LOCAL
+        && state.settings.needs_local_images(settings)
         && state
             .sidecar
             .as_ref()
@@ -7650,6 +7649,20 @@ async fn post_settings(
         Some(_) => Some(Map::new()),
         None => Some(data.clone()),
     };
+    if let Some(value) = update.as_ref().and_then(|p| p.get("romance_model")) {
+        let model = value.as_str().unwrap_or_default();
+        if model != state.settings.romance_binding().model_id() {
+            let Ok(binding) = state.settings.romance_binding().with_model(model) else {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    &json!({"ok":false,"error":"Invalid Grok model"}),
+                );
+            };
+            if let Err(error) = validate_binding_for_use(&state, &binding).await {
+                return json_response(StatusCode::BAD_REQUEST, &json!({"ok":false,"error":error}));
+            }
+        }
+    }
     if let Some(value) = update
         .as_ref()
         .and_then(|patch| patch.get("image_prompt_binding"))
@@ -8663,7 +8676,7 @@ async fn execute_turn(
     }
 
     rt.session.set_context_budget(state.settings.gm_context_tokens(None));
-    let chapter = if let Some(source) = chapter_source.filter(|_| !legacy_resume) {
+    let chapter = if let Some(source) = chapter_source.filter(|_| !legacy_resume && rt.session.romance_scene.is_none()) {
         let result = chapters::automatic(&state, rt, source, &text, &control).await;
         if control.cancellation_requested() {
             return TurnDone::cancelled(request_id);
@@ -8756,6 +8769,17 @@ async fn execute_turn(
     let placeholder_locale = rt.session.world.world_canon.content_locale;
     let placeholder = placeholder_session(&fallback_factory, &fallback_binding, placeholder_locale);
     let mut session = std::mem::replace(&mut rt.session, placeholder);
+    if state.settings.romance_enabled(None) {
+        let binding = state.settings.romance_binding();
+        if let Some(registry) = state.store.connector_registry() {
+            if matches!(
+                registry.auth_status(binding.connector_id()).await,
+                Ok(ConnectorAuthStatus::SignedIn { .. } | ConnectorAuthStatus::NotRequired)
+            ) {
+                session.romance_client = registry.create_backend(&binding).ok();
+            }
+        }
+    }
     session.bestiary = Some(bestiary::portraits::author_catalog(&state, &fallback_binding));
     session.trophy_model = economy::model(&state, &fallback_binding);
     if !session.chapters.is_empty() {
@@ -8885,6 +8909,7 @@ async fn execute_turn(
         return TurnDone::failed(request_id, outcome.retryable());
     }
     rt.session = session;
+    rt.session.romance_client = None;
     rt.session.bestiary = None;
     rt.session.trophy_model = None;
     rt.session.chapter_search = None;

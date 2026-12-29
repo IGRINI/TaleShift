@@ -79,7 +79,7 @@ fn failed(message: impl Into<String>) -> ImageServiceError {
     ImageServiceError::new(StatusCode::BAD_GATEWAY, message)
 }
 
-async fn ask(
+pub(super) async fn ask(
     client: &dyn Backend,
     messages: &[Value],
 ) -> Result<Map<String, Value>, ImageServiceError> {

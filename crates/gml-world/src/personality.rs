@@ -262,8 +262,8 @@ impl Npc {
 }
 
 impl World {
-    pub fn mode_trait(&self, id: &str, mode_21_plus: bool) -> Option<TraitView> {
-        if !mode_21_plus || !self.adult_character(id) {
+    pub fn mode_trait(&self, id: &str, lustful_cheat: bool) -> Option<TraitView> {
+        if !lustful_cheat || !self.adult_character(id) {
             return None;
         }
         let pronouns = if id == "player" {
@@ -280,8 +280,8 @@ impl World {
         })
     }
 
-    pub fn add_player_mode_trait(&self, player: &mut serde_json::Value, mode_21_plus: bool) {
-        if let Some(extra) = self.mode_trait("player", mode_21_plus) {
+    pub fn add_player_mode_trait(&self, player: &mut serde_json::Value, lustful_cheat: bool) {
+        if let Some(extra) = self.mode_trait("player", lustful_cheat) {
             player["personality_tags"] = serde_json::json!([extra]);
         }
     }

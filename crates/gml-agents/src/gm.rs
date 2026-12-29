@@ -210,6 +210,8 @@ pub struct GmRequestPolicy {
     pub content_rating: ContentRating,
     pub creative_mode: bool,
     pub mode_21_plus: bool,
+    pub lustful_cheat: bool,
+    pub romance: bool,
     /// Enables the picture tools and their usage guidance.
     pub pictures: bool,
 }
@@ -252,7 +254,9 @@ pub(crate) fn gm_content_messages(policy: GmRequestPolicy, world: &World) -> Vec
         if !actors.is_empty() {
             messages.push(json!({
                 "role": "system",
-                "content": render(PromptId::GmMode21Plus, json!({"actors": actors.join(", ")})),
+                "content": render(PromptId::GmMode21Plus, json!({
+                    "actors": actors.join(", "), "lustful": policy.lustful_cheat, "romance": policy.romance,
+                })),
             }));
         }
     }

@@ -418,7 +418,12 @@ async fn mode_21_plus_reaches_both_prompt_stages_and_never_replaces_saved_traits
     state.store.save_owned(rt).unwrap();
 
     for enabled in [false, true, false] {
-        let (status, body) = post(&state, "/settings", json!({"mode_21_plus":enabled})).await;
+        let (status, body) = post(
+            &state,
+            "/settings",
+            json!({"mode_21_plus":enabled,"lustful_cheat":true}),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK);
         let result: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(result["settings"]["mode_21_plus"], enabled);

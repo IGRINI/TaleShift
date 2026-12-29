@@ -14,6 +14,11 @@
 - Reset keeps the binding but starts fresh connector-owned cache identities.
 - Child model clients (NPC, character and location generation) are created by
   the history's connector and inherit its current model.
+- With 21+ mode and Adult story rating, a private encounter can run in a
+  separate xAI history. The original binding and cache identity stay in place.
+  The scene stores a bounded list of exchanges and returns a short recap.
+  Each queued illustration captures its own model, moment and references.
+  The scene model prepares its prompt and the local TaleShift workflows render it.
 - The optional loot planner runs once per species profile on a fresh child
   of the history's connector. It may use a separate model on that connector
   and a separate reasoning effort. A preference for another connector is

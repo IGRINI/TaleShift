@@ -14,6 +14,10 @@ use crate::{scene_visual_key, AppState, ImageServiceError};
 #[derive(Clone, Deserialize, Serialize)]
 enum Task {
     Asset(Candidate),
+    Romance {
+        id: String,
+        scene: super::romance::SceneImage,
+    },
     Picture {
         id: String,
         character: String,
@@ -177,6 +181,33 @@ fn prepare_picture(
 }
 
 pub(crate) fn stage(state: &AppState, rt: &mut DialogRuntime, request: &str) -> bool {
+    if let Some(frame) = rt.session.romance_frame.take() {
+        rt.session.take_pending_pictures();
+        if crate::image_generation_enabled(state) && state.settings.romance_enabled(None) {
+            if let Some(scene) = super::romance::capture(rt, frame) {
+                let turn = rt.turn_count;
+                let id = format!("scene-{turn}-{}", uuid::Uuid::new_v4().simple());
+                let data = json!({"id":id,"romance":true,"status":"pending","image_url":"",
+                    "name":"", "prompt":json!(scene).to_string()});
+                let event = gml_types::Event::new(
+                    illustrations::ILLUSTRATION_EVENT,
+                    Some("GM".into()),
+                    data,
+                    None,
+                );
+                rt.transcript.push(json!({"turn":turn,"event":event}));
+                rt.visual_assets.pending.insert(
+                    format!("picture/{id}"),
+                    json!(Work {
+                        request: request.into(),
+                        turn,
+                        task: Task::Romance { id, scene }
+                    }),
+                );
+            }
+        }
+        return !rt.visual_assets.pending.is_empty();
+    }
     if !dialog::capable(state) {
         return false;
     }
@@ -366,6 +397,7 @@ async fn render(
     setting: &str,
 ) -> Result<DialogVisualAsset, ImageServiceError> {
     match &mut work.task {
+        Task::Romance { scene, .. } => super::romance::draw(state, scene).await,
         Task::Asset(candidate) => {
             let (finished, result) = dialog::draw(state, writer, candidate.clone(), setting).await;
             *candidate = finished;
@@ -396,14 +428,17 @@ fn complete(
     rt.visual_assets.pending.remove(key);
     match (&work.task, result) {
         (Task::Asset(candidate), Ok(asset)) => apply_asset(rt, candidate, asset, &work),
-        (Task::Picture { id, .. } | Task::Handout { id, .. }, Ok(asset)) => {
+        (
+            Task::Picture { id, .. } | Task::Handout { id, .. } | Task::Romance { id, .. },
+            Ok(asset),
+        ) => {
             illustrations::replace_picture(rt, id, &asset);
         }
         (task, Err(error)) => {
             tracing::warn!(visual=key, status=%error.status, error=%error.message, "background visual failed");
             match task {
                 Task::Asset(_) => super::redraw::failed(&rt.chat_id, key),
-                Task::Picture { id, .. } | Task::Handout { id, .. } => {
+                Task::Picture { id, .. } | Task::Handout { id, .. } | Task::Romance { id, .. } => {
                     if let Some((index, _)) = illustrations::find(rt, id) {
                         rt.transcript[index]["event"]["data"]["status"] = json!("failed");
                     }

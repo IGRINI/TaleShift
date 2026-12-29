@@ -50,6 +50,68 @@ def _node(kind, **inputs):
     return {"class_type": kind, "inputs": inputs}
 
 
+def build_scene_workflow(template, prompt, references, seed):
+    if len(references) > 5:
+        raise ValueError("TaleShift scene editing accepts at most five references")
+    nodes = template["nodes"]
+
+    def widgets(kind):
+        matches = [n for n in nodes if n["type"] == kind and n.get("mode", 0) == 0]
+        if len(matches) != 1:
+            raise ValueError(f"TaleShift requires one active {kind} node")
+        return matches[0].get("widgets_values", [])
+
+    model, dtype = widgets("UNETLoader")
+    encoder, clip_type, device = widgets("CLIPLoader")
+    vae, = widgets("VAELoader")
+    _, _, steps, cfg, sampler, scheduler, denoise = widgets("KSampler")
+    widgets("MiniMaxH3ImageConditioning")
+    graph = {
+        "model": _node("UNETLoader", unet_name=model, weight_dtype=dtype),
+        "clip": _node("CLIPLoader", clip_name=encoder, type=clip_type, device=device),
+        "vae": _node("VAELoader", vae_name=vae),
+        "negative": _node("ConditioningZeroOut", conditioning=["encode", 0]),
+        "decode": _node("VAEDecode", samples=["sample", 0], vae=["vae", 0]),
+        "preview": _node("PreviewImage", images=["decode", 0]),
+    }
+    source = "model"
+    if any(n["type"] == "LoadLoraModel" and n.get("mode", 0) == 0 for n in nodes):
+        count, *values = widgets("LoadLoraModel")
+        if len(values) != 3 * count:
+            raise ValueError("Invalid TaleShift LoRA stack")
+        stack = {}
+        for i in range(count):
+            name, strength, enabled = values[i * 3:i * 3 + 3]
+            if enabled:
+                prefix = f"loras.{len(stack) // 3}."
+                stack.update({prefix + "lora_name": name, prefix + "strength": strength,
+                              prefix + "enabled": True})
+        if stack:
+            graph["loras"] = _node("LoadLoraModel", model=["model", 0], **stack)
+            source = "loras"
+    images = {}
+    if references:
+        if len(references) > sum(n["type"] == "LoadImage" for n in nodes):
+            raise ValueError("TaleShift reference slots are missing")
+        for index, name in enumerate(references):
+            key = f"ref_{index}"
+            graph[key] = _node("LoadImage", image=name)
+            images[f"images.image_{index}"] = [key, 0]
+        method, mp, multiple = widgets("ImageScaleToTotalPixels")
+        graph["scale"] = _node("ImageScaleToTotalPixels", image=["ref_0", 0],
+                               upscale_method=method, megapixels=mp, resolution_steps=multiple)
+        graph["size"] = _node("GetImageSize", image=["scale", 0])
+    else:
+        aspect, mp, multiple = widgets("ResolutionSelector")[:3]
+        graph["size"] = _node("ResolutionSelector", aspect_ratio=aspect, megapixels=mp, multiple=multiple)
+    graph["encode"] = _node("MiniMaxH3ImageConditioning", clip=["clip", 0], vae=["vae", 0],
+                            width=["size", 0], height=["size", 1], prompt=prompt, **images)
+    graph["sample"] = _node("KSampler", model=[source, 0], positive=["encode", 0],
+                            negative=["negative", 0], latent_image=["encode", 1], seed=seed,
+                            steps=steps, cfg=cfg, sampler_name=sampler, scheduler=scheduler, denoise=denoise)
+    return graph
+
+
 def _h3_canvas(graph, width, height, megapixels, use_requested_size):
     if not 1 <= megapixels <= 16:
         raise ValueError("megapixels must be between 1 and 16")

@@ -390,9 +390,9 @@ impl World {
         }
     }
 
-    pub fn player_state_for_mode(&mut self, mode_21_plus: bool) -> Value {
+    pub fn player_state_for_mode(&mut self, lustful_cheat: bool) -> Value {
         let mut state = self.player_state_export();
-        self.add_player_mode_trait(&mut state["player_character"], mode_21_plus);
+        self.add_player_mode_trait(&mut state["player_character"], lustful_cheat);
         state
     }
 

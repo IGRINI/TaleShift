@@ -15,6 +15,7 @@ mod trophies;
 mod economy;
 mod atlas;
 mod quests;
+pub mod romance;
 
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -309,15 +310,18 @@ async fn drive(
     sink: &Sink,
 ) -> TurnOutcome {
     let mode_21_plus = settings.mode_21_plus(None);
+    let lustful_cheat = settings.lustful_cheat(None);
+    let returning = session.romance_scene.is_some();
+    session.romance_frame = None;
     let mut journal_turn_state = None;
     let mut map_departure = None;
     let (source, selection) = match (entry, player_text.split_once(' ')) {
         (TurnEntry::Fresh, Some(("/quest", raw))) => {
-            journal_turn_state = Some(TurnToolState::new(session, mode_21_plus));
+            journal_turn_state = Some(TurnToolState::new(session, mode_21_plus, lustful_cheat));
             ("Quest", quests::player_input(&mut session.world, raw).map(Some))
         }
         (TurnEntry::Fresh, Some(("/atlas", raw))) => {
-            let mut state = TurnToolState::new(session, mode_21_plus);
+            let mut state = TurnToolState::new(session, mode_21_plus, lustful_cheat);
             state.travel_attempted = true;
             state.exclusive_movement = true;
             journal_turn_state = Some(state);
@@ -338,7 +342,7 @@ async fn drive(
             return TurnOutcome::Failed { message, retryable: false };
         }
     };
-    session.mechanical_input = decision.is_some();
+    session.mechanical_input = decision.is_some() || (returning && player_text.trim() == "/return");
     let player_text = decision.as_ref().map(|(label, _)| label.as_str()).unwrap_or(player_text);
     let configured_player_options = settings.gm_suggest_options_enabled(None);
     let include_player_options_tool = match entry {
@@ -348,11 +352,13 @@ async fn drive(
             .unwrap_or(configured_player_options),
     };
     let stream_gm_content = settings.stream_gm_content_enabled(None) && session.world.narrative.is_none();
-    let gm_policy = gml_agents::GmRequestPolicy {
+    let mut gm_policy = gml_agents::GmRequestPolicy {
         chapters: session.chapters.len(),
         bestiary: session.bestiary.is_some(),
         content_rating: settings.gm_content_rating(None),
         mode_21_plus,
+        lustful_cheat,
+        romance: false,
         creative_mode: settings.creative_mode_enabled(None),
         pictures: settings.image_enabled(None),
     };
@@ -367,6 +373,29 @@ async fn drive(
             session.turn_player_event = None;
             session.turn_time_advances = Vec::new();
             sink.emit(ev(event_kind::PLAYER, Some("Player"), json!(player_text), None));
+            if let Some(scene) = session.romance_scene.take() {
+                if settings.romance_enabled(None)
+                    && scene.current(&session.world)
+                    && !player_text.trim().starts_with('/')
+                    && decision.is_none()
+                {
+                    if let Some(outcome) = romance::play(
+                        session,
+                        scene,
+                        player_text,
+                        "continue",
+                        lustful_cheat,
+                        metas,
+                        sink,
+                    )
+                    .await
+                    {
+                        return outcome;
+                    }
+                } else {
+                    scene.finish(session);
+                }
+            }
             if let Some((before, clock)) = map_departure {
                 sync_canon_move_time(session, sink, before, clock, "", player_text);
                 sink.emit(ev(event_kind::SCENE_UPDATE, Some("GM"), session.world.scene_export(), None));
@@ -430,10 +459,13 @@ async fn drive(
     let mut recovered_window = false;
     let mut player_options_shown = false;
     let mut turn_tool_state =
-        journal_turn_state.unwrap_or_else(|| TurnToolState::new(session, mode_21_plus));
+        journal_turn_state.unwrap_or_else(|| TurnToolState::new(session, mode_21_plus, lustful_cheat));
+    let mut allow_romance = !returning && matches!(entry, TurnEntry::Fresh)
+        && decision.is_none() && settings.romance_enabled(None) && session.romance_client.is_some();
 
     while max_tool_hops <= 0 || tool_hops < max_tool_hops {
         tool_hops += 1;
+        gm_policy.romance = allow_romance && session.world.romance_available();
         let sid = session.next_sid();
 
         // gm_turn_stream — buffer deltas while streaming.
@@ -458,6 +490,34 @@ async fn drive(
             .await
         };
 
+        if gm_policy.romance {
+            if let Some((scene, reason)) = romance::entry(session, &stream_result, player_text) {
+                allow_romance = false;
+                sink.reset_deltas("GM", &sid);
+                let outcome = romance::play(
+                    session,
+                    scene,
+                    player_text,
+                    reason,
+                    lustful_cheat,
+                    metas,
+                    sink,
+                )
+                .await;
+                if outcome.is_some() || reason == "handoff" {
+                    if let Ok(output) = &stream_result {
+                        metas.push(meta("GM — handoff", &output.stats, "gm"));
+                    }
+                }
+                if let Some(outcome) = outcome {
+                    return outcome;
+                }
+                if reason == "handoff" {
+                    tool_hops -= 1;
+                    continue;
+                }
+            }
+        }
         let ChatStreamOutput {
             thinking,
             content,
@@ -1056,6 +1116,7 @@ fn tool_emits_visible_output(name: &str, result: &ToolExecutionResult) -> bool {
 
 struct TurnToolState {
     mode_21_plus: bool,
+    lustful_cheat: bool,
     exclusive_movement: bool,
     travel_scheduled_in_batch: bool,
     travel_attempted: bool,
@@ -1065,15 +1126,16 @@ struct TurnToolState {
 }
 
 impl TurnToolState {
-    fn new(session: &mut Session, mode_21_plus: bool) -> Self {
+    fn new(session: &mut Session, mode_21_plus: bool, lustful_cheat: bool) -> Self {
         Self {
             mode_21_plus,
+            lustful_cheat,
             exclusive_movement: false,
             travel_scheduled_in_batch: false,
             travel_attempted: false,
             travel_rejected: false,
             state_seq: 0,
-            last_player_state: session.world.player_state_for_mode(mode_21_plus),
+            last_player_state: session.world.player_state_for_mode(lustful_cheat),
         }
     }
 }
@@ -1085,7 +1147,7 @@ fn emit_state_sync_if_changed(
 ) {
     let current = session
         .world
-        .player_state_for_mode(turn_tool_state.mode_21_plus);
+        .player_state_for_mode(turn_tool_state.lustful_cheat);
     if current == turn_tool_state.last_player_state {
         return;
     }
@@ -1159,7 +1221,7 @@ pub async fn run_tool_collect(
     let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
     let sink = Sink::root(tx);
     let mut metas: Vec<Value> = Vec::new();
-    let mut turn_tool_state = TurnToolState::new(session, false);
+    let mut turn_tool_state = TurnToolState::new(session, false, false);
     let result = run_tool(session, name, args, &mut metas, &sink, &mut turn_tool_state).await;
     drop(sink);
     let mut events = Vec::new();
@@ -1244,6 +1306,13 @@ async fn run_executable_tool(
         }
     }
     match name {
+        "start_romance_scene" => tool_error(
+            name,
+            "No handoff occurred. The tool must be available, called alone, and limited to present adults with mutual consent. Otherwise fade to black and resume ordinary play.",
+            None,
+            "romance_unavailable",
+            &[],
+        ),
         "bestiary" => bestiary::execute(session,args).await,
         "economy" => economy::execute(session,args,sink),
         "world_atlas" if atlas_travel => {
@@ -1332,7 +1401,7 @@ async fn run_executable_tool(
         "generate_location" => run_generate_location(session, args, sink, true).await,
         "generate_npc" => run_generate_npc(session, args, sink, turn_tool_state.mode_21_plus).await,
         "read_state" => run_read_state(session, args, sink),
-        "ask_npc" => run_ask_npc_tool(session, args, metas, sink, turn_tool_state.mode_21_plus).await,
+        "ask_npc" => run_ask_npc_tool(session, args, metas, sink, turn_tool_state.lustful_cheat).await,
         gml_agents::pictures::SHOW_CHARACTER_PICTURE_TOOL => crate::pictures::character(session, args),
         gml_agents::pictures::SHOW_ILLUSTRATION_TOOL => crate::pictures::handout(session, args),
         other => tool_error(
@@ -5910,7 +5979,7 @@ async fn run_ask_npc_tool(
     args: &Value,
     metas: &mut Vec<Value>,
     sink: &Sink,
-    mode_21_plus: bool,
+    lustful_cheat: bool,
 ) -> ToolExecutionResult {
     let npc_id = arg_str(args, "npc_id").to_string();
     let situation = arg_str(args, "situation").trim().to_string();
@@ -5947,7 +6016,7 @@ async fn run_ask_npc_tool(
         correction.as_deref(),
         metas,
         sink,
-        mode_21_plus,
+        lustful_cheat,
     )
     .await
 }
@@ -6097,12 +6166,12 @@ async fn npc_turn_stream_with_tools(
     user_message: &Value,
     sink: &Sink,
     emitted: &mut usize,
-    mode_21_plus: bool,
+    lustful_cheat: bool,
 ) -> Result<NpcReply, BackendError> {
     let mut messages = gml_agents::npc_request_messages(npc, history, summary, user_message);
     let missing = npc.missing_portrayal();
     let locale = session.world.world_canon.content_locale;
-    let extra = session.world.mode_trait(npc_id, mode_21_plus);
+    let extra = session.world.mode_trait(npc_id, lustful_cheat);
     let adult_player = extra.is_some() && session.world.adult_character("player");
     let role = render_prompt(
         PromptId::NpcRoleplay,
@@ -6213,7 +6282,7 @@ async fn ask_npc(
     correction: Option<&str>,
     metas: &mut Vec<Value>,
     sink: &Sink,
-    mode_21_plus: bool,
+    lustful_cheat: bool,
 ) -> ToolExecutionResult {
     if let Some(creature) = session.world.present_creature(npc_id) {
         let detail = if creature.template.can_speak {
@@ -6387,7 +6456,7 @@ only absence, travel/search, or generic scene response."
         &user_message,
         sink,
         &mut emitted,
-        mode_21_plus,
+        lustful_cheat,
     )
     .await;
 
@@ -6707,7 +6776,7 @@ mod tests {
             let (tx, _rx) = mpsc::unbounded_channel();
             let sink = Sink::root(tx);
             let mut metas = Vec::new();
-            let mut state = TurnToolState::new(&mut session, false);
+            let mut state = TurnToolState::new(&mut session, false, false);
 
             let result = run_tool(
                 &mut session,
@@ -6762,7 +6831,7 @@ mod tests {
             let (tx, _rx) = mpsc::unbounded_channel();
             let sink = Sink::root(tx);
             let mut metas = Vec::new();
-            let mut state = TurnToolState::new(&mut session, false);
+            let mut state = TurnToolState::new(&mut session, false, false);
 
             let result = run_tool(
                 &mut session,
@@ -6807,7 +6876,7 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         let sink = Sink::root(tx);
         let mut metas = Vec::new();
-        let mut state = TurnToolState::new(&mut session, false);
+        let mut state = TurnToolState::new(&mut session, false, false);
 
         let rejected = run_tool(
             &mut session,

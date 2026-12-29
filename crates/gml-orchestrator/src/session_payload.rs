@@ -172,6 +172,9 @@ impl Session {
         m.insert("world".into(), world_to_payload(&self.world));
         m.insert("gm_messages".into(), Value::Array(self.gm_messages.clone()));
         m.insert("gm_summary".into(), json!(self.gm_summary));
+        if let Some(scene) = &self.romance_scene {
+            m.insert("romance_scene".into(), json!(scene));
+        }
         if !self.chapters.is_empty() {
             m.insert("chapters".into(), json!(self.chapters));
         }
@@ -410,6 +413,10 @@ impl Session {
 
         session.gm_messages = json_list(data.get("gm_messages").unwrap_or(&Value::Null));
         session.gm_summary = s(&data, "gm_summary");
+        if let Some(scene) = data.get("romance_scene") {
+            session.romance_scene = serde_json::from_value(scene.clone())
+                .map_err(|error| format!("invalid romance scene: {error}"))?;
+        }
         if let Some(chapters) = data.get("chapters") {
             session.chapters = serde_json::from_value(chapters.clone())
                 .map_err(|error| format!("invalid chapter history: {error}"))?;
