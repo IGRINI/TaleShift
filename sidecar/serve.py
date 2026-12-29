@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import gc
 import json
 import io
 import os
@@ -121,7 +122,7 @@ try:
 except Exception:
     pass
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import Response, StreamingResponse, JSONResponse, FileResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -219,7 +220,7 @@ STATE = {
 _embed_lock = threading.Lock()
 _rerank_lock = threading.Lock()
 _stt_lock = threading.Lock()
-_tts_lock = threading.Lock()
+_TTS_IDLE_SECONDS = 5 * 60
 # Bounded wait so a stuck / leaked TTS generation degrades to 503 instead of an
 # unbounded hang (e.g. if a streamed response's generator frame is abandoned on
 # client disconnect and its lock release is deferred).
@@ -368,6 +369,40 @@ def _load_tts():
     return m
 
 
+class TtsEngine:
+    def __init__(self):
+        self._lock = asyncio.Lock()
+        self.model = _load_tts()
+        self.timer = asyncio.create_task(self._unload_when_idle())
+
+    async def _unload_when_idle(self):
+        await asyncio.sleep(_TTS_IDLE_SECONDS)
+        async with self._lock:
+            self.model = None
+            await run_in_threadpool(gc.collect)
+            await run_in_threadpool(torch.cuda.empty_cache)
+
+    @asynccontextmanager
+    async def use(self):
+        try:
+            await asyncio.wait_for(self._lock.acquire(), timeout=_TTS_LOCK_TIMEOUT)
+        except TimeoutError as exc:
+            raise TtsRequestError(503, "tts busy") from exc
+        try:
+            self.timer.cancel()
+            if self.model is None:
+                try:
+                    self.model = await run_in_threadpool(_load_tts)
+                except Exception as exc:
+                    print(f"[sidecar] TTS reload failed: {exc}", flush=True)
+                    raise TtsRequestError(503, "tts not loaded") from exc
+            yield self.model
+        finally:
+            if self.model is not None:
+                self.timer = asyncio.create_task(self._unload_when_idle())
+            self._lock.release()
+
+
 def _warmup_text_models():
     """First real request shouldn't pay the torch.compile / CUDA cold start."""
     if STATE["embedder"] is not None:
@@ -406,7 +441,7 @@ async def lifespan(app: FastAPI):
             print(f"[sidecar] STT load FAILED (/transcribe disabled): {e}", flush=True)
     if TTS_ENABLED:
         try:
-            STATE["tts"] = _load_tts()
+            STATE["tts"] = TtsEngine()
         except Exception as e:
             print(f"[sidecar] TTS load FAILED (/speak disabled): {e}", flush=True)
     up = [k for k in ("embedder", "reranker", "stt", "tts") if STATE.get(k) is not None]
@@ -418,9 +453,13 @@ async def lifespan(app: FastAPI):
             print(f"[sidecar] image startup check failed: {e}", flush=True)
     _warmup_text_models()
     print(f"[sidecar] ready in {time.time()-t0:.1f}s on {HOST}:{PORT} — up: {up}", flush=True)
-    yield
-    image.shutdown()
-    STATE.clear()
+    try:
+        yield
+    finally:
+        if STATE["tts"] is not None:
+            STATE["tts"].timer.cancel()
+        image.shutdown()
+        STATE.clear()
 
 
 app = FastAPI(title="taleshift-sidecar", lifespan=lifespan)
@@ -504,6 +543,7 @@ def health(image_family: ImageFamily = DEFAULT_IMAGE_FAMILY, comfy_port: ComfyPo
                 "backend": getattr(STATE["stt"], "backend", None),
                 "sample_rate": STT_SAMPLE_RATE, "max_seconds": STT_MAX_SECONDS},
         "tts": {"up": STATE["tts"] is not None, "model": TTS_MODEL_ID,
+                "warm": STATE["tts"] is not None and STATE["tts"].model is not None,
                 "voices": list(VOICES) if STATE["tts"] is not None else []},
         "image": image.status(image_family, comfy_port),
         "flash": USE_FLASH,
@@ -646,21 +686,37 @@ async def transcribe(request: Request):
 
 
 # ── TTS ───────────────────────────────────────────────────────────────────────
-def _synth_wav(text: str, voice: str) -> bytes:
-    cfg = VOICES.get(voice) or VOICES["gm"]
-    if not _tts_lock.acquire(timeout=_TTS_LOCK_TIMEOUT):
-        raise TimeoutError("tts busy")
-    try:
-        audio_list, sr = STATE["tts"].generate_voice_clone(
-            text=text, language=TTS_LANG,
-            ref_audio=cfg["ref_audio"], ref_text=cfg["ref_text"],
-            xvec_only=cfg["xvec_only"], append_silence=True, **SAMPLING)
-    finally:
-        _tts_lock.release()
+class TtsRequestError(Exception):
+    def __init__(self, status_code: int, message: str):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+@app.exception_handler(TtsRequestError)
+async def tts_error(request: Request, exc: TtsRequestError):
+    return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
+
+
+async def _tts_model(req: SpeakReq):
+    if STATE["tts"] is None:
+        raise TtsRequestError(503, "tts not loaded")
+    if not req.text.strip():
+        raise TtsRequestError(400, "empty text")
+    async with STATE["tts"].use() as model:
+        yield model
+
+
+@app.post("/speak")
+def speak(req: SpeakReq, model=Depends(_tts_model, scope="request")):
+    cfg = VOICES.get((req.voice or "gm").strip()) or VOICES["gm"]
+    audio_list, sr = model.generate_voice_clone(
+        text=req.text.strip(), language=TTS_LANG,
+        ref_audio=cfg["ref_audio"], ref_text=cfg["ref_text"],
+        xvec_only=cfg["xvec_only"], append_silence=True, **SAMPLING)
     audio = np.concatenate([np.asarray(a).reshape(-1) for a in audio_list]).astype(np.float32)
     buf = io.BytesIO()
     sf.write(buf, audio, sr, format="WAV", subtype="PCM_16")
-    return buf.getvalue()
+    return Response(content=buf.getvalue(), media_type="audio/wav")
 
 
 def _pcm16(chunk) -> bytes:
@@ -668,46 +724,17 @@ def _pcm16(chunk) -> bytes:
     return (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
 
 
-@app.post("/speak")
-async def speak(req: SpeakReq):
-    if STATE["tts"] is None:
-        return JSONResponse({"error": "tts not loaded"}, status_code=503)
-    text = (req.text or "").strip()
-    if not text:
-        return JSONResponse({"error": "empty text"}, status_code=400)
-    try:
-        wav = await run_in_threadpool(_synth_wav, text, (req.voice or "gm").strip())
-    except TimeoutError:
-        return JSONResponse({"error": "tts busy"}, status_code=503)
-    return Response(content=wav, media_type="audio/wav")
-
-
 @app.post("/speak_stream")
-def speak_stream(req: SpeakReq):
-    if STATE["tts"] is None:
-        return JSONResponse({"error": "tts not loaded"}, status_code=503)
-    text = (req.text or "").strip()
-    if not text:
-        return JSONResponse({"error": "empty text"}, status_code=400)
-    voice = (req.voice or "gm").strip()
-    cfg = VOICES.get(voice) or VOICES["gm"]
-    sr = int(STATE["tts"].sample_rate)
-
-    # Acquire BEFORE returning the response: a busy/stuck model degrades to 503
-    # here instead of hanging. The generator's `finally` always releases — on
-    # normal completion and on GeneratorExit when the client disconnects.
-    if not _tts_lock.acquire(timeout=_TTS_LOCK_TIMEOUT):
-        return JSONResponse({"error": "tts busy"}, status_code=503)
+def speak_stream(req: SpeakReq, model=Depends(_tts_model, scope="request")):
+    cfg = VOICES.get((req.voice or "gm").strip()) or VOICES["gm"]
+    sr = int(model.sample_rate)
 
     def gen():
-        try:
-            for chunk, _sr, _timing in STATE["tts"].generate_voice_clone_streaming(
-                    text=text, language=TTS_LANG,
-                    ref_audio=cfg["ref_audio"], ref_text=cfg["ref_text"],
-                    xvec_only=cfg["xvec_only"], chunk_size=8, **SAMPLING):
-                yield _pcm16(chunk)
-        finally:
-            _tts_lock.release()
+        for chunk, _sr, _timing in model.generate_voice_clone_streaming(
+                text=req.text.strip(), language=TTS_LANG,
+                ref_audio=cfg["ref_audio"], ref_text=cfg["ref_text"],
+                xvec_only=cfg["xvec_only"], chunk_size=8, **SAMPLING):
+            yield _pcm16(chunk)
 
     return StreamingResponse(gen(), media_type="audio/pcm", headers={"X-Sample-Rate": str(sr)})
 

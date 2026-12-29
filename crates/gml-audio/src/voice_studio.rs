@@ -74,7 +74,7 @@ pub struct Target<'a> {
 
 const VOX_SCRIPT: &str = "backend/engines/voxcpm2_subprocess/main.py";
 const CAPACITY: usize = 16;
-const IDLE: Duration = Duration::from_secs(600);
+const IDLE: Duration = Duration::from_secs(5 * 60);
 const MAX_FRAME: usize = 64 * 1024 * 1024;
 
 mod installation;
@@ -418,8 +418,8 @@ impl VoiceStudio {
 
     fn expire_when_idle(&self, pid: Option<u32>) {
         let worker = Arc::downgrade(&self.worker);
+        let mut deadline = Instant::now() + IDLE;
         tokio::spawn(async move {
-            let mut deadline = Instant::now() + IDLE;
             loop {
                 sleep_until(deadline).await;
                 let Some(slot) = worker.upgrade() else { break };
@@ -526,9 +526,9 @@ impl VoiceStudio {
                         }
                     };
                     failure = "failed";
-                    let wav = timeout(Duration::from_secs(180), worker.generate(&request)).await??;
+                    let result = timeout(Duration::from_secs(180), worker.generate(&request)).await?;
                     worker.expires = Instant::now() + IDLE;
-                    Ok::<_, io::Error>(wav)
+                    result
                 } => result,
             };
             if result.as_ref().is_err_and(|e| {
@@ -611,11 +611,7 @@ mod tests {
         assert_eq!(studio.status(), "idle");
     }
 
-    #[tokio::test]
-    async fn shutdown_interrupts_an_active_worker() {
-        let root = tempfile::tempdir().unwrap();
-        let studio = VoiceStudio::default();
-        let installation = mock_installation(root.path());
+    fn sleeping_worker(installation: Installation) -> Worker {
         #[cfg(windows)]
         let mut cmd = Command::new("powershell.exe");
         #[cfg(windows)]
@@ -636,14 +632,42 @@ mod tests {
             .kill_on_drop(true)
             .spawn()
             .unwrap();
-        studio.worker.lock().await.worker = Some(Worker {
-            installation: installation.clone(),
+        Worker {
+            installation,
             tree: proc::ProcessTree::attach(child.id().unwrap()),
             input: child.stdin.take().unwrap(),
             output: child.stdout.take().unwrap(),
             child,
             expires: Instant::now() + IDLE,
-        });
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unloads_after_five_idle_minutes_even_if_a_job_crosses_the_first_deadline() {
+        let studio = VoiceStudio::default();
+        let worker = sleeping_worker(mock_installation(Path::new(".")));
+        studio.expire_when_idle(worker.child.id());
+        studio.worker.lock().await.worker = Some(worker);
+
+        tokio::time::sleep(Duration::from_secs(299)).await;
+        assert_eq!(studio.status(), "ready");
+        {
+            let mut slot = studio.worker.lock().await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            slot.worker.as_mut().unwrap().expires = Instant::now() + IDLE;
+        }
+        tokio::time::sleep(Duration::from_secs(299)).await;
+        assert_eq!(studio.status(), "ready");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(studio.worker.lock().await.worker.is_none());
+    }
+
+    #[tokio::test]
+    async fn shutdown_interrupts_an_active_worker() {
+        let root = tempfile::tempdir().unwrap();
+        let studio = VoiceStudio::default();
+        let installation = mock_installation(root.path());
+        studio.worker.lock().await.worker = Some(sleeping_worker(installation.clone()));
         let client = studio.clone();
         let request =
             tokio::spawn(async move { client.run_request(installation, json!({}), true).await });

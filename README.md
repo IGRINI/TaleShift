@@ -137,7 +137,9 @@ Describe the GM voice in English or Russian using gender, age, pitch and optiona
 
 **Delivery and test line** adjusts global speed, GM emotion presets and whisper. Presets vary speed and pitch. The GM reads actions. Each NPC keeps a voice per chat. English and Russian actions can cue the next dialogue beat, including a one-time reaction, such as a sigh, and sustained emotion, pace or whisper. Replay follows the same sentences as live playback. Put one spelling change per line in the pronunciation list, for example `Aryn = Ah rin`. It affects speech only.
 
-TaleShift loads one model on demand and releases it after ten idle minutes or when you select **Unload model**. It stores voice tokens, reference transcripts and levels in `connectors/omnivoice/profiles` beside settings. Treat these files as private. Uploaded recordings are processed in memory. Previous OmniVoice samples in `connectors/voicestudio/voices` are converted on first use. The original files remain available. [API and runtime details](docs/OMNIVOICE.md).
+TaleShift unloads each local speech model (OmniVoice, VoxCPM2 or Qwen3-TTS) after five minutes of inactivity. The next line that needs synthesis reloads the model, so it may take longer to play. You can also select **Unload model** for OmniVoice.
+
+TaleShift stores voice tokens, reference transcripts and levels in `connectors/omnivoice/profiles` beside settings. Treat these files as private. Uploaded recordings are processed in memory. Previous OmniVoice samples in `connectors/voicestudio/voices` are converted on first use. The original files remain available. [API and runtime details](docs/OMNIVOICE.md).
 
 **VoxCPM2 · VoiceStudio** remains a separate option. Install the engine and weights in [VoiceStudio](https://github.com/debpalash/voicestudio). Its runtime is detected automatically. To override it, set the runtime folder on the server via localhost or set `GM_VOICESTUDIO_RUNTIME` and `GM_VOICESTUDIO_VOXCPM2_MODEL`.
 

@@ -15,6 +15,8 @@ The application starts this process on demand and waits for `GET /health`.
 PyAV decodes browser audio using libraries bundled in its wheel, so local STT
 does not require a system ffmpeg executable. Local recognition errors are returned to the user. Only when local STT is disabled can the Rust server use the chat connector for transcription.
 
+Qwen3-TTS unloads after five idle minutes. The next `/speak` or `/speak_stream` request reloads it. In `GET /health`, `tts.up` indicates service availability and `tts.warm` indicates whether the model is in memory. Other components keep running.
+
 ## Role speech with OmniVoice
 
 Run `.\setup.cmd -OmniVoiceOnly` from the repository root. TaleShift embeds `omnivoice_worker.py` and starts it in the isolated `omnivoice/.venv` environment on demand. The worker communicates over pipes. The optional local Whisper service can transcribe a sample. See the [OmniVoice API](../docs/OMNIVOICE.md).
