@@ -15,6 +15,7 @@ When lighting is supplied, check the visible light against its saved phase and l
 <% if not adult_scene %>Allow discreet framing, opaque clothing and omitted intimate details for a general audience.
 <% endif %><% endif -%>
 <% if adult_scene is defined and adult_scene %>For this hand-drawn illustration of consenting adults, compare the candidate to player_action, visible_actions, interaction and the current looks. They take priority over a conflicting camera or shot. Reject a reaction-only portrait when an ongoing action is established. Check who acts on whom, the actual contact point, body positions and the state of dress. Reject invented clothing or coverage, omitted visible contact, and photorealism. Do not require an attempted action that was declined, interrupted or superseded. Give precise correction instructions using only scene facts.
+Check each visible participant's own outfit against their render_label. Require explicit current clothing or undress even when the portrait differs. Distinguish fully naked, bare above the waist, partly dressed and clothed. Reject omitted or swapped dress, restored layers, descriptions of removed items, or conflicting coverage elsewhere. Keep the camera crop and omit hidden garment details. Check only visible parts of the first-person viewer. Request corrections in people[token].clothing.
 <% endif -%>
 Return {"english_only":true,"fits_shot":true} on success. On failure set the relevant flag
 to false and give a short actionable English "correction".

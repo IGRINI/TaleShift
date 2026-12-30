@@ -87,6 +87,59 @@ impl Person {
         }
         Ok(traits)
     }
+
+    fn clothing<'a>(&self, info: &'a Value, actor: &Value) -> Result<&'a str, String> {
+        let state = actor["outfit"]["state"].as_str();
+        let phrase = info["clothing"]
+            .as_str()
+            .map(|s| s.trim().trim_end_matches('.').trim_end());
+        let correction = || {
+            format!(
+                "State the current garments and coverage in people.{}.clothing. Use a short English phrase after 'is' without names or image references.",
+                self.token
+            )
+        };
+        match state {
+            Some("naked") => return Ok("completely naked"),
+            Some("bare_above_waist") if phrase.is_none_or(str::is_empty) => {
+                return Ok("bare above the waist")
+            }
+            Some("clothed" | "partial") if phrase.is_none_or(str::is_empty) => {
+                return Err(correction())
+            }
+            None if phrase.is_none() && actor["look"].as_str().is_some_and(|s| !s.is_empty()) => {
+                return Err(correction())
+            }
+            _ => {}
+        }
+        let phrase = phrase.unwrap_or_default();
+        let lower = phrase.to_ascii_lowercase();
+        if state == Some("bare_above_waist") && !lower.starts_with("bare above the waist") {
+            return Err(format!("Start people.{}.clothing with 'bare above the waist' and mention only garments still worn in view.", self.token));
+        }
+        if matches!(state, Some("clothed" | "partial"))
+            && matches!(
+                lower.as_str(),
+                "naked" | "completely naked" | "fully naked" | "nude" | "fully nude"
+            )
+        {
+            return Err(correction());
+        }
+        if phrase.len() > 160
+            || phrase.split_whitespace().count() > 22
+            || (!phrase.is_empty() && !phrase.bytes().any(|c| c.is_ascii_alphabetic()))
+            || !phrase
+                .bytes()
+                .all(|c| c.is_ascii_alphabetic() || matches!(c, b' ' | b'-' | b','))
+            || lower.starts_with("is ")
+            || lower
+                .split([' ', ',', '-'])
+                .any(|s| matches!(s, "actor" | "image" | "figure" | "unchanged" | "unknown"))
+        {
+            return Err(correction());
+        }
+        Ok(phrase)
+    }
 }
 
 impl Cast {
@@ -168,6 +221,7 @@ impl Cast {
         }
         let mut check = brief.clone();
         let mut resolved = prompt.to_owned();
+        let mut clothing = String::new();
         for (index, person) in self.people.iter().enumerate() {
             let actor = &mut check["cast"][index];
             if person.portrait.is_some() && !words.contains(&person.token) {
@@ -188,6 +242,13 @@ impl Cast {
                     actor["first_mention"] = json!(first);
                     words.extend(traits.split([' ', ',', '-']).filter(|s| !s.is_empty()));
                 }
+                if brief["adult_scene"] == true && !person.viewer {
+                    let phrase = person.clothing(info, actor)?;
+                    if !phrase.is_empty() {
+                        clothing.push_str(&format!(" {label} is {phrase}."));
+                        words.extend(phrase.split([' ', ',', '-']).filter(|s| !s.is_empty()));
+                    }
+                }
             }
             resolved = resolved.replace(person.token, &label);
             actor["render_label"] = json!(label);
@@ -198,6 +259,16 @@ impl Cast {
                 if !parts.is_empty() && words.windows(parts.len()).any(|s| s == parts) {
                     return Err(format!("Replace the personal name with {}.", person.token));
                 }
+            }
+        }
+        if !clothing.is_empty() {
+            if let Some((end, _)) = resolved.match_indices(['.', '!', '?']).find(|(i, _)| {
+                let rest = &resolved[i + 1..];
+                rest.is_empty() || rest.starts_with(char::is_whitespace)
+            }) {
+                resolved.insert_str(end + 1, &clothing);
+            } else {
+                resolved = format!("{}.{clothing}", resolved.trim_end_matches('.'));
             }
         }
         Ok((resolved, check))
@@ -320,6 +391,91 @@ mod tests {
             detail,
             "Man from <Image 1>'s hand meets Woman from <Image 2>'s."
         );
+    }
+
+    #[test]
+    fn explicit_dress_follows_each_uploaded_portrait_once_after_the_action() {
+        let mut brief = pair();
+        brief["adult_scene"] = json!(true);
+        brief["cast"][0]["outfit"] = json!({"state":"naked"});
+        brief["cast"][1]["outfit"] = json!({"state":"bare_above_waist","details":"Black trousers"});
+        let cast = Cast::prepare(&mut brief, &["Figure 2", "Figure 1"]).unwrap();
+        let people = json!({
+            "ACTOR_A":{"traits":"long-haired blond","clothing":"wearing a suit"},
+            "ACTOR_B":{"traits":"short-haired","clothing":"bare above the waist in black trousers"}
+        });
+        let (prompt, _) = cast
+            .resolve(
+                "ACTOR_B takes ACTOR_A's hand. ACTOR_A smiles.",
+                Some(&people),
+                &brief,
+            )
+            .unwrap();
+        assert_eq!(prompt, "short-haired Woman from <Image 1> takes long-haired blond Man from <Image 2>'s hand. Man from <Image 2> is completely naked. Woman from <Image 1> is bare above the waist in black trousers. Man from <Image 2> smiles.");
+        let (fallback, _) = cast
+            .resolve("ACTOR_A faces ACTOR_B.", None, &brief)
+            .unwrap();
+        assert!(fallback.contains("Man from <Image 2> is completely naked."));
+        assert!(fallback.contains("Woman from <Image 1> is bare above the waist."));
+        let wrong = json!({"ACTOR_B":{"clothing":"wearing a red shirt"}});
+        assert!(cast
+            .resolve("ACTOR_A faces ACTOR_B.", Some(&wrong), &brief)
+            .is_err());
+    }
+
+    #[test]
+    fn known_outfits_require_current_details_and_reject_names_and_unbound_references() {
+        for state in ["clothed", "partial"] {
+            let mut brief = pair();
+            brief["adult_scene"] = json!(true);
+            brief["cast"][1]["outfit"] =
+                json!({"state":state,"details":"Blue shirt with open collar"});
+            let cast = Cast::prepare(&mut brief, &["Figure 2"]).unwrap();
+            for invalid in [
+                "",
+                "...",
+                "completely naked",
+                "unchanged",
+                "wearing Emilia's shirt",
+                "wearing Aron's coat",
+                "like <Image 2>",
+                "same as ACTOR_A",
+            ] {
+                let people = json!({"ACTOR_B":{"clothing":invalid}});
+                assert!(cast
+                    .resolve("ACTOR_B waves.", Some(&people), &brief)
+                    .is_err());
+            }
+            let people =
+                json!({"ACTOR_B":{"clothing":"wearing a blue shirt with the collar open"}});
+            let (text, _) = cast
+                .resolve("ACTOR_B waves.", Some(&people), &brief)
+                .unwrap();
+            assert!(text
+                .ends_with("Woman from <Image 1> is wearing a blue shirt with the collar open."));
+        }
+    }
+
+    #[test]
+    fn dress_respects_the_viewer_crop_and_safe_rating_on_a_redraw() {
+        let mut brief = pair();
+        brief["cast"][0]["viewer"] = json!(true);
+        brief["cast"][0]["outfit"] = json!({"state":"naked"});
+        brief["cast"][1]["look"] = json!("Blue jacket");
+        let cast = Cast::prepare(&mut brief, &["Figure 2"]).unwrap();
+        let people = json!({"ACTOR_B":{"traits":"","clothing":"wearing a blue jacket"}});
+        brief["adult_scene"] = json!(true);
+        let (prompt, _) = cast
+            .resolve("ACTOR_B holds ACTOR_A's hand.", Some(&people), &brief)
+            .unwrap();
+        assert_eq!(prompt, "Woman from <Image 1> holds the viewer's hand. Woman from <Image 1> is wearing a blue jacket.");
+        brief["adult_scene"] = json!(false);
+        brief["cast"][1]["outfit"] = json!({"state":"naked"});
+        let unsafe_people = json!({"ACTOR_B":{"traits":"","clothing":"completely naked"}});
+        let (safe, _) = cast
+            .resolve("ACTOR_B waves.", Some(&unsafe_people), &brief)
+            .unwrap();
+        assert_eq!(safe, "Woman from <Image 1> waves.");
     }
 
     #[test]

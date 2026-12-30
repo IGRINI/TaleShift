@@ -42,8 +42,37 @@ struct Member {
     role: Value,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     identity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    outfit: Option<Outfit>,
     look: Value,
     trait_override: Value,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Dress {
+    Clothed,
+    Partial,
+    BareAboveWaist,
+    Naked,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Outfit {
+    state: Dress,
+    #[serde(default)]
+    details: String,
+}
+
+impl Outfit {
+    fn read(value: &Value) -> Option<Self> {
+        let state = serde_json::from_value(value.get("state")?.clone()).ok()?;
+        let details = match state {
+            Dress::Naked => String::new(),
+            _ => clip(value["details"].as_str().unwrap_or_default(), 300),
+        };
+        Some(Self { state, details })
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -98,6 +127,7 @@ pub struct Figure {
     pub age: String,
     pub pronouns: String,
     pub identity: String,
+    pub outfit: Option<Outfit>,
     pub look: String,
 }
 
@@ -185,6 +215,7 @@ impl Scene {
             age: p.age.clone(),
             role: json!({"pronouns":p.pronouns}),
             identity: String::new(),
+            outfit: None,
             look: if initial {
                 json!({
                     "appearance":world.visual_appearance("player",&p.current_appearance),
@@ -208,6 +239,7 @@ impl Scene {
                     "values":npc.values,"boundaries":npc.boundaries,
                 }),
                 identity: String::new(),
+                outfit: None,
                 look: if initial {
                     json!({
                         "appearance":world.visual_appearance(id,&npc.current_appearance),
@@ -236,6 +268,7 @@ impl Scene {
             data["name"] = json!(m.name);
             data["age"] = json!(m.age);
             data["identity"] = json!(m.identity);
+            data["outfit"] = json!(m.outfit);
             data["look"] = m.look.clone();
             if cheat {
                 data["extra_trait"] = m.trait_override.clone();
@@ -256,6 +289,7 @@ impl Scene {
 
     fn update_visuals(&mut self, reply: &serde_json::Map<String, Value>) -> Vec<Figure> {
         let identities = reply.get("identities").and_then(Value::as_object);
+        let outfits = reply.get("outfits").and_then(Value::as_object);
         let looks = reply.get("looks").and_then(Value::as_object);
         let camera = reply.get("camera").unwrap_or(&Value::Null);
         let value = |key: &str| camera[key].as_str().unwrap_or("").trim();
@@ -283,9 +317,18 @@ impl Scene {
                 {
                     member.identity = clip(identity, 160);
                 }
+                if let Some(outfit) = outfits
+                    .and_then(|map| map.get(&member.id))
+                    .and_then(Outfit::read)
+                {
+                    member.outfit = Some(outfit);
+                    member.look = Value::Null;
+                }
                 let look = looks
                     .and_then(|map| map.get(&member.id))
                     .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| member.look.as_str())
                     .map(|s| clip(s, 900))
                     .unwrap_or_default();
                 member.look = json!(look);
@@ -298,6 +341,7 @@ impl Scene {
                         .unwrap_or_default()
                         .to_owned(),
                     identity: member.identity.clone(),
+                    outfit: member.outfit.clone(),
                     look,
                 }
             })

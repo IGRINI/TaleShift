@@ -476,6 +476,63 @@ async fn private_identities_survive_reload_and_only_change_for_the_named_partici
 }
 
 #[tokio::test]
+async fn private_outfits_persist_until_their_owner_changes_clothes() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));
+    settings.update(json!({"mode_21_plus":true,"gm_content_rating":"adult"}).as_object());
+    let gm = Arc::new(ScriptedGm::new(
+        vec![Move::Final("I cannot write this scene.".into())],
+        None,
+    ));
+    let scene_reply = |outfits: Value| {
+        Move::Final(
+            json!({
+                "state":"continue","recap":"They are by the pool.",
+                "beats":[{"kind":"action","npc_id":"ada","text":"Ada waves."}],
+                "outfits":outfits
+            })
+            .to_string(),
+        )
+    };
+    let grok = Arc::new(ScriptedGm::new(
+        vec![
+            scene_reply(json!({
+                "player":{"state":"bare_above_waist","details":"Black trousers"},
+                "ada":{"state":"partial","details":"Only a cotton robe, collar open"}
+            })),
+            scene_reply(json!({"ada":{"state":"naked","details":"Discarded cotton robe"}})),
+            scene_reply(json!({})),
+            scene_reply(json!({"ada":{"state":"clothed","details":"Green dress"}})),
+        ],
+        None,
+    ));
+    let mut first = romantic_session(gm.clone(), grok.clone(), "31");
+    first.world.npcs.get_mut("ada").unwrap().current_appearance = "Original red coat".into();
+    run_turn(&mut first, &settings, "We embrace.").await;
+    run_turn(&mut first, &settings, "Ada removes the robe.").await;
+    let factory = gml_orchestrator::session::default_client_factory(gm.clone());
+    let mut resumed = Session::from_payload(&first.to_payload(), gm, factory).unwrap();
+    resumed.romance_client = Some(grok.clone());
+    run_turn(&mut resumed, &settings, "I wave back.").await;
+    let cast = &resumed.romance_frame.as_ref().unwrap().cast;
+    assert_eq!(json!(cast[1].outfit), json!({"state":"naked","details":""}));
+    assert_eq!(json!(cast[0].outfit)["state"], "bare_above_waist");
+    run_turn(&mut resumed, &settings, "Ada puts on a green dress.").await;
+    let cast = &resumed.romance_frame.as_ref().unwrap().cast;
+    assert_eq!(json!(cast[1].outfit)["details"], "Green dress");
+    assert_eq!(json!(cast[0].outfit)["details"], "Black trousers");
+    assert_eq!(
+        resumed.world.npcs["ada"].current_appearance,
+        "Original red coat"
+    );
+    let log = grok.request_log.lock().unwrap();
+    let raw = log[2].last().unwrap()["content"].as_str().unwrap();
+    let context: Value = serde_json::from_str(raw).unwrap();
+    assert_eq!(context["actors"][0]["outfit"]["state"], "naked");
+    assert!(!raw.contains("Original red coat") && !raw.contains("cotton robe"));
+}
+
+#[tokio::test]
 async fn private_lighting_follows_the_world_clock_and_preserves_changed_sources_on_reload() {
     let temp = tempfile::tempdir().unwrap();
     let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));

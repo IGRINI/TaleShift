@@ -146,7 +146,7 @@ pub(super) fn capture(rt: &mut DialogRuntime, mut frame: Frame) -> SceneImage {
         }
         cast.push(json!({
             "figure":figure, "name":actor.name, "age":actor.age, "pronouns":actor.pronouns,
-            "identity":actor.identity, "look":actor.look, "viewer":viewer
+            "identity":actor.identity, "outfit":actor.outfit, "look":actor.look, "viewer":viewer
         }));
     }
     let brief = json!({
@@ -259,7 +259,7 @@ fn render_text(prompt: &str, cast: &casting::Cast, brief: &Value) -> String {
         prompt.trim_end_matches('.')
     );
     if cast.has_portraits() {
-        text.push_str(" Use portraits for likeness only.");
+        text.push_str(" Use portraits for likeness only. Follow the described state of dress instead of the reference outfits.");
     }
     if let Some(slot) = cast.location {
         text.push_str(&format!(" Use <Image {slot}> for the setting only."));
@@ -294,6 +294,7 @@ pub(super) async fn draw(
                     actor["age"].as_str().unwrap_or(""),
                     &[
                         actor["identity"].as_str().unwrap_or(""),
+                        actor["outfit"]["details"].as_str().unwrap_or(""),
                         actor["look"].as_str().unwrap_or(""),
                     ],
                 )
@@ -560,6 +561,7 @@ mod tests {
                         age: "29".into(),
                         pronouns: "m".into(),
                         identity: "Long blond hair".into(),
+                        outfit: None,
                         look: "Suit".into(),
                     },
                     Figure {
@@ -568,6 +570,12 @@ mod tests {
                         age: "25".into(),
                         pronouns: "f".into(),
                         identity: "Short black hair, ivory horns".into(),
+                        outfit: Some(
+                            serde_json::from_value(
+                                json!({"state":"clothed","details":"Blue jacket"}),
+                            )
+                            .unwrap(),
+                        ),
                         look: "Blue jacket".into(),
                     },
                 ],
@@ -609,6 +617,7 @@ mod tests {
                 format!("Her action {turn}")
             );
             assert_eq!(shot.brief["cast"][1]["look"], "Blue jacket");
+            assert_eq!(shot.brief["cast"][1]["outfit"]["details"], "Blue jacket");
             assert_eq!(shot.brief["cast"][0]["identity"], "Long blond hair");
             assert_eq!(
                 shot.brief["cast"][1]["identity"],
