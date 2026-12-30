@@ -38,6 +38,8 @@ struct Member {
     name: String,
     age: String,
     role: Value,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    identity: String,
     look: Value,
     trait_override: Value,
 }
@@ -70,6 +72,7 @@ pub struct Figure {
     pub name: String,
     pub age: String,
     pub pronouns: String,
+    pub identity: String,
     pub look: String,
 }
 
@@ -150,6 +153,7 @@ impl Scene {
             name: p.name.clone(),
             age: p.age.clone(),
             role: json!({"pronouns":p.pronouns}),
+            identity: String::new(),
             look: if initial {
                 json!({
                     "appearance":world.visual_appearance("player",&p.current_appearance),
@@ -172,6 +176,7 @@ impl Scene {
                     "traits":npc.personality_tags,"voice":npc.voice,
                     "values":npc.values,"boundaries":npc.boundaries,
                 }),
+                identity: String::new(),
                 look: if initial {
                     json!({
                         "appearance":world.visual_appearance(id,&npc.current_appearance),
@@ -192,6 +197,7 @@ impl Scene {
             data["id"] = json!(m.id);
             data["name"] = json!(m.name);
             data["age"] = json!(m.age);
+            data["identity"] = json!(m.identity);
             data["look"] = m.look.clone();
             if cheat {
                 data["extra_trait"] = m.trait_override.clone();
@@ -211,6 +217,7 @@ impl Scene {
     }
 
     fn update_visuals(&mut self, reply: &serde_json::Map<String, Value>) -> Vec<Figure> {
+        let identities = reply.get("identities").and_then(Value::as_object);
         let looks = reply.get("looks").and_then(Value::as_object);
         let camera = reply.get("camera").unwrap_or(&Value::Null);
         let value = |key: &str| camera[key].as_str().unwrap_or("").trim();
@@ -232,6 +239,12 @@ impl Scene {
         self.cast
             .iter_mut()
             .map(|member| {
+                if let Some(identity) = identities
+                    .and_then(|map| map.get(&member.id))
+                    .and_then(Value::as_str)
+                {
+                    member.identity = clip(identity, 160);
+                }
                 let look = looks
                     .and_then(|map| map.get(&member.id))
                     .and_then(Value::as_str)
@@ -246,6 +259,7 @@ impl Scene {
                         .as_str()
                         .unwrap_or_default()
                         .to_owned(),
+                    identity: member.identity.clone(),
                     look,
                 }
             })

@@ -31,18 +31,61 @@ fn noun(pronouns: &str) -> Option<&'static str> {
 }
 
 impl Person {
-    fn label(&self, suggested: Option<&Value>) -> String {
+    fn label(&self, info: &Value, traits: &str) -> String {
         if self.viewer {
             return "the viewer".into();
         }
         let noun = self
             .noun
-            .or_else(|| suggested?.get(self.token)?.as_str().and_then(noun))
+            .or_else(|| {
+                info["noun"]
+                    .as_str()
+                    .or_else(|| info.as_str())
+                    .and_then(noun)
+            })
             .unwrap_or("Person");
+        let prefix = if traits.is_empty() {
+            String::new()
+        } else {
+            format!("{traits} ")
+        };
         match self.portrait {
-            Some(slot) => format!("{noun} from <Image {slot}>"),
-            None => format!("the {}", noun.to_lowercase()),
+            Some(slot) => format!("{prefix}{noun} from <Image {slot}>"),
+            None => format!("the {prefix}{}", noun.to_lowercase()),
         }
+    }
+
+    fn traits<'a>(&self, info: &'a Value, actor: &Value) -> Result<&'a str, String> {
+        if self.viewer {
+            return Ok("");
+        }
+        let traits = info["traits"].as_str().map(str::trim);
+        let described = ["identity", "look"]
+            .iter()
+            .any(|key| actor[*key].as_str().is_some_and(|s| !s.trim().is_empty()));
+        if traits.is_none() && described {
+            return Err(format!("Supply people.{}.traits with this person's visible distinguishing features, or an empty string if none are known or in frame.", self.token));
+        }
+        let traits = traits.unwrap_or_default();
+        if traits.is_empty() {
+            return Ok("");
+        }
+        if traits.len() > 64
+            || traits.split_whitespace().count() > 6
+            || !traits
+                .bytes()
+                .all(|c| c.is_ascii_alphabetic() || matches!(c, b'-' | b' ' | b','))
+            || !traits.bytes().any(|c| c.is_ascii_alphabetic())
+            || traits.to_ascii_lowercase().split([' ', ',', '-']).any(|s| {
+                matches!(
+                    s,
+                    "man" | "woman" | "person" | "viewer" | "actor" | "image" | "figure"
+                )
+            })
+        {
+            return Err(format!("Use at most six English words in people.{}.traits. Supply only short physical adjectives without the noun, name or reference.", self.token));
+        }
+        Ok(traits)
     }
 }
 
@@ -110,7 +153,7 @@ impl Cast {
         suggested: Option<&Value>,
         brief: &Value,
     ) -> Result<(String, Value), String> {
-        let words: Vec<_> = prompt
+        let mut words: Vec<_> = prompt
             .split(|c: char| !c.is_alphanumeric() && c != '_')
             .filter(|s| !s.is_empty())
             .collect();
@@ -133,15 +176,29 @@ impl Cast {
                     person.token
                 ));
             }
-            if let Some(name) = actor["name"].as_str() {
+            let info = suggested
+                .and_then(|people| people.get(person.token))
+                .unwrap_or(&Value::Null);
+            let label = person.label(info, "");
+            if words.contains(&person.token) {
+                let traits = person.traits(info, actor)?;
+                if !traits.is_empty() {
+                    let first = person.label(info, traits);
+                    resolved = resolved.replacen(person.token, &first, 1);
+                    actor["first_mention"] = json!(first);
+                    words.extend(traits.split([' ', ',', '-']).filter(|s| !s.is_empty()));
+                }
+            }
+            resolved = resolved.replace(person.token, &label);
+            actor["render_label"] = json!(label);
+        }
+        for (index, person) in self.people.iter().enumerate() {
+            if let Some(name) = brief["cast"][index]["name"].as_str() {
                 let parts: Vec<_> = name.split_whitespace().collect();
                 if !parts.is_empty() && words.windows(parts.len()).any(|s| s == parts) {
                     return Err(format!("Replace the personal name with {}.", person.token));
                 }
             }
-            let label = person.label(suggested);
-            resolved = resolved.replace(person.token, &label);
-            actor["render_label"] = json!(label);
         }
         Ok((resolved, check))
     }
@@ -166,7 +223,7 @@ mod tests {
         assert!(brief["cast"][0].get("figure").is_none());
         assert_eq!(brief["cast"][0]["token"], "ACTOR_A");
         assert_eq!(brief["cast"][1]["noun"], "Woman");
-        let wrong = json!({"ACTOR_A":"woman", "ACTOR_B":"man"});
+        let wrong = json!({"ACTOR_A":{"noun":"woman"}, "ACTOR_B":{"noun":"man"}});
         let (prompt, check) = cast
             .resolve(
                 "ACTOR_B takes ACTOR_A's hand. ACTOR_B smiles.",
@@ -183,6 +240,86 @@ mod tests {
         let sent = render_text(&prompt, &cast, "wide");
         assert!(sent.ends_with("Use <Image 3> for the setting only."));
         assert!(!sent.contains("Figure"));
+    }
+
+    #[test]
+    fn short_features_follow_the_first_mention_of_their_owner_only() {
+        let mut brief = pair();
+        brief["cast"][0]["identity"] = json!("Длинные светлые волосы");
+        brief["cast"][1]["identity"] = json!("Тёмная кожа, короткие чёрные волосы, рога");
+        let cast = Cast::prepare(&mut brief, &["Figure 2", "Figure 1"]).unwrap();
+        let people = json!({
+            "ACTOR_B":{"noun":"woman","traits":"short-haired, dark-skinned, horned"},
+            "ACTOR_A":{"noun":"man","traits":"long-haired blond"}
+        });
+        let (prompt, check) = cast
+            .resolve(
+                "At sunset ACTOR_B takes ACTOR_A's hand. ACTOR_A turns to ACTOR_B.",
+                Some(&people),
+                &brief,
+            )
+            .unwrap();
+        assert_eq!(prompt, "At sunset short-haired, dark-skinned, horned Woman from <Image 1> takes long-haired blond Man from <Image 2>'s hand. Man from <Image 2> turns to Woman from <Image 1>.");
+        assert_eq!(
+            check["cast"][0]["first_mention"],
+            "long-haired blond Man from <Image 2>"
+        );
+        assert_eq!(check["cast"][0]["render_label"], "Man from <Image 2>");
+        assert!(brief["cast"][0].get("first_mention").is_none());
+    }
+
+    #[test]
+    fn features_never_add_an_unseen_viewer_or_a_phantom_reference() {
+        let mut brief = pair();
+        brief["cast"][0]["viewer"] = json!(true);
+        brief["cast"][1]["look"] = json!("Short hair, horns and a blue jacket");
+        let cast = Cast::prepare(&mut brief, &[]).unwrap();
+        let people = json!({
+            "ACTOR_A":{"traits":"long-haired blond"},
+            "ACTOR_B":{"traits":"short-haired horned"}
+        });
+        let (prompt, _) = cast
+            .resolve(
+                "At dusk ACTOR_B takes ACTOR_A's hand.",
+                Some(&people),
+                &brief,
+            )
+            .unwrap();
+        assert_eq!(
+            prompt,
+            "At dusk the short-haired horned woman takes the viewer's hand."
+        );
+    }
+
+    #[test]
+    fn descriptors_cannot_smuggle_names_references_or_long_descriptions() {
+        let mut brief = pair();
+        brief["cast"][0]["identity"] = json!("Blond hair");
+        let cast = Cast::prepare(&mut brief, &["Figure 1", "Figure 2"]).unwrap();
+        let prompt = "ACTOR_A smiles at ACTOR_B.";
+        assert!(cast.resolve(prompt, None, &brief).is_err());
+        for bad in [
+            "Emilia",
+            "ACTOR_B",
+            "man from <Image 2>",
+            "Figure 1",
+            "blond man",
+            "tall with extremely long shiny golden blond hair",
+        ] {
+            let people = json!({"ACTOR_A":{"traits":bad}});
+            assert!(
+                cast.resolve(prompt, Some(&people), &brief).is_err(),
+                "{bad}"
+            );
+        }
+        let cropped = json!({"ACTOR_A":{"traits":""}});
+        let (detail, _) = cast
+            .resolve("ACTOR_A's hand meets ACTOR_B's.", Some(&cropped), &brief)
+            .unwrap();
+        assert_eq!(
+            detail,
+            "Man from <Image 1>'s hand meets Woman from <Image 2>'s."
+        );
     }
 
     #[test]
@@ -209,7 +346,7 @@ mod tests {
         brief["cast"][0].as_object_mut().unwrap().remove("pronouns");
         brief["cast"][1]["pronouns"] = Value::Null;
         let cast = Cast::prepare(&mut brief, &[]).unwrap();
-        let people = json!({"ACTOR_A":"woman","ACTOR_B":"person"});
+        let people = json!({"ACTOR_A":"woman","ACTOR_B":{"noun":"person"}});
         let (prompt, _) = cast
             .resolve("At dawn ACTOR_A greets ACTOR_B.", Some(&people), &brief)
             .unwrap();

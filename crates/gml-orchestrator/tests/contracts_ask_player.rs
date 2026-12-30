@@ -412,6 +412,70 @@ async fn private_wardrobe_changes_stay_out_of_character_cards_on_the_handoff_tur
 }
 
 #[tokio::test]
+async fn private_identities_survive_reload_and_only_change_for_the_named_participant() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));
+    settings.update(json!({"mode_21_plus":true,"gm_content_rating":"adult"}).as_object());
+    let gm = Arc::new(ScriptedGm::new(
+        vec![Move::Final("I cannot write this scene.".into())],
+        None,
+    ));
+    let scene_reply = |identities: Value| {
+        Move::Final(
+            json!({
+                "state":"continue","recap":"A dance on the terrace.",
+                "beats":[{"kind":"action","npc_id":"ada","text":"Ada turns."}],
+                "identities":identities,
+                "looks":{"ada":"Blue jacket","player":"Black suit"}
+            })
+            .to_string(),
+        )
+    };
+    let grok = Arc::new(ScriptedGm::new(
+        vec![
+            scene_reply(json!({"ada":"Short black hair, ivory horns","player":"Long blond hair"})),
+            beat("continue"),
+            scene_reply(json!({"player":"Cropped blond hair"})),
+        ],
+        None,
+    ));
+    let mut first = romantic_session(gm.clone(), grok.clone(), "31");
+    first.world.player_character.distinctive_features = "Long blond hair".into();
+    first
+        .world
+        .npcs
+        .get_mut("ada")
+        .unwrap()
+        .distinctive_features = "Short black hair, ivory horns".into();
+    run_turn(&mut first, &settings, "We embrace.").await;
+    assert!(first.romance_scene.is_some());
+    let factory = gml_orchestrator::session::default_client_factory(gm.clone());
+    let mut resumed = Session::from_payload(&first.to_payload(), gm, factory).unwrap();
+    resumed.romance_client = Some(grok.clone());
+    resumed.world.player_character.distinctive_features = "Stale card description".into();
+    run_turn(&mut resumed, &settings, "We dance.").await;
+    let cast = &resumed.romance_frame.as_ref().unwrap().cast;
+    assert_eq!(cast[0].identity, "Long blond hair");
+    assert_eq!(cast[1].identity, "Short black hair, ivory horns");
+    assert_eq!(cast[1].look, "Blue jacket");
+    run_turn(&mut resumed, &settings, "My hair is cut short.").await;
+    let cast = &resumed.romance_frame.as_ref().unwrap().cast;
+    assert_eq!(cast[0].identity, "Cropped blond hair");
+    assert_eq!(cast[1].identity, "Short black hair, ivory horns");
+    assert_eq!(
+        resumed.world.player_character.distinctive_features,
+        "Stale card description"
+    );
+    let requests = grok.request_log.lock().unwrap();
+    let continued = json!(requests[2]).to_string();
+    assert!(
+        continued.contains("Long blond hair")
+            && continued.contains("Short black hair, ivory horns")
+    );
+    assert!(!continued.contains("Stale card description"));
+}
+
+#[tokio::test]
 async fn romance_pauses_the_main_history_across_reload_and_only_returns_a_recap() {
     let temp = tempfile::tempdir().unwrap();
     let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));

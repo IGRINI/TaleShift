@@ -144,10 +144,10 @@ pub(super) fn capture(rt: &mut DialogRuntime, mut frame: Frame) -> SceneImage {
                 references.push((figure.clone(), url.clone()));
             }
         }
-        cast.push(
-            json!({"figure":figure, "name":actor.name, "age":actor.age, "look":actor.look,
-            "pronouns":actor.pronouns,"viewer":viewer}),
-        );
+        cast.push(json!({
+            "figure":figure, "name":actor.name, "age":actor.age, "pronouns":actor.pronouns,
+            "identity":actor.identity, "look":actor.look, "viewer":viewer
+        }));
     }
     let brief = json!({
         "cast":cast, "camera":frame.camera,
@@ -216,12 +216,12 @@ async fn write_prompt(
             .trim();
         let correction = if prompt.is_empty() {
             "Supply the complete English illustration prompt.".into()
-        } else if photographic(prompt) {
-            "Use only hand-drawn illustration terms, omitting any photographic or realism tags."
-                .into()
         } else {
             match cast.resolve(prompt, reply.get("people"), brief) {
                 Err(reason) => reason,
+                Ok((resolved, _)) if photographic(&resolved) => {
+                    "Use only hand-drawn illustration terms, omitting any photographic or realism tags.".into()
+                }
                 Ok((resolved, check)) => {
                     let Some(reason) =
                         english::rejection(client, &resolved, Some(&check), Some(attempt)).await?
@@ -285,7 +285,10 @@ pub(super) async fn draw(
             && cast.iter().all(|actor| {
                 gml_world::age::is_adult(
                     actor["age"].as_str().unwrap_or(""),
-                    &[actor["look"].as_str().unwrap_or("")],
+                    &[
+                        actor["identity"].as_str().unwrap_or(""),
+                        actor["look"].as_str().unwrap_or(""),
+                    ],
                 )
             })
     }) {
@@ -525,6 +528,7 @@ mod tests {
                         name: "Max".into(),
                         age: "29".into(),
                         pronouns: "m".into(),
+                        identity: "Long blond hair".into(),
                         look: "Suit".into(),
                     },
                     Figure {
@@ -532,6 +536,7 @@ mod tests {
                         name: "Ada".into(),
                         age: "25".into(),
                         pronouns: "f".into(),
+                        identity: "Short black hair, ivory horns".into(),
                         look: "Blue jacket".into(),
                     },
                 ],
@@ -567,6 +572,11 @@ mod tests {
                 format!("Her action {turn}")
             );
             assert_eq!(shot.brief["cast"][1]["look"], "Blue jacket");
+            assert_eq!(shot.brief["cast"][0]["identity"], "Long blond hair");
+            assert_eq!(
+                shot.brief["cast"][1]["identity"],
+                "Short black hair, ivory horns"
+            );
             assert_eq!(shot.brief["cast"][0]["pronouns"], "m");
             assert_eq!(shot.brief["cast"][1]["pronouns"], "f");
             assert!(!source.contains("stale red coat") && !source.contains("Private conversation"));
