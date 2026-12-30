@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod dialogue;
+mod memory;
 pub use dialogue::legacy_dialogue;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -30,6 +31,8 @@ pub struct Scene {
     light_sources: String,
     #[serde(default)]
     rapport: Rapport,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    outcomes: BTreeMap<String, memory::Outcome>,
     #[serde(default)]
     pub entry_art: Option<EntryArt>,
 }
@@ -191,21 +194,6 @@ impl Scene {
                 .all(|id| world.scene.present_npcs.contains(id))
     }
 
-    pub(super) fn finish(self, session: &mut Session) {
-        if !self.recap.is_empty() {
-            let content = render_prompt(
-                PromptId::RomanceRecap,
-                json!({
-                    "actors": self.actors.join(", "), "rapport":self.rapport,
-                }),
-            )
-            .expect("embedded scene recap");
-            session
-                .gm_messages
-                .push(json!({"role":"user","content":content}));
-        }
-    }
-
     fn enter(&mut self, world: &World) {
         if !self.cast.is_empty() {
             return;
@@ -288,7 +276,7 @@ impl Scene {
             "entry_setting":self.exchanges.is_empty().then_some(&world.scene.description),
             "transition":self.exchanges.is_empty().then_some(&self.transition),
             "private_recap":self.recap, "recent_exchanges":self.exchanges,
-            "previous_camera":self.camera,"rapport":self.rapport,
+            "previous_camera":self.camera,"rapport":self.rapport, "previous_outcomes":self.outcomes,
             "ongoing_interaction":self.interaction,
             "player":member(&self.cast[0]),"actors":self.cast[1..].iter().map(member).collect::<Vec<_>>(),
             "player_input":input,
@@ -495,6 +483,7 @@ pub(super) fn entry(
         camera: Camera::default(),
         light_sources: String::new(),
         rapport: Rapport::default(),
+        outcomes: BTreeMap::new(),
         entry_art: None,
     };
     scene.current(world).then_some((scene, reason))
@@ -610,6 +599,7 @@ pub(super) async fn play(
     session.last_player_action.clear();
     scene.transition.clear();
     scene.recap = clip(field("recap"), 1200);
+    scene.record_outcomes(reply.data.get("outcomes"));
     scene.interaction = clip(field("interaction"), 1200);
     if !field("light_sources").is_empty() {
         scene.light_sources = clip(field("light_sources"), 200);

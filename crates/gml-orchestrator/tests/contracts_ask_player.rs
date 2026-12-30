@@ -718,6 +718,79 @@ async fn only_a_romantic_refusal_with_eligible_adults_can_trigger_grok() {
 }
 
 #[tokio::test]
+async fn manual_return_shares_only_confirmed_consequences_with_each_participant() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));
+    settings.update(json!({"mode_21_plus":true,"gm_content_rating":"adult"}).as_object());
+    let gm = Arc::new(ScriptedGm::new(
+        vec![
+            Move::Final("I cannot write this scene.".into()),
+            Move::Final("Back.".into()),
+        ],
+        None,
+    ));
+    let summary = json!({
+        "state":"continue","recap":"NEVER_SHARE_FULL_RECAP","interaction":"NEVER_SHARE_CONTACT",
+        "beats":[{"kind":"action","npc_id":"ada","text":"NEVER_SHARE_ACTION"}],
+        "outcomes":{
+            "ada":{"had_sex":true,"reaction":"delighted","agreements":[
+                {"by":"npc","kind":"oral_intimacy","context":"next time at the academy"},
+                {"by":"npc","kind":"unknown","context":"NEVER_BAD_KIND"},
+                {"by":"npc","kind":"other","context":"<NEVER_SHARE_DETAILS>"}
+            ]},
+            "tom":{"had_sex":false,"reaction":"pleased","agreements":[
+                {"by":"both","kind":"meet","context":"at the bridge at 18:30"}
+            ]},
+            "bystander":{"had_sex":true}
+        }
+    });
+    let grok = Arc::new(ScriptedGm::new(
+        vec![Move::Final(summary.to_string()), beat("end")],
+        None,
+    ));
+    let mut s = romantic_session(gm.clone(), grok.clone(), "31");
+    let mut tom = s.world.npcs["ada"].clone();
+    tom.npc_id = "tom".into();
+    tom.name = "Tom".into();
+    tom.public_label = "Tom".into();
+    s.world.npcs.insert("tom".into(), tom);
+    s.world
+        .set_npc_presence("tom", true, "terrace", true, true, "talking", "")
+        .unwrap();
+    s.npc_summaries.insert("ada".into(), "Old memory".into());
+    run_turn(&mut s, &settings, "We kiss.").await;
+    run_turn(&mut s, &settings, "We talk.").await;
+    assert_eq!(s.npc_summaries["ada"], "Old memory");
+    assert!(!json!(s.gm_messages).to_string().contains("academy"));
+    let factory = gml_orchestrator::session::default_client_factory(gm.clone());
+    let mut s = Session::from_payload(&s.to_payload(), gm.clone(), factory).unwrap();
+    run_turn(&mut s, &settings, "/return").await;
+    let gm_input = json!(gm.request_log.lock().unwrap().last().unwrap()).to_string();
+    let ada = &s.npc_summaries["ada"];
+    let tom = &s.npc_summaries["tom"];
+    assert!(ada.contains("Old memory"));
+    assert!(tom.contains("at the bridge at 18:30"));
+    assert!(!ada.contains("at the bridge"));
+    assert!(!tom.contains("academy") && !tom.contains("had sex"));
+    assert!(!s.npc_summaries.contains_key("bystander"));
+    let npc_input = json!(gml_agents::npc_request_messages(
+        &s.world.npcs["ada"],
+        &[],
+        ada,
+        &json!({"role":"user","content":"A new turn"})
+    ))
+    .to_string();
+    for text in [&gm_input, &npc_input] {
+        assert!(
+            text.contains("had sex") && text.contains("delighted"),
+            "{text}"
+        );
+        assert!(text.contains("oral intimacy") && text.contains("next time at the academy"));
+        assert!(!text.contains("NEVER_"));
+    }
+}
+
+#[tokio::test]
 async fn only_the_return_control_can_release_a_private_scene() {
     let temp = tempfile::tempdir().unwrap();
     let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));
