@@ -476,6 +476,68 @@ async fn private_identities_survive_reload_and_only_change_for_the_named_partici
 }
 
 #[tokio::test]
+async fn private_lighting_follows_the_world_clock_and_preserves_changed_sources_on_reload() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));
+    settings.update(json!({"mode_21_plus":true,"gm_content_rating":"adult"}).as_object());
+    let gm = Arc::new(ScriptedGm::new(
+        vec![Move::Final("I cannot write this scene.".into())],
+        None,
+    ));
+    let dimmed = Move::Final(
+        json!({
+            "state":"continue","recap":"The lamp went out.",
+            "beats":[{"kind":"narration","text":"The room darkens."}],
+            "light_sources":"Only embers in the hearth"
+        })
+        .to_string(),
+    );
+    let grok = Arc::new(ScriptedGm::new(
+        vec![beat("continue"), dimmed, beat("end")],
+        None,
+    ));
+    let mut first = romantic_session(gm.clone(), grok.clone(), "31");
+    first.world.time.minutes_per_hour = 100;
+    first.world.time.hours_per_day = 10;
+    first.world.time.absolute_minutes = 1920;
+    first.world.world_canon.clock_minutes = 1920;
+    first
+        .world
+        .narrative_action(
+            "record_fact",
+            "lamp",
+            &json!({"reason":"The lamp is lit","fact":{
+                "subject":"scene","key":"lighting","text":"Green oil lamp","readers":["player"]
+            }}),
+            1,
+        )
+        .unwrap();
+    run_turn(&mut first, &settings, "We embrace.").await;
+    let initial = json!(first.romance_frame.as_ref().unwrap().lighting);
+    assert_eq!(initial["time_of_day"], "09:20");
+    assert_eq!(initial["phase"], "night");
+    assert_eq!(initial["sources"], "Green oil lamp");
+    run_turn(&mut first, &settings, "I turn off the lamp.").await;
+    let factory = gml_orchestrator::session::default_client_factory(gm.clone());
+    let mut resumed = Session::from_payload(&first.to_payload(), gm, factory).unwrap();
+    resumed.romance_client = Some(grok.clone());
+    run_turn(&mut resumed, &settings, "One last dance.").await;
+    let last = json!(resumed.romance_frame.as_ref().unwrap().lighting);
+    assert_eq!(last["sources"], "Only embers in the hearth");
+    assert_eq!(last["phase"], "night");
+    assert_eq!(
+        resumed.world.narrative_environment()["lighting"],
+        "Green oil lamp"
+    );
+    let requests = grok.request_log.lock().unwrap();
+    for (index, expected) in [(0, initial), (2, last)] {
+        let raw = requests[index].last().unwrap()["content"].as_str().unwrap();
+        let context: Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(context["lighting"], expected);
+    }
+}
+
+#[tokio::test]
 async fn romance_pauses_the_main_history_across_reload_and_only_returns_a_recap() {
     let temp = tempfile::tempdir().unwrap();
     let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));

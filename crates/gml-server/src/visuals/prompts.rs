@@ -1,6 +1,7 @@
 //! Text-to-image prompts for location art and the facts a picture of a
 //! character is built from.
 
+pub(crate) use gml_world::model::TimePhase;
 use gml_world::{Npc, PlayerCharacter, World};
 use serde_json::{json, Value};
 
@@ -316,52 +317,6 @@ pub(crate) fn with_style(style: &str, prompt: &str, tag_model: bool) -> String {
         format!("{style}, {prompt}")
     } else {
         format!("Art style: {style}. {prompt}")
-    }
-}
-
-/// Time of day as the picture needs to see it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TimePhase {
-    Dawn,
-    Day,
-    Dusk,
-    Night,
-}
-
-impl TimePhase {
-    pub(crate) fn of(world: &World) -> Self {
-        let time = &world.time;
-        let day = (time.minutes_per_hour.max(1) * time.hours_per_day.max(1)) as f64;
-        let minute = (time.absolute_minutes.max(0) as f64) % day;
-        Self::at_fraction(minute / day)
-    }
-
-    pub(crate) fn at_fraction(fraction: f64) -> Self {
-        match fraction {
-            f if f < 0.21 => Self::Night,
-            f if f < 0.33 => Self::Dawn,
-            f if f < 0.70 => Self::Day,
-            f if f < 0.83 => Self::Dusk,
-            _ => Self::Night,
-        }
-    }
-
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Dawn => "dawn",
-            Self::Day => "day",
-            Self::Dusk => "dusk",
-            Self::Night => "night",
-        }
-    }
-
-    pub(crate) fn lighting(self) -> &'static str {
-        match self {
-            Self::Dawn => "early morning, soft golden dawn light, long gentle shadows, cool haze",
-            Self::Day => "daytime, bright natural light, clear shadows",
-            Self::Dusk => "evening, warm low sunset light, deepening blue shadows",
-            Self::Night => "night, dim moonlight and warm artificial light sources, deep shadows",
-        }
     }
 }
 

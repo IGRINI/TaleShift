@@ -58,7 +58,7 @@ impl SceneImage {
             json!({"figure":actor["figure"],"name":actor["name"],"age":actor["appearance"]["age"],
                 "pronouns":actor["appearance"]["pronouns"]})
         }).collect();
-        json!({"cast":cast,"shot":self.brief["shot"],"player_action":self.brief["player_action"],
+        json!({"cast":cast,"shot":self.brief["shot"],"lighting":self.brief["lighting"],"player_action":self.brief["player_action"],
             "visible_actions":self.brief["visible_actions"],"narration":self.brief["narration"]})
     }
 }
@@ -150,7 +150,7 @@ pub(super) fn capture(rt: &mut DialogRuntime, mut frame: Frame) -> SceneImage {
         }));
     }
     let brief = json!({
-        "cast":cast, "camera":frame.camera,
+        "cast":cast, "camera":frame.camera, "lighting":frame.lighting,
         "interaction":frame.interaction,
         "shot":if frame.shot.is_empty() { &frame.narration } else { &frame.shot },
     });
@@ -241,14 +241,21 @@ async fn write_prompt(
     ))
 }
 
-fn render_text(prompt: &str, cast: &casting::Cast, framing: &str) -> String {
-    let crop = match framing {
+fn render_text(prompt: &str, cast: &casting::Cast, brief: &Value) -> String {
+    let crop = match brief["camera"]["framing"].as_str().unwrap_or_default() {
         "close" => "Tight close-up. ",
         "detail" => "Extreme close-up of the focal detail. ",
         _ => "",
     };
+    let time = match brief["lighting"]["phase"].as_str() {
+        Some("dawn") => " at dawn",
+        Some("day") => " during the day",
+        Some("dusk") => " at dusk",
+        Some("night") => " at night",
+        _ => "",
+    };
     let mut text = format!(
-        "{crop}{}. Hand-drawn, stylized illustration of adults.",
+        "{crop}{}. Hand-drawn, stylized illustration of adults{time}.",
         prompt.trim_end_matches('.')
     );
     if cast.has_portraits() {
@@ -322,7 +329,7 @@ pub(super) async fn draw(
     let request = json!({
         "taleshift_scene":true, "comfy_port":port, "batch":1,
         "require_references":!refs.is_empty(), "edit_picture":!refs.is_empty(),
-        "prompt":render_text(&prompt, &cast, brief["camera"]["framing"].as_str().unwrap_or_default()),
+        "prompt":render_text(&prompt, &cast, &brief),
     });
     let request = crate::image_content::prepare_request(request.as_object().unwrap(), rating)?;
     if !crate::image_generation_enabled(state)
@@ -344,7 +351,7 @@ pub(super) async fn draw(
 mod tests {
     use super::*;
     use crate::visuals::{deferred, illustrations};
-    use gml_orchestrator::turn::romance::{Camera, Figure};
+    use gml_orchestrator::turn::romance::{Camera, Figure, Lighting};
 
     #[test]
     fn a_saved_reaction_shot_recovers_both_sides_of_its_original_turn() {
@@ -399,7 +406,11 @@ mod tests {
             assert!(safe.contains("opaque coverage"));
         }
         let actual = "Both adults are bare above the waist, one hand rests on her shoulder.";
-        let sent = render_text(actual, &casting::Cast::default(), "close");
+        let sent = render_text(
+            actual,
+            &casting::Cast::default(),
+            &json!({"camera":{"framing":"close"}}),
+        );
         assert!(sent.starts_with("Tight close-up."));
         assert!(sent.contains(actual) && !sent.contains("Figure 2"));
         for invented in [
@@ -412,6 +423,23 @@ mod tests {
         }
         assert!(photographic("photorealistic studio shot"));
         assert!(!photographic("Fantasy anime, full-color manhwa"));
+    }
+
+    #[test]
+    fn the_saved_phase_reaches_the_image_without_clock_text_or_a_default_for_old_frames() {
+        for (phase, label) in [
+            ("dawn", "at dawn"),
+            ("day", "during the day"),
+            ("dusk", "at dusk"),
+            ("night", "at night"),
+        ] {
+            let brief = json!({"lighting":{"time_of_day":"09:20","phase":phase}});
+            let sent = render_text("They dance", &casting::Cast::default(), &brief);
+            assert!(sent.ends_with(&format!("adults {label}.")));
+            assert!(!sent.contains("09:20"));
+        }
+        let legacy = render_text("They dance", &casting::Cast::default(), &json!({}));
+        assert!(legacy.ends_with("illustration of adults."));
     }
 
     #[test]
@@ -441,12 +469,14 @@ mod tests {
             model: "grok-4.7".into(),
             brief: json!({
                 "cast":[{"name":"Ada","figure":"Figure 2","appearance":{"age":"28","current_appearance":"red coat"}}],
-                "shot":"Ada leans into the cushions in a blue coat.","setting":"old establishing shot"
+                "shot":"Ada leans into the cushions in a blue coat.","setting":"old establishing shot",
+                "lighting":"Candlelight at dusk"
             }),
             references: Vec::new(),
         };
         let request = saved.directions();
         assert_eq!(request["cast"][0]["age"], "28");
+        assert_eq!(request["lighting"], "Candlelight at dusk");
         assert!(request.to_string().contains("blue coat"));
         assert!(!request.to_string().contains("red coat"));
         assert!(request.get("setting").is_none());
@@ -504,6 +534,7 @@ mod tests {
         );
         for turn in 1..=3 {
             rt.turn_count = turn;
+            rt.session.world.time.absolute_minutes = 23 * 60 + 15;
             rt.transcript.push(
                 json!({"turn":turn,"event":{"kind":"player","data":format!("My action {turn}")}}),
             );
@@ -552,6 +583,7 @@ mod tests {
                     angle: "at eye level".into(),
                 },
                 entry_art: art,
+                lighting: Lighting::of(&rt.session.world, "Amber lantern by the railing"),
                 continued: turn > 1,
                 model: "grok-4.7".into(),
                 narration: "Private conversation".into(),
@@ -559,11 +591,16 @@ mod tests {
                 interaction: format!("Gesture {turn}"),
             });
             assert!(deferred::stage(&state, &mut rt, &format!("request-{turn}")));
+            rt.session.world.time.absolute_minutes = 12 * 60;
             assert_eq!(rt.visual_assets.pending.len(), 1);
             let data = &rt.transcript.last().unwrap()["event"]["data"];
             let source = data["prompt"].as_str().unwrap();
             assert!(!source.contains("not for image prompts"));
             let shot: SceneImage = serde_json::from_str(source).unwrap();
+            let lighting = &shot.directions()["lighting"];
+            assert_eq!(lighting["time_of_day"], "23:15");
+            assert_eq!(lighting["phase"], "night");
+            assert_eq!(lighting["sources"], "Amber lantern by the railing");
             assert_eq!(shot.brief["shot"], format!("Beat {turn}"));
             assert_eq!(shot.brief["interaction"], format!("Gesture {turn}"));
             assert_eq!(shot.brief["player_action"], format!("My action {turn}"));

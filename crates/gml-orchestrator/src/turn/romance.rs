@@ -4,7 +4,7 @@ use gml_config::{ContentRating, RuntimeSettings};
 use gml_llm::{BackendError, ChatStreamOutput, NullSink};
 use gml_prompts::{render_prompt, PromptId};
 use gml_types::{event_kind, ContentLocale, Role};
-use gml_world::World;
+use gml_world::{model::TimePhase, World};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,6 +26,8 @@ pub struct Scene {
     cast: Vec<Member>,
     #[serde(default)]
     camera: Camera,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    light_sources: String,
     #[serde(default)]
     rapport: Rapport,
     #[serde(default)]
@@ -58,6 +60,29 @@ pub struct Camera {
     pub angle: String,
 }
 
+#[derive(Serialize)]
+pub struct Lighting {
+    time_of_day: String,
+    phase: &'static str,
+    ambient: &'static str,
+    sources: String,
+}
+
+impl Lighting {
+    pub fn of(world: &World, sources: &str) -> Self {
+        let phase = TimePhase::of(world);
+        Self {
+            time_of_day: world.time_export()["time_of_day"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            phase: phase.as_str(),
+            ambient: phase.lighting(),
+            sources: clip(sources, 200),
+        }
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Rapport {
@@ -81,6 +106,7 @@ pub struct Frame {
     pub cast: Vec<Figure>,
     pub entry_art: Option<EntryArt>,
     pub camera: Camera,
+    pub lighting: Lighting,
     pub model: String,
     pub shot: String,
     pub interaction: String,
@@ -147,6 +173,11 @@ impl Scene {
             return;
         }
         let initial = self.exchanges.is_empty();
+        if initial {
+            if let Some(sources) = world.narrative_environment().get("lighting") {
+                self.light_sources = clip(sources, 200);
+            }
+        }
         let p = &world.player_character;
         self.cast.push(Member {
             id: "player".into(),
@@ -191,7 +222,14 @@ impl Scene {
         }
     }
 
-    fn context(&self, world: &World, input: &str, reason: &str, cheat: bool) -> Value {
+    fn context(
+        &self,
+        world: &World,
+        lighting: &Lighting,
+        input: &str,
+        reason: &str,
+        cheat: bool,
+    ) -> Value {
         let member = |m: &Member| {
             let mut data = m.role.clone();
             data["id"] = json!(m.id);
@@ -205,7 +243,7 @@ impl Scene {
             data
         };
         json!({
-            "reason":reason, "location":world.scene.title,
+            "reason":reason, "location":world.scene.title, "lighting":lighting,
             "entry_setting":self.exchanges.is_empty().then_some(&world.scene.description),
             "transition":self.exchanges.is_empty().then_some(&self.transition),
             "private_recap":self.recap, "recent_exchanges":self.exchanges,
@@ -403,6 +441,7 @@ pub(super) fn entry(
         interaction: String::new(),
         cast: Vec::new(),
         camera: Camera::default(),
+        light_sources: String::new(),
         rapport: Rapport::default(),
         entry_art: None,
     };
@@ -438,8 +477,10 @@ pub(super) async fn play(
     )
     .expect("embedded scene director");
     scene.enter(&session.world);
+    let mut lighting = Lighting::of(&session.world, &scene.light_sources);
     let context = scene.context(
         &session.world,
+        &lighting,
         input,
         reason,
         settings.lustful_cheat(Some(&options)),
@@ -508,6 +549,10 @@ pub(super) async fn play(
     scene.transition.clear();
     scene.recap = clip(field("recap"), 1200);
     scene.interaction = clip(field("interaction"), 1200);
+    if !field("light_sources").is_empty() {
+        scene.light_sources = clip(field("light_sources"), 200);
+        lighting.sources.clone_from(&scene.light_sources);
+    }
     if let Some(rapport) = reply
         .data
         .get("rapport")
@@ -526,6 +571,7 @@ pub(super) async fn play(
         cast: scene.update_visuals(&reply.data),
         entry_art: scene.entry_art.clone(),
         camera: scene.camera.clone(),
+        lighting,
         model: client.model(),
         narration: clip(&narration, 2400),
         shot: clip(field("shot"), 800),

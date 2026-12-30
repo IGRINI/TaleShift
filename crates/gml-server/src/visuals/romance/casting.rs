@@ -237,7 +237,7 @@ mod tests {
         );
         assert_eq!(check["cast"][0]["render_label"], "Man from <Image 1>");
         assert_eq!(check["cast"][1]["render_label"], "Woman from <Image 2>");
-        let sent = render_text(&prompt, &cast, "wide");
+        let sent = render_text(&prompt, &cast, &brief);
         assert!(sent.ends_with("Use <Image 3> for the setting only."));
         assert!(!sent.contains("Figure"));
     }
@@ -351,7 +351,7 @@ mod tests {
             .resolve("At dawn ACTOR_A greets ACTOR_B.", Some(&people), &brief)
             .unwrap();
         assert_eq!(prompt, "At dawn the woman greets the person.");
-        assert!(!render_text(&prompt, &cast, "medium").contains("Image"));
+        assert!(!render_text(&prompt, &cast, &brief).contains("Image"));
     }
 
     #[test]
