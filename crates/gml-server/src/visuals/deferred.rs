@@ -210,6 +210,9 @@ pub(crate) fn stage(state: &AppState, rt: &mut DialogRuntime, request: &str) -> 
         }
         return !rt.visual_assets.pending.is_empty();
     }
+    if rt.session.romance_scene.is_some() {
+        return !rt.visual_assets.pending.is_empty();
+    }
     if !dialog::capable(state) {
         return false;
     }

@@ -311,8 +311,25 @@ async fn drive(
 ) -> TurnOutcome {
     let mode_21_plus = settings.mode_21_plus(None);
     let lustful_cheat = settings.lustful_cheat(None);
-    let returning = session.romance_scene.is_some();
+    let in_scene = session.romance_scene.is_some();
+    let returning = matches!(entry, TurnEntry::Fresh) && player_text.trim() == "/return";
     session.romance_frame = None;
+    let blocked = if returning && !in_scene {
+        Some(("Сцена Grok уже закончена.", "The Grok scene has already ended."))
+    } else if !returning && session.romance_scene.as_ref().is_some_and(|scene| {
+        !matches!(entry, TurnEntry::Fresh) || player_text.trim_start().starts_with('/')
+            || !settings.romance_enabled(None) || !scene.current(&session.world)
+    }) {
+        Some(("Сцена Grok приостановлена. Нажмите «Вернуться к мастеру», чтобы продолжить обычную игру.",
+              "The Grok scene is paused. Press Return to GM to resume ordinary play."))
+    } else {
+        None
+    };
+    if let Some((ru, en)) = blocked {
+        let message = content_text(session.world.world_canon.content_locale, ru, en).to_owned();
+        sink.emit(ev(event_kind::ERROR, Some("GM"), json!(message), None));
+        return TurnOutcome::Failed { message, retryable: false };
+    }
     let mut journal_turn_state = None;
     let mut map_departure = None;
     let (source, selection) = match (entry, player_text.split_once(' ')) {
@@ -342,8 +359,8 @@ async fn drive(
             return TurnOutcome::Failed { message, retryable: false };
         }
     };
-    session.mechanical_input = decision.is_some() || (returning && player_text.trim() == "/return");
-    let mut player_text = decision.as_ref().map(|(label, _)| label.as_str()).unwrap_or(player_text);
+    session.mechanical_input = decision.is_some() || returning;
+    let player_text = decision.as_ref().map(|(label, _)| label.as_str()).unwrap_or(player_text);
     let configured_player_options = settings.gm_suggest_options_enabled(None);
     let include_player_options_tool = match entry {
         TurnEntry::Fresh => configured_player_options,
@@ -373,31 +390,14 @@ async fn drive(
             session.turn_player_event = None;
             session.turn_time_advances = Vec::new();
             sink.emit(ev(event_kind::PLAYER, Some("Player"), json!(player_text), None));
-            if let Some(scene) = session.romance_scene.take() {
-                if settings.romance_enabled(None)
-                    && scene.current(&session.world)
-                    && !player_text.trim().starts_with('/')
-                    && decision.is_none()
-                {
-                    if let Some(outcome) = romance::play(
-                        session,
-                        scene,
-                        player_text,
-                        "continue",
-                        settings,
-                        metas,
-                        sink,
-                    )
-                    .await
-                    {
-                        return outcome;
-                    }
-                    if session.mechanical_input {
-                        player_text = "/return";
-                    }
-                } else {
+            if returning {
+                if let Some(scene) = session.romance_scene.take() {
                     scene.finish(session);
                 }
+            } else if let Some(scene) = session.romance_scene.clone() {
+                return romance::play(session, scene, player_text, "continue", settings, metas, sink)
+                    .await
+                    .expect("an active scene always handles its own turn");
             }
             if let Some((before, clock)) = map_departure {
                 sync_canon_move_time(session, sink, before, clock, "", player_text);

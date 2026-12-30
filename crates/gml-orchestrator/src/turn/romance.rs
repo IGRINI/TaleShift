@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod dialogue;
 pub use dialogue::legacy_dialogue;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Scene {
     scene_id: String,
     location_id: String,
@@ -34,7 +34,7 @@ pub struct Scene {
     pub entry_art: Option<EntryArt>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Member {
     id: String,
     name: String,
@@ -112,7 +112,7 @@ impl Lighting {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Rapport {
     Closer,
@@ -165,6 +165,14 @@ pub fn private_turns(rows: &[Value]) -> BTreeSet<i64> {
 }
 
 impl Scene {
+    fn remember(&mut self, input: &str, narration: &str) {
+        self.exchanges
+            .push((clip(input, 1800), clip(narration, 3000)));
+        if self.exchanges.len() > 6 {
+            self.exchanges.remove(0);
+        }
+    }
+
     pub fn current(&self, world: &World) -> bool {
         self.scene_id == world.scene.scene_id
             && self.location_id == world.scene.location_id
@@ -510,7 +518,7 @@ pub(super) async fn play(
         })
     };
     let Some(client) = session.romance_client.clone() else {
-        return fail("Sign in to SuperGrok or use /return.".into());
+        return fail("Sign in to SuperGrok or press Return to GM.".into());
     };
     let options = settings.get();
     let system = render_prompt(
@@ -541,23 +549,6 @@ pub(super) async fn play(
         Err(error) => return fail(error.to_string()),
     };
     let sid = session.next_sid();
-    let returning = reply
-        .data
-        .get("state")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        == Some("return");
-    let private_exit = returning
-        && reason == "continue"
-        && reply.data.get("public_action").and_then(Value::as_bool) != Some(true);
-    let scope = if returning && !private_exit {
-        "romance_control"
-    } else {
-        "romance"
-    };
-    let usage = meta("Grok — 21+", &reply.stats, scope);
-    metas.push(usage.clone());
-    sink.emit(ev(event_kind::META, Some("GM"), usage, Some(&sid)));
     let field = |key: &str| {
         reply
             .data
@@ -567,21 +558,48 @@ pub(super) async fn play(
             .trim()
     };
     let state = field("state");
-    if returning {
-        if private_exit {
-            session.mechanical_input = true;
-            session.last_player_action = "/return".into();
-        }
-        scene.finish(session);
+    let pause = matches!(state, "pause" | "return" | "decline");
+    let declined = pause && reason != "continue";
+    let usage = meta(
+        "Grok — 21+",
+        &reply.stats,
+        if declined {
+            "romance_control"
+        } else {
+            "romance"
+        },
+    );
+    metas.push(usage.clone());
+    sink.emit(ev(event_kind::META, Some("GM"), usage, Some(&sid)));
+    if declined {
         return None;
-    }
-    if !matches!(state, "continue" | "end") || field("recap").is_empty() {
-        return fail("Incomplete scene response. Retry or use /return.".into());
     }
     let russian =
         ContentLocale::from_language_tag(&settings.response_language(Some(&options))).is_russian();
+    if pause {
+        let message = if russian {
+            "Сцена приостановлена. Чтобы продолжить обычную игру, нажмите «Вернуться к мастеру»."
+        } else {
+            "Scene paused. Press Return to GM to resume ordinary play."
+        };
+        dialogue::publish(
+            vec![dialogue::Line::Narration(message.into())],
+            session,
+            sink,
+        );
+        scene.interaction.clear();
+        scene.remember(input, message);
+        session.last_player_action.clear();
+        session.romance_scene = Some(scene);
+        finalize_turn_time(session);
+        session.commit_turn_without_memory_consolidation();
+        return Some(TurnOutcome::Completed);
+    }
+    if !matches!(state, "continue" | "end") || field("recap").is_empty() {
+        return fail("Incomplete scene response. Retry or press Return to GM.".into());
+    }
     let Some(lines) = dialogue::read(&reply.data, &scene.actors, russian) else {
-        return fail("Invalid scene dialogue or speaker. Retry or use /return.".into());
+        return fail("Invalid scene dialogue or speaker. Retry or press Return to GM.".into());
     };
     if reason != "continue"
         && session.gm_messages.last() == Some(&gml_agents::gm_user_message(input))
@@ -604,12 +622,7 @@ pub(super) async fn play(
     {
         scene.rapport = rapport;
     }
-    scene
-        .exchanges
-        .push((clip(input, 1800), clip(&narration, 3000)));
-    if scene.exchanges.len() > 6 {
-        scene.exchanges.remove(0);
-    }
+    scene.remember(input, &narration);
     session.romance_frame = Some(Frame {
         continued: reason == "continue",
         cast: scene.update_visuals(&reply.data),
@@ -621,11 +634,7 @@ pub(super) async fn play(
         shot: clip(field("shot"), 800),
         interaction: scene.interaction.clone(),
     });
-    if state == "end" {
-        scene.finish(session);
-    } else {
-        session.romance_scene = Some(scene);
-    }
+    session.romance_scene = Some(scene);
     finalize_turn_time(session);
     session.commit_turn_without_memory_consolidation();
     Some(TurnOutcome::Completed)

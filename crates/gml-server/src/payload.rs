@@ -96,7 +96,7 @@ pub fn state(runtime: &mut DialogRuntime, cfg: &Config, settings: &RuntimeSettin
     let npcs = live_state.remove("npcs").unwrap_or_else(|| json!([]));
 
     let mut data = Map::new();
-    if session.romance_scene.is_some() && settings.romance_enabled(Some(&settings_map)) {
+    if session.romance_scene.is_some() {
         data.insert(
             "romance_model".into(),
             json!(settings.romance_binding().model_id()),

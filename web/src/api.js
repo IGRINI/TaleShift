@@ -764,12 +764,13 @@ export async function streamTurn(
   text,
   requestId,
   onEvent,
-  { signal, legacyResume = false, chatId = "", history = null, movementMode = "" } = {}
+  { signal, legacyResume = false, chatId = "", history = null, movementMode = "", returnToGm = false } = {}
 ) {
   if (!requestId || typeof onEvent !== "function") {
     throw turnStreamError(apiText("invalidTurnRequest", "Invalid turn request"), false);
   }
   const body = { text, request_id: requestId };
+  if (returnToGm) body.return_to_gm = true;
   if (movementMode) body.movement_mode = movementMode;
   if (legacyResume === true) body.legacy_resume = true;
   if (String(chatId || "").trim()) body.chat_id = String(chatId).trim();

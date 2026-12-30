@@ -338,7 +338,7 @@
   },
   "mode21Plus": {
     "label": "21+ mode",
-    "hint": "Characters aged 18 and up wear more revealing outfits. For intimate scenes, the GM shares dialogue and a scene description with Grok and receives a short recap afterwards.",
+    "hint": "Characters aged 18 and up wear more revealing outfits. Grok runs the private scene until you press Return to GM. The GM receives a brief recap and the participants remember their own agreements.",
     "cheat": "Lustful cheat",
     "cheatHint": "Temporarily makes adult characters more openly flirtatious. Their other traits stay intact.",
     "model": "Grok scene model",
@@ -348,6 +348,7 @@
     "images": "Local ComfyUI on port {{port}} illustrates every Grok reply using the TaleShift workflows and up to five references.",
     "imagesOff": "Enable image generation for an illustration with every Grok reply.",
     "active": "Scene narrated by {{model}}",
+    "returnHint": "Press Return to GM to leave the scene.",
     "return": "Return to GM"
   },
   "creativeMode": {

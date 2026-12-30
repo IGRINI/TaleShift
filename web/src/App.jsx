@@ -877,6 +877,7 @@ export default function App() {
         (!historyMutation && chatActionBusy)
       ) return;
       const legacyResume = retryOptions?.legacyResume === true;
+      const returnToGm = retryOptions?.returnToGm === true;
 
       let requestId = textValue(previousRequestId);
       if (attach && !requestId) return;
@@ -901,6 +902,7 @@ export default function App() {
       const movementMode = retryOptions.movementMode || selectedMode;
       const failedAttempt = {
         movementMode,
+        returnToGm,
         chatId: attemptChatId,
         text,
         requestId,
@@ -1054,6 +1056,7 @@ export default function App() {
         attemptIndex === 0 && !attach
           ? streamTurn(text, requestId, handleTurnEvent, {
               signal: controller.signal,
+              returnToGm,
               legacyResume,
               movementMode,
               chatId: attemptChatId,
@@ -2204,25 +2207,34 @@ export default function App() {
     (rawText, chatId) => {
       const text = textValue(rawText);
       if (!text || turnInFlightRef.current || busy || chatActionBusy) return;
-      if (text.startsWith("/") && !(text === "/return" && srv.romanceModel)) sendCommand(text, { chatId });
+      if (text === "/return" && srv.romanceModel) return notify(i18n.t("settings:mode21Plus.returnHint"));
+      if (text.startsWith("/")) sendCommand(text, { chatId });
       else sendTurn(text);
     },
-    [busy, chatActionBusy, sendCommand, sendTurn, srv.romanceModel]
+    [busy, chatActionBusy, sendCommand, sendTurn, srv.romanceModel, notify]
   );
 
-  const interruptReading = useCallback((message = "") => {
+  const interruptReading = useCallback((message = "", returnToGm = false) => {
     setReadingTurn(false);
-    setQueuedMessage(message ? { text: message, chatId: activeChatId } : null);
+    setQueuedMessage(message ? { text: message, chatId: activeChatId, returnToGm } : null);
     activeTurnRef.current?.speech?.skip();
     ttsAutoReset();
     ttsUnlock();
   }, [activeChatId]);
 
+  const returnToGm = useCallback(() => {
+    if (!srv.romanceModel) return;
+    if (readingTurn) interruptReading("/return", true);
+    else void sendTurn("/return", "", { returnToGm: true });
+  }, [srv.romanceModel, readingTurn, interruptReading, sendTurn]);
+
   useEffect(() => {
     if (!queuedMessage || busy || chatActionBusy || turnInFlightRef.current) return;
     setQueuedMessage(null);
-    send(queuedMessage.text, queuedMessage.chatId);
-  }, [queuedMessage, busy, chatActionBusy, send]);
+    if (queuedMessage.returnToGm) {
+      if (sameChatId(queuedMessage.chatId, activeChatId)) returnToGm();
+    } else send(queuedMessage.text, queuedMessage.chatId);
+  }, [queuedMessage, busy, chatActionBusy, send, activeChatId, returnToGm]);
 
   const retryableTurn = useMemo(() => {
     if (failedTurn && sameChatId(failedTurn.chatId, activeChatId)) {
@@ -2246,6 +2258,7 @@ export default function App() {
     }
     void sendTurn(retryableTurn.text, retryableTurn.requestId, {
       movementMode: retryableTurn.movementMode,
+      returnToGm: retryableTurn.returnToGm,
       legacyResume: retryableTurn.legacyResume === true,
       history: retryableTurn.history || null,
       chatId: retryableTurn.chatId,
@@ -2962,6 +2975,7 @@ export default function App() {
               <Composer
                 key={`composer-${activeChatId}`}
                 romanceModel={srv.romanceModel}
+                onReturnToGm={returnToGm}
                 pulse={pulse}
                 drafts={drafts}
                 onSend={send}

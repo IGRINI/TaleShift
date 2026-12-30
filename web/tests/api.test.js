@@ -274,6 +274,23 @@ test("streamTurn sends request_id, forwards events, and returns terminal done", 
   assert.equal(done.request_id, requestId);
 });
 
+test("only an explicit return action marks a turn as a scene exit", async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const requests = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    requests.push(body);
+    return new Response(`data: {"kind":"done","ok":true,"retryable":false,"replayed":false,"request_id":"${body.request_id}"}\n\n`, {
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  };
+  await streamTurn("/return", "typed", () => {});
+  await streamTurn("/return", "clicked", () => {}, { chatId: "chat", returnToGm: true });
+  assert.equal(requests[0].return_to_gm, undefined);
+  assert.deepEqual(requests[1], { text: "/return", request_id: "clicked", chat_id: "chat", return_to_gm: true });
+});
+
 test("streamTurn rejects a stream that closes without terminal done", async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {

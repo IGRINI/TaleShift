@@ -8997,6 +8997,14 @@ async fn post_turn(State(state): State<AppState>, body: Bytes) -> Response {
             );
         }
     };
+    let return_to_gm = data.get("return_to_gm") == Some(&Value::Bool(true));
+    if return_to_gm != (text == "/return") || (return_to_gm && (legacy_resume || history.is_some())) {
+        return package_rules::bad(content_fallback(
+            response_content_locale(&state),
+            "Для выхода из сцены нажмите «Вернуться к мастеру».",
+            "Press Return to GM to leave the scene.",
+        ).to_owned());
+    }
     if legacy_resume && history.is_some() {
         return json_response(
             StatusCode::BAD_REQUEST,

@@ -647,12 +647,13 @@ async fn romance_pauses_the_main_history_across_reload_and_only_returns_a_recap(
         .current_appearance = "Green jacket".into();
     resumed.romance_client = Some(grok.clone());
     run_turn(&mut resumed, &settings, "Our private last dance.").await;
-    assert!(resumed.romance_scene.is_none());
+    assert!(resumed.romance_scene.is_some());
     assert!(resumed.romance_frame.as_ref().unwrap().continued);
     assert_eq!(resumed.world.npcs["ada"].current_appearance, "Green jacket");
     assert!(resumed.npc_messages.is_empty());
     assert_eq!(gm.request_log.lock().unwrap().len(), 1);
-    run_turn(&mut resumed, &settings, "I leave.").await;
+    run_turn(&mut resumed, &settings, "/return").await;
+    assert!(resumed.romance_scene.is_none());
     assert!(resumed.romance_frame.is_none());
     let log = gm.request_log.lock().unwrap();
     assert_eq!(log.len(), 2);
@@ -717,58 +718,51 @@ async fn only_a_romantic_refusal_with_eligible_adults_can_trigger_grok() {
 }
 
 #[tokio::test]
-async fn leaving_romance_passes_the_current_action_to_the_main_gm_once() {
-    for (disable_mode, public_action) in [(false, true), (true, true), (false, false)] {
-        let temp = tempfile::tempdir().unwrap();
-        let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));
-        settings.update(json!({"mode_21_plus":true,"gm_content_rating":"adult"}).as_object());
-        let gm = Arc::new(ScriptedGm::new(
-            vec![
-                Move::Final("I cannot write this scene.".into()),
-                Move::Final("The gate opens.".into()),
-            ],
-            None,
-        ));
-        let grok = Arc::new(ScriptedGm::new(
-            vec![
-                beat("continue"),
-                Move::Final(json!({"state":"return","public_action":public_action}).to_string()),
-            ],
-            None,
-        ));
-        let mut s = romantic_session(gm.clone(), grok.clone(), "28");
-        run_turn(&mut s, &settings, "We kiss.").await;
+async fn only_the_return_control_can_release_a_private_scene() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));
+    settings.update(json!({"mode_21_plus":true,"gm_content_rating":"adult"}).as_object());
+    let gm = Arc::new(ScriptedGm::new(
+        vec![Move::Final("I cannot write this scene.".into()), Move::Final("Back.".into())],
+        None,
+    ));
+    let grok = Arc::new(ScriptedGm::new(
+        vec![
+            beat("end"),
+            Move::Final(json!({"state":"return","public_action":true}).to_string()),
+            Move::Final(json!({"state":"pause","beats":[]}).to_string()),
+            beat("continue"),
+        ], None,
+    ));
+    let mut s = romantic_session(gm.clone(), grok.clone(), "28");
+    run_turn(&mut s, &settings, "We kiss.").await;
+    assert!(s.romance_scene.is_some());
+    for text in ["I open the gate.", "Please stop. Private detail."] {
+        let events = run_turn(&mut s, &settings, text).await;
+        assert!(s.romance_scene.is_some() && s.romance_frame.is_none());
+        assert!(events.iter().any(|e| e.kind == "meta" && e.data["scope"] == "romance"));
+        assert!(events.iter().any(|e| e.kind == "gm_narration"));
+    }
+    run_turn(&mut s, &settings, "We talk quietly.").await;
+    assert!(s.romance_frame.as_ref().unwrap().continued);
+    for text in ["/atlas travel", "/quest accept", "/return later"] {
+        let events = run_turn(&mut s, &settings, text).await;
+        assert!(events.iter().any(|e| e.kind == "error"));
         assert!(s.romance_scene.is_some());
-        if disable_mode {
-            settings.update(json!({"mode_21_plus":false}).as_object());
-        }
-        let action = if public_action {
-            "I open the gate."
-        } else {
-            "Please stop. Private detail."
-        };
-        let events = run_turn(&mut s, &settings, action).await;
-        assert!(s.romance_scene.is_none());
-        assert!(s.romance_frame.is_none());
-        assert_eq!(
-            grok.request_log.lock().unwrap().len(),
-            if disable_mode { 1 } else { 2 }
-        );
-        assert_eq!(events.iter().filter(|e| e.kind == "player").count(), 1);
-        assert_eq!(
-            events.iter().filter(|e| e.kind == "gm_narration").count(),
-            1
-        );
-        let log = gm.request_log.lock().unwrap();
-        assert_eq!(log.len(), 2);
-        let last = json!(log[1]).to_string();
-        assert_eq!(last.matches(action).count(), usize::from(public_action));
-        if !public_action {
-            assert_eq!(s.last_player_action, "/return");
-        }
-        assert!(last.contains("They feel closer."));
-        assert!(!last.contains("agreed to meet again"));
-        assert!(!last.contains("A private reply."));
+    }
+    settings.update(json!({"mode_21_plus":false}).as_object());
+    run_turn(&mut s, &settings, "Private input while disabled.").await;
+    assert!(s.romance_scene.is_some());
+    assert_eq!(gm.request_log.lock().unwrap().len(), 1);
+    assert_eq!(grok.request_log.lock().unwrap().len(), 4);
+    run_turn(&mut s, &settings, "/return").await;
+    assert!(s.romance_scene.is_none());
+    let log = gm.request_log.lock().unwrap();
+    assert_eq!(log.len(), 2);
+    let last = json!(log[1]).to_string();
+    assert_eq!(last.matches("They feel closer.").count(), 1);
+    for private in ["open the gate", "Private detail", "talk quietly", "Private input"] {
+        assert!(!last.contains(private));
     }
 }
 

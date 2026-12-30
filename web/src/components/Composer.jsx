@@ -321,6 +321,7 @@ function QuickReplies({ playerOptions, busy, onPick }) {
 
 export default function Composer({
   romanceModel,
+  onReturnToGm,
   pulse = false,
   drafts,
   onSend,
@@ -631,7 +632,7 @@ export default function Composer({
           {romanceModel && <div className="romance-status">
             <span>{t("settings:mode21Plus.active", { model: romanceModel })}</span>
             <button type="button" className="btn small" disabled={sendBlocked}
-              onClick={() => onInterruptReading ? onInterruptReading("/return") : onSend("/return")}>{t("settings:mode21Plus.return")}</button>
+              onClick={onReturnToGm}>{t("settings:mode21Plus.return")}</button>
           </div>}
           <QuickReplies playerOptions={playerOptions} busy={sendBlocked} onPick={message => submit(String(message || ""))} />
           {showVoice ? (

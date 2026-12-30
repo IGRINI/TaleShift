@@ -1683,6 +1683,47 @@ async fn settings_response_content_type_is_json() {
 }
 
 #[tokio::test]
+async fn the_return_button_is_required_even_for_a_paused_scene() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = mock_state(&tmp);
+    state.settings.update(json!({"mode_21_plus":false,"image_enabled":false}).as_object());
+    let chat = state.store.get_active("shared").unwrap();
+    let mut rt = state.store.load_chat("shared", &chat).unwrap();
+    rt.session.romance_scene = Some(serde_json::from_value(json!({
+        "scene_id":"room","location_id":"room","actors":["ada"],
+        "transition":"","recap":"Private memory","exchanges":[]
+    })).unwrap());
+    state.store.save_owned(rt).unwrap();
+    let (_, body) = get(&state, "/state").await;
+    let ui: Value = serde_json::from_slice(&body).unwrap();
+    assert!(ui["romance_model"].is_string());
+    for invalid in [
+        json!({"text":"/return"}),
+        json!({"text":"Private detail","return_to_gm":true}),
+        json!({"text":"/return","return_to_gm":true,"legacy_resume":true}),
+    ] {
+        assert_eq!(post(&state, "/turn", invalid).await.0, StatusCode::BAD_REQUEST);
+    }
+    let (_, blocked) = post_turn_text(&state, "Private detail").await;
+    assert_eq!(sse_payloads(&blocked).last().unwrap()["ok"], false);
+    assert!(state.store.load_chat("shared", &chat).unwrap().session.romance_scene.is_some());
+    let request = json!({"text":"/return","return_to_gm":true,"chat_id":chat,"request_id":"button-click"});
+    for replay in [false, true] {
+        let (status, body) = post(&state, "/turn", request.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        let events = sse_payloads(std::str::from_utf8(&body).unwrap());
+        let done = events.last().unwrap();
+        assert_eq!(done["ok"], true, "{events:?}");
+        assert_eq!(done["replayed"] == true, replay);
+    }
+    let rt = state.store.load_chat("shared", &chat).unwrap();
+    assert_eq!(rt.turn_count, 1);
+    assert!(rt.session.romance_scene.is_none());
+    let history = json!(rt.session.gm_messages).to_string();
+    assert!(!history.contains("Private detail") && !history.contains("Private memory"));
+}
+
+#[tokio::test]
 async fn turn_sse_streams_frames_and_ends_with_done() {
     let tmp = tempfile::tempdir().unwrap();
     let state = mock_state(&tmp);
