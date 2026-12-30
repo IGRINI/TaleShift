@@ -73,6 +73,7 @@ const ROMANCE_MODEL: &str = "romance_model";
 pub const DEFAULT_GROK_MODEL: &str = "grok-4.7";
 const IMAGE_STYLE: &str = "image_style";
 const IMAGE_DEBUG: &str = "image_debug";
+const ROMANCE_DEBUG: &str = "romance_debug";
 const IMAGE_STEPS: &str = "image_steps";
 const IMAGE_SELF_CHECKS: &str = "image_self_checks";
 /// How many times a local picture may be redrawn after the checker found it
@@ -544,6 +545,10 @@ impl RuntimeSettings {
     /// for the settings screen (default off).
     pub fn image_debug_enabled(&self, settings: Option<&SettingsMap>) -> bool {
         self.bool_setting(settings, IMAGE_DEBUG, false)
+    }
+
+    pub fn romance_debug_enabled(&self) -> bool {
+        self.bool_setting(None, ROMANCE_DEBUG, false)
     }
 
     pub fn image_prompt_binding(&self) -> Option<gml_llm::ModelBinding> {
@@ -1019,6 +1024,7 @@ impl RuntimeSettings {
             "tts_sync_text",
             "image_enabled",
             IMAGE_DEBUG,
+            ROMANCE_DEBUG,
             CREATIVE_MODE,
         ] {
             if data.contains_key(key) {
@@ -1371,6 +1377,7 @@ fn compute_defaults(cfg: &Config) -> (SettingsMap, String) {
     defaults.insert(IMAGE_STYLE.into(), Value::from(DEFAULT_IMAGE_STYLE));
     narration_style::add_defaults(&mut defaults);
     defaults.insert(IMAGE_DEBUG.into(), Value::from(false));
+    defaults.insert(ROMANCE_DEBUG.into(), Value::from(false));
     crate::comfy::add_defaults(&mut defaults);
     defaults.insert(
         "image_openai_model".into(),

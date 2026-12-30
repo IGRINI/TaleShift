@@ -1,7 +1,7 @@
 use super::{ev, finalize_turn_time, meta, Sink, TurnOutcome};
 use crate::Session;
 use gml_config::{ContentRating, RuntimeSettings};
-use gml_llm::{BackendError, ChatStreamOutput, NullSink};
+use gml_llm::{BackendError, ChatStreamOutput};
 use gml_prompts::{render_prompt, PromptId};
 use gml_types::{event_kind, ContentLocale, Role};
 use gml_world::{model::TimePhase, World};
@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod debug;
 mod dialogue;
 mod memory;
 pub use dialogue::legacy_dialogue;
@@ -507,6 +508,9 @@ pub(super) async fn play(
         })
     };
     let Some(client) = session.romance_client.clone() else {
+        debug::record(session, || {
+            (json!({"kind":reason,"problem":"unavailable"}), json!({}))
+        });
         return fail("Sign in to SuperGrok or press Return to GM.".into());
     };
     let options = settings.get();
@@ -530,12 +534,16 @@ pub(super) async fn play(
         {"role":"system","content":system},
         {"role":"user","content":context.to_string()},
     ]));
+    let mut observer = debug::Request::begin(session, &scene, reason, &messages, &context);
     let reply = match client
-        .chat_json_stream(&messages, Some(true), Role::Gm.as_str(), &mut NullSink)
+        .chat_json_stream(&messages, Some(true), Role::Gm.as_str(), &mut observer)
         .await
     {
         Ok(reply) => reply,
-        Err(error) => return fail(error.to_string()),
+        Err(error) => {
+            debug::record(session, || (json!({"problem":"provider"}), json!({})));
+            return fail(error.to_string());
+        }
     };
     let sid = session.next_sid();
     let field = |key: &str| {
@@ -558,14 +566,17 @@ pub(super) async fn play(
             "romance"
         },
     );
+    observer.response(&reply.data, &usage);
     metas.push(usage.clone());
     sink.emit(ev(event_kind::META, Some("GM"), usage, Some(&sid)));
     if declined {
+        debug::record(session, || (json!({"decision":"decline"}), json!({})));
         return None;
     }
     let russian =
         ContentLocale::from_language_tag(&settings.response_language(Some(&options))).is_russian();
     if pause {
+        debug::record(session, || (json!({"decision":"pause"}), json!({})));
         let message = if russian {
             "Сцена приостановлена. Чтобы продолжить обычную игру, нажмите «Вернуться к мастеру»."
         } else {
@@ -585,9 +596,11 @@ pub(super) async fn play(
         return Some(TurnOutcome::Completed);
     }
     if !matches!(state, "continue" | "end") || field("recap").is_empty() {
+        debug::record(session, || (json!({"problem":"incomplete"}), json!({})));
         return fail("Incomplete scene response. Retry or press Return to GM.".into());
     }
     let Some(lines) = dialogue::read(&reply.data, &scene.actors, russian) else {
+        debug::record(session, || (json!({"problem":"dialogue"}), json!({})));
         return fail("Invalid scene dialogue or speaker. Retry or press Return to GM.".into());
     };
     if reason != "continue"
@@ -623,6 +636,17 @@ pub(super) async fn play(
         narration: clip(&narration, 2400),
         shot: clip(field("shot"), 800),
         interaction: scene.interaction.clone(),
+    });
+    debug::record(session, || {
+        (
+            json!({"decision":"continue"}),
+            json!({
+                "outcomes":scene.outcomes, "rapport":scene.rapport,
+                "camera":scene.camera,
+                "lighting":session.romance_frame.as_ref().map(|f| &f.lighting),
+                "cast":scene.cast.iter().map(|m| json!({"id":m.id,"name":m.name,"identity":m.identity,"look":m.look,"outfit":m.outfit})).collect::<Vec<_>>()
+            }),
+        )
     });
     session.romance_scene = Some(scene);
     finalize_turn_time(session);

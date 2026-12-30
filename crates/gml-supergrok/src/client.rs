@@ -615,6 +615,20 @@ impl Backend for SuperGrokClient {
         sink: &mut (dyn DeltaSink + Send),
     ) -> Result<JsonStreamOutput, BackendError> {
         let (payload, _) = self.request_payload(messages, None, true, think, reasoning_role);
+        let mut input = payload["input"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| item["role"] == "user")
+            .flat_map(|item| item["content"].as_array().into_iter().flatten())
+            .filter(|part| part["type"] == "input_text")
+            .filter_map(|part| part["text"].as_str());
+        sink.json_request(
+            payload["model"].as_str().unwrap_or_default(),
+            payload["instructions"].as_str().unwrap_or_default(),
+            &mut input,
+            payload["reasoning"]["effort"].as_str(),
+        );
         let (result, elapsed_ms) = self.collect_stream(&payload, sink, true).await?;
         let stats = self.remember("chat_json_stream", result.usage.as_ref(), elapsed_ms);
         Ok(JsonStreamOutput {
@@ -1038,6 +1052,59 @@ mod tests {
             client.payload(&messages, None, false, "gm")["reasoning"]["effort"],
             "medium"
         );
+    }
+
+    #[tokio::test]
+    async fn json_observer_sees_only_the_final_user_text_instructions_and_model_options() {
+        #[derive(Default)]
+        struct Capture(Value);
+        impl DeltaSink for Capture {
+            fn emit(&mut self, _: &str, _: &str) {}
+            fn json_request<'a>(
+                &mut self,
+                model: &str,
+                instructions: &str,
+                input: &mut dyn Iterator<Item = &'a str>,
+                effort: Option<&str>,
+            ) {
+                self.0 = json!([model, instructions, input.collect::<Vec<_>>(), effort]);
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = SuperGrokConfig::new(dir.path().join("auth.json"));
+        config.model = "grok-4.7".to_owned();
+        let client = SuperGrokClient::new(Arc::new(config)).unwrap();
+        client.set_session_identity(Some("private-thread"), Some("private-cache"));
+        client.set_reasoning_effort("high");
+        let messages = json!([
+            {"role":"system","content":"First"},
+            {"role":"system","content":"Second"},
+            {"role":"assistant","content":"old reply"},
+            {"role":"user","content":"{\"player_input\":\"Hello\"}"}
+        ]);
+        let mut capture = Capture::default();
+        assert!(client
+            .chat_json_stream(&messages, Some(true), "gm", &mut capture)
+            .await
+            .is_err());
+        let payload = client.payload(&messages, None, true, "gm");
+        assert_eq!(
+            capture.0,
+            json!([
+                "grok-4.7",
+                "First\n\nSecond",
+                [
+                    messages[3]["content"],
+                    payload["input"][2]["content"][0]["text"]
+                ],
+                "high"
+            ])
+        );
+        assert!(capture.0[2][1]
+            .as_str()
+            .unwrap()
+            .to_lowercase()
+            .contains("json"));
     }
 
     #[test]

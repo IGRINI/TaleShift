@@ -324,6 +324,11 @@ export const api = {
   generateImage: (body, onProgress) => bestiaryRequest("/images/generate", body, onProgress),
   imageDebug: ({ before, revision, signal } = {}) => getJSON(withQuery("/images/debug", { before, revision }), { signal }),
   imageDebugClear: () => _post("/images/debug/clear"),
+  romanceDebug: ({ chatId, before, revision, signal }) =>
+    getJSON(withQuery("/debug/romance", { chat_id: chatId, before, revision }), { signal, cache: "no-store" }),
+  romanceDebugEntry: (chatId, id, signal) =>
+    getJSON(withQuery(`/debug/romance/${encodeURIComponent(id)}`, { chat_id: chatId }), { signal, cache: "no-store" }),
+  romanceDebugClear: chatId => _post(withQuery("/debug/romance/clear", { chat_id: chatId })),
 
   // POST /visuals/regenerate {kind: "location"|"portrait"|"portrait_base"|"illustration", key?} —
   // draw one picture of the ACTIVE game again. Resolves to {ok, state} (the fresh

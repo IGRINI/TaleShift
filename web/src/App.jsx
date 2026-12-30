@@ -3074,6 +3074,8 @@ export default function App() {
       {visibility.historyDebug && (
         <DebugPanel
           key={activeChatId}
+          chatId={activeChatId}
+          onSettingsChange={onSettingsChange}
           open={debugOpen}
           basePortraitActions={basePortraitActions}
           onOpenChange={setDebugOpen}

@@ -378,7 +378,69 @@
     },
     "tabs": {
       "overview": "Overview", "story": "Story", "scene": "Scene", "player": "Player", "npcs": "Characters",
-      "facts": "Facts", "memory": "Memory", "runtime": "Runtime", "images": "Images", "rolls": "Rolls", "rumors": "Rumors"
+      "facts": "Facts", "memory": "Memory", "runtime": "Runtime", "images": "Images", "romance": "21+", "rolls": "Rolls", "rumors": "Rumors"
+    },
+    "romance": {
+      "title": "21+ log",
+      "noChat": "Open a chat to inspect its log.",
+      "loading": "Loading…",
+      "privacy": "Starting next turn, the server saves private requests, replies and summaries. Anyone with access to this chat can read them. The latest 150 entries remain after recording stops.",
+      "off": "Recording is off. Enable it before the turn you want to inspect.",
+      "empty": "Grok requests and returns to the GM for this chat will appear here.",
+      "clear": "Clear",
+      "confirm": "Delete all 21+ entries in this chat?",
+      "delete": "Delete entries",
+      "cancel": "Cancel",
+      "newer": "Newer turns",
+      "older": "Earlier turns",
+      "copy": "Copy",
+      "copied": "Copied",
+      "copyFailed": "Select and copy the text manually",
+      "turn": "Turn {{turn}}",
+      "duration": "{{seconds}}s",
+      "usage": "Grok · {{time}} · {{input}} input tokens, {{cached}} cached, {{output}} output",
+      "request": "Request ID · {{id}}",
+      "kind": {
+        "handoff": "GM → Grok",
+        "refusal": "GM refusal → Grok",
+        "continue": "Grok turn",
+        "return": "Return to GM"
+      },
+      "status": {
+        "running": "In progress",
+        "ok": "Saved",
+        "error": "Error",
+        "interrupted": "Interrupted"
+      },
+      "decision": {
+        "continue": "Scene continues",
+        "pause": "Scene paused",
+        "decline": "Grok declined the handoff"
+      },
+      "problem": {
+        "unavailable": "Grok is unavailable. No request was sent.",
+        "provider": "Could not get a response from Grok.",
+        "incomplete": "The response is missing a valid state or recap.",
+        "dialogue": "Invalid dialogue format or unknown speaker.",
+        "no_recap": "The scene ended without a recap. The GM and NPCs received no new notes."
+      },
+      "input": "What Grok received",
+      "transition": "GM handoff",
+      "player": "Player input",
+      "context": "Scene context · JSON",
+      "instructions": "System instructions",
+      "extra": "Additional messages",
+      "reply": "What Grok returned",
+      "recap": "Private recap for Grok",
+      "lines": "Dialogue and actions",
+      "output": "Scene response fields · JSON",
+      "visuals": "Cast, outfits, camera and lighting",
+      "outcomes": "Processed outcomes and agreements",
+      "saved": "Saved on return",
+      "pending": "Prepared for return · save unconfirmed",
+      "gm": "Summary for the GM",
+      "npc": "NPC memory · {{name}}",
+      "noNotes": "No new NPC memory entries."
     },
     "panel": {
       "hide": "Hide debug", "open": "Open debug", "tip": "View and edit the story's internal state.",

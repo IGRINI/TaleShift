@@ -718,6 +718,74 @@ async fn only_a_romantic_refusal_with_eligible_adults_can_trigger_grok() {
 }
 
 #[tokio::test]
+async fn romance_debug_keeps_the_model_reply_separate_from_the_effective_scene_and_handoff() {
+    let tmp = tempfile::tempdir().unwrap();
+    let settings = RuntimeSettings::new(&Config::from_env(), tmp.path().join("settings.json"));
+    settings.update(json!({"mode_21_plus":true,"gm_content_rating":"adult"}).as_object());
+    let gm = Arc::new(ScriptedGm::new(
+        vec![
+            Move::Tool {
+                content: String::new(),
+                call: (
+                    "start_romance_scene".into(),
+                    json!({"npc_ids":["ada"],"mutual_consent":true,"transition":"A private dance."}),
+                ),
+            },
+            Move::Final("The next morning.".into()),
+        ],
+        None,
+    ));
+    let reply = json!({
+        "state":"end","recap":"PRIVATE_RECAP","beats":[{"npc_id":"ada","kind":"speech","text":"Hello."}],
+        "outfits":{"ada":{"state":"clothed","details":"blue jacket"}},
+        "camera":{"framing":"close"}, "reasoning":"NOT_FOR_LOG",
+        "outcomes":{"ada":{"reaction":"pleased","agreements":[{"kind":"meet","by":"both","context":"in the park"}]}}
+    });
+    let grok = Arc::new(ScriptedGm::new(vec![Move::Final(reply.to_string())], None));
+    let mut s = romantic_session(gm.clone(), grok.clone(), "31");
+    let (tx, mut log) = tokio::sync::mpsc::unbounded_channel();
+    s.romance_debug = Some(tx);
+    let events = run_turn(&mut s, &settings, "We dance.").await;
+    let (header, input) = log.try_recv().unwrap();
+    assert_eq!(header["kind"], "handoff");
+    assert_eq!(input["context"]["transition"], "A private dance.");
+    assert_eq!(input["context"]["player_input"], "We dance.");
+    assert!(!input.to_string().contains("PRIVATE_CANON"));
+    let sent = grok.request_log.lock().unwrap()[0].clone();
+    assert_eq!(
+        input["context"].to_string(),
+        sent.last().unwrap()["content"]
+    );
+    assert_eq!(input["instructions"], sent[0]["content"]);
+    let (_, response) = log.try_recv().unwrap();
+    assert_eq!(response["output"]["state"], "end");
+    assert_eq!(response["output"]["beats"], reply["beats"]);
+    assert_eq!(response["output"]["recap"], "PRIVATE_RECAP");
+    assert!(!response.to_string().contains("NOT_FOR_LOG"));
+    let (header, applied) = log.try_recv().unwrap();
+    assert_eq!(header["decision"], "continue");
+    assert_eq!(applied["cast"][1]["outfit"]["details"], "blue jacket");
+    assert_eq!(applied["camera"]["framing"], "close");
+    assert_eq!(applied["lighting"], input["context"]["lighting"]);
+    assert!(!json!(events).to_string().contains("PRIVATE_RECAP"));
+    assert!(s.to_payload().get("romance_debug").is_none());
+    run_turn(&mut s, &settings, "/return").await;
+    let (header, handoff) = log.try_recv().unwrap();
+    assert_eq!(header["kind"], "return");
+    assert!(!handoff.to_string().contains("PRIVATE_RECAP"));
+    assert!(handoff["gm"].as_str().unwrap().contains("in the park"));
+    assert_eq!(handoff["npc_notes"][0]["text"], s.npc_summaries["ada"]);
+    assert!(gm
+        .request_log
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .iter()
+        .any(|m| m["content"] == handoff["gm"]));
+}
+
+#[tokio::test]
 async fn manual_return_shares_only_confirmed_consequences_with_each_participant() {
     let temp = tempfile::tempdir().unwrap();
     let settings = RuntimeSettings::new(&Config::from_env(), temp.path().join("settings.json"));

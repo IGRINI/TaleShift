@@ -254,9 +254,11 @@ function DeveloperSettings({ draft, set, onOpenCounter }) {
       {dev.developerMode && (
         <>
           <section className="settings-section">
-            <h3>{t("debug.imagesSection")}</h3>
+            <h3>{t("debug.logsSection")}</h3>
             <Toggle label={t("general.imageDebug")} hint={t("general.imageDebugHint")} checked={draft.image_debug}
               onChange={image_debug => set({ image_debug })} />
+            <Toggle label={t("general.romanceDebug")} hint={t("general.romanceDebugHint")} checked={draft.romance_debug}
+              onChange={romance_debug => set({ romance_debug })} />
           </section>
           <section className="settings-section">
             <h3>{t("debug.toolsSection")}</h3>

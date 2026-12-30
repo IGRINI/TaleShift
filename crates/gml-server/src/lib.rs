@@ -29,6 +29,7 @@ mod model_fork;
 pub mod openai_key;
 mod openai_tts;
 mod role_tts;
+mod romance_debug;
 mod voice_studio;
 mod rag_api;
 mod package_rules;
@@ -833,6 +834,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/images/debug", get(image_debug::list))
         .route("/images/debug/references/{digest}", get(image_debug::inputs::get))
         .route("/images/debug/clear", post(image_debug::clear))
+        .route("/debug/romance", get(romance_debug::list))
+        .route("/debug/romance/clear", post(romance_debug::clear))
+        .route("/debug/romance/{id}", get(romance_debug::detail))
         // Phase-5 share UX (docs/MODS_PACKAGES_TZ.md §"Фаза 5"): open the
         // library folder in the OS file manager, export a package to zip, and
         // import a dropped zip into the library.
@@ -7706,6 +7710,7 @@ async fn post_settings(
         }
     }
     let local_rag_before = state.settings.local_rag_enabled();
+    let recording_before = state.settings.romance_debug_enabled();
     let tts_was_enabled = state.settings.local_tts_enabled(None) && local_tts_available(&state);
     let local_image_was_enabled = local_image_generation_enabled(&state, None);
     let images_were_enabled = image_generation_enabled(&state);
@@ -7727,6 +7732,9 @@ async fn post_settings(
             )
         }
     };
+    if recording_before != state.settings.romance_debug_enabled() {
+        romance_debug::changed();
+    }
     if let Some(sidecar) = &state.sidecar {
         sidecar.set_comfy_target((&settings_map).into());
     }
@@ -8796,6 +8804,14 @@ async fn execute_turn(
             .remember_encounter_images(&art_scope, world)
             .map_err(|error| error.to_string())
     }));
+    let scene_log = romance_debug::Recorder::start(
+        &state,
+        &mut session,
+        &scope,
+        &destination_chat_id,
+        turn_no,
+        &request_id,
+    );
     let progress_tx = ev_tx.clone();
     use tracing::Instrument;
     let span = tracing::info_span!(
@@ -8875,9 +8891,11 @@ async fn execute_turn(
         Err(error) => {
             control.detach_model_task();
             if control.cancellation_requested() {
+                scene_log.finish("interrupted").await;
                 return TurnDone::cancelled(request_id);
             }
             send_turn_error(&control, format!("turn task failed: {error}"));
+            scene_log.finish("error").await;
             return TurnDone::failed(request_id, true);
         }
     };
@@ -8885,6 +8903,7 @@ async fn execute_turn(
     drop(turn_abort);
 
     if control.cancellation_requested() {
+        scene_log.finish("interrupted").await;
         return TurnDone::cancelled(request_id);
     }
 
@@ -8893,6 +8912,7 @@ async fn execute_turn(
             &control,
             "Internal turn recovery error: duplicate player event.".to_string(),
         );
+        scene_log.finish("error").await;
         return TurnDone::failed(request_id, false);
     }
 
@@ -8906,10 +8926,12 @@ async fn execute_turn(
         );
         // Drop the staged session and transcript. The last saved database row
         // remains the exact pre-turn state, so sending the same request is safe.
+        scene_log.finish("error").await;
         return TurnDone::failed(request_id, outcome.retryable());
     }
     rt.session = session;
     rt.session.romance_client = None;
+    rt.session.romance_debug = None;
     rt.session.bestiary = None;
     rt.session.trophy_model = None;
     rt.session.chapter_search = None;
@@ -8920,12 +8942,13 @@ async fn execute_turn(
     visuals::dialog::stamp_portraits(&mut rt, turn_no);
     decorate_turn_scene_visuals(&mut rt, turn_no);
     if control.cancellation_requested() {
+        scene_log.finish("interrupted").await;
         return TurnDone::cancelled(request_id);
     }
 
     let store = state.store.clone();
     let save_control = control.clone();
-    match tokio::task::spawn_blocking(move || {
+    let done = match tokio::task::spawn_blocking(move || {
         save_control.commit(|| match (chapter, prepared_history, turn_checkpoint) {
             (Some(commit), _, checkpoint) => store.commit_chapter(rt, commit, checkpoint),
             (None, Some(prepared), Some(checkpoint)) => {
@@ -8961,7 +8984,16 @@ async fn execute_turn(
             send_turn_error(&control, format!("turn save task failed: {error}"));
             TurnDone::failed(request_id, true)
         }
-    }
+    };
+    let status = if done.ok {
+        "ok"
+    } else if done.cancelled {
+        "interrupted"
+    } else {
+        "error"
+    };
+    scene_log.finish(status).await;
+    done
 }
 
 async fn post_turn(State(state): State<AppState>, body: Bytes) -> Response {

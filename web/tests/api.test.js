@@ -6,6 +6,30 @@ import { api, createTurnRequestId, streamCharacterArchitect, streamTurn, transcr
 const boundCharacter = { kind: "architect_character", character_id: "hero", request_id: "turn" };
 const savedCharacter = { ok: true, character_id: "hero", request_id: "turn", character: { id: "hero" }, messages: [] };
 
+test("21+ debug pages, on-demand details and clearing stay in the selected chat", async (t) => {
+  const calls = [];
+  const { signal } = new AbortController();
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push([url, init.method || "GET"]);
+    if (!init.method) {
+      assert.equal(init.signal, signal);
+      assert.equal(init.cache, "no-store");
+    }
+    return Response.json({ ok: true });
+  });
+  const chatId = "scene A&B";
+  await api.romanceDebug({ chatId, signal });
+  await api.romanceDebug({ chatId, before: 42, revision: 5, signal });
+  await api.romanceDebugEntry(chatId, 31, signal);
+  await api.romanceDebugClear(chatId);
+  assert.deepEqual(calls, [
+    ["/debug/romance?chat_id=scene+A%26B", "GET"],
+    ["/debug/romance?chat_id=scene+A%26B&before=42&revision=5", "GET"],
+    ["/debug/romance/31?chat_id=scene+A%26B", "GET"],
+    ["/debug/romance/clear?chat_id=scene+A%26B", "POST"],
+  ]);
+});
+
 test("chat sync and pending visuals always read the specified game without activating it", async (t) => {
   const calls = [];
   const { signal } = new AbortController();

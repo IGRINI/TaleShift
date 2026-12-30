@@ -32,6 +32,7 @@ mod encounter_art;
 pub mod character_store;
 pub mod chat_search;
 mod image_log;
+mod romance_log;
 mod model_fork;
 pub mod visual_assets;
 pub mod world_store;
@@ -564,6 +565,7 @@ impl DialogStore {
         bestiary::initialize(&con)?;
         encounter_art::initialize(&con)?;
         image_log::initialize(&con)?;
+        romance_log::initialize(&con)?;
         Ok(())
     }
 
@@ -1016,6 +1018,7 @@ impl DialogStore {
             });
         }
         if reset {
+            romance_log::clear(&tx, guest, chat)?;
             tx.execute(
                 "DELETE FROM dialog_turn_checkpoints WHERE guest_id = ?1 AND chat_id = ?2",
                 [guest, chat],

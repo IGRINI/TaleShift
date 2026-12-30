@@ -1,4 +1,4 @@
-use super::{clip, Scene};
+use super::{clip, debug, Scene};
 use crate::Session;
 use gml_prompts::{render_prompt, PromptId};
 use serde::{Deserialize, Serialize};
@@ -104,6 +104,12 @@ impl Scene {
 
     pub(in crate::turn) fn finish(self, session: &mut Session) {
         if self.recap.is_empty() {
+            debug::record(session, || {
+                (
+                    json!({"kind":"return","model":session.client.model(),"problem":"no_recap"}),
+                    json!({}),
+                )
+            });
             return;
         }
         let player = self
@@ -128,6 +134,7 @@ impl Scene {
             .expect("embedded scene recap")
         };
         let mut people = Vec::new();
+        let mut notes = Vec::new();
         for id in &self.actors {
             let label = self
                 .cast
@@ -147,12 +154,25 @@ impl Scene {
                     summary.push('\n');
                 }
                 summary.push_str(note.trim());
+                if session.romance_debug.is_some() {
+                    notes.push(json!({"id":id, "name":person["name"],"text":note.trim()}));
+                }
                 session.mark_npc_contact(id);
             }
             people.push(person);
         }
+        let content = render(&people, false);
+        debug::record(session, || {
+            (
+                json!({
+                    "kind":"return", "model":session.client.model(),
+                    "participants":std::iter::once(player.as_str()).chain(people.iter().filter_map(|p| p["name"].as_str())).collect::<Vec<_>>()
+                }),
+                json!({"gm":content,"npc_notes":notes,"outcomes":self.outcomes,"rapport":self.rapport}),
+            )
+        });
         session
             .gm_messages
-            .push(json!({"role":"user","content":render(&people, false)}));
+            .push(json!({"role":"user","content":content}));
     }
 }

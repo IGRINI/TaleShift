@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
 import ImageDebugLog from "./ImageDebugLog.jsx";
+import RomanceDebugLog from "./RomanceDebugLog.jsx";
 import CharacterReference from "./CharacterReference.jsx";
 import MarkdownText from "./MarkdownText.jsx";
 import Modal from "./Modal.jsx";
@@ -1176,9 +1177,9 @@ function RuntimeView({ meta, runtime }) {
   );
 }
 
-const TABS = ["overview", "story", "scene", "player", "npcs", "facts", "memory", "runtime", "images"];
+const TABS = ["overview", "story", "scene", "player", "npcs", "facts", "memory", "runtime", "images", "romance"];
 
-export default function DebugPanel({ refreshKey = "", open = false, onOpenChange, basePortraitActions }) {
+export default function DebugPanel({ chatId, refreshKey = "", open = false, onOpenChange, onSettingsChange, basePortraitActions }) {
   const { t } = useTranslation("developer");
   const setOpen = useCallback(
     (next) => onOpenChange?.(typeof next === "function" ? next(open) : next),
@@ -1421,9 +1422,16 @@ export default function DebugPanel({ refreshKey = "", open = false, onOpenChange
               </div>
             )}
 
-            {tab === "images" && (
+            {open && tab === "images" && (
               <div className="dbg-tabpanel">
-                <ImageDebugLog />
+                <ImageDebugLog refreshKey={data} />
+              </div>
+            )}
+            {open && tab === "romance" && (
+              <div className="dbg-tabpanel">
+                {chatId
+                  ? <RomanceDebugLog key={chatId} chatId={chatId} refreshKey={data} onSettingsChange={onSettingsChange} />
+                  : <Empty>{t("debug.romance.noChat")}</Empty>}
               </div>
             )}
           </div>

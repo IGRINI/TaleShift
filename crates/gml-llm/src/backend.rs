@@ -42,6 +42,16 @@ pub mod channel {
 /// in the same order. The orchestrator supplies an implementation that forwards
 /// deltas onto its event stream.
 pub trait DeltaSink {
+    /// Final text-only JSON request, excluding credentials, cache keys and reasoning history.
+    fn json_request<'a>(
+        &mut self,
+        _model: &str,
+        _instructions: &str,
+        _input: &mut dyn Iterator<Item = &'a str>,
+        _effort: Option<&str>,
+    ) {
+    }
+
     /// Emit one `(channel, delta)` pair. `channel` is one of [`channel::THINKING`]
     /// / [`channel::CONTENT`].
     fn emit(&mut self, channel: &str, delta: &str);

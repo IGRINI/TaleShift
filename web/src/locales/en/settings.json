@@ -184,7 +184,7 @@
   "debug": {
     "visibilitySection": "Visible details",
     "visibilityDescription": "These switches apply immediately in this browser.",
-    "imagesSection": "Image log",
+    "logsSection": "Debug logs",
     "toolsSection": "Tools",
     "toolsDescription": "Count text tokens through the OpenAI API (requires a saved API key).",
     "tokenCounter": "Token counter",
@@ -313,6 +313,8 @@
     "imageRedrawMinTurns": "Turns between portrait updates",
     "imageRedrawMinTurnsHint": "Use 0 for immediate appearance updates. Changing location always refreshes portraits in the background.",
     "imageDebug": "Image debug log",
+    "romanceDebug": "Record 21+ scenes in all chats",
+    "romanceDebugHint": "Saves private requests, Grok replies and summaries in the TaleShift database starting with the next turn. View and clear each chat’s log under Debug → 21+.",
     "imageDebugHint": "Saves prompts, sent reference images, results and self-check ratings. Open the history in the debug panel next to the chat.",
     "imageSteps": "Sampling steps",
     "imageStepsHint": "Set to 0 for the workflow default ({{steps}} steps).",

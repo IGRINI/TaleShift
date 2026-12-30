@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api.js";
+import useDebugLog from "./useDebugLog.js";
 import { ZoomableImage } from "./ImagePreview.jsx";
 
 function ReferenceDisclosure({ label, children }) {
@@ -124,58 +125,9 @@ function LogEntry({ entry, t, language, receivedAt }) {
   );
 }
 
-export default function ImageDebugLog() {
+export default function ImageDebugLog({ refreshKey }) {
   const { t, i18n } = useTranslation("settings");
-  const [cursors, setCursors] = useState([null]);
-  const [page, setPage] = useState(null);
-  const [error, setError] = useState("");
-  const [clearing, setClearing] = useState(false);
-  const before = cursors.at(-1);
-  const current = page?.before === before ? page : null;
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    const cursor = cursors.at(-1);
-    let timer;
-    let revision;
-    async function load() {
-      let delay = 3000;
-      try {
-        const data = await api.imageDebug({ before: cursor, revision, signal });
-        if (signal.aborted) return;
-        if (!data.ok) throw new Error(data.error);
-        setPage({ before: cursor, entries: Array.isArray(data.entries) ? data.entries : [], next: data.next_before, receivedAt: performance.now() });
-        if (Number.isSafeInteger(data.revision)) {
-          revision = data.revision;
-          delay = 0;
-        }
-        setError("");
-      } catch (e) {
-        if (!signal.aborted) setError(String(e?.message || e));
-      }
-      if (!signal.aborted) timer = window.setTimeout(load, delay);
-    }
-    void load();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [cursors]);
-
-  const clear = async () => {
-    setClearing(true);
-    try {
-      const data = await api.imageDebugClear();
-      if (!data.ok) throw new Error(data.error);
-      setPage(null);
-      setCursors([null]);
-    } catch (e) {
-      setError(String(e?.message || e));
-    } finally {
-      setClearing(false);
-    }
-  };
+  const { current, clearing, clear, error, newer, older } = useDebugLog(api.imageDebug, api.imageDebugClear, refreshKey);
 
   return (
     <section className="image-debug">
@@ -190,12 +142,10 @@ export default function ImageDebugLog() {
           <LogEntry key={entry.id} entry={entry} t={t} language={i18n.resolvedLanguage} receivedAt={current.receivedAt} />
         ))}
       </div>
-      {(before != null || current?.next != null) && (
+      {(newer || older) && (
         <div className="image-debug-pages">
-          <button type="button" className="btn small" disabled={before == null}
-            onClick={() => setCursors(cursors.slice(0, -1))}>{t("imageDebug.newer")}</button>
-          <button type="button" className="btn small" disabled={current?.next == null}
-            onClick={() => setCursors([...cursors, current.next])}>{t("imageDebug.older")}</button>
+          <button type="button" className="btn small" disabled={!newer} onClick={newer}>{t("imageDebug.newer")}</button>
+          <button type="button" className="btn small" disabled={!older} onClick={older}>{t("imageDebug.older")}</button>
         </div>
       )}
     </section>

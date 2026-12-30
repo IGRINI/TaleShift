@@ -56,6 +56,8 @@ mod character_notes;
 mod chat_writes;
 #[path = "contract/chat_sync.rs"]
 mod chat_sync;
+#[path = "contract/romance_debug.rs"]
+mod romance_debug;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
